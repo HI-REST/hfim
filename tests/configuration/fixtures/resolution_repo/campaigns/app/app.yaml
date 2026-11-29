@@ -1,0 +1,13 @@
+# What every campaign of app shares: an Included File. The
+# campaigns name it under include:, and it fills only what they leave unset.
+benchmark: app
+observable_outputs:
+  comparison: exact
+  variables:
+    - name: result
+      type: "int[4]"
+detection_string: "DMR MISMATCH"
+max_instructions: 50000
+build_optflag: O2
+serial_pty: true
+serial_feeder_cmd: "python3 {benchmark_dir}/feeder.py --pty {pty}"

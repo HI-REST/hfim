@@ -1,0 +1,233 @@
+# SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
+# SPDX-License-Identifier: MIT
+
+"""
+Cache fault-injection campaign.
+
+Routes `fault_target: cache_l1d|cache_l1i|cache_l2` (and the
+ecc_parity_* / cache_tag_parity / ultra-injector variants) through
+the gem5 campaign infrastructure. The actual cache-injection
+mechanics live in:
+
+  - Python:  fim/core/gem5_simulator.py::inject_cache_fault   (abstract)
+  - C++:     hfim-sim-gem5/integration/simobjects-fim/fim/fim_controller.cc
+             (injectCacheFault via UltraInjector::injectCache)
+
+The campaign layer's job:
+  1. Validate cache_set / cache_way / cache_level_sweep against the
+     geometry gem5 is given (the campaign's cache_config over the
+     board's cache, as the launch passes it).
+  2. Choose a cache target per fault (level + bit-position +
+     optional set/way + optional level-sweep cycling).
+  3. Hand it to the simulator controller via the FaultSpec.
+  4. Trust _run_gem5_campaign to dispatch on `fault_target` from config.
+
+QEMU does not support cache injection: the QEMU dispatcher rejects
+`fault_target: cache_*`. inject_fault() here raises explicitly to keep
+that invariant.
+"""
+
+from typing import Optional, Tuple
+
+from fim.campaigns.base_campaign import (
+    BaseCampaign,
+    CampaignExecutionError,
+)
+from fim.core.fault_models import FaultModel
+
+
+VALID_CACHE_LEVELS = {"cache_l1d", "cache_l1i", "cache_l2"}
+# ECC check-bit (parity) targets route through this same
+# campaign. fim_inject.py rewrites the target back to cache_<level>
+# at the gem5 cmdline boundary; we just need the Python layer to
+# accept the prefix here so CacheCampaign initialises.
+VALID_ECC_PARITY_TARGETS = {
+    "ecc_parity_l1d", "ecc_parity_l1i", "ecc_parity_l2",
+}
+# Ultra Injector targets that share CacheCampaign's shape:
+# pool-level injection (no per-cell targeting), gem5-only, faultspec is
+# (target_type, bit_position) only. The C++ side dispatches on
+# --fault-type= and FIMController::injectUltraFault picks a random
+# site within the pool.
+VALID_ULTRA_TARGETS = {
+    "cache_tag", "cache_tag_parity",
+    "coherence", "branch_pred", "tlb",
+    "phys_reg", "rename_map", "rob", "lsq", "dram",
+    # Ruby coherence subsystem (MESI_Two_Level gem5.opt only).
+    # The C++ FIMController::injectRubyControllerFault rewrites Ruby
+    # TBE blocks / cached data / MessageBuffer payloads. Python side
+    # just needs to admit the target_type strings through the campaign
+    # selector and ultra-fault dispatcher.
+    "ruby_mshr", "ruby_tbe",
+    "ruby_directory", "ruby_message_buffer",
+    # NVM-resident tag store (Ruby+NVMain tree).
+    "nvm_tags",
+}
+
+
+class CacheCampaign(BaseCampaign):
+    """
+    Cache / Ultra-Injector pool injection campaign - gem5 only.
+
+    Covers cache_l1d / cache_l1i / cache_l2 and the 8 Ultra Injector
+    tier-3 targets plus dram, since the campaign shape is identical: generate faultspecs with a
+    bit_position, let _run_gem5_campaign dispatch on fault_target.
+
+    For cache_l*: target_name is the cache LEVEL (l1d / l1i / l2).
+    For ultra targets: target_name equals fault_target (cache_tag,
+    phys_reg, ...). The CSV's target_type column carries the same
+    value in both cases.
+    """
+
+    def __init__(self, config_path: str, options=None):
+        super().__init__(config_path, options)
+
+        # `fault_target` from YAML is the authoritative source.
+        # apply_defaults() has already reconciled target_types ↔ fault_target.
+        target_types_cfg = self.fault_plan.target_types or []
+        target = self.fault_plan.fault_target or (target_types_cfg[0] if target_types_cfg else None)
+        # target_types as a multi-level list IS the sweep
+        # syntax (e.g. [cache_l1d, cache_l1i] = round-robin across both);
+        # the loader derives cache_level_sweep from it.
+        if target in VALID_CACHE_LEVELS:
+            self._is_ultra = False
+            # Strip the `cache_` prefix; the dispatcher in
+            # base_campaign._run_gem5_campaign also strips it before
+            # calling sim.inject_cache_fault(level, ...).
+            self._cache_level = target.replace("cache_", "")
+            self._ultra_target = None
+        elif target in VALID_ECC_PARITY_TARGETS:
+            # Rewrite to the cache level. The fim_inject.py
+            # CLI side handles the same rewrite for the gem5 binary;
+            # we mirror it here so the Python dispatcher and the
+            # cmdline agree.
+            self._is_ultra = False
+            self._cache_level = target.replace("ecc_parity_", "")
+            self._ultra_target = None
+        elif target in VALID_ULTRA_TARGETS:
+            self._is_ultra = True
+            self._cache_level = None
+            self._ultra_target = target
+        else:
+            raise CampaignExecutionError(
+                f"CacheCampaign requires fault_target in {sorted(VALID_CACHE_LEVELS)} "
+                f"or {sorted(VALID_ECC_PARITY_TARGETS)} "
+                f"or {sorted(VALID_ULTRA_TARGETS)}, got {target!r}"
+            )
+
+        # Per-set/way targeting is optional.
+        # When set, validate against the cache geometry gem5 is given; when
+        # unset, the C++ side picks a random set and way.
+        self._cache_set = self.fault_plan.cache_set
+        self._cache_way = self.fault_plan.cache_way
+        self._cache_level_sweep = self.fault_plan.cache_level_sweep
+        if (self._cache_set is not None or self._cache_way is not None) and not self._is_ultra:
+            self._validate_cache_geometry()
+
+    def _cache_geometry(self) -> Optional[dict]:
+        """{n_sets, n_ways, line_size} of the current cache_level in the
+        hierarchy gem5 is given: the campaign's cache_config over the
+        board's cache over the package default, the geometry the launch
+        passes, so the check matches the cache gem5 runs. None for a level gem5 does not build or a size that
+        does not parse; the C++ side then validates against the cache it has."""
+        from fim.core.gem5_launch import campaign_caches
+        caches = campaign_caches(self.config)
+        if self._cache_level == "l2" and not caches["l2_enabled"]:
+            return None
+        line_size = int(caches["line_size"])
+        assoc = int(caches[f"{self._cache_level}_assoc"])
+        size_bytes = self._parse_size(caches[f"{self._cache_level}_size"])
+        if not assoc or not size_bytes:
+            return None
+        return {
+            "n_sets": max(1, size_bytes // (line_size * assoc)),
+            "n_ways": assoc,
+            "line_size": line_size,
+        }
+
+    @staticmethod
+    def _parse_size(s: str) -> int:
+        s = str(s).strip().lower().replace(" ", "")
+        if s.endswith("kb"):
+            return int(float(s[:-2]) * 1024)
+        if s.endswith("mb"):
+            return int(float(s[:-2]) * 1024 * 1024)
+        if s.endswith("b"):
+            return int(s[:-1])
+        try:
+            return int(s)
+        except ValueError:
+            return 0
+
+    def _validate_cache_geometry(self) -> None:
+        """Reject out-of-range cache_set/cache_way at
+        setup time, before any gem5 subprocess launches."""
+        geom = self._cache_geometry()
+        if geom is None:
+            # No geometry to check against - trust the C++ runtime check.
+            # That's still load-bearing (fim_controller validates against
+            # the actual gem5 cache object on inject).
+            return
+        from fim.core.gem5_launch import machine_origin
+        chosen = machine_origin(self.config, "cache_config")
+        if self._cache_set is not None and self._cache_set >= geom["n_sets"]:
+            raise CampaignExecutionError(
+                f"cache_set={self._cache_set} out of range for "
+                f"{self._cache_level} as gem5 builds it, from {chosen} "
+                f"(n_sets={geom['n_sets']})."
+            )
+        if self._cache_way is not None and self._cache_way >= geom["n_ways"]:
+            raise CampaignExecutionError(
+                f"cache_way={self._cache_way} out of range for "
+                f"{self._cache_level} as gem5 builds it, from {chosen} "
+                f"(n_ways={geom['n_ways']})."
+            )
+
+    def _select_cache_byte(self, randint) -> Optional[int]:
+        """The byte of the line one fault lands in, drawn with `randint`
+        (the campaign PRNG) over the line size gem5 is given. gem5 flips
+        or faults this byte; left to gem5, the byte came from a generator
+        that starts from the same state in every gem5 process.
+
+        None leaves the byte to gem5: an ultra target (it picks its own
+        site), a Ruby run (whose script takes no byte), or a geometry that
+        does not parse."""
+        if self._is_ultra or str(self.fault_plan.simulator_backend) == "gem5-ruby":
+            return None
+        geom = self._cache_geometry()
+        return None if geom is None else randint(0, geom["line_size"] - 1)
+
+    def _select_injection_target(self) -> Tuple[str, str]:
+        """
+        Return ("cache", <level>) or (<ultra_target>, <ultra_target>).
+
+        When cache_level_sweep is set, cycle through the
+        requested levels (round-robin) so a single campaign distributes
+        injections across l1d/l1i/l2 as requested. Set/way targeting
+        is still delegated to the C++ side.
+        """
+        if self._is_ultra:
+            return (self._ultra_target, self._ultra_target)
+        if self._cache_level_sweep:
+            # round-robin counter; first call is index 0.
+            idx = getattr(self, "_sweep_counter", 0)
+            self._sweep_counter = idx + 1
+            level = self._cache_level_sweep[idx % len(self._cache_level_sweep)]
+            return ("cache", level)
+        return ("cache", self._cache_level)
+
+    def inject_fault(
+        self, target: str, fault_model: FaultModel, bit_position: Optional[int] = None
+    ) -> Tuple[int, int, int]:
+        """
+        QEMU path is unsupported for cache injection.
+
+        The gem5 path bypasses BaseCampaign.inject_fault() entirely -
+        `_run_gem5_campaign` calls `sim.inject_cache_fault(level, ...)`
+        directly. This method only fires on the QEMU branch, which
+        does NOT have cache visibility, so it raises loudly.
+        """
+        raise CampaignExecutionError(
+            "Cache injection is not supported on the QEMU backend. "
+            "Use simulator_backend: gem5."
+        )

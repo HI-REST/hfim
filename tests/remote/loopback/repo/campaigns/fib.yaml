@@ -1,0 +1,14 @@
+campaign_name: fib
+benchmark: fibonacci
+include: fibonacci/fibonacci.yaml
+simulator: hfim-sim-qemu@9.2.3
+simulator_backend: qemu
+elf_path: build/fibonacci/fibonacci.elf
+seed: 7
+num_injections: 4
+target_types: [register]
+target_registers: [x10, x11, x12, x13, x14, x15]
+fault_model: single_bit_flip
+injection_mode: icount
+timeout: auto
+output_dir: results

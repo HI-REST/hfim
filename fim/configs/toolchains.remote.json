@@ -1,0 +1,14 @@
+{
+  "riscv64": {
+    "qemu_path": "qemu-system-riscv64",
+    "gdb_path": "riscv64-unknown-linux-gnu-gdb",
+    "cpu": "c906fdv",
+    "machine": "virt"
+  },
+  "aarch64": {
+    "qemu_path": "qemu-system-aarch64",
+    "gdb_path": "gdb-multiarch",
+    "cpu": "cortex-a57",
+    "machine": "virt"
+  }
+}

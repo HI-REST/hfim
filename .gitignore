@@ -1,0 +1,129 @@
+# Generated content
+logs/
+results/
+build/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+*.egg-info/
+.venv/
+venv/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# FIM specific
+golden/
+*.elf
+# Real ELFs the tests in tests/rb/ read and patch.
+!tests/rb/fixtures/*.elf
+*.so
+fim-bin
+toolchains.json
+*.qcow2
+/tmp/
+
+# Claude
+.claude/
+
+# Session files
+ralph*.sh
+work_log*
+context-dumps/
+campaign_output*.log
+golden_run*.log
+progress.txt
+diag_timer.py
+
+# Notes and docs (not project code)
+ANOTATIONS.md
+INSTRUCTIONS.md
+LOCAL_DEPS.md
+*_MEETING_CONTEXT.md
+FIM_PLAN.md
+README_REPO.md
+.mcp.json
+provenance.py
+# fim/utils/__init__.py imports this module; without it a fresh checkout
+# cannot import fim at all. The blanket rule above would hide it.
+!fim/utils/provenance.py
+fim.sh
+
+# Python TUI (replaced by Go client)
+fim/tui/
+
+# Build artifacts
+*.o
+*.tar.gz
+
+# Server test files
+fim/server/ws_test.py
+
+# Verify scripts (one-off)
+fim/scripts/verify_task_063.sh
+
+# Gitignore template
+gitignore_repo
+
+# Environment and runtime artifacts
+.env
+swarm.log
+progress.md
+
+# Throwaway test/debug scripts
+tests/quick_serial_test.sh
+tests/test_float_gdb.py
+tests/test_serial_fault_injection.py
+
+# Senior's reference implementation (rsync'd locally for reading, do not commit)
+docs/cosas-alejandro/
+
+# gem5 reference scratch - unmaintained external clones kept for
+# diffing against upstream forks. Not part of the build, not part
+# of the test suite. Live as scratch under gem5/external-repos/.
+gem5/external-repos/
+gem5/FUTURE_INTEGRATIONS.md
+
+# Reference clones of upstream docs (e.g. gem5 BSC source tree) for diffing
+reference/
+!/docs/reference/
+
+# Private workbench. Never committed.
+private-workbench/
+
+# MkDocs build output. Generated from docs/ via mkdocs build;
+# the source lives in docs/, the rendered HTML+assets do not.
+site/
+
+# Archived lab workspaces can still exist in student checkouts.
+benchmarks/robot_arm/
+benchmarks/pid_controller/
+
+# FIM local-run artifacts (2026-08 session)
+results_local/
+rebuild.log
+rubybuild.log
+research/_build/
+
+# Local campaign artifacts: HSS clone, built ELFs, QEMU logs.
+/artifacts/
+
+# Per-gate pytest logs (regenerable by running verify.sh)
+
+# simulator packages live in HI-REST/hfim-sim-gem5 and hfim-sim-qemu; a leftover local vendor/ build tree is not ours
+vendor/
+
+# Cross-simulator validation against SOFIA: local working material, not
+# part of the tool. Kept on disk, never versioned here.
+sofia_validation/
+.ideation-research/

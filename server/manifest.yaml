@@ -1,0 +1,27 @@
+# Server Package Manifest of hfim-server. Read by `hfim server install` and
+# `hfim server update`. The hfim core names no unit, script or compose
+# service of server/ in its code: it reads them here.
+name: hfim-server
+version: 1.7.2
+core: ">=1.15.5,<1.16"      # the hfim versions this release runs with
+python: ">=3.11"
+components:
+  gateway:  {per: account, health: /healthz}
+  worker:   {per: account}
+  redis:    {per: server}
+  public_endpoint: {per: server}   # Server API v1 on access.port
+forms:
+  native:
+    units: [deploy/systemd/fim-gateway@.service, deploy/systemd/fim-worker@.service,
+            deploy/systemd/fim-public_endpoint.service]
+    account: add-user.sh                       # <name> --workers N [--ssh-key FILE] --machine-env FILE
+    account_env: deploy/systemd/fim-fleet-enable.sh   # <name> N --machine-env FILE: the env file only
+    account_disable: deploy/systemd/fim-fleet-disable.sh
+    redis_user: deploy/systemd/fim-redis-acl.sh
+  docker:
+    runtime_directory: deploy/systemd/fim-runtime-directory.sh
+    image: Dockerfile
+    compose: docker-compose.yml                # services: redis, gateway, worker, public_endpoint
+    sdk_compose: deploy/compose-sdk.yml        # read-only SDK registry for accounts with sdk: true
+    account: add-user.sh                       # the same script, with --form docker
+    redis_user: deploy/systemd/fim-redis-acl.sh

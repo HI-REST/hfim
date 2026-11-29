@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+"""A stub `ssh` for the ssh-tunnel conformance test (CONF-ssh-tunnel).
+
+It records its argv (JSON, one line per call) in $HFIM_TEST_SSH_LOG,
+refuses what a real ssh login must never be given here, and then does what
+`ssh -N -L LOCAL:REMOTE DEST` does: forwards the local Unix socket to the
+remote one, which in the tests is the fake Gateway's socket on this machine.
+Set HFIM_TEST_SSH_FAIL to make it fail the way an unreachable host does.
+"""
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import relay  # noqa: E402
+
+args = sys.argv[1:]
+log = os.environ.get("HFIM_TEST_SSH_LOG")
+if log:
+    with open(log, "a") as fh:
+        fh.write(json.dumps(args) + "\n")
+if os.environ.get("HFIM_TEST_SSH_FAIL"):
+    sys.stderr.write("ssh: connect to host 192.0.2.1 port 22: Operation timed out\n")
+    sys.exit(255)
+joined = " ".join(args).replace(" ", "").lower()
+if "stricthostkeychecking=no" in joined:
+    sys.stderr.write("stub ssh: refusing StrictHostKeyChecking=no\n")
+    sys.exit(2)
+forward = args[args.index("-L") + 1]
+local, _, remote = forward.partition(":")
+relay.serve(listen_unix=local, to_unix=remote)

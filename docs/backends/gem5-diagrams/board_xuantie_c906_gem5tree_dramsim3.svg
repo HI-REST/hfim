@@ -1,0 +1,383 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4350 1816" font-family="Inter, -apple-system, sans-serif">
+  <defs>
+    <style>
+      .title { font-size: 18px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 11px; fill: #64748b; }
+      .objname { font-size: 13px; font-weight: 700; fill: #fff; font-family: 'JetBrains Mono', Menlo, monospace; }
+      .objclass { font-size: 10px; fill: rgba(255,255,255,0.78); font-family: 'JetBrains Mono', Menlo, monospace; font-style: italic; }
+      .pkey { font-size: 10px; fill: #4338ca; font-family: 'JetBrains Mono', Menlo, monospace; font-weight: 600; }
+      .pval { font-size: 10px; fill: #1e293b; font-family: 'JetBrains Mono', Menlo, monospace; }
+      .portlabel { font-size: 9px; fill: #0369a1; font-family: 'JetBrains Mono', Menlo, monospace; font-style: italic; }
+    </style>
+    <filter id="shadow"><feDropShadow dx="0" dy="2" stdDeviation="3" flood-opacity="0.08"/></filter>
+    <marker id="portArrow" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+      <path d="M0,0 L8,3 L0,6 Z" fill="#0369a1"/>
+    </marker>
+  </defs>
+  <rect width="4350" height="1816" fill="#f8fafc"/>
+  <text x="32" y="32" class="title">gem5 SimObject tree -- DRAMsim3 backend</text>
+  <text x="32" y="48" class="subtitle">Generated from gem5 config.json - every SimObject, every scalar param</text>
+  <g transform="translate(32.0,60.0)">
+    <rect width="4270.6" height="1716.0" rx="8" fill="#fff" stroke="#0f172a" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="4270.6" height="32" rx="8" fill="#1e293b"/>
+    <rect y="24" width="4270.6" height="8" fill="#1e293b"/>
+    <text x="12" y="14" class="objname">root</text>
+    <text x="12" y="27" class="objclass">Root</text>
+    <text x="12" y="40.0" class="pkey">full_system</text><text x="84.2" y="40.0" class="pval">= False</text>
+    <text x="12" y="52.0" class="pkey">sim_quantum</text><text x="84.2" y="52.0" class="pval">= 0</text>
+    <text x="12" y="64.0" class="pkey">time_sync_enable</text><text x="115.2" y="64.0" class="pval">= False</text>
+    <text x="12" y="76.0" class="pkey">time_sync_period</text><text x="115.2" y="76.0" class="pval">= 100000000000</text>
+    <text x="12" y="88.0" class="pkey">time_sync_spin_threshold</text><text x="164.8" y="88.0" class="pval">= 100000000</text>
+  <g transform="translate(12.0,157.0)">
+    <rect width="4246.6" height="1514.0" rx="8" fill="#fff" stroke="#3730a3" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="4246.6" height="32" rx="8" fill="#4338ca"/>
+    <rect y="24" width="4246.6" height="8" fill="#4338ca"/>
+    <text x="12" y="14" class="objname">system</text>
+    <text x="12" y="27" class="objclass">System</text>
+    <text x="12" y="40.0" class="pkey">auto_unlink_shared_backstore</text><text x="189.6" y="40.0" class="pval">= False</text>
+    <text x="12" y="52.0" class="pkey">cache_line_size</text><text x="109.0" y="52.0" class="pval">= 64</text>
+    <text x="12" y="64.0" class="pkey">exit_on_work_items</text><text x="127.6" y="64.0" class="pval">= False</text>
+    <text x="12" y="76.0" class="pkey">init_param</text><text x="78.0" y="76.0" class="pval">= 0</text>
+    <text x="12" y="88.0" class="pkey">m5ops_base</text><text x="78.0" y="88.0" class="pval">= 0</text>
+    <text x="12" y="100.0" class="pkey">mem_mode</text><text x="65.6" y="100.0" class="pval">= 'atomic'</text>
+    <text x="12" y="112.0" class="pkey">mem_ranges</text><text x="78.0" y="112.0" class="pval">= [0:268435456]</text>
+    <text x="12" y="124.0" class="pkey">memories</text><text x="65.6" y="124.0" class="pval">= [system.mem_ctrl]</text>
+    <text x="12" y="136.0" class="pkey">mmap_using_noreserve</text><text x="140.0" y="136.0" class="pval">= False</text>
+    <text x="12" y="148.0" class="pkey">multi_thread</text><text x="90.4" y="148.0" class="pval">= False</text>
+    <text x="12" y="160.0" class="pkey">num_work_ids</text><text x="90.4" y="160.0" class="pval">= 16</text>
+    <text x="12" y="172.0" class="pkey">readfile</text><text x="65.6" y="172.0" class="pval">= ''</text>
+    <text x="12" y="184.0" class="pkey">redirect_paths</text><text x="102.8" y="184.0" class="pval">= []</text>
+    <text x="12" y="196.0" class="pkey">shadow_rom_ranges</text><text x="121.4" y="196.0" class="pval">= []</text>
+    <text x="12" y="208.0" class="pkey">shared_backstore</text><text x="115.2" y="208.0" class="pval">= ''</text>
+    <text x="12" y="220.0" class="pkey">symbolfile</text><text x="78.0" y="220.0" class="pval">= ''</text>
+    <text x="12" y="232.0" class="pkey">thermal_components</text><text x="127.6" y="232.0" class="pval">= []</text>
+    <text x="12" y="244.0" class="pkey">thermal_model</text><text x="96.6" y="244.0" class="pval">= None</text>
+    <text x="12" y="256.0" class="pkey">work_begin_ckpt_count</text><text x="146.2" y="256.0" class="pval">= 0</text>
+    <text x="12" y="268.0" class="pkey">work_begin_cpu_id_exit</text><text x="152.4" y="268.0" class="pval">= -1</text>
+    <text x="12" y="280.0" class="pkey">work_begin_exit_count</text><text x="146.2" y="280.0" class="pval">= 0</text>
+    <text x="12" y="292.0" class="pkey">work_cpus_ckpt_count</text><text x="140.0" y="292.0" class="pval">= 0</text>
+    <text x="12" y="304.0" class="pkey">work_end_ckpt_count</text><text x="133.8" y="304.0" class="pval">= 0</text>
+    <text x="12" y="316.0" class="pkey">work_end_exit_count</text><text x="133.8" y="316.0" class="pval">= 0</text>
+    <text x="12" y="328.0" class="pkey">work_item_id</text><text x="90.4" y="328.0" class="pval">= -1</text>
+  <g transform="translate(12.0,397.0)">
+    <rect width="199.0" height="76.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="199.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="199.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">workload</text>
+    <text x="12" y="27" class="objclass">RiscvEmuLinux</text>
+    <text x="12" y="40.0" class="pkey">remote_gdb_port</text><text x="109.0" y="40.0" class="pval">= '#7000'</text>
+    <text x="12" y="52.0" class="pkey">wait_for_remote_gdb</text><text x="133.8" y="52.0" class="pval">= False</text>
+  </g>
+  <g transform="translate(235.0,397.0)">
+    <rect width="265.0" height="242.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="265.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="265.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">clk_domain</text>
+    <text x="12" y="27" class="objclass">SrcClockDomain</text>
+    <text x="12" y="40.0" class="pkey">clock</text><text x="47.0" y="40.0" class="pval">= [1000]</text>
+    <text x="12" y="52.0" class="pkey">domain_id</text><text x="71.8" y="52.0" class="pval">= -1</text>
+    <text x="12" y="64.0" class="pkey">init_perf_level</text><text x="109.0" y="64.0" class="pval">= 0</text>
+  <g transform="translate(12.0,133.0)">
+    <rect width="241.0" height="64.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="241.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="241.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">voltage_domain</text>
+    <text x="12" y="27" class="objclass">VoltageDomain</text>
+    <text x="12" y="40.0" class="pkey">voltage</text><text x="59.4" y="40.0" class="pval">= [1.0]</text>
+  </g>
+  </g>
+  <g transform="translate(524.0,397.0)">
+    <rect width="2611.4" height="1072.0" rx="8" fill="#fff" stroke="#4f46e5" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="2611.4" height="32" rx="8" fill="#6366f1"/>
+    <rect y="24" width="2611.4" height="8" fill="#6366f1"/>
+    <text x="12" y="14" class="objname">cpu</text>
+    <text x="12" y="27" class="objclass">BaseAtomicSimpleCPU</text>
+    <text x="12" y="40.0" class="pkey">branchPred</text><text x="78.0" y="40.0" class="pval">= None</text>
+    <text x="12" y="52.0" class="pkey">checker</text><text x="59.4" y="52.0" class="pval">= None</text>
+    <text x="12" y="64.0" class="pkey">clk_domain</text><text x="78.0" y="64.0" class="pval">= 'system.clk_domain'</text>
+    <text x="12" y="76.0" class="pkey">cpu_id</text><text x="53.2" y="76.0" class="pval">= -1</text>
+    <text x="12" y="88.0" class="pkey">do_checkpoint_insts</text><text x="133.8" y="88.0" class="pval">= True</text>
+    <text x="12" y="100.0" class="pkey">do_statistics_insts</text><text x="133.8" y="100.0" class="pval">= True</text>
+    <text x="12" y="112.0" class="pkey">function_trace</text><text x="102.8" y="112.0" class="pval">= False</text>
+    <text x="12" y="124.0" class="pkey">function_trace_start</text><text x="140.0" y="124.0" class="pval">= 0</text>
+    <text x="12" y="136.0" class="pkey">max_insts_all_threads</text><text x="146.2" y="136.0" class="pval">= 0</text>
+    <text x="12" y="148.0" class="pkey">max_insts_any_thread</text><text x="140.0" y="148.0" class="pval">= 0</text>
+    <text x="12" y="160.0" class="pkey">numThreads</text><text x="78.0" y="160.0" class="pval">= 1</text>
+    <text x="12" y="172.0" class="pkey">power_gating_on_idle</text><text x="140.0" y="172.0" class="pval">= False</text>
+    <text x="12" y="184.0" class="pkey">progress_interval</text><text x="121.4" y="184.0" class="pval">= 0</text>
+    <text x="12" y="196.0" class="pkey">pwr_gating_latency</text><text x="127.6" y="196.0" class="pval">= 300</text>
+    <text x="12" y="208.0" class="pkey">simpoint_start_insts</text><text x="140.0" y="208.0" class="pval">= []</text>
+    <text x="12" y="220.0" class="pkey">simulate_data_stalls</text><text x="140.0" y="220.0" class="pval">= False</text>
+    <text x="12" y="232.0" class="pkey">simulate_inst_stalls</text><text x="140.0" y="232.0" class="pval">= False</text>
+    <text x="12" y="244.0" class="pkey">socket_id</text><text x="71.8" y="244.0" class="pval">= 0</text>
+    <text x="12" y="256.0" class="pkey">switched_out</text><text x="90.4" y="256.0" class="pval">= False</text>
+    <text x="12" y="268.0" class="pkey">syscallRetryLatency</text><text x="133.8" y="268.0" class="pval">= 10000</text>
+    <text x="12" y="280.0" class="pkey">system</text><text x="53.2" y="280.0" class="pval">= 'system'</text>
+    <text x="12" y="292.0" class="pkey">width</text><text x="47.0" y="292.0" class="pval">= 1</text>
+  <g transform="translate(12.0,361.0)">
+    <rect width="185.0" height="64.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="185.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="185.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">decoder</text>
+    <text x="12" y="27" class="objclass">RiscvDecoder</text>
+    <text x="12" y="40.0" class="pkey">isa</text><text x="34.6" y="40.0" class="pval">= 'system.cpu.isa'</text>
+  </g>
+  <g transform="translate(221.0,361.0)">
+    <rect width="227.0" height="48.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="227.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="227.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">interrupts</text>
+    <text x="12" y="27" class="objclass">RiscvInterrupts</text>
+  </g>
+  <g transform="translate(472.0,361.0)">
+    <rect width="180.0" height="76.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="180.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="180.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">isa</text>
+    <text x="12" y="27" class="objclass">RiscvISA</text>
+    <text x="12" y="40.0" class="pkey">check_alignment</text><text x="109.0" y="40.0" class="pval">= False</text>
+    <text x="12" y="52.0" class="pkey">riscv_type</text><text x="78.0" y="52.0" class="pval">= 'RV64'</text>
+  </g>
+  <g transform="translate(676.0,361.0)">
+    <rect width="1091.8" height="666.0" rx="8" fill="#fff" stroke="#a16207" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="1091.8" height="32" rx="8" fill="#ca8a04"/>
+    <rect y="24" width="1091.8" height="8" fill="#ca8a04"/>
+    <text x="12" y="14" class="objname">mmu</text>
+    <text x="12" y="27" class="objclass">RiscvMMU</text>
+  <g transform="translate(12.0,93.0)">
+    <rect width="308.4" height="528.0" rx="8" fill="#fff" stroke="#a16207" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="308.4" height="32" rx="8" fill="#ca8a04"/>
+    <rect y="24" width="308.4" height="8" fill="#ca8a04"/>
+    <text x="12" y="14" class="objname">dtb</text>
+    <text x="12" y="27" class="objclass">RiscvTLB</text>
+    <text x="12" y="40.0" class="pkey">entry_type</text><text x="78.0" y="40.0" class="pval">= 'data'</text>
+    <text x="12" y="52.0" class="pkey">next_level</text><text x="78.0" y="52.0" class="pval">= None</text>
+    <text x="12" y="64.0" class="pkey">pma_checker</text><text x="84.2" y="64.0" class="pval">= 'system.cpu.mmu.pma_checker'</text>
+    <text x="12" y="76.0" class="pkey">pmp</text><text x="34.6" y="76.0" class="pval">= 'system.cpu.mmu.pmp'</text>
+    <text x="12" y="88.0" class="pkey">size</text><text x="40.8" y="88.0" class="pval">= 64  // 64B</text>
+  <g transform="translate(12.0,157.0)">
+    <rect width="284.4" height="326.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="284.4" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="284.4" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">walker</text>
+    <text x="12" y="27" class="objclass">RiscvPagetableWalker</text>
+    <text x="12" y="40.0" class="pkey">clk_domain</text><text x="78.0" y="40.0" class="pval">= 'system.clk_domain'</text>
+    <text x="12" y="52.0" class="pkey">num_squash_per_cycle</text><text x="140.0" y="52.0" class="pval">= 4</text>
+    <text x="12" y="64.0" class="pkey">pma_checker</text><text x="84.2" y="64.0" class="pval">= 'system.cpu.mmu.pma_checker'</text>
+    <text x="12" y="76.0" class="pkey">pmp</text><text x="34.6" y="76.0" class="pval">= 'system.cpu.mmu.pmp'</text>
+    <text x="12" y="88.0" class="pkey">system</text><text x="53.2" y="88.0" class="pval">= 'system'</text>
+  <g transform="translate(12.0,157.0)">
+    <rect width="199.0" height="124.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="199.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="199.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">power_state</text>
+    <text x="12" y="27" class="objclass">PowerState</text>
+    <text x="12" y="40.0" class="pkey">clk_gate_bins</text><text x="96.6" y="40.0" class="pval">= 20</text>
+    <text x="12" y="52.0" class="pkey">clk_gate_max</text><text x="90.4" y="52.0" class="pval">= 1000000000000</text>
+    <text x="12" y="64.0" class="pkey">clk_gate_min</text><text x="90.4" y="64.0" class="pval">= 1000</text>
+    <text x="12" y="76.0" class="pkey">default_state</text><text x="96.6" y="76.0" class="pval">= 'UNDEFINED'</text>
+    <text x="12" y="88.0" class="pkey">leaders</text><text x="59.4" y="88.0" class="pval">= []</text>
+    <text x="12" y="100.0" class="pkey">possible_states</text><text x="109.0" y="100.0" class="pval">= []</text>
+  </g>
+  </g>
+  </g>
+  <g transform="translate(344.4,93.0)">
+    <rect width="308.4" height="528.0" rx="8" fill="#fff" stroke="#a16207" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="308.4" height="32" rx="8" fill="#ca8a04"/>
+    <rect y="24" width="308.4" height="8" fill="#ca8a04"/>
+    <text x="12" y="14" class="objname">itb</text>
+    <text x="12" y="27" class="objclass">RiscvTLB</text>
+    <text x="12" y="40.0" class="pkey">entry_type</text><text x="78.0" y="40.0" class="pval">= 'instruction'</text>
+    <text x="12" y="52.0" class="pkey">next_level</text><text x="78.0" y="52.0" class="pval">= None</text>
+    <text x="12" y="64.0" class="pkey">pma_checker</text><text x="84.2" y="64.0" class="pval">= 'system.cpu.mmu.pma_checker'</text>
+    <text x="12" y="76.0" class="pkey">pmp</text><text x="34.6" y="76.0" class="pval">= 'system.cpu.mmu.pmp'</text>
+    <text x="12" y="88.0" class="pkey">size</text><text x="40.8" y="88.0" class="pval">= 64  // 64B</text>
+  <g transform="translate(12.0,157.0)">
+    <rect width="284.4" height="326.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="284.4" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="284.4" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">walker</text>
+    <text x="12" y="27" class="objclass">RiscvPagetableWalker</text>
+    <text x="12" y="40.0" class="pkey">clk_domain</text><text x="78.0" y="40.0" class="pval">= 'system.clk_domain'</text>
+    <text x="12" y="52.0" class="pkey">num_squash_per_cycle</text><text x="140.0" y="52.0" class="pval">= 4</text>
+    <text x="12" y="64.0" class="pkey">pma_checker</text><text x="84.2" y="64.0" class="pval">= 'system.cpu.mmu.pma_checker'</text>
+    <text x="12" y="76.0" class="pkey">pmp</text><text x="34.6" y="76.0" class="pval">= 'system.cpu.mmu.pmp'</text>
+    <text x="12" y="88.0" class="pkey">system</text><text x="53.2" y="88.0" class="pval">= 'system'</text>
+  <g transform="translate(12.0,157.0)">
+    <rect width="199.0" height="124.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="199.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="199.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">power_state</text>
+    <text x="12" y="27" class="objclass">PowerState</text>
+    <text x="12" y="40.0" class="pkey">clk_gate_bins</text><text x="96.6" y="40.0" class="pval">= 20</text>
+    <text x="12" y="52.0" class="pkey">clk_gate_max</text><text x="90.4" y="52.0" class="pval">= 1000000000000</text>
+    <text x="12" y="64.0" class="pkey">clk_gate_min</text><text x="90.4" y="64.0" class="pval">= 1000</text>
+    <text x="12" y="76.0" class="pkey">default_state</text><text x="96.6" y="76.0" class="pval">= 'UNDEFINED'</text>
+    <text x="12" y="88.0" class="pkey">leaders</text><text x="59.4" y="88.0" class="pval">= []</text>
+    <text x="12" y="100.0" class="pkey">possible_states</text><text x="109.0" y="100.0" class="pval">= []</text>
+  </g>
+  </g>
+  </g>
+  <g transform="translate(676.8,93.0)">
+    <rect width="199.0" height="64.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="199.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="199.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">pma_checker</text>
+    <text x="12" y="27" class="objclass">PMAChecker</text>
+    <text x="12" y="40.0" class="pkey">uncacheable</text><text x="84.2" y="40.0" class="pval">= []</text>
+  </g>
+  <g transform="translate(899.8,93.0)">
+    <rect width="180.0" height="64.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="180.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="180.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">pmp</text>
+    <text x="12" y="27" class="objclass">PMP</text>
+    <text x="12" y="40.0" class="pkey">pmp_entries</text><text x="84.2" y="40.0" class="pval">= 16</text>
+  </g>
+  </g>
+  <g transform="translate(1791.8,361.0)">
+    <rect width="259.6" height="124.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="259.6" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="259.6" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">power_state</text>
+    <text x="12" y="27" class="objclass">PowerState</text>
+    <text x="12" y="40.0" class="pkey">clk_gate_bins</text><text x="96.6" y="40.0" class="pval">= 20</text>
+    <text x="12" y="52.0" class="pkey">clk_gate_max</text><text x="90.4" y="52.0" class="pval">= 1000000000000</text>
+    <text x="12" y="64.0" class="pkey">clk_gate_min</text><text x="90.4" y="64.0" class="pval">= 1000</text>
+    <text x="12" y="76.0" class="pkey">default_state</text><text x="96.6" y="76.0" class="pval">= 'UNDEFINED'</text>
+    <text x="12" y="88.0" class="pkey">leaders</text><text x="59.4" y="88.0" class="pval">= []</text>
+    <text x="12" y="100.0" class="pkey">possible_states</text><text x="109.0" y="100.0" class="pval">= [ON, CLK_GATED, OFF]</text>
+  </g>
+  <g transform="translate(2075.4,361.0)">
+    <rect width="180.0" height="48.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="180.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="180.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">tracer</text>
+    <text x="12" y="27" class="objclass">ExeTracer</text>
+  </g>
+  <g transform="translate(2279.4,361.0)">
+    <rect width="320.0" height="304.0" rx="8" fill="#fff" stroke="#6d28d9" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="320.0" height="32" rx="8" fill="#7c3aed"/>
+    <rect y="24" width="320.0" height="8" fill="#7c3aed"/>
+    <text x="12" y="14" class="objname">workload</text>
+    <text x="12" y="27" class="objclass">Process</text>
+    <text x="12" y="40.0" class="pkey">cmd</text><text x="34.6" y="40.0" class="pval">= [&lt;workspace&gt;/hfim/benchmarks/fibonacci/build/fibonacci_riscv64.elf]</text>
+    <text x="12" y="52.0" class="pkey">cwd</text><text x="34.6" y="52.0" class="pval">= '/'</text>
+    <text x="12" y="64.0" class="pkey">drivers</text><text x="59.4" y="64.0" class="pval">= []</text>
+    <text x="12" y="76.0" class="pkey">egid</text><text x="40.8" y="76.0" class="pval">= 100</text>
+    <text x="12" y="88.0" class="pkey">env</text><text x="34.6" y="88.0" class="pval">= []</text>
+    <text x="12" y="100.0" class="pkey">errout</text><text x="53.2" y="100.0" class="pval">= 'cerr'</text>
+    <text x="12" y="112.0" class="pkey">euid</text><text x="40.8" y="112.0" class="pval">= 100</text>
+    <text x="12" y="124.0" class="pkey">executable</text><text x="78.0" y="124.0" class="pval">= ''</text>
+    <text x="12" y="136.0" class="pkey">gid</text><text x="34.6" y="136.0" class="pval">= 100</text>
+    <text x="12" y="148.0" class="pkey">input</text><text x="47.0" y="148.0" class="pval">= 'cin'</text>
+    <text x="12" y="160.0" class="pkey">kvmInSE</text><text x="59.4" y="160.0" class="pval">= False</text>
+    <text x="12" y="172.0" class="pkey">maxStackSize</text><text x="90.4" y="172.0" class="pval">= 67108864</text>
+    <text x="12" y="184.0" class="pkey">output</text><text x="53.2" y="184.0" class="pval">= 'cout'</text>
+    <text x="12" y="196.0" class="pkey">pgid</text><text x="40.8" y="196.0" class="pval">= 100</text>
+    <text x="12" y="208.0" class="pkey">pid</text><text x="34.6" y="208.0" class="pval">= 100</text>
+    <text x="12" y="220.0" class="pkey">ppid</text><text x="40.8" y="220.0" class="pval">= 0</text>
+    <text x="12" y="232.0" class="pkey">release</text><text x="59.4" y="232.0" class="pval">= '5.1.0'</text>
+    <text x="12" y="244.0" class="pkey">simpoint</text><text x="65.6" y="244.0" class="pval">= 0</text>
+    <text x="12" y="256.0" class="pkey">system</text><text x="53.2" y="256.0" class="pval">= 'system'</text>
+    <text x="12" y="268.0" class="pkey">uid</text><text x="34.6" y="268.0" class="pval">= 100</text>
+    <text x="12" y="280.0" class="pkey">useArchPT</text><text x="71.8" y="280.0" class="pval">= False</text>
+  </g>
+  </g>
+  <g transform="translate(3159.4,397.0)">
+    <rect width="247.2" height="100.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="247.2" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="247.2" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">dvfs_handler</text>
+    <text x="12" y="27" class="objclass">DVFSHandler</text>
+    <text x="12" y="40.0" class="pkey">domains</text><text x="59.4" y="40.0" class="pval">= []</text>
+    <text x="12" y="52.0" class="pkey">enable</text><text x="53.2" y="52.0" class="pval">= False</text>
+    <text x="12" y="64.0" class="pkey">sys_clk_domain</text><text x="102.8" y="64.0" class="pval">= 'system.clk_domain'</text>
+    <text x="12" y="76.0" class="pkey">transition_latency</text><text x="127.6" y="76.0" class="pval">= 100000000</text>
+  </g>
+  <g transform="translate(3430.6,397.0)">
+    <rect width="320.0" height="386.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="320.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="320.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">mem_ctrl</text>
+    <text x="12" y="27" class="objclass">DRAMsim3</text>
+    <text x="12" y="40.0" class="pkey">clk_domain</text><text x="78.0" y="40.0" class="pval">= 'system.clk_domain'</text>
+    <text x="12" y="52.0" class="pkey">conf_table_reported</text><text x="133.8" y="52.0" class="pval">= True</text>
+    <text x="12" y="64.0" class="pkey">configFile</text><text x="78.0" y="64.0" class="pval">= '&lt;workspace&gt;/hfim/fim/configs/dramsim3/DDR4_8Gb_x16_1866.ini'</text>
+    <text x="12" y="76.0" class="pkey">filePath</text><text x="65.6" y="76.0" class="pval">= '/tmp/dramsim3_svg_run/'</text>
+    <text x="12" y="88.0" class="pkey">image_file</text><text x="78.0" y="88.0" class="pval">= ''</text>
+    <text x="12" y="100.0" class="pkey">in_addr_map</text><text x="84.2" y="100.0" class="pval">= True</text>
+    <text x="12" y="112.0" class="pkey">kvm_map</text><text x="59.4" y="112.0" class="pval">= True</text>
+    <text x="12" y="124.0" class="pkey">null</text><text x="40.8" y="124.0" class="pval">= False</text>
+    <text x="12" y="136.0" class="pkey">range</text><text x="47.0" y="136.0" class="pval">= '0:268435456'</text>
+    <text x="12" y="148.0" class="pkey">writeable</text><text x="71.8" y="148.0" class="pval">= True</text>
+  <g transform="translate(12.0,217.0)">
+    <rect width="199.0" height="124.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="199.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="199.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">power_state</text>
+    <text x="12" y="27" class="objclass">PowerState</text>
+    <text x="12" y="40.0" class="pkey">clk_gate_bins</text><text x="96.6" y="40.0" class="pval">= 20</text>
+    <text x="12" y="52.0" class="pkey">clk_gate_max</text><text x="90.4" y="52.0" class="pval">= 1000000000000</text>
+    <text x="12" y="64.0" class="pkey">clk_gate_min</text><text x="90.4" y="64.0" class="pval">= 1000</text>
+    <text x="12" y="76.0" class="pkey">default_state</text><text x="96.6" y="76.0" class="pval">= 'UNDEFINED'</text>
+    <text x="12" y="88.0" class="pkey">leaders</text><text x="59.4" y="88.0" class="pval">= []</text>
+    <text x="12" y="100.0" class="pkey">possible_states</text><text x="109.0" y="100.0" class="pval">= []</text>
+  </g>
+  </g>
+  <g transform="translate(3774.6,397.0)">
+    <rect width="460.0" height="422.0" rx="8" fill="#fff" stroke="#0369a1" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="460.0" height="32" rx="8" fill="#0ea5e9"/>
+    <rect y="24" width="460.0" height="8" fill="#0ea5e9"/>
+    <text x="12" y="14" class="objname">membus</text>
+    <text x="12" y="27" class="objclass">CoherentXBar</text>
+    <text x="12" y="40.0" class="pkey">clk_domain</text><text x="78.0" y="40.0" class="pval">= 'system.clk_domain'</text>
+    <text x="12" y="52.0" class="pkey">forward_latency</text><text x="109.0" y="52.0" class="pval">= 4</text>
+    <text x="12" y="64.0" class="pkey">frontend_latency</text><text x="115.2" y="64.0" class="pval">= 3</text>
+    <text x="12" y="76.0" class="pkey">header_latency</text><text x="102.8" y="76.0" class="pval">= 1</text>
+    <text x="12" y="88.0" class="pkey">max_outstanding_snoops</text><text x="152.4" y="88.0" class="pval">= 512</text>
+    <text x="12" y="100.0" class="pkey">max_routing_table_size</text><text x="152.4" y="100.0" class="pval">= 512</text>
+    <text x="12" y="112.0" class="pkey">point_of_coherency</text><text x="127.6" y="112.0" class="pval">= True</text>
+    <text x="12" y="124.0" class="pkey">point_of_unification</text><text x="140.0" y="124.0" class="pval">= True</text>
+    <text x="12" y="136.0" class="pkey">response_latency</text><text x="115.2" y="136.0" class="pval">= 2</text>
+    <text x="12" y="148.0" class="pkey">snoop_response_latency</text><text x="152.4" y="148.0" class="pval">= 4</text>
+    <text x="12" y="160.0" class="pkey">system</text><text x="53.2" y="160.0" class="pval">= 'system'</text>
+    <text x="12" y="172.0" class="pkey">use_default_range</text><text x="121.4" y="172.0" class="pval">= False</text>
+    <text x="12" y="184.0" class="pkey">width</text><text x="47.0" y="184.0" class="pval">= 16</text>
+  <g transform="translate(12.0,253.0)">
+    <rect width="199.0" height="124.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="199.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="199.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">power_state</text>
+    <text x="12" y="27" class="objclass">PowerState</text>
+    <text x="12" y="40.0" class="pkey">clk_gate_bins</text><text x="96.6" y="40.0" class="pval">= 20</text>
+    <text x="12" y="52.0" class="pkey">clk_gate_max</text><text x="90.4" y="52.0" class="pval">= 1000000000000</text>
+    <text x="12" y="64.0" class="pkey">clk_gate_min</text><text x="90.4" y="64.0" class="pval">= 1000</text>
+    <text x="12" y="76.0" class="pkey">default_state</text><text x="96.6" y="76.0" class="pval">= 'UNDEFINED'</text>
+    <text x="12" y="88.0" class="pkey">leaders</text><text x="59.4" y="88.0" class="pval">= []</text>
+    <text x="12" y="100.0" class="pkey">possible_states</text><text x="109.0" y="100.0" class="pval">= []</text>
+  </g>
+  <g transform="translate(235.0,253.0)">
+    <rect width="213.0" height="88.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="213.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="213.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">snoop_filter</text>
+    <text x="12" y="27" class="objclass">SnoopFilter</text>
+    <text x="12" y="40.0" class="pkey">lookup_latency</text><text x="102.8" y="40.0" class="pval">= 1</text>
+    <text x="12" y="52.0" class="pkey">max_capacity</text><text x="90.4" y="52.0" class="pval">= 8388608</text>
+    <text x="12" y="64.0" class="pkey">system</text><text x="53.2" y="64.0" class="pval">= 'system'</text>
+  </g>
+  </g>
+  </g>
+  </g>
+  <g id="port-edges" opacity="0.85">
+    <path d="M1873.7,614.0 C1873.7,455.0 4048.6,455.0 4048.6,614.0" fill="none" stroke="#0369a1" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#portArrow)"/>
+    <text x="2961.2" y="451.0" class="portlabel" text-anchor="middle">dcache_port → cpu_side_ports[1]</text>
+    <path d="M1873.7,614.0 C1873.7,433.0 4048.6,433.0 4048.6,614.0" fill="none" stroke="#0369a1" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#portArrow)"/>
+    <text x="3396.1" y="429.0" class="portlabel" text-anchor="middle">icache_port → cpu_side_ports[0]</text>
+    <path d="M4048.6,614.0 C4048.6,547.4 3634.6,547.4 3634.6,614.0" fill="none" stroke="#0369a1" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#portArrow)"/>
+    <text x="3924.4" y="543.4" class="portlabel" text-anchor="middle">mem_side_ports → port</text>
+    <path d="M2167.3,1731.0 C2167.3,1172.5 4048.6,1172.5 4048.6,614.0" fill="none" stroke="#0369a1" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#portArrow)"/>
+    <text x="3108.0" y="1168.5" class="portlabel" text-anchor="middle">system_port → cpu_side_ports[2]</text>
+  </g>
+</svg>

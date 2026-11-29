@@ -1,0 +1,70 @@
+
+rlwitness.elf:     file format elf64-littleriscv
+
+
+Disassembly of section .text:
+
+0000000080000000 <_start>:
+    80000000:	f1402473          	csrr	s0,mhartid
+    80000004:	00000e17          	auipc	t3,0x0
+    80000008:	0c4e0e13          	addi	t3,t3,196 # 800000c8 <obs>
+    8000000c:	00000e97          	auipc	t4,0x0
+    80000010:	0f4e8e93          	addi	t4,t4,244 # 80000100 <flags>
+    80000014:	06041063          	bnez	s0,80000074 <hart1>
+
+0000000080000018 <hart0>:
+    80000018:	000064b7          	lui	s1,0x6
+    8000001c:	a504849b          	addiw	s1,s1,-1456 # 5a50 <_start-0x7fffa5b0>
+    80000020:	0000c337          	lui	t1,0xc
+    80000024:	34a3031b          	addiw	t1,t1,842 # c34a <_start-0x7fff3cb6>
+    80000028:	00000013          	nop
+    8000002c:	fff30313          	addi	t1,t1,-1
+    80000030:	fe031ee3          	bnez	t1,8000002c <hart0+0x14>
+
+0000000080000034 <init_call>:
+    80000034:	078000ef          	jal	800000ac <fim_init>
+    80000038:	00100293          	li	t0,1
+    8000003c:	005ea223          	sw	t0,4(t4)
+    80000040:	001a0a13          	addi	s4,s4,1
+    80000044:	008ea283          	lw	t0,8(t4)
+    80000048:	fe028ce3          	beqz	t0,80000040 <init_call+0xc>
+    8000004c:	058000ef          	jal	800000a4 <common>
+    80000050:	009e3023          	sd	s1,0(t3)
+    80000054:	014e3823          	sd	s4,16(t3)
+    80000058:	036e3023          	sd	s6,32(t3)
+    8000005c:	028e3423          	sd	s0,40(t3)
+    80000060:	0000c337          	lui	t1,0xc
+    80000064:	34a3031b          	addiw	t1,t1,842 # c34a <_start-0x7fff3cb6>
+    80000068:	fff30313          	addi	t1,t1,-1
+    8000006c:	fe031ee3          	bnez	t1,80000068 <init_call+0x34>
+
+0000000080000070 <exit_call>:
+    80000070:	040000ef          	jal	800000b0 <fim_exit>
+
+0000000080000074 <hart1>:
+    80000074:	0000c4b7          	lui	s1,0xc
+    80000078:	3c14849b          	addiw	s1,s1,961 # c3c1 <_start-0x7fff3c3f>
+    8000007c:	00198993          	addi	s3,s3,1
+    80000080:	004ea283          	lw	t0,4(t4)
+    80000084:	fe028ce3          	beqz	t0,8000007c <hart1+0x8>
+    80000088:	01c000ef          	jal	800000a4 <common>
+    8000008c:	009e3423          	sd	s1,8(t3)
+    80000090:	013e3c23          	sd	s3,24(t3)
+    80000094:	028e3823          	sd	s0,48(t3)
+    80000098:	00100293          	li	t0,1
+    8000009c:	005ea423          	sw	t0,8(t4)
+    800000a0:	0000006f          	j	800000a0 <hart1+0x2c>
+
+00000000800000a4 <common>:
+    800000a4:	001b0b13          	addi	s6,s6,1
+    800000a8:	00008067          	ret
+
+00000000800000ac <fim_init>:
+    800000ac:	00008067          	ret
+
+00000000800000b0 <fim_exit>:
+    800000b0:	00100937          	lui	s2,0x100
+    800000b4:	000059b7          	lui	s3,0x5
+    800000b8:	5559899b          	addiw	s3,s3,1365 # 5555 <_start-0x7fffaaab>
+    800000bc:	01392023          	sw	s3,0(s2) # 100000 <_start-0x7ff00000>
+    800000c0:	0000006f          	j	800000c0 <fim_exit+0x10>

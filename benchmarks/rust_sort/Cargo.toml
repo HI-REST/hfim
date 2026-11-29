@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
+# SPDX-License-Identifier: MIT
+
+[package]
+name = "rust_sort"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "rust_sort"
+path = "src/main.rs"

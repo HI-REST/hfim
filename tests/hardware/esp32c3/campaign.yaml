@@ -1,0 +1,24 @@
+# Station campaign: register faults on the ESP32-C3, time trigger.
+benchmark: c3_bench
+elf_path: tests/hardware/esp32c3/bench/build/c3_bench.elf
+simulator_backend: hardware
+board_spec: tests/hardware/esp32c3/board.yaml
+probe: hfim-probe-openocd-esp32@0.12.0-esp32-20260831
+gdb_path: gdb-multiarch
+arch: riscv32
+num_cores: 1
+fault_target: register
+target_types: [register]
+target_registers: [a0, a1, a2, a3, a4, a5, s0, s1, t0, t1, sp, ra]
+fault_model: single_bit_flip
+injection_mode: timer
+num_injections: 10
+seed: 42
+timeout: 30
+golden_dir: golden/c3_bench
+output_dir: results
+observable_outputs:
+  comparison: exact
+  variables:
+    - name: result
+      type: "uint32_t[64]"

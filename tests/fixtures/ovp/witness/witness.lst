@@ -1,0 +1,28 @@
+
+witness.elf:     file format elf64-littleriscv
+
+
+Disassembly of section .text:
+
+0000000080000000 <_start>:
+    80000000:	00000117          	auipc	sp,0x0
+    80000004:	46010113          	addi	sp,sp,1120 # 80000460 <__bss_end>
+    80000008:	024000ef          	jal	8000002c <fim_init>
+    8000000c:	00500293          	li	t0,5
+    80000010:	00528333          	add	t1,t0,t0
+    80000014:	00000397          	auipc	t2,0x0
+    80000018:	03c38393          	addi	t2,t2,60 # 80000050 <result>
+    8000001c:	0063b023          	sd	t1,0(t2)
+    80000020:	00000513          	li	a0,0
+    80000024:	00c000ef          	jal	80000030 <fim_exit>
+    80000028:	0000006f          	j	80000028 <_start+0x28>
+
+000000008000002c <fim_init>:
+    8000002c:	00008067          	ret
+
+0000000080000030 <fim_exit>:
+    80000030:	00100e37          	lui	t3,0x100
+    80000034:	00005eb7          	lui	t4,0x5
+    80000038:	555e8e9b          	addiw	t4,t4,1365 # 5555 <_start-0x7fffaaab>
+    8000003c:	01de2023          	sw	t4,0(t3) # 100000 <_start-0x7ff00000>
+    80000040:	0000006f          	j	80000040 <fim_exit+0x10>

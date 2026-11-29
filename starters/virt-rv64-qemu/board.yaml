@@ -1,0 +1,9 @@
+board:
+  name: Generic QEMU virt
+  architecture: riscv64
+cpu:
+  harts: 1
+emulation:
+  qemu_machine: virt
+  qemu_cpu: rv64
+  qemu_memory: 128M

@@ -1,0 +1,28 @@
+# Rig campaign: register faults at a hit of progress(), which all four
+# harts reach together; one GDB connection per hart.
+benchmark: rig_bench
+elf_path: tests/hardware/rig/bench/rig_bench_all.elf
+simulator_backend: hardware
+board_spec: tests/hardware/rig/board-per-hart.yaml
+probe: hfim-probe-openocd-esp32@0.12.0-esp32-20260831
+gdb_path: gdb-multiarch
+arch: riscv64
+num_cores: 4
+target_cluster: 0
+target_core: random
+fault_target: register
+target_types: [register]
+target_registers: [a0, a1, a2, a3, a4, a5, s0, s1, t0, t1, sp, ra]
+fault_model: single_bit_flip
+injection_mode: breakpoint
+inject_at_symbol: progress
+num_injections: 50
+seed: 42
+timeout: 60
+golden_dir: golden/rig_bench_per_hart
+output_dir: results
+observable_outputs:
+  comparison: exact
+  variables:
+    - name: result
+      type: "uint64_t[4]"

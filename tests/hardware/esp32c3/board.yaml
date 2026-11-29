@@ -1,0 +1,41 @@
+# ESP32-C3 Super Mini on the built-in USB-Serial/JTAG (the station).
+board:
+  name: "ESP32-C3 Super Mini"
+  vendor: "Espressif"
+  soc: "ESP32-C3 (QFN32) v0.4"
+  architecture: "riscv32"
+cpu:
+  cores: 1
+  clusters: 1
+  harts:
+    - {hart: 0, core: "esp32c3", cluster: 0}
+hardware:
+  station: esp32c3-1
+  debug:
+    host: 127.0.0.1
+    port: 3333
+    cluster: 0
+    threads: [1]
+    halt: group
+    # The program runs from flash: hardware breakpoints.
+    breakpoints: hardware
+    # No minstret on the C3: Espressif's counter, set to count instructions.
+    counter: {name: mpccr, bits: 32, setup: {mpcer: 0x2, mpcmr: 0x1}}
+    boot_timeout: 20
+  probe:
+    managed: true
+    config: openocd.cfg
+  # Flashed once (flash.sh); every run boots it from flash after the reset.
+  load: {method: none}
+  reset:
+    soft: {method: gdb, run: "reset halt"}
+  console: {kind: serial, device: /dev/ttyACM0, baud: 115200}
+  golden_repeats: 3
+  # What the machine the C3 is plugged into needs; `hfim doctor --board
+  # tests/hardware/esp32c3/board.yaml` checks it. The probe itself is the
+  # package hfim-probe-openocd-esp32 (hfim probe install).
+  host:
+    packages: [gdb-multiarch, libusb-1.0-0]
+    usb: ["303a:1001"]
+    groups: [plugdev, dialout]
+    udev_rules: [60-esp32c3.rules]

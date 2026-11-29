@@ -1,0 +1,6 @@
+injection_id,timestamp,instruction_count,target_type,target_name,original_value,faulty_value,bit_position,outcome,execution_time,error_message,exit_code,timed_out,sdc_details,state_match,cache_level,set,way,block_offset,dram_energy_J,core_power_W,l1d_power_W,l2_power_W,total_power_W,total_area_mm2,dram_writes_per_cell_max,endurance_failed
+1,2026-05-18T18:23:08.880253,49295,register,x13,0x6,0x4,1,masked,6.824,,0,False,,True,,,,,,,,,,,,
+2,2026-05-18T18:23:15.704330,55988,register,x8,0x0,0x8000,15,masked,6.807,,0,False,,True,,,,,,,,,,,,
+3,2026-05-18T18:23:22.507995,22018,register,x14,0x2c,0x6c,6,timeout,129.796,,,True,,,,,,,,,,,,,,
+4,2026-05-18T18:25:32.256107,51738,register,x28,0xb0,0x90,5,masked,6.753,,0,False,,True,,,,,,,,,,,,
+5,2026-05-18T18:25:39.008935,46088,register,x21,0x0,0x4,2,masked,6.755,,0,False,,True,,,,,,,,,,,,

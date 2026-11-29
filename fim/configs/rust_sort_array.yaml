@@ -1,0 +1,28 @@
+# FIM campaign: Rust benchmark targeting only the ARRAY in .bss
+#
+# The ARRAY static lives at 0x80003000 (128 x i32 = 512 bytes).
+# Narrowing to just that range avoids the stack region in .bss which
+# GDB cannot write to while the CPU is mid-execution.
+
+benchmark: rust_sort
+seed: 42
+num_injections: 10
+fault_model: single_bit_flip
+
+target_types: [memory]
+memory_start: "0x80003000"
+memory_end: "0x80003200"
+memory_access_size: 4
+
+injection_mode: icount
+checkpoint_locations:
+  - "rust_main"
+
+gdb_port: 1234
+qmp_port: 4444
+timeout: 30
+output_dir: results
+
+
+results:
+  cleanup_injections: false

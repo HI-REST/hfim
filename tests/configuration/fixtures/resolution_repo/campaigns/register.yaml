@@ -1,0 +1,9 @@
+include: app/app.yaml
+seed: 7
+num_injections: 10
+fault: register
+target_registers: [a0, a1]
+fault_model: single_bit_flip
+timeout: auto
+num_workers: 2
+x_note: "fixture"

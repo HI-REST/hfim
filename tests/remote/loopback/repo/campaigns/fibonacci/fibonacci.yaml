@@ -1,0 +1,11 @@
+# What a correct fibonacci run produces. Every campaign of fibonacci
+# includes this file.
+benchmark: fibonacci
+
+observable_outputs:
+  comparison: exact
+  variables:
+    # Type and size come from the ELF. Declare `type:` only when the
+    # toolchain gets it wrong, or for a pointer whose target is the
+    # thing to compare.
+    - name: result

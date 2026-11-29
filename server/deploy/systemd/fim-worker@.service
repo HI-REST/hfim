@@ -1,0 +1,52 @@
+# Per-student FIM worker fleet (one unit, N forked workers).
+#
+# Template instance %i is the STUDENT USERNAME, matching fim-gateway@%i. The
+# unit runs as fim-%i and joins ONLY this student's namespaced consumer group
+# (FIM_QUEUE_NS=%i, set in /etc/hfim/%i.env), so a worker never sees or steals
+# another student's jobs; cross-tenant contention would hang a campaign.
+# FIM_WORKER_COUNT (in the env file) sets how many workers
+# this student gets; the --pool launcher forks that many with distinct indices.
+#
+#   systemctl start fim-worker@enrique
+#
+# Shares its environment file with the gateway so the namespace, Redis URL,
+# ledger DB and work root are declared once per student and always agree
+# (mismatched namespaces between gateway and worker = jobs that never drain).
+
+[Unit]
+Description=FIM worker fleet for student %i (private namespace, N forked)
+After=network.target docker.service fim-gateway@%i.service
+Wants=network.target
+# The workers are useless without the gateway that feeds the stream, but the
+# gateway degrades to inline without them; bind so they cycle together.
+PartOf=fim-gateway@%i.service
+
+[Service]
+Type=simple
+User=fim-%i
+# Not /opt/hfim: its stale source tree would shadow the installed packages
+# (see fim-gateway@.service).
+WorkingDirectory=/srv/hfim
+EnvironmentFile=/etc/hfim/%i.env
+# Each student's gateway and workers share one slice, fim-%i.slice, whose
+# CPUQuota/MemoryMax/TasksMax add-user.sh writes from their --workers. The
+# limits it also puts on user-<uid>.slice only reach ssh sessions: these are
+# system units, so without Slice= they would run in system.slice with no cap at all
+# on the QEMU/GDB/feeder trees. Both units name it so an inline campaign in
+# the gateway and the worker fleet draw from the same budget. A '-' in a
+# slice name means nesting, so fim-ana-maria.slice sits under fim-ana.slice;
+# if a student "ana" also exists, ana's limits cap ana-maria as well.
+Slice=fim-%i.slice
+# -P: no source tree in the working directory shadows the release.
+ExecStart=/opt/hfim/.venv/bin/python3 -P -m hfim_server.worker --pool ${FIM_WORKER_COUNT}
+Restart=always
+RestartSec=2
+# --pool forks children, and each job runs in its own session (process
+# group) so a timed-out job can be killed as a tree. KillMode=control-group
+# kills by cgroup, not by session, so stop still reaps every job tree. Jobs
+# that were running are left pending in redis and re-run after the restart.
+KillMode=control-group
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

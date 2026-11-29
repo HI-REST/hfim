@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
+# SPDX-License-Identifier: MIT
+
+# The ESP32-C3's built-in USB-JTAG/serial (303a:1001): OpenOCD opens the
+# JTAG side through libusb (plugdev, the seat's user); the console is
+# /dev/ttyACM0 (dialout).
+SUBSYSTEM=="usb", ATTRS{idVendor}=="303a", ATTRS{idProduct}=="1001", MODE="0660", GROUP="plugdev", TAG+="uaccess"

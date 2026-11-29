@@ -1,0 +1,23 @@
+# mmult, memory faults in result[] on gem5.
+# The window and what "correct" means for mmult live here, since a benchmark
+# directory holds code only.
+# The window brackets result[] in the gem5-SE build (0x7E5D0..0x7E9D0):
+#   riscv64-unknown-linux-gnu-nm build/mmult_riscv64_gem5.elf | grep result
+#   000000000007e5d0 B result    (16*16*4 = 1024 B = 0x400, end 0x7E9D0)
+campaign_label: memory_result
+benchmark: mmult
+simulator_backend: gem5
+seed: 7
+num_injections: 30
+fault: memory
+memory_start: 0x7E5D0
+memory_end: 0x7E9D0
+fault_model: single_bit_flip
+injection_mode: timer
+timeout: 600
+
+observable_outputs:
+  comparison: "exact"
+  variables:
+    - name: "result"
+      type: "int[256]"

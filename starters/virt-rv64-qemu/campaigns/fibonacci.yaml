@@ -1,0 +1,12 @@
+benchmark: fibonacci
+num_injections: 8
+seed: 7
+fault: register
+fault_model: single_bit_flip
+target_registers: [a0, a1, a2, a3]
+injection_mode: icount
+timeout: auto
+observable_outputs:
+  comparison: exact
+  variables:
+    - name: sequence

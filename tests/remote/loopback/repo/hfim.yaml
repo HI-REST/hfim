@@ -1,0 +1,9 @@
+# The campaign repository of the loopback tests: a template with
+# its own build command, the QEMU virt board and one small benchmark.
+template: hfim-template-loopback
+version: 0.1.0
+description: RISC-V RV64 bare metal on the QEMU virt machine (loopback tests).
+simulator: hfim-sim-qemu@9.2.3
+board: board.yaml
+build: tools/build.sh
+build_inputs: [startup, sdk, tools/build.sh]

@@ -1,0 +1,225 @@
+# FIM Campaign Configuration: Quicksort with DMR
+#
+# This configuration tests the quicksort benchmark with Duplication with Comparison (DMR)
+# fault detection. The DMR implementation duplicates critical computations and compares
+# results to detect faults.
+#
+# Campaign goals:
+# - Evaluate DMR effectiveness for register corruption
+# - Measure fault masking vs detection rates
+# - Validate reproducibility with fixed seed
+
+# ============================================================================
+# CAMPAIGN IDENTIFICATION
+# ============================================================================
+
+campaign_name: "quicksort_dmr_register_campaign"
+description: "Register fault injection campaign for DMR-protected quicksort benchmark"
+
+
+# ============================================================================
+# BENCHMARK TARGET
+# ============================================================================
+
+benchmark: "quicksort_dmr"
+# ELF path will default to: build/quicksort_dmr/quicksort_dmr.elf
+elf_path: null
+
+
+# ============================================================================
+# RANDOMIZATION AND REPRODUCIBILITY
+# ============================================================================
+
+seed: 42
+num_injections: 5
+
+
+# ============================================================================
+# FAULT INJECTION TARGETS
+# ============================================================================
+
+target_types:
+  - "register"
+
+# Target function argument and return registers, plus key temporary registers
+# These are most likely to affect quicksort logic and trigger DMR detection
+target_registers:
+  - "x1"   # ra - return address (can cause control flow errors)
+  - "x2"   # sp - stack pointer (can corrupt stack)
+  - "x5"   # t0 - temporary register
+  - "x6"   # t1 - temporary register
+  - "x7"   # t2 - temporary register
+  - "x10"  # a0 - function argument / return value
+  - "x11"  # a1 - function argument
+  - "x12"  # a2 - function argument
+  - "x13"  # a3 - function argument
+  - "x14"  # a4 - function argument
+  - "x15"  # a5 - function argument
+  - "x28"  # t3 - temporary register
+  - "x29"  # t4 - temporary register
+  - "x30"  # t5 - temporary register
+  - "x31"  # t6 - temporary register
+
+# Memory injection not used in this campaign
+memory_start: null
+memory_end: null
+memory_access_size: 4
+
+
+# ============================================================================
+# FAULT MODEL
+# ============================================================================
+
+# Single bit-flip simulates Single Event Upset (SEU) from radiation
+fault_model: "single_bit_flip"
+bit_width: 64  # RISC-V 64-bit registers
+
+
+# ============================================================================
+# INJECTION TIMING
+# ============================================================================
+
+# Create checkpoint at main() to enable fast state restoration
+checkpoint_locations:
+  - "main"
+
+# Injection mode: determines how fault injection points are selected
+# RECOMMENDED: "icount" (SOFIA approach - fast, reliable, deterministic)
+# - Uses QEMU TCG plugin to count instructions and pause CPU at target instruction
+# - Most reliable method: no timing issues, no dead code misses, deterministic
+# - Requires icount_breakpoint plugin: make -C fim/plugins/
+# - Requires golden run with plugin to capture total_instructions in trace.json
+#
+# Alternative modes:
+# - "breakpoint": GDB breakpoint at random .text address (fast but can miss dead code)
+# - "stepi": Step one instruction at a time via GDB (~16 minutes for 5000 steps, SLOW)
+# - "timer": Maps instruction count to time and interrupts (UNRELIABLE for fast benchmarks)
+#
+injection_mode: "icount"
+
+# ICOUNT MODE: Uses instruction counts from golden run (trace.json)
+# Injection window: [fim_init_icount, total_instructions]
+# - fim_init_icount: first instruction after initialization (excludes startup code)
+# - total_instructions: last instruction before exit (full execution coverage)
+# Faults are injected uniformly across the entire computation timeline
+
+# BREAKPOINT MODE configuration (only used when injection_mode: "breakpoint"):
+# Injection window is defined by fim_init (start) and state_capture_function (end)
+# - fim_init: function called at start of code-under-test (resolved via ELF symbol table)
+# - state_capture_function: address where state is captured before program exits
+# The random injection address is picked from this .text window
+
+# STEPI/TIMER MODE configuration (only used when injection_mode: "stepi" or "timer"):
+# min_instructions: skip first N instructions to avoid initialization phase
+# max_instructions: upper bound for injection point
+# timer_scale_factor: seconds per instruction for time-based injection
+min_instructions: 100
+max_instructions: 1000
+timer_scale_factor: 0.000001
+
+
+
+# ============================================================================
+# EXECUTION CONTROL
+# ============================================================================
+
+# Quicksort should complete quickly - 30 second timeout is generous
+timeout: 30
+
+# Use project-specific QEMU and GDB paths
+# Leave unset and the simulator package provides the binary
+# (hfim-sim-qemu: its manifest names it, for the Docker image or a
+# native install). Set it only to point at a build of your own.
+# qemu_path: "/opt/hfim/bin/qemu-system-riscv64"
+# gdb_path: "/opt/hfim/bin/riscv64-unknown-linux-gnu-gdb"
+qemu_args: []
+gdb_port: 1234
+qmp_port: 4444
+
+
+# ============================================================================
+# OUTPUT AND REPORTING
+# ============================================================================
+
+output_dir: "results"
+
+
+log_level: "INFO"
+
+
+# ============================================================================
+# RESULTS FILE SAVING (Traceability Configuration)
+# ============================================================================
+
+# Configure per-injection file saving for detailed traceability
+results:
+  # Create individual directories for each injection
+  save_per_injection: true
+
+  # Save UART output per injection for debugging
+  save_uart_output: true
+
+  # Enable register dumps for debugging register faults
+  # Captures all 32 registers + PC at injection point
+  save_register_dump: true
+
+  # Save variable state when observable_outputs configured
+  save_observable_state: true
+
+  # Cleanup per-injection directories after campaign completes (SOFIA approach)
+  # When true: injections/ directory is removed after CSV/TSV reports are saved
+  # When false: all per-injection debug files are kept for manual analysis
+  # Recommended: true for large campaigns (1300+ injections) to prevent disk bloat
+  # Default: false (keep debug files for manual inspection)
+  cleanup_injections: false
+
+
+# ============================================================================
+# ADVANCED OPTIONS
+# ============================================================================
+
+continue_on_error: true
+num_workers: 1
+
+# DMR detection string - if this appears in output, fault was detected
+# The exact string depends on the DMR implementation
+# Common patterns: "DMR MISMATCH", "ERROR DETECTED", "FAULT DETECTED"
+detection_string: "MISMATCH"
+
+
+# ============================================================================
+# VARIABLE-BASED SDC DETECTION (Optional, Professional Mode)
+# ============================================================================
+
+# UART patterns that indicate program completion
+# When detected, CPU is interrupted for state capture before exit
+completion_patterns:
+  - "VERIFICATION PASSED"
+  - "MISMATCH"
+
+# Auto-resolved from ELF symbol table (fim_exit)
+# Set to null to auto-detect, or override with address like "*0x800002e2"
+state_capture_function: null
+
+# Variable-based SDC detection via GDB (immune to UART noise)
+# Requires benchmark compiled with -g flag for debug symbols
+observable_outputs:
+  comparison: "exact"
+  variables:
+    - name: "array"
+      type: "int[8192]"
+
+
+# ============================================================================
+# EXPECTED OUTCOMES
+# ============================================================================
+#
+# This campaign should demonstrate:
+# 1. MASKED: ~30-60% - Faults that don't affect output (register unused, overwritten, etc.)
+# 2. DETECTED: ~20-40% - DMR catches the fault and reports mismatch
+# 3. SDC: ~5-20% - Silent Data Corruption (worst case - wrong output, undetected)
+# 4. CRASH: ~5-15% - System crash, exception, or hang
+# 5. TIMEOUT: <5% - Execution doesn't complete within timeout
+#
+# DMR effectiveness = DETECTED / (DETECTED + SDC + CRASH)
+# Higher effectiveness means better fault coverage

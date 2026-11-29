@@ -1,0 +1,418 @@
+# FIM Campaign Configuration Template
+#
+# This template documents all available configuration parameters for fault injection campaigns.
+# Copy this file and customize it for your specific benchmark and fault injection requirements.
+#
+# All paths are relative to the simulation base directory
+
+# ============================================================================
+# CAMPAIGN IDENTIFICATION
+# ============================================================================
+
+# campaign_name: Human-readable name for this campaign (optional)
+# A label, recorded in provenance.json. The results directory is named
+# <benchmark>[_<campaign_label>]_<timestamp> whether or not it is set.
+campaign_name: null
+
+# description: Brief description of what this campaign tests (optional)
+# Recorded in provenance.json.
+description: "Fault injection campaign configuration"
+
+
+# ============================================================================
+# BENCHMARK TARGET
+# ============================================================================
+
+# benchmark: Name of the benchmark to test (REQUIRED)
+# Must match a directory in benchmarks/ or build/ containing the ELF file
+# Examples: "hello_world", "quicksort_dmr", "sha256"
+benchmark: "example_benchmark"
+
+# elf_path: Path to the ELF file (optional)
+# If not provided, defaults to: build/<benchmark>/<benchmark>.elf
+elf_path: null
+
+
+# ============================================================================
+# RANDOMIZATION AND REPRODUCIBILITY
+# ============================================================================
+
+# seed: Random seed for reproducible campaigns (REQUIRED)
+# Using the same seed will produce identical injection sequences
+# Integer value, typically in range [0, 2^32-1]
+seed: 42
+
+# num_injections: Total number of fault injections to perform (REQUIRED)
+# Each injection is a separate experiment with fault -> execute -> classify
+# Typical values: 100-10000 depending on campaign goals
+num_injections: 100
+
+# faultlist_csv: Path to a pre-generated faultlist CSV (optional)
+# When set, the campaign runs these EXACT faults instead of drawing them
+# from seed + PRNG. seed/num_injections become advisory (logged, not used
+# to draw; a row-count mismatch is a warning, the CSV is authoritative).
+# Leave null (the default) for normal seed-driven random campaigns.
+#
+# Use this to replay a fixed faultlist: authored by hand, by a generator
+# script, by a previous run's injections.csv, or by an external converter
+# that translated another simulator's fault list into this format. FIM only
+# executes the rows; it does not interpret any foreign report format.
+#
+# CSV format (a strict subset of the columns FIM writes to injections.csv,
+# so a prior run's injections.csv is a valid input as-is):
+#   injection_id      1-based id; rows run in id order (required)
+#   instruction_count injection point - instr count or breakpoint address (required)
+#   target_type       "register" or "memory" (required)
+#   target_name       register name (x10, a3) or hex address (0x80001000) (required)
+#   bit_position      bit to flip, single-bit model (required)
+#   bit_positions     optional ';'-separated bits for the multi-bit model
+#   target_core       optional hart (multicore); blank = the config's target_core
+# Extra columns (e.g. a prior run's outcome/original_value) are ignored.
+# Memory targets must keep bit_position in [0,7] (single-byte injection).
+faultlist_csv: null
+
+
+# ============================================================================
+# FAULT INJECTION TARGETS
+# ============================================================================
+
+# target_types: List of target types for fault injection (REQUIRED)
+# Valid values: ["register", "memory"]
+# Can specify both to inject into both registers and memory
+target_types:
+  - "register"
+
+# target_registers: List of RISC-V registers to target (required if target_types includes "register")
+# Valid register names: x0-x31, pc, or aliases (sp, ra, a0-a7, etc.)
+# Note: x0 is hardwired to 0 and cannot be modified
+# Examples:
+#   - ["x1", "x2", "x10"]  # Specific registers
+#   - ["a0", "a1", "a2"]   # Function argument registers
+#   - ["sp", "ra"]         # Stack pointer and return address
+target_registers:
+  - "x1"   # ra - return address
+  - "x2"   # sp - stack pointer
+  - "x10"  # a0 - function argument / return value
+  - "x11"  # a1 - function argument
+  - "x12"  # a2 - function argument
+  - "x13"  # a3 - function argument
+
+# memory_start: Start address of memory region to target (required if target_types includes "memory")
+# Can be specified as:
+#   - Hexadecimal: 0x80000000
+#   - Decimal: 2147483648
+#   - Section name: ".data" (will be resolved via ELF parser)
+memory_start: null
+
+# memory_end: End address of memory region to target (required if target_types includes "memory")
+# Must be greater than memory_start
+# Format same as memory_start
+memory_end: null
+
+# memory_access_size: Alignment of the drawn address, in bytes
+# (optional, default: 1). Valid values: 1, 2, 4, 8
+# The injection is always a one-byte read-modify-write, so only bits 0-7
+# ever flip whatever this is set to. What it changes is which addresses
+# the seed picks: with 4, only multiples of 4 are targeted.
+memory_access_size: 1
+
+# Multicore (num_cores > 1). Harts are numbered within target_cluster.
+# target_cluster: which CPU cluster (gdb inferior) the harts belong to on a
+#   board with several (PolarFire: 0 = E51, 1 = the four U54s). Default 0.
+# target_core: which hart a register fault lands on.
+#   2         always hart 2
+#   [0, 2]    each injection draws one of these (seeded PRNG)
+#   random    each injection draws any hart of target_cluster: the ones
+#             board.yaml assigns to it (cpu.harts[].cluster), or all
+#             num_cores on a single-cluster machine. The default when
+#             num_cores > 1 and target_core is unset.
+#   The hart drawn is written to the faultlist and to the target_core
+#   column of injections.csv. Memory is shared by every hart, so memory
+#   faults draw no hart. To sweep the harts one by one with a campaign
+#   each, use a batch file with one entry per target_core.
+# num_cores: 1
+# target_cluster: 0
+# target_core: random
+
+
+# ============================================================================
+# FAULT MODEL
+# ============================================================================
+
+# fault_model: Type of fault to inject (REQUIRED)
+# Valid values:
+#   - "single_bit_flip": Flip exactly one bit (simulates SEU)
+#   - "stuck_at_0": Force a bit to 0 (permanent fault)
+#   - "stuck_at_1": Force a bit to 1 (permanent fault)
+fault_model: "single_bit_flip"
+
+# bit_width: Width in bits of the target value (optional)
+# Valid values: 8, 16, 32, 64
+# For registers, typically 32 or 64 depending on architecture
+# For memory, leave it unset: injection is a one-byte read-modify-write,
+# so a width above 8 draws bit positions the injector will not apply.
+bit_width: 32
+
+
+# ============================================================================
+# INJECTION TIMING
+# ============================================================================
+
+# checkpoint_locations: List of function names where checkpoints should be created (optional)
+# Checkpoints enable fast state restoration, reducing campaign execution time
+# If empty, golden run will execute without checkpoints
+# Examples: ["main", "quicksort", "compute_result"]
+checkpoint_locations:
+  - "main"
+
+# injection_mode: Determines how fault injection points are selected (optional, default: "icount")
+# Four modes available:
+#
+#   0. "icount" (DEFAULT, reproducible):
+#      - The icount plugin counts instructions and stops the run at the drawn
+#        instruction count inside [fim_init, fim_exit)
+#      - The same seed lands on the same instruction on every run and machine
+#      - Single-core only; a multicore (num_cores > 1) campaign uses breakpoint
+#
+#   1. "breakpoint" (RECOMMENDED for fast benchmarks):
+#      - Sets GDB breakpoint at random .text address within injection window
+#      - CPU stops instantly when it hits the breakpoint instruction
+#      - Reliable and fast for benchmarks that complete in <1ms
+#      - Requires fim_init() instrumentation in benchmark source
+#      - PC and hit instance drawn from the golden's [fim_init, fim_exit) histogram
+#
+#   2. "timer" (fast but unreliable for very fast benchmarks):
+#      - Maps instruction count to time duration, continues, then interrupts
+#      - Fast (~0.001s per injection) but UNRELIABLE for fast QEMU TCG benchmarks
+#      - Can fail if entire benchmark executes in single translation block
+#      - Requires timer_scale_factor calibration per benchmark
+#
+#   3. "stepi" (slow but deterministic):
+#      - Steps instructions one-by-one via GDB until instruction count reached
+#      - Very slow (~0.2s per step, ~16 minutes for 5000 steps)
+#      - Deterministic and works for all benchmarks
+#      - Uses min_instructions/max_instructions for window
+#
+injection_mode: "icount"
+
+# min_instructions: Minimum number of instructions to execute before injection (TIMER and STEPI modes)
+# Allows skipping the initialization phase of the benchmark
+# If 0, injection can occur immediately after checkpoint restore
+# Ignored in icount and breakpoint modes (their window is fim_init..fim_exit)
+min_instructions: 0
+
+# max_instructions: Maximum number of instructions to execute before injection (TIMER and STEPI modes)
+# If null, no upper limit (injection can occur at any point during execution)
+# If set, restricts injection window to [min_instructions, max_instructions]
+# Ignored in icount and breakpoint modes (their window is fim_init..fim_exit)
+max_instructions: null
+
+# timer_scale_factor: Seconds per instruction for timer mode (TIMER MODE ONLY, default: 0.00001)
+# Used to map instruction count to time duration
+# Requires calibration per benchmark for optimal performance
+# Ignored in breakpoint and stepi modes
+# timer_scale_factor: 0.00001
+
+
+
+# ============================================================================
+# EXECUTION CONTROL
+# ============================================================================
+
+# timeout: Maximum execution time in seconds before declaring timeout (REQUIRED)
+# If the benchmark doesn't complete within this time, it's classified as TIMEOUT
+# Typical values: 5-60 seconds depending on benchmark complexity
+timeout: 30
+
+# hang_icount_factor: Declare a run a hang once it executes more than
+# factor x the golden instruction count, INSTEAD OF (or in addition to)
+# waiting out the wall-clock `timeout` (optional, default: unset = no icount
+# cutoff). This is the instruction-deterministic hang criterion, mirroring
+# SOFIA's FIM_HANG_THRESHOLD=0.5 (a hang at 1.5x golden_icount). Use it when
+# you need a cutoff that is reproducible and comparable across simulators --
+# wall-clock seconds are neither. A run that hits the cutoff is classified
+# TIMEOUT, with hang_cutoff=True recording that the icount mechanism (not the
+# wall clock) fired.
+#
+# Backend resolution (the SEMANTIC is identical; the mechanism differs):
+#   - QEMU: armed as a second icount-plugin target at factor x golden_icount.
+#           REQUIRES injection_mode: icount (the plugin is only loaded there);
+#           config validation rejects the combination otherwise.
+#   - gem5: resolved to --max-insts = factor x golden_icount (native cutoff).
+# Unset => no icount cutoff; behaviour is identical to today (rollback path).
+# hang_icount_factor: 1.5
+
+# qemu_path: Path to QEMU executable (optional)
+# If not provided, uses system default or path from environment
+# Leave unset and the simulator package provides the binary
+# (hfim-sim-qemu: its manifest names it, for the Docker image or a
+# native install). Set it only to point at a build of your own.
+# qemu_path: "/opt/hfim/bin/qemu-system-riscv64"
+# gdb_path: Path to GDB executable (optional)
+# If not provided, uses system default or path from environment
+# gdb_path: "/opt/hfim/bin/riscv64-unknown-linux-gnu-gdb"
+# qemu_args: Additional QEMU arguments (optional)
+# These are appended to the default QEMU command line
+# Example: ["-trace", "exec_tb"]
+qemu_args: []
+
+# gdb_port: Port for GDB server (optional, default: 1234)
+gdb_port: 1234
+
+# qmp_port: Port for QEMU Machine Protocol (optional, default: 4444)
+qmp_port: 4444
+
+
+# ============================================================================
+# OUTPUT AND REPORTING
+# ============================================================================
+
+# output_dir: Directory for campaign results (optional, default: "results")
+# Results will be saved to: <output_dir>/<campaign_id>/
+output_dir: "results"
+
+# log_level: Logging verbosity (optional, default: "INFO")
+# Valid values: "DEBUG", "INFO", "WARNING", "ERROR". --log-level and -v on
+# the command line take precedence.
+log_level: "INFO"
+
+
+# ============================================================================
+# ADVANCED OPTIONS
+# ============================================================================
+
+# continue_on_error: Whether to continue campaign if an injection fails (optional, default: true)
+# If false, campaign stops at first error
+continue_on_error: true
+
+# num_workers: Injections run in parallel, each with its own QEMU (optional, default: 1)
+# --workers on the command line overrides it.
+num_workers: 1
+
+# injection_timeout: Exact wall-clock cap per injection, in seconds (optional)
+# Replaces timeout, including timeout: auto (which is derived from the golden).
+# injection_timeout: 60
+
+# detection_string: String to detect in output for DMR detection (optional)
+# If present in UART output, fault is classified as DETECTED
+# Example: "DMR MISMATCH" for DMR-protected benchmarks
+detection_string: null
+
+
+# ============================================================================
+# RESULTS FILE SAVING (Traceability Configuration)
+# ============================================================================
+
+# results: Configure which per-injection files to save (optional)
+# This section controls the hierarchical results directory structure:
+#   results/<campaign_id>/injections/001/, 002/, etc.
+#
+# Options for detailed traceability vs minimal storage:
+#   - Minimal: save_per_injection=false (CSV only, ~100 bytes/injection)
+#   - Standard: defaults (UART + observable state, ~10KB/injection)
+#   - Full: all options enabled (includes register dumps, ~50KB/injection)
+results:
+  # save_per_injection: Create individual directories for each injection (default: true)
+  # If false, only injections.csv is created (minimal storage)
+  # If true, creates injections/001/, injections/002/, etc.
+  save_per_injection: true
+
+  # save_uart_output: Save UART output per injection (default: true)
+  # Creates output.txt in each injection directory
+  # Useful for debugging but can be large for verbose benchmarks
+  save_uart_output: true
+
+  # save_register_dump: Save all 32 RISC-V registers at injection point (default: false)
+  # Creates injection_registers.json with PC + x0-x31 values
+  # Useful for debugging register-based faults
+  save_register_dump: false
+
+  # save_observable_state: Save variable state when observable_outputs configured (default: true)
+  # Creates state.json with captured variable/memory values
+  # Only applies when observable_outputs is configured
+  # Recommended to keep true for professional SDC detection
+  save_observable_state: true
+
+  # cleanup_injections: Remove per-injection directories after campaign completes (default: false)
+  # When true: injections/ directory is deleted after CSV/TSV reports are saved
+  # When false: all per-injection debug files are kept
+  # Recommended for large campaigns (1300+ injections) to prevent disk bloat
+  # SOFIA-style approach: compare in-process, persist only summary data
+  cleanup_injections: false
+
+
+# ============================================================================
+# VARIABLE-BASED SDC DETECTION (Professional Mode)
+# ============================================================================
+
+# observable_outputs: Specify program variables/memory for SDC detection (optional)
+# Professional fault injection frameworks use variable-based comparison instead of
+# UART-based comparison because radiation can corrupt UART output independently.
+# This enables accurate SDC detection by reading actual computation results via GDB.
+#
+# Benefits over UART comparison:
+#   - Immune to communication errors (radiation affecting UART)
+#   - Precise detection of computational corruption
+#   - Detailed diff reporting (which variable, which element corrupted)
+#
+# Requires benchmarks compiled with -g flag for debug symbols (for variables section)
+# Memory regions can be used without debug symbols if addresses are known
+observable_outputs: null
+
+# Example configuration for variable-based SDC detection:
+#
+# observable_outputs:
+#   # Comparison mode: "exact" (default) or "tolerance" (for floating point)
+#   comparison: "exact"
+#
+#   # Variables section: specify program variables by name (requires -g debug info)
+#   variables:
+#     - name: "sorted_array"      # Variable name from source code
+#       type: "int[100]"           # Optional: C type for documentation
+#
+#     - name: "result_checksum"
+#       type: "uint32_t"
+#
+#     - name: "computed_pi"        # Floating point variable
+#       type: "double"
+#       tolerance: 0.0001          # Allow small differences for floating point
+#
+#   # Memory regions section: specify raw memory addresses (works without debug info)
+#   memory_regions:
+#     - address: 0x80001000        # Can use hex (0x prefix) or decimal
+#       size: 400                  # Size in bytes
+#       name: "output_buffer"      # Descriptive name for reporting
+#
+#     - address: "0x80002000"      # Hex strings also supported
+#       size: 64
+#       name: "result_data"
+
+
+# ============================================================================
+# SERIAL PORT CONFIGURATION (OPTIONAL)
+# ============================================================================
+
+# serial_pty: Add '-serial pty' to QEMU command line (default: false)
+# Enables UART I/O via a pseudo-terminal instead of QEMU stdout.
+# Required for benchmarks that communicate with an external process over serial.
+serial_pty: false
+
+# serial_feeder_cmd: Command to launch the serial partner process (optional)
+# The placeholder {pty} is replaced with the PTY path allocated by QEMU.
+# The command runs as a subprocess alongside QEMU during golden runs and campaigns.
+# Examples:
+#   serial_feeder_cmd: "python3 /path/to/feeder.py --pty {pty} --headless"
+#   serial_feeder_cmd: "/usr/bin/my_serial_tool {pty}"
+serial_feeder_cmd: null
+
+
+# ============================================================================
+# NOTES
+# ============================================================================
+
+# - All paths are relative to simulation base directory
+# - Hexadecimal values must be prefixed with '0x'
+# - Register names are case-sensitive (use lowercase: x10, not X10)
+# - Drawn memory addresses are aligned to memory_access_size
+# - seed value determines reproducibility - same seed = same injections
+# - checkpoint_locations should target stable functions for best results

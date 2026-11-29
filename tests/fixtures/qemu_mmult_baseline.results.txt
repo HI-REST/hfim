@@ -1,0 +1,57 @@
+========================================================================
+  HFIM Campaign Results: mmult_riscv64_20260518_163255_373242
+========================================================================
+
+  Benchmark:       mmult_riscv64
+  Architecture:    riscv64
+  Fault model:     single_bit_flip
+  Injection mode:  icount
+  Seed:            42
+  Total:           5 injections
+  Duration:        157.0s (2.6m)
+  Avg per inject:  31.41s
+
+------------------------------------------------------------------------
+  OUTCOME DISTRIBUTION
+------------------------------------------------------------------------
+  Outcome         Count Percentage
+  ────────────── ────── ──────────
+  MASKED              4      80.0%
+  TIMEOUT             1      20.0%
+  ────────────── ────── ──────────
+  TOTAL               5     100.0%
+
+------------------------------------------------------------------------
+  PER-REGISTER BREAKDOWN
+------------------------------------------------------------------------
+  Register    MASKED   SDC   DET  CRASH   T/O  Total
+  ────────── ─────── ───── ───── ────── ───── ──────
+  x13              1     0     0      0     0      1
+  x14              0     0     0      0     1      1
+  x21              1     0     0      0     0      1
+  x28              1     0     0      0     0      1
+  x8               1     0     0      0     0      1
+
+------------------------------------------------------------------------
+  STATISTICAL CONFIDENCE
+------------------------------------------------------------------------
+  Sample size:     5
+  Error margin:    +/-43.8% at 95% confidence
+                   +/-57.6% at 99% confidence
+  Recommendation:  9604+ injections for +/-1% at 95%
+
+------------------------------------------------------------------------
+  PROVENANCE
+------------------------------------------------------------------------
+  Campaign ID:     mmult_riscv64_20260518_163255_373242
+  Date:            2026-05-18 16:35:32
+  Benchmark:       mmult_riscv64
+  ELF:             mmult_riscv64.elf
+  Seed:            42
+  Fault model:     single_bit_flip
+  Targets:         register
+  QEMU:            qemu-system-riscv64
+  GDB:             riscv64-unknown-linux-gnu-gdb
+  Injection mode:  icount
+  Timeout:         120s
+========================================================================

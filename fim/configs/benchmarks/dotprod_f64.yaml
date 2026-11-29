@@ -1,0 +1,12 @@
+# What a correct dotprod_f64 run produces, for the campaigns that include this
+# file. It lives under configs because a benchmark directory holds code
+# only.
+benchmark: dotprod_f64
+
+# Double-precision dot product; exercises FPU registers (f0-f31).
+# Used to check that float-register injection is visible.
+observable_outputs:
+  comparison: "exact"
+  variables:
+    - name: "result"
+      type: "double[8]"

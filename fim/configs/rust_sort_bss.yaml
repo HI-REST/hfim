@@ -1,0 +1,38 @@
+# FIM campaign: Rust benchmark (rust_sort) targeting .bss section
+#
+# rust_sort is a no_std RISC-V baremetal insertion-sort benchmark written in
+# Rust.  The sorted array lives in .bss (zero-initialised static), making it
+# an ideal target for memory bit-flip injection.
+#
+# This config exercises the Rust E2E path:
+#   - memory_start / memory_end resolved from ELF section names
+#   - ELF built by rustc (riscv64gc-unknown-none-elf target)
+#   - fim_init / fim_exit are #[no_mangle] extern "C" Rust functions
+
+benchmark: rust_sort
+seed: 42
+num_injections: 10
+fault_model: single_bit_flip
+
+target_types: [memory]
+memory_start: ".bss"
+memory_end: ".bss"
+memory_access_size: 4
+
+injection_mode: icount
+checkpoint_locations:
+  - "rust_main"
+
+gdb_port: 1234
+qmp_port: 4444
+timeout: 30
+output_dir: results
+
+
+# observable_outputs: omitted - UART PASS/FAIL is sufficient for SDC detection.
+# The array is in .bss; a corrupted sort emits "FAIL\n" which the comparator
+# catches. Add memory_regions here with the resolved .bss address after the
+# first golden run if finer-grained SDC detection is needed.
+
+results:
+  cleanup_injections: false

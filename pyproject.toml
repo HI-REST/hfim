@@ -1,0 +1,71 @@
+# SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
+# SPDX-License-Identifier: MIT
+
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES"]
+name = "hfim"
+version = "1.15.5"
+description = "HFIM fault-injection controller. Drives packaged simulators (QEMU, gem5) against instrumented benchmarks and classifies the outcomes."
+requires-python = ">=3.9"
+readme = "README.md"
+license = "MIT"
+authors = [{ name = "HI-REST" }]
+keywords = ["fault injection", "reliability", "soft errors", "RISC-V", "QEMU", "gem5", "OVP", "SEU"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
+    "Intended Audience :: Science/Research",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering",
+    "Topic :: System :: Emulators",
+]
+dependencies = [
+    "pyyaml>=6.0",       # campaign configs, simulator manifests
+    "pyelftools>=0.29",  # symbol and section resolution for injection targets
+    "jinja2>=3.0",       # HTML reports
+    "pygdbmi>=0.11",     # GDB/MI transport for the QEMU backend
+    "httpx>=0.27",       # Server API v1 client (hfim run --on), over TCP or a Unix socket
+    "keyring>=24",       # the keychain credential that `hfim remote login` stores
+    "pyserial>=3.5",     # the serial console of a board on the hardware backend
+]
+
+[project.urls]
+Homepage = "https://github.com/HI-REST/hfim"
+Documentation = "https://github.com/HI-REST/hfim/tree/main/docs"
+Issues = "https://github.com/HI-REST/hfim/issues"
+Changelog = "https://github.com/HI-REST/hfim/releases"
+
+[project.optional-dependencies]
+# Compatibility with install specifications that request the keychain extra.
+keychain = []
+dev = ["pytest>=7.0"]
+
+[project.scripts]
+# The single entry point. Server deployments add hfim-server, which brings
+# its own gateway/worker/tcp commands.
+hfim = "fim.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["fim*"]
+
+[tool.setuptools.package-data]
+fim = ["install/index.yaml", "configs/**/*.yaml", "configs/**/*.json", "configs/**/*.ini", "configs/**/*.config", "configs/**/*.xml"]
+
+[tool.setuptools.data-files]
+"share/hfim" = ["scripts/gem5_to_mcpat.py"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["maintainer: needs another HFIM repository or a lab installation"]

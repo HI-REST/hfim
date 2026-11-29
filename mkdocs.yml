@@ -1,0 +1,162 @@
+site_name: HFIM
+site_description: Fault injection campaigns for RISC-V programs on QEMU, gem5, OVP and real boards.
+site_url: https://hi-rest.github.io/hfim/
+repo_url: https://github.com/HI-REST/hfim
+repo_name: HI-REST/hfim
+edit_uri: blob/main/docs/
+docs_dir: docs
+
+# Page URLs end in .html. The fault targets and fault models chapters
+# replace two single pages (manual/fault-targets.md, manual/fault-models.md);
+# with directory URLs the old page and the new chapter index would share
+# one URL and the redirect would overwrite the chapter page.
+use_directory_urls: false
+
+strict: true
+
+exclude_docs: |
+  lint.py
+  requirements.txt
+  .gitignore
+  logs/
+  shared/
+  __pycache__/
+  assets/figures/src/
+
+validation:
+  nav:
+    omitted_files: warn
+    not_found: warn
+    absolute_links: warn
+  links:
+    not_found: warn
+    anchors: warn
+    absolute_links: warn
+    unrecognized_links: warn
+
+theme:
+  name: material
+  logo: assets/hi-rest-logo-dark.svg
+  favicon: assets/hi-rest-logo.svg
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.indexes
+    - navigation.footer
+    - toc.follow
+    - search.highlight
+    - search.suggest
+    - content.code.copy
+    - content.code.annotate
+    - content.action.edit
+
+extra_css:
+  - assets/stylesheets/hfim.css
+
+extra_javascript:
+  - assets/javascripts/old-anchors.js
+
+plugins:
+  - search
+  - gh-admonitions
+  - redirects:
+      redirect_maps:
+        manual/fault-targets.md: manual/fault-targets/README.md
+        manual/fault-models.md: manual/fault-models/README.md
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - abbr
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.highlight:
+      anchor_linenums: false
+  - pymdownx.inlinehilite
+  - toc:
+      permalink: true
+      slugify: !!python/object/apply:pymdownx.slugs.slugify
+        kwds:
+          case: lower
+
+nav:
+  - Home: README.md
+  - Manual:
+      - manual/README.md
+      - Campaign configuration: manual/campaign-configuration.md
+      - Fault targets:
+          - manual/fault-targets/README.md
+          - Registers: manual/fault-targets/registers.md
+          - Control and status registers: manual/fault-targets/csr.md
+          - Memory: manual/fault-targets/memory.md
+          - Cache data: manual/fault-targets/cache-data.md
+          - Cache tags: manual/fault-targets/cache-tags.md
+          - Cache ECC check bits: manual/fault-targets/cache-ecc.md
+          - DRAM: manual/fault-targets/dram.md
+          - NVM tag store and endurance: manual/fault-targets/nvm-tags.md
+          - Physical registers: manual/fault-targets/physical-registers.md
+          - Rename map: manual/fault-targets/rename-map.md
+          - Reorder buffer: manual/fault-targets/reorder-buffer.md
+          - Load/store queue: manual/fault-targets/load-store-queue.md
+          - Branch predictor: manual/fault-targets/branch-predictor.md
+          - TLB: manual/fault-targets/tlb.md
+          - Coherence state: manual/fault-targets/coherence.md
+          - Ruby controllers: manual/fault-targets/ruby-controllers.md
+      - Fault models:
+          - manual/fault-models/README.md
+          - Single-bit flip: manual/fault-models/single-bit-flip.md
+          - Multi-bit: manual/fault-models/multi-bit.md
+          - Stuck-at: manual/fault-models/stuck-at.md
+          - Combined fault models: manual/fault-models/combined.md
+          - DRAM error models: manual/fault-models/dram-error-models.md
+      - Fault classification: manual/fault-classification.md
+      - Running campaigns: manual/running-campaigns.md
+      - Writing a benchmark: manual/writing-a-benchmark.md
+      - Multicore: manual/multicore.md
+      - Use another simulator: manual/another-simulator.md
+      - Updating: manual/updating.md
+      - Uninstalling: manual/uninstalling.md
+  - Backends:
+      - backends/README.md
+      - QEMU: backends/qemu.md
+      - gem5: backends/gem5.md
+      - OVP: backends/ovp.md
+      - Hardware: backends/hardware.md
+      - gem5 diagrams: backends/gem5-diagrams/README.md
+  - Boards:
+      - boards/README.md
+      - Nezha C906 on QEMU: boards/nezha-c906.md
+      - Nezha C906 on gem5: boards/nezha-c906-gem5.md
+      - PolarFire SoC with Zephyr on QEMU: boards/polarfire-zephyr.md
+      - PolarFire SoC with Zephyr on the board: boards/polarfire-zephyr-hardware.md
+      - Board diagrams: boards/diagrams/README.md
+  - Reference:
+      - reference/README.md
+      - Commands: reference/commands.md
+      - Configuration keys: reference/configuration-keys.md
+      - Output files: reference/output-files.md
+      - Glossary: reference/glossary.md
+  - Developers:
+      - developers/README.md
+      - Internals: developers/internals.md
+      - Extending HFIM: developers/extensions.md
+      - Server administration: developers/server-administration.md
+      - Contributing: contributing/README.md
+      - Core contracts: contributing/core-contracts.md

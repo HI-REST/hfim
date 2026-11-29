@@ -1,0 +1,318 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 880" font-family="Inter, -apple-system, sans-serif">
+  <defs>
+    <style>
+      .title { font-size: 18px; font-weight: 700; fill: #1a1a2e; }
+      .subtitle { font-size: 11px; fill: #6b7280; }
+      .block-label { font-size: 12px; font-weight: 600; fill: #fff; }
+      .block-detail { font-size: 9.5px; fill: rgba(255,255,255,0.85); }
+      .section-label { font-size: 11px; font-weight: 600; fill: #374151; text-transform: uppercase; letter-spacing: 0.5px; }
+      .note { font-size: 9px; fill: #6b7280; }
+      .bus-label { font-size: 9px; font-weight: 600; fill: #6366f1; }
+      .inject-yes { font-size: 8px; font-weight: 600; fill: #dc2626; }
+      .inject-no { font-size: 8px; fill: #9ca3af; }
+      .core-label { font-size: 10px; font-weight: 700; fill: #4338ca; }
+    </style>
+    <filter id="shadow">
+      <feDropShadow dx="0" dy="1" stdDeviation="2" flood-opacity="0.1"/>
+    </filter>
+    <marker id="arrow" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+      <path d="M0,0 L8,3 L0,6 Z" fill="#94a3b8"/>
+    </marker>
+    <marker id="arrow-purple" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+      <path d="M0,0 L8,3 L0,6 Z" fill="#6366f1"/>
+    </marker>
+  </defs>
+
+  <!-- Background -->
+  <rect width="960" height="880" rx="8" fill="#fafbfc" stroke="#e5e7eb" stroke-width="1"/>
+
+  <!-- Title -->
+  <text x="32" y="36" class="title">Raspberry Pi 5 (BCM2712) - SoC Block Diagram</text>
+  <text x="32" y="52" class="subtitle">Broadcom BCM2712 | Arm Cortex-A76 | 8-wide OoO | 4 cores @ 2.4GHz | LPDDR4X-4267</text>
+
+  <!-- Legend -->
+  <rect x="740" y="18" width="12" height="12" rx="2" fill="#dc2626" opacity="0.15" stroke="#dc2626" stroke-width="1"/>
+  <text x="756" y="28" class="inject-yes" style="font-size:9px;">FIM injection target</text>
+  <rect x="740" y="36" width="12" height="12" rx="2" fill="#e5e7eb" stroke="#d1d5db" stroke-width="1"/>
+  <text x="756" y="46" class="inject-no" style="font-size:9px;">Not injectable</text>
+
+  <!-- ========== CPU CORES (4x) ========== -->
+  <rect x="24" y="68" width="912" height="340" rx="6" fill="#f0f0ff" stroke="#c7d2fe" stroke-width="1"/>
+  <text x="40" y="88" class="section-label">Cortex-A76 Quad-Core Cluster - DerivO3CPU (out-of-order)</text>
+
+  <!-- Core 0 -->
+  <g transform="translate(32, 96)">
+    <rect width="210" height="300" rx="5" fill="#eef2ff" stroke="#a5b4fc" stroke-width="1"/>
+    <text x="105" y="16" text-anchor="middle" class="core-label">CORE 0</text>
+
+    <!-- Pipeline -->
+    <rect x="8" y="24" width="194" height="40" rx="4" fill="#4f46e5" filter="url(#shadow)"/>
+    <text x="105" y="42" text-anchor="middle" class="block-label">Pipeline: 4F / 4D / 8I / 8C</text>
+    <text x="105" y="54" text-anchor="middle" class="block-detail">ROB:128 IQ:120 LQ:68 SQ:72</text>
+
+    <!-- Branch Pred -->
+    <rect x="8" y="72" width="194" height="32" rx="4" fill="#7c3aed" filter="url(#shadow)"/>
+    <text x="105" y="90" text-anchor="middle" class="block-label">TAGE Branch Predictor</text>
+
+    <!-- Regs -->
+    <rect x="8" y="112" width="92" height="40" rx="4" fill="#059669" filter="url(#shadow)"/>
+    <rect x="8" y="112" width="92" height="40" rx="4" fill="none" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="3,2"/>
+    <text x="54" y="130" text-anchor="middle" class="block-label">Int Regs</text>
+    <text x="54" y="142" text-anchor="middle" class="block-detail">256 phys</text>
+    <text x="12" y="110" class="inject-yes">INJ</text>
+
+    <rect x="110" y="112" width="92" height="40" rx="4" fill="#059669" filter="url(#shadow)"/>
+    <rect x="110" y="112" width="92" height="40" rx="4" fill="none" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="3,2"/>
+    <text x="156" y="130" text-anchor="middle" class="block-label">FP Regs</text>
+    <text x="156" y="142" text-anchor="middle" class="block-detail">256 phys</text>
+    <text x="114" y="110" class="inject-yes">INJ</text>
+
+    <!-- TLB -->
+    <rect x="8" y="160" width="194" height="32" rx="4" fill="#d97706" filter="url(#shadow)"/>
+    <text x="105" y="178" text-anchor="middle" class="block-label">TLB: I:48 D:48 L2:1024</text>
+
+    <!-- L1I -->
+    <rect x="8" y="202" width="92" height="44" rx="4" fill="#16a34a" filter="url(#shadow)"/>
+    <rect x="8" y="202" width="92" height="44" rx="4" fill="none" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="3,2"/>
+    <text x="54" y="220" text-anchor="middle" class="block-label">L1I</text>
+    <text x="54" y="232" text-anchor="middle" class="block-detail">64kB, 4-way</text>
+    <text x="54" y="242" text-anchor="middle" class="block-detail">1 cyc</text>
+    <text x="12" y="200" class="inject-yes">INJ</text>
+
+    <!-- L1D -->
+    <rect x="110" y="202" width="92" height="44" rx="4" fill="#16a34a" filter="url(#shadow)"/>
+    <rect x="110" y="202" width="92" height="44" rx="4" fill="none" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="3,2"/>
+    <text x="156" y="220" text-anchor="middle" class="block-label">L1D</text>
+    <text x="156" y="232" text-anchor="middle" class="block-detail">64kB, 4-way</text>
+    <text x="156" y="242" text-anchor="middle" class="block-detail">4 cyc</text>
+    <text x="114" y="200" class="inject-yes">INJ</text>
+
+    <!-- Private L2 -->
+    <rect x="8" y="256" width="194" height="36" rx="4" fill="#0d9488" filter="url(#shadow)"/>
+    <rect x="8" y="256" width="194" height="36" rx="4" fill="none" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="3,2"/>
+    <text x="105" y="274" text-anchor="middle" class="block-label">Private L2: 512kB, 8-way</text>
+    <text x="105" y="286" text-anchor="middle" class="block-detail">12 cyc latency - MSHRS: 32</text>
+    <text x="12" y="254" class="inject-yes">INJ</text>
+  </g>
+
+  <!-- Core 1 -->
+  <g transform="translate(254, 96)">
+    <rect width="210" height="300" rx="5" fill="#eef2ff" stroke="#a5b4fc" stroke-width="1"/>
+    <text x="105" y="16" text-anchor="middle" class="core-label">CORE 1</text>
+    <rect x="8" y="24" width="194" height="40" rx="4" fill="#4f46e5" filter="url(#shadow)"/>
+    <text x="105" y="42" text-anchor="middle" class="block-label">Pipeline: 4F / 4D / 8I / 8C</text>
+    <text x="105" y="54" text-anchor="middle" class="block-detail">ROB:128 IQ:120 LQ:68 SQ:72</text>
+    <rect x="8" y="72" width="194" height="32" rx="4" fill="#7c3aed" filter="url(#shadow)"/>
+    <text x="105" y="90" text-anchor="middle" class="block-label">TAGE Branch Predictor</text>
+    <rect x="8" y="112" width="92" height="40" rx="4" fill="#059669" filter="url(#shadow)"/>
+    <text x="54" y="130" text-anchor="middle" class="block-label">Int Regs</text>
+    <text x="54" y="142" text-anchor="middle" class="block-detail">256 phys</text>
+    <rect x="110" y="112" width="92" height="40" rx="4" fill="#059669" filter="url(#shadow)"/>
+    <text x="156" y="130" text-anchor="middle" class="block-label">FP Regs</text>
+    <text x="156" y="142" text-anchor="middle" class="block-detail">256 phys</text>
+    <rect x="8" y="160" width="194" height="32" rx="4" fill="#d97706" filter="url(#shadow)"/>
+    <text x="105" y="178" text-anchor="middle" class="block-label">TLB: I:48 D:48 L2:1024</text>
+    <rect x="8" y="202" width="92" height="44" rx="4" fill="#16a34a" filter="url(#shadow)"/>
+    <text x="54" y="220" text-anchor="middle" class="block-label">L1I</text>
+    <text x="54" y="232" text-anchor="middle" class="block-detail">64kB, 4-way</text>
+    <text x="54" y="242" text-anchor="middle" class="block-detail">1 cyc</text>
+    <rect x="110" y="202" width="92" height="44" rx="4" fill="#16a34a" filter="url(#shadow)"/>
+    <text x="156" y="220" text-anchor="middle" class="block-label">L1D</text>
+    <text x="156" y="232" text-anchor="middle" class="block-detail">64kB, 4-way</text>
+    <text x="156" y="242" text-anchor="middle" class="block-detail">4 cyc</text>
+    <rect x="8" y="256" width="194" height="36" rx="4" fill="#0d9488" filter="url(#shadow)"/>
+    <text x="105" y="274" text-anchor="middle" class="block-label">Private L2: 512kB, 8-way</text>
+    <text x="105" y="286" text-anchor="middle" class="block-detail">12 cyc latency</text>
+  </g>
+
+  <!-- Core 2 -->
+  <g transform="translate(476, 96)">
+    <rect width="210" height="300" rx="5" fill="#eef2ff" stroke="#a5b4fc" stroke-width="1"/>
+    <text x="105" y="16" text-anchor="middle" class="core-label">CORE 2</text>
+    <rect x="8" y="24" width="194" height="40" rx="4" fill="#4f46e5" filter="url(#shadow)"/>
+    <text x="105" y="42" text-anchor="middle" class="block-label">Pipeline: 4F / 4D / 8I / 8C</text>
+    <text x="105" y="54" text-anchor="middle" class="block-detail">ROB:128 IQ:120 LQ:68 SQ:72</text>
+    <rect x="8" y="72" width="194" height="32" rx="4" fill="#7c3aed" filter="url(#shadow)"/>
+    <text x="105" y="90" text-anchor="middle" class="block-label">TAGE Branch Predictor</text>
+    <rect x="8" y="112" width="92" height="40" rx="4" fill="#059669" filter="url(#shadow)"/>
+    <text x="54" y="130" text-anchor="middle" class="block-label">Int Regs</text>
+    <text x="54" y="142" text-anchor="middle" class="block-detail">256 phys</text>
+    <rect x="110" y="112" width="92" height="40" rx="4" fill="#059669" filter="url(#shadow)"/>
+    <text x="156" y="130" text-anchor="middle" class="block-label">FP Regs</text>
+    <text x="156" y="142" text-anchor="middle" class="block-detail">256 phys</text>
+    <rect x="8" y="160" width="194" height="32" rx="4" fill="#d97706" filter="url(#shadow)"/>
+    <text x="105" y="178" text-anchor="middle" class="block-label">TLB: I:48 D:48 L2:1024</text>
+    <rect x="8" y="202" width="92" height="44" rx="4" fill="#16a34a" filter="url(#shadow)"/>
+    <text x="54" y="220" text-anchor="middle" class="block-label">L1I</text>
+    <text x="54" y="232" text-anchor="middle" class="block-detail">64kB, 4-way</text>
+    <text x="54" y="242" text-anchor="middle" class="block-detail">1 cyc</text>
+    <rect x="110" y="202" width="92" height="44" rx="4" fill="#16a34a" filter="url(#shadow)"/>
+    <text x="156" y="220" text-anchor="middle" class="block-label">L1D</text>
+    <text x="156" y="232" text-anchor="middle" class="block-detail">64kB, 4-way</text>
+    <text x="156" y="242" text-anchor="middle" class="block-detail">4 cyc</text>
+    <rect x="8" y="256" width="194" height="36" rx="4" fill="#0d9488" filter="url(#shadow)"/>
+    <text x="105" y="274" text-anchor="middle" class="block-label">Private L2: 512kB, 8-way</text>
+    <text x="105" y="286" text-anchor="middle" class="block-detail">12 cyc latency</text>
+  </g>
+
+  <!-- Core 3 -->
+  <g transform="translate(698, 96)">
+    <rect width="210" height="300" rx="5" fill="#eef2ff" stroke="#a5b4fc" stroke-width="1"/>
+    <text x="105" y="16" text-anchor="middle" class="core-label">CORE 3</text>
+    <rect x="8" y="24" width="194" height="40" rx="4" fill="#4f46e5" filter="url(#shadow)"/>
+    <text x="105" y="42" text-anchor="middle" class="block-label">Pipeline: 4F / 4D / 8I / 8C</text>
+    <text x="105" y="54" text-anchor="middle" class="block-detail">ROB:128 IQ:120 LQ:68 SQ:72</text>
+    <rect x="8" y="72" width="194" height="32" rx="4" fill="#7c3aed" filter="url(#shadow)"/>
+    <text x="105" y="90" text-anchor="middle" class="block-label">TAGE Branch Predictor</text>
+    <rect x="8" y="112" width="92" height="40" rx="4" fill="#059669" filter="url(#shadow)"/>
+    <text x="54" y="130" text-anchor="middle" class="block-label">Int Regs</text>
+    <text x="54" y="142" text-anchor="middle" class="block-detail">256 phys</text>
+    <rect x="110" y="112" width="92" height="40" rx="4" fill="#059669" filter="url(#shadow)"/>
+    <text x="156" y="130" text-anchor="middle" class="block-label">FP Regs</text>
+    <text x="156" y="142" text-anchor="middle" class="block-detail">256 phys</text>
+    <rect x="8" y="160" width="194" height="32" rx="4" fill="#d97706" filter="url(#shadow)"/>
+    <text x="105" y="178" text-anchor="middle" class="block-label">TLB: I:48 D:48 L2:1024</text>
+    <rect x="8" y="202" width="92" height="44" rx="4" fill="#16a34a" filter="url(#shadow)"/>
+    <text x="54" y="220" text-anchor="middle" class="block-label">L1I</text>
+    <text x="54" y="232" text-anchor="middle" class="block-detail">64kB, 4-way</text>
+    <text x="54" y="242" text-anchor="middle" class="block-detail">1 cyc</text>
+    <rect x="110" y="202" width="92" height="44" rx="4" fill="#16a34a" filter="url(#shadow)"/>
+    <text x="156" y="220" text-anchor="middle" class="block-label">L1D</text>
+    <text x="156" y="232" text-anchor="middle" class="block-detail">64kB, 4-way</text>
+    <text x="156" y="242" text-anchor="middle" class="block-detail">4 cyc</text>
+    <rect x="8" y="256" width="194" height="36" rx="4" fill="#0d9488" filter="url(#shadow)"/>
+    <text x="105" y="274" text-anchor="middle" class="block-label">Private L2: 512kB, 8-way</text>
+    <text x="105" y="286" text-anchor="middle" class="block-detail">12 cyc latency</text>
+  </g>
+
+  <!-- ========== INTERCONNECT BUS ========== -->
+  <rect x="40" y="416" width="896" height="16" rx="4" fill="#6366f1" opacity="0.12"/>
+  <line x1="40" y1="424" x2="936" y2="424" stroke="#6366f1" stroke-width="2.5"/>
+  <text x="488" y="413" text-anchor="middle" class="bus-label">CCI / Coherent Interconnect (AMBA ACE)</text>
+
+  <!-- Bus connections from each core's L2 -->
+  <line x1="137" y1="396" x2="137" y2="416" stroke="#6366f1" stroke-width="1.5" marker-end="url(#arrow-purple)"/>
+  <line x1="359" y1="396" x2="359" y2="416" stroke="#6366f1" stroke-width="1.5" marker-end="url(#arrow-purple)"/>
+  <line x1="581" y1="396" x2="581" y2="416" stroke="#6366f1" stroke-width="1.5" marker-end="url(#arrow-purple)"/>
+  <line x1="803" y1="396" x2="803" y2="416" stroke="#6366f1" stroke-width="1.5" marker-end="url(#arrow-purple)"/>
+
+  <!-- ========== NO L3 note ========== -->
+  <rect x="24" y="446" width="912" height="30" rx="4" fill="#f3f4f6" stroke="#e5e7eb" stroke-width="1"/>
+  <text x="480" y="465" text-anchor="middle" style="font-size:11px; fill:#6b7280; font-style:italic;">No L3 Cache - BCM2712 connects private L2s directly to memory controller</text>
+
+  <!-- ========== MEMORY ========== -->
+  <rect x="24" y="490" width="440" height="110" rx="6" fill="#fff7ed" stroke="#fed7aa" stroke-width="1"/>
+  <text x="40" y="510" class="section-label">Memory - 2 channels</text>
+
+  <rect x="40" y="520" width="196" height="64" rx="5" fill="#ea580c" filter="url(#shadow)"/>
+  <rect x="40" y="520" width="196" height="64" rx="5" fill="none" stroke="#dc2626" stroke-width="2" stroke-dasharray="4,2"/>
+  <text x="138" y="542" text-anchor="middle" class="block-label">LPDDR4X Channel 0</text>
+  <text x="138" y="556" text-anchor="middle" class="block-detail">2GB - 3200 MT/s</text>
+  <text x="138" y="568" text-anchor="middle" class="block-detail">No ECC</text>
+  <text x="46" y="516" class="inject-yes">INJECT</text>
+
+  <rect x="252" y="520" width="196" height="64" rx="5" fill="#ea580c" filter="url(#shadow)"/>
+  <rect x="252" y="520" width="196" height="64" rx="5" fill="none" stroke="#dc2626" stroke-width="2" stroke-dasharray="4,2"/>
+  <text x="350" y="542" text-anchor="middle" class="block-label">LPDDR4X Channel 1</text>
+  <text x="350" y="556" text-anchor="middle" class="block-detail">2GB - 3200 MT/s</text>
+  <text x="350" y="568" text-anchor="middle" class="block-detail">No ECC</text>
+  <text x="258" y="516" class="inject-yes">INJECT</text>
+
+  <!-- Memory bus connections -->
+  <line x1="138" y1="490" x2="138" y2="432" stroke="#6366f1" stroke-width="1.5" marker-end="url(#arrow-purple)"/>
+  <line x1="350" y1="490" x2="350" y2="432" stroke="#6366f1" stroke-width="1.5" marker-end="url(#arrow-purple)"/>
+
+  <!-- ========== PERIPHERALS ========== -->
+  <rect x="484" y="490" width="452" height="110" rx="6" fill="#fdf2f8" stroke="#fbcfe8" stroke-width="1"/>
+  <text x="500" y="510" class="section-label">Peripherals (MMIO)</text>
+
+  <rect x="500" y="520" width="100" height="64" rx="5" fill="#be185d" filter="url(#shadow)"/>
+  <text x="550" y="542" text-anchor="middle" class="block-label">UART x5</text>
+  <text x="550" y="556" text-anchor="middle" class="block-detail">0x107D00_1000</text>
+  <text x="550" y="568" text-anchor="middle" class="block-detail">IRQ 153</text>
+
+  <rect x="612" y="520" width="100" height="64" rx="5" fill="#be185d" opacity="0.75" filter="url(#shadow)"/>
+  <text x="662" y="542" text-anchor="middle" class="block-label">GICv3</text>
+  <text x="662" y="556" text-anchor="middle" class="block-detail">256 IRQs</text>
+  <text x="662" y="568" text-anchor="middle" class="block-detail">Distributor+Redis</text>
+
+  <rect x="724" y="520" width="100" height="64" rx="5" fill="#be185d" opacity="0.75" filter="url(#shadow)"/>
+  <text x="774" y="542" text-anchor="middle" class="block-label">PCIe</text>
+  <text x="774" y="556" text-anchor="middle" class="block-detail">0x10_0000_0000</text>
+  <text x="774" y="568" text-anchor="middle" class="block-detail">64MB window</text>
+
+  <rect x="836" y="520" width="84" height="64" rx="5" fill="#be185d" opacity="0.6" filter="url(#shadow)"/>
+  <text x="878" y="542" text-anchor="middle" class="block-label">MMIO</text>
+  <text x="878" y="556" text-anchor="middle" class="block-detail">Periph</text>
+  <text x="878" y="568" text-anchor="middle" class="block-detail">256MB</text>
+
+  <!-- Peripheral bus connections -->
+  <line x1="550" y1="490" x2="550" y2="432" stroke="#6366f1" stroke-width="1.5" marker-end="url(#arrow-purple)"/>
+  <line x1="662" y1="490" x2="662" y2="432" stroke="#6366f1" stroke-width="1.5" marker-end="url(#arrow-purple)"/>
+  <line x1="774" y1="490" x2="774" y2="432" stroke="#6366f1" stroke-width="1.5" marker-end="url(#arrow-purple)"/>
+
+  <!-- ========== INJECTION TARGETS SUMMARY ========== -->
+  <rect x="24" y="618" width="912" height="100" rx="6" fill="#fef2f2" stroke="#fecaca" stroke-width="1"/>
+  <text x="40" y="638" class="section-label">FIM Injection Targets Summary - per core x4</text>
+
+  <rect x="40" y="650" width="130" height="56" rx="4" fill="#fff" stroke="#dc2626" stroke-width="1.5"/>
+  <text x="105" y="670" text-anchor="middle" style="font-size:11px; font-weight:600; fill:#dc2626;">Registers</text>
+  <text x="105" y="684" text-anchor="middle" class="note">256 int + 256 FP phys</text>
+  <text x="105" y="696" text-anchor="middle" class="note">per core</text>
+
+  <rect x="186" y="650" width="130" height="56" rx="4" fill="#fff" stroke="#dc2626" stroke-width="1.5"/>
+  <text x="251" y="670" text-anchor="middle" style="font-size:11px; font-weight:600; fill:#dc2626;">L1I Cache</text>
+  <text x="251" y="684" text-anchor="middle" class="note">64kB, 4-way</text>
+  <text x="251" y="696" text-anchor="middle" class="note">per core</text>
+
+  <rect x="332" y="650" width="130" height="56" rx="4" fill="#fff" stroke="#dc2626" stroke-width="1.5"/>
+  <text x="397" y="670" text-anchor="middle" style="font-size:11px; font-weight:600; fill:#dc2626;">L1D Cache</text>
+  <text x="397" y="684" text-anchor="middle" class="note">64kB, 4-way</text>
+  <text x="397" y="696" text-anchor="middle" class="note">per core</text>
+
+  <rect x="478" y="650" width="130" height="56" rx="4" fill="#fff" stroke="#dc2626" stroke-width="1.5"/>
+  <text x="543" y="670" text-anchor="middle" style="font-size:11px; font-weight:600; fill:#dc2626;">L2 Cache</text>
+  <text x="543" y="684" text-anchor="middle" class="note">512kB, 8-way</text>
+  <text x="543" y="696" text-anchor="middle" class="note">private, per core</text>
+
+  <rect x="624" y="650" width="130" height="56" rx="4" fill="#fff" stroke="#dc2626" stroke-width="1.5"/>
+  <text x="689" y="670" text-anchor="middle" style="font-size:11px; font-weight:600; fill:#dc2626;">Memory</text>
+  <text x="689" y="684" text-anchor="middle" class="note">Arbitrary address</text>
+  <text x="689" y="696" text-anchor="middle" class="note">1/2/4/8 byte</text>
+
+  <rect x="770" y="650" width="130" height="56" rx="4" fill="#fff" stroke="#dc2626" stroke-width="1.5"/>
+  <text x="835" y="670" text-anchor="middle" style="font-size:11px; font-weight:600; fill:#dc2626;">DRAM</text>
+  <text x="835" y="684" text-anchor="middle" class="note">4GB LPDDR4X</text>
+  <text x="835" y="696" text-anchor="middle" class="note">No ECC, 2ch</text>
+
+  <!-- ========== COMPARISON NOTE ========== -->
+  <rect x="24" y="734" width="912" height="130" rx="6" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="40" y="754" class="section-label">C906 vs RPi5 - Key Differences for Fault Injection</text>
+
+  <text x="40" y="776" style="font-size:10px; fill:#374151; font-weight:600;">Dimension</text>
+  <text x="340" y="776" style="font-size:10px; fill:#374151; font-weight:600;">XuanTie C906</text>
+  <text x="660" y="776" style="font-size:10px; fill:#374151; font-weight:600;">Raspberry Pi 5</text>
+
+  <line x1="40" y1="782" x2="920" y2="782" stroke="#e2e8f0" stroke-width="1"/>
+
+  <text x="40" y="798" class="note">Execution model</text>
+  <text x="340" y="798" class="note">In-order, single-issue (MinorCPU)</text>
+  <text x="660" y="798" class="note">Out-of-order, 8-wide (DerivO3CPU)</text>
+
+  <text x="40" y="814" class="note">Cache levels</text>
+  <text x="340" y="814" class="note">L1I(32k,2w) + L1D(32k,4w) - no L2</text>
+  <text x="660" y="814" class="note">L1I(64k,4w) + L1D(64k,4w) + L2(512k,8w) - no L3</text>
+
+  <text x="40" y="830" class="note">Cores</text>
+  <text x="340" y="830" class="note">1 core</text>
+  <text x="660" y="830" class="note">4 cores (each with private L2)</text>
+
+  <text x="40" y="846" class="note">Memory</text>
+  <text x="340" y="846" class="note">256MB DDR3-1600, 1ch</text>
+  <text x="660" y="846" class="note">4GB LPDDR4X-4267, 2ch</text>
+
+  <text x="40" y="862" class="note">Micro-arch targets (gem5)</text>
+  <text x="340" y="862" class="note">Regs, L1I, L1D, Mem, DRAM</text>
+  <text x="660" y="862" class="note">Regs, L1I, L1D, L2, Mem, DRAM + ROB/LSQ/BPred</text>
+
+</svg>

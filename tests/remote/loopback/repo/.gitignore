@@ -1,0 +1,6 @@
+# What a run writes: never committed, never in a Snapshot.
+build/
+golden/
+results/
+logs/
+.hfim/

@@ -1,0 +1,15 @@
+# With sdk: true, expose the host's installed SDK versions to both processes.
+# Only mount sdk/ so the simulator registry built into the image stays visible.
+x-sdk-mount: &sdk-mount
+  type: bind
+  source: /opt/hfim/home/sdk
+  target: /opt/hfim/home/sdk
+  read_only: true
+  bind:
+    create_host_path: false
+
+services:
+  gateway:
+    volumes: [*sdk-mount]
+  worker:
+    volumes: [*sdk-mount]

@@ -1,0 +1,53 @@
+# Git
+.git
+.gitignore
+
+# IDE / editor
+.vscode
+.idea
+*.swp
+*.swo
+*~
+
+# Python
+__pycache__
+*.pyc
+*.pyo
+.venv
+
+# Build artifacts (rebuilt inside container)
+fim/plugins/*.o
+fim/plugins/*.so
+
+# Local dev files
+*.log
+context-dumps/
+plans/
+work_log.*
+progress.txt
+diag_timer.py
+CLAUDE.md
+ANOTATIONS.md
+INSTRUCTIONS.md
+LOCAL_DEPS.md
+LUIS_MEETING_CONTEXT.md
+FIM_PLAN.md
+README_REPO.md
+
+# Results and golden data (mounted as volumes)
+results/
+golden/
+logs/
+
+# Go client (runs on host, not in container)
+fim-bin/
+
+# Ralph scripts
+ralph*.sh
+ralph-*.sh
+
+# Misc
+gitignore_repo
+*.elf
+campaign_output*.log
+golden_run*.log

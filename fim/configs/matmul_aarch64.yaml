@@ -1,0 +1,62 @@
+campaign_name: "matmul_aarch64_local"
+description: "Local aarch64 FIM test"
+
+# The sources live inside benchmarks/add_test/, so elf_path below points
+# there directly; this name only picks the golden directory.
+benchmark: "matmul_aarch64"
+elf_path: "benchmarks/add_test/matmul_aarch64.elf"   # relative to the campaign working directory
+
+seed: 42
+num_injections: 5
+num_workers: 1
+
+target_types:
+  - "register"
+
+target_registers:
+  - "x0"
+  - "x1"
+  - "x2"
+  - "x3"
+  - "x4"
+
+fault_model: "single_bit_flip"
+bit_width: 64
+
+checkpoint_locations:
+  - "fim_init"
+
+injection_mode: "icount"
+min_instructions: 100
+max_instructions: 5000
+timer_scale_factor: 0.000001
+
+timeout: 30
+
+# qemu_path/gdb_path left unset: the installed simulator provides them.
+qemu_cpu: "cortex-a57"
+qemu_machine: "virt,gic-version=2"
+
+qemu_args: ["-smp", "1"]
+gdb_port: 1234
+qmp_port: 4444
+
+output_dir: "results"
+log_level: "INFO"
+
+results:
+  save_per_injection: true
+  save_uart_output: true
+  save_register_dump: true
+  save_observable_state: true
+  cleanup_injections: false
+
+continue_on_error: true
+detection_string: null
+state_capture_function: null
+
+observable_outputs:
+  comparison: "exact"
+  variables:
+    - name: "C"
+      type: "int[256]"

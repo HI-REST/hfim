@@ -1,0 +1,34 @@
+# The rig "board": Spike with four harts, OpenOCD in front of it.
+board:
+  name: "Spike rig, 4 harts"
+  architecture: "riscv64"
+cpu:
+  cores: 4
+  clusters: 1
+  harts:
+    - {hart: 0, core: "hart0", cluster: 0}
+    - {hart: 1, core: "hart1", cluster: 0}
+    - {hart: 2, core: "hart2", cluster: 0}
+    - {hart: 3, core: "hart3", cluster: 0}
+hardware:
+  station: spike-rig
+  debug:
+    host: 127.0.0.1
+    port: 3333
+    cluster: 0
+    threads: [1, 2, 3, 4]
+    halt: group
+    # Software breakpoints: the rig runs from RAM, and Debian's OpenOCD
+    # cannot use Spike's triggers (hfim-probe-openocd).
+    breakpoints: software
+    boot_timeout: 30
+  probe:
+    managed: true
+    config: spike.cfg
+  load: {method: gdb_load}
+  reset:
+    soft: {method: gdb, run: "reset halt"}
+    # The rig's power cycle: restart Spike (a relay on a real board).
+    hard: {method: command, run: "./spike-power-cycle.sh", settle_seconds: 2}
+  console: {kind: none}
+  golden_repeats: 3

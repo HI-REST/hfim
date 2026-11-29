@@ -1,0 +1,38 @@
+# The rig board seen as four targets, one GDB port each.
+board:
+  name: "Spike rig, 4 harts, one port per hart"
+  architecture: "riscv64"
+cpu:
+  cores: 4
+  clusters: 1
+  harts:
+    - {hart: 0, core: "hart0", cluster: 0}
+    - {hart: 1, core: "hart1", cluster: 0}
+    - {hart: 2, core: "hart2", cluster: 0}
+    - {hart: 3, core: "hart3", cluster: 0}
+hardware:
+  station: spike-rig
+  debug:
+    host: 127.0.0.1
+    ports: [3333, 3334, 3335, 3336]
+    # Moves a hart off a breakpoint in hardware (OpenOCD: step the
+    # connection's target).
+    step: "step"
+    # Halts one hart by its OpenOCD target name (a no-op on a halted one).
+    probe_targets: [riscv.cpu0, riscv.cpu1, riscv.cpu2, riscv.cpu3]
+    halt_command: "{target} arp_halt"
+    cluster: 0
+    halt: group
+    # Each GDB sets its own trigger; a software breakpoint in shared
+    # memory would be saved as "original" by the next GDB.
+    breakpoints: hardware
+    boot_timeout: 30
+  probe:
+    managed: true
+    config: spike-per-hart.cfg
+  load: {method: gdb_load}
+  reset:
+    soft: {method: gdb, run: "reset halt"}
+    hard: {method: command, run: "./spike-power-cycle.sh", settle_seconds: 2}
+  console: {kind: none}
+  golden_repeats: 3

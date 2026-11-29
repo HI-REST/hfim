@@ -1,0 +1,772 @@
+{
+ "core:fim/configs/matmul_aarch64.yaml": {
+  "benchmark": "matmul_aarch64",
+  "bit_width": 64,
+  "campaign_name": "matmul_aarch64_local",
+  "checkpoint_locations": [
+   "fim_init"
+  ],
+  "continue_on_error": true,
+  "description": "Local aarch64 FIM test",
+  "detection_string": null,
+  "elf_path": "<repo>/benchmarks/add_test/matmul_aarch64.elf",
+  "fault_model": "single_bit_flip",
+  "fault_target": "register",
+  "gdb_path": null,
+  "gdb_port": 1234,
+  "injection_mode": "icount",
+  "log_level": "INFO",
+  "max_instructions": 5000,
+  "memory_access_size": 1,
+  "min_instructions": 100,
+  "num_injections": 5,
+  "num_workers": 1,
+  "observable_outputs": {
+   "comparison": "exact",
+   "variables": [
+    {
+     "name": "C",
+     "type": "int[256]"
+    }
+   ]
+  },
+  "output_dir": "<repo>/results",
+  "qemu_args": [
+   "-smp",
+   "1"
+  ],
+  "qemu_cpu": "cortex-a57",
+  "qemu_machine": "virt,gic-version=2",
+  "qemu_path": null,
+  "qmp_port": 4444,
+  "results": {
+   "cleanup_injections": false,
+   "save_observable_state": true,
+   "save_per_injection": true,
+   "save_register_dump": true,
+   "save_uart_output": true
+  },
+  "seed": 42,
+  "state_capture_function": null,
+  "target_registers": [
+   "x0",
+   "x1",
+   "x2",
+   "x3",
+   "x4"
+  ],
+  "target_types": [
+   "register"
+  ],
+  "timeout": 30,
+  "timeout_factor": 1.5,
+  "timer_scale_factor": 1e-06
+ },
+ "core:fim/configs/mmult.yaml": {
+  "benchmark": "mmult",
+  "bit_width": 64,
+  "campaign_name": "mmult_register_campaign",
+  "checkpoint_locations": [
+   "main"
+  ],
+  "continue_on_error": true,
+  "description": "Register fault injection campaign for matrix multiplication benchmark",
+  "detection_string": null,
+  "elf_path": null,
+  "fault_model": "single_bit_flip",
+  "fault_target": "register",
+  "gdb_path": null,
+  "gdb_port": 1234,
+  "injection_mode": "icount",
+  "log_level": "INFO",
+  "max_instructions": 1000,
+  "memory_access_size": 4,
+  "memory_end": null,
+  "memory_start": null,
+  "min_instructions": 100,
+  "num_injections": 10,
+  "num_workers": 1,
+  "observable_outputs": {
+   "comparison": "exact",
+   "variables": [
+    {
+     "name": "C",
+     "type": "int[256]"
+    }
+   ]
+  },
+  "output_dir": "<repo>/results",
+  "qemu_args": [],
+  "qemu_path": null,
+  "qmp_port": 4444,
+  "results": {
+   "cleanup_injections": false,
+   "save_observable_state": true,
+   "save_per_injection": true,
+   "save_register_dump": true,
+   "save_uart_output": true
+  },
+  "seed": 42,
+  "state_capture_function": null,
+  "target_registers": [
+   "x1",
+   "x2",
+   "x5",
+   "x6",
+   "x7",
+   "x10",
+   "x11",
+   "x12",
+   "x13",
+   "x14",
+   "x15",
+   "x28",
+   "x29",
+   "x30",
+   "x31"
+  ],
+  "target_types": [
+   "register"
+  ],
+  "timeout": 30,
+  "timeout_factor": 1.5,
+  "timer_scale_factor": 1e-06
+ },
+ "core:fim/configs/mmult_memory_gem5.yaml": {
+  "benchmark": "mmult",
+  "campaign_label": "memory_result",
+  "campaign_name": null,
+  "checkpoint_locations": [],
+  "continue_on_error": true,
+  "detection_string": null,
+  "elf_path": null,
+  "fault": "memory",
+  "fault_model": "single_bit_flip",
+  "fault_target": "memory",
+  "gdb_path": null,
+  "gdb_port": 1234,
+  "injection_mode": "timer",
+  "log_level": "INFO",
+  "max_instructions": null,
+  "memory_access_size": 1,
+  "memory_end": 518608,
+  "memory_start": 517584,
+  "min_instructions": 0,
+  "num_injections": 30,
+  "observable_outputs": {
+   "comparison": "exact",
+   "variables": [
+    {
+     "name": "result",
+     "type": "int[256]"
+    }
+   ]
+  },
+  "output_dir": "<repo>/results",
+  "qemu_args": [],
+  "qemu_path": null,
+  "qmp_port": 4444,
+  "results": {
+   "cleanup_injections": false,
+   "save_observable_state": true,
+   "save_per_injection": true,
+   "save_register_dump": false,
+   "save_uart_output": true
+  },
+  "seed": 7,
+  "simulator_backend": "gem5",
+  "target_types": [
+   "memory"
+  ],
+  "timeout": 600,
+  "timeout_factor": 1.5,
+  "timer_scale_factor": 1e-05
+ },
+ "core:fim/configs/quicksort_dmr.yaml": {
+  "benchmark": "quicksort_dmr",
+  "bit_width": 64,
+  "campaign_name": "quicksort_dmr_register_campaign",
+  "checkpoint_locations": [
+   "main"
+  ],
+  "completion_patterns": [
+   "VERIFICATION PASSED",
+   "MISMATCH"
+  ],
+  "continue_on_error": true,
+  "description": "Register fault injection campaign for DMR-protected quicksort benchmark",
+  "detection_string": "MISMATCH",
+  "elf_path": null,
+  "fault_model": "single_bit_flip",
+  "fault_target": "register",
+  "gdb_path": null,
+  "gdb_port": 1234,
+  "injection_mode": "icount",
+  "log_level": "INFO",
+  "max_instructions": 1000,
+  "memory_access_size": 4,
+  "memory_end": null,
+  "memory_start": null,
+  "min_instructions": 100,
+  "num_injections": 5,
+  "num_workers": 1,
+  "observable_outputs": {
+   "comparison": "exact",
+   "variables": [
+    {
+     "name": "array",
+     "type": "int[8192]"
+    }
+   ]
+  },
+  "output_dir": "<repo>/results",
+  "qemu_args": [],
+  "qemu_path": null,
+  "qmp_port": 4444,
+  "results": {
+   "cleanup_injections": false,
+   "save_observable_state": true,
+   "save_per_injection": true,
+   "save_register_dump": true,
+   "save_uart_output": true
+  },
+  "seed": 42,
+  "state_capture_function": null,
+  "target_registers": [
+   "x1",
+   "x2",
+   "x5",
+   "x6",
+   "x7",
+   "x10",
+   "x11",
+   "x12",
+   "x13",
+   "x14",
+   "x15",
+   "x28",
+   "x29",
+   "x30",
+   "x31"
+  ],
+  "target_types": [
+   "register"
+  ],
+  "timeout": 30,
+  "timeout_factor": 1.5,
+  "timer_scale_factor": 1e-06
+ },
+ "core:fim/configs/rust_sort_array.yaml": {
+  "benchmark": "rust_sort",
+  "campaign_name": null,
+  "checkpoint_locations": [
+   "rust_main"
+  ],
+  "continue_on_error": true,
+  "detection_string": null,
+  "elf_path": null,
+  "fault_model": "single_bit_flip",
+  "fault_target": "memory",
+  "gdb_path": null,
+  "gdb_port": 1234,
+  "injection_mode": "icount",
+  "log_level": "INFO",
+  "max_instructions": null,
+  "memory_access_size": 4,
+  "memory_end": "0x80003200",
+  "memory_start": "0x80003000",
+  "min_instructions": 0,
+  "num_injections": 10,
+  "output_dir": "<repo>/results",
+  "qemu_args": [],
+  "qemu_path": null,
+  "qmp_port": 4444,
+  "results": {
+   "cleanup_injections": false,
+   "save_observable_state": true,
+   "save_per_injection": true,
+   "save_register_dump": false,
+   "save_uart_output": true
+  },
+  "seed": 42,
+  "target_types": [
+   "memory"
+  ],
+  "timeout": 30,
+  "timeout_factor": 1.5,
+  "timer_scale_factor": 1e-05
+ },
+ "core:fim/configs/rust_sort_bss.yaml": {
+  "benchmark": "rust_sort",
+  "campaign_name": null,
+  "checkpoint_locations": [
+   "rust_main"
+  ],
+  "continue_on_error": true,
+  "detection_string": null,
+  "elf_path": null,
+  "fault_model": "single_bit_flip",
+  "fault_target": "memory",
+  "gdb_path": null,
+  "gdb_port": 1234,
+  "injection_mode": "icount",
+  "log_level": "INFO",
+  "max_instructions": null,
+  "memory_access_size": 4,
+  "memory_end": ".bss",
+  "memory_start": ".bss",
+  "min_instructions": 0,
+  "num_injections": 10,
+  "output_dir": "<repo>/results",
+  "qemu_args": [],
+  "qemu_path": null,
+  "qmp_port": 4444,
+  "results": {
+   "cleanup_injections": false,
+   "save_observable_state": true,
+   "save_per_injection": true,
+   "save_register_dump": false,
+   "save_uart_output": true
+  },
+  "seed": 42,
+  "target_types": [
+   "memory"
+  ],
+  "timeout": 30,
+  "timeout_factor": 1.5,
+  "timer_scale_factor": 1e-05
+ },
+ "core:fim/configs/sum.yaml": {
+  "benchmark": "sum",
+  "bit_width": 64,
+  "campaign_name": "sum_register_campaign",
+  "checkpoint_locations": [
+   "main"
+  ],
+  "completion_patterns": [
+   "VERIFICATION PASSED",
+   "MISMATCH"
+  ],
+  "continue_on_error": true,
+  "description": "Register fault injection campaign for sum benchmark",
+  "detection_string": "MISMATCH",
+  "elf_path": null,
+  "fault_model": "single_bit_flip",
+  "fault_target": "register",
+  "gdb_path": null,
+  "gdb_port": 1234,
+  "injection_mode": "icount",
+  "log_level": "INFO",
+  "max_instructions": 1000,
+  "memory_access_size": 4,
+  "memory_end": null,
+  "memory_start": null,
+  "min_instructions": 100,
+  "num_injections": 10,
+  "num_workers": 1,
+  "observable_outputs": {
+   "comparison": "exact",
+   "variables": [
+    {
+     "name": "result",
+     "type": "uint64_t"
+    },
+    {
+     "name": "expected",
+     "type": "uint64_t"
+    }
+   ]
+  },
+  "output_dir": "<repo>/results",
+  "qemu_args": [],
+  "qemu_path": null,
+  "qmp_port": 4444,
+  "results": {
+   "cleanup_injections": false,
+   "save_observable_state": true,
+   "save_per_injection": true,
+   "save_register_dump": true,
+   "save_uart_output": true
+  },
+  "seed": 42,
+  "state_capture_function": null,
+  "target_registers": [
+   "x1",
+   "x2",
+   "x5",
+   "x6",
+   "x7",
+   "x10",
+   "x11",
+   "x12",
+   "x13",
+   "x14",
+   "x15",
+   "x28",
+   "x29",
+   "x30",
+   "x31"
+  ],
+  "target_types": [
+   "register"
+  ],
+  "timeout": 30,
+  "timeout_factor": 1.5,
+  "timer_scale_factor": 1e-06
+ },
+ "fixture:campaigns/firmware.yaml": {
+  "_included_files": [
+   {
+    "keys": [
+     "build_optflag",
+     "detection_string",
+     "max_instructions",
+     "observable_outputs",
+     "serial_feeder_cmd",
+     "serial_pty"
+    ],
+    "path": "campaigns/app/app.yaml",
+    "sha256": "sha256:5c73a4064b1319538a36610fcbebca78c63f56454f54c7c5bba20bfe5ce6849e"
+   }
+  ],
+  "benchmark": "app",
+  "board_spec": "<repo>/board.yaml",
+  "build_optflag": "O2",
+  "campaign_name": null,
+  "checkpoint_locations": [],
+  "continue_on_error": true,
+  "detection_string": "DMR MISMATCH",
+  "elf_path": null,
+  "fault": "register",
+  "fault_model": "single_bit_flip",
+  "fault_target": "register",
+  "firmware_entry": "0x80200000",
+  "firmware_path": "<repo>/build/hss.elf",
+  "gdb_path": null,
+  "gdb_port": 1234,
+  "hooks": {
+   "campaign_start": "true"
+  },
+  "injection_mode": "breakpoint",
+  "log_level": "INFO",
+  "max_instructions": 50000,
+  "memory_access_size": 1,
+  "min_instructions": 0,
+  "num_cores": 5,
+  "num_injections": 3,
+  "observable_outputs": {
+   "comparison": "exact",
+   "variables": [
+    {
+     "name": "result",
+     "type": "int[4]"
+    }
+   ]
+  },
+  "output_dir": "<repo>/results",
+  "qemu_args": [],
+  "qemu_machine": "microchip-icicle-kit",
+  "qemu_path": null,
+  "qmp_port": 4444,
+  "results": {
+   "cleanup_injections": false,
+   "save_observable_state": true,
+   "save_per_injection": true,
+   "save_register_dump": false,
+   "save_uart_output": true
+  },
+  "seed": 1,
+  "serial_feeder_cmd": "python3 {benchmark_dir}/feeder.py --pty {pty}",
+  "serial_pty": true,
+  "target_cluster": 1,
+  "target_registers": [
+   "t0"
+  ],
+  "target_types": [
+   "register"
+  ],
+  "timeout": 60,
+  "timeout_factor": 1.5,
+  "timer_scale_factor": 1e-05
+ },
+ "fixture:campaigns/gem5_cache.yaml": {
+  "_included_files": [
+   {
+    "keys": [
+     "build_optflag",
+     "detection_string",
+     "max_instructions",
+     "observable_outputs",
+     "serial_feeder_cmd"
+    ],
+    "path": "campaigns/app/app.yaml",
+    "sha256": "sha256:5c73a4064b1319538a36610fcbebca78c63f56454f54c7c5bba20bfe5ce6849e"
+   }
+  ],
+  "benchmark": "app",
+  "board_spec": "<repo>/board.yaml",
+  "build_optflag": "O2",
+  "cache_level_sweep": [
+   "l1d",
+   "l2"
+  ],
+  "campaign_name": null,
+  "checkpoint_locations": [],
+  "continue_on_error": true,
+  "cpu_model": "MinorCPU",
+  "detection_string": "DMR MISMATCH",
+  "dramsim3_ini": "<repo>/DDR4.ini",
+  "elf_path": null,
+  "fault_model": "single_bit_flip",
+  "fault_target": "cache_l1d",
+  "gdb_path": null,
+  "gdb_port": 1234,
+  "injection_mode": "timer",
+  "log_level": "INFO",
+  "max_instructions": 50000,
+  "mem_backend": "dramsim3",
+  "memory_access_size": 1,
+  "min_instructions": 0,
+  "num_injections": 4,
+  "observable_outputs": {
+   "comparison": "exact",
+   "variables": [
+    {
+     "name": "result",
+     "type": "int[4]"
+    }
+   ]
+  },
+  "output_dir": "<repo>/results",
+  "qemu_args": [],
+  "qemu_path": null,
+  "qmp_port": 4444,
+  "results": {
+   "cleanup_injections": false,
+   "save_observable_state": true,
+   "save_per_injection": true,
+   "save_register_dump": false,
+   "save_uart_output": true
+  },
+  "seed": 3,
+  "serial_feeder_cmd": "python3 {benchmark_dir}/feeder.py --pty {pty}",
+  "serial_pty": false,
+  "simulator_backend": "gem5",
+  "target_types": [
+   "cache_l1d",
+   "cache_l2"
+  ],
+  "timeout": 600,
+  "timeout_factor": 1.5,
+  "timer_scale_factor": 1e-05
+ },
+ "fixture:campaigns/memory.yaml": {
+  "_included_files": [
+   {
+    "keys": [
+     "build_optflag",
+     "max_instructions",
+     "observable_outputs",
+     "serial_feeder_cmd",
+     "serial_pty"
+    ],
+    "path": "campaigns/app/app.yaml",
+    "sha256": "sha256:5c73a4064b1319538a36610fcbebca78c63f56454f54c7c5bba20bfe5ce6849e"
+   }
+  ],
+  "benchmark": "app",
+  "board_spec": "<repo>/board.yaml",
+  "build_optflag": "O2",
+  "campaign_name": null,
+  "checkpoint_locations": [],
+  "continue_on_error": true,
+  "detection_string": "OVERRIDE",
+  "elf_path": null,
+  "fault": "memory",
+  "fault_model": "stuck_at_1",
+  "fault_target": "memory",
+  "gdb_path": null,
+  "gdb_port": 1234,
+  "injection_mode": "icount",
+  "log_level": "INFO",
+  "max_instructions": 50000,
+  "memory_access_size": 4,
+  "memory_end": ".bss",
+  "memory_start": ".bss",
+  "min_instructions": 0,
+  "num_injections": 5,
+  "observable_outputs": {
+   "comparison": "exact",
+   "variables": [
+    {
+     "name": "result",
+     "type": "int[4]"
+    }
+   ]
+  },
+  "output_dir": "<repo>/results",
+  "qemu_args": [],
+  "qemu_path": null,
+  "qmp_port": 4444,
+  "results": {
+   "cleanup_injections": false,
+   "save_observable_state": true,
+   "save_per_injection": true,
+   "save_register_dump": false,
+   "save_uart_output": true
+  },
+  "section": ".bss",
+  "seed": 7,
+  "serial_feeder_cmd": "python3 {benchmark_dir}/feeder.py --pty {pty}",
+  "serial_pty": true,
+  "target_types": [
+   "memory"
+  ],
+  "target_variable": "result",
+  "timeout": 30,
+  "timeout_factor": 1.5,
+  "timer_scale_factor": 1e-05
+ },
+ "fixture:campaigns/register.yaml": {
+  "_included_files": [
+   {
+    "keys": [
+     "benchmark",
+     "build_optflag",
+     "detection_string",
+     "max_instructions",
+     "observable_outputs",
+     "serial_feeder_cmd",
+     "serial_pty"
+    ],
+    "path": "campaigns/app/app.yaml",
+    "sha256": "sha256:5c73a4064b1319538a36610fcbebca78c63f56454f54c7c5bba20bfe5ce6849e"
+   }
+  ],
+  "benchmark": "app",
+  "board_spec": "<repo>/board.yaml",
+  "build_optflag": "O2",
+  "campaign_name": null,
+  "checkpoint_locations": [],
+  "continue_on_error": true,
+  "detection_string": "DMR MISMATCH",
+  "elf_path": null,
+  "fault": "register",
+  "fault_model": "single_bit_flip",
+  "fault_target": "register",
+  "gdb_path": null,
+  "gdb_port": 1234,
+  "injection_mode": "icount",
+  "log_level": "INFO",
+  "max_instructions": 50000,
+  "memory_access_size": 1,
+  "min_instructions": 0,
+  "num_injections": 10,
+  "num_workers": 2,
+  "observable_outputs": {
+   "comparison": "exact",
+   "variables": [
+    {
+     "name": "result",
+     "type": "int[4]"
+    }
+   ]
+  },
+  "output_dir": "<repo>/results",
+  "qemu_args": [],
+  "qemu_path": null,
+  "qmp_port": 4444,
+  "results": {
+   "cleanup_injections": false,
+   "save_observable_state": true,
+   "save_per_injection": true,
+   "save_register_dump": false,
+   "save_uart_output": true
+  },
+  "seed": 7,
+  "serial_feeder_cmd": "python3 {benchmark_dir}/feeder.py --pty {pty}",
+  "serial_pty": true,
+  "target_registers": [
+   "a0",
+   "a1"
+  ],
+  "target_types": [
+   "register"
+  ],
+  "timeout": "auto",
+  "timeout_factor": 1.5,
+  "timer_scale_factor": 1e-05,
+  "x_note": "fixture"
+ },
+ "fixture:campaigns/register.yaml+{\"num_workers\": 6}": {
+  "_included_files": [
+   {
+    "keys": [
+     "benchmark",
+     "build_optflag",
+     "detection_string",
+     "max_instructions",
+     "observable_outputs",
+     "serial_feeder_cmd",
+     "serial_pty"
+    ],
+    "path": "campaigns/app/app.yaml",
+    "sha256": "sha256:5c73a4064b1319538a36610fcbebca78c63f56454f54c7c5bba20bfe5ce6849e"
+   }
+  ],
+  "benchmark": "app",
+  "board_spec": "<repo>/board.yaml",
+  "build_optflag": "O2",
+  "campaign_name": null,
+  "checkpoint_locations": [],
+  "continue_on_error": true,
+  "detection_string": "DMR MISMATCH",
+  "elf_path": null,
+  "fault": "register",
+  "fault_model": "single_bit_flip",
+  "fault_target": "register",
+  "gdb_path": null,
+  "gdb_port": 1234,
+  "injection_mode": "icount",
+  "log_level": "INFO",
+  "max_instructions": 50000,
+  "memory_access_size": 1,
+  "min_instructions": 0,
+  "num_injections": 10,
+  "num_workers": 6,
+  "observable_outputs": {
+   "comparison": "exact",
+   "variables": [
+    {
+     "name": "result",
+     "type": "int[4]"
+    }
+   ]
+  },
+  "output_dir": "<repo>/results",
+  "qemu_args": [],
+  "qemu_path": null,
+  "qmp_port": 4444,
+  "results": {
+   "cleanup_injections": false,
+   "save_observable_state": true,
+   "save_per_injection": true,
+   "save_register_dump": false,
+   "save_uart_output": true
+  },
+  "seed": 7,
+  "serial_feeder_cmd": "python3 {benchmark_dir}/feeder.py --pty {pty}",
+  "serial_pty": true,
+  "target_registers": [
+   "a0",
+   "a1"
+  ],
+  "target_types": [
+   "register"
+  ],
+  "timeout": "auto",
+  "timeout_factor": 1.5,
+  "timer_scale_factor": 1e-05,
+  "x_note": "fixture"
+ }
+}

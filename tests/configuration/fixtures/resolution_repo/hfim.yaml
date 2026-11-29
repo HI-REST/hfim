@@ -1,0 +1,5 @@
+template: resolution-fixture
+version: 1
+core: ">=1.11,<2"
+board: board.yaml
+results_store: file:///tmp/hfim-resolution-fixture-store

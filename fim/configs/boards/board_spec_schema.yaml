@@ -1,0 +1,216 @@
+# FIM Board Specification Schema
+#
+# A board spec fully describes a target hardware platform so gem5 can
+# simulate it accurately. Users fill this in from the chip's TRM
+# (Technical Reference Manual) or device tree source.
+#
+# On gem5, hfim reads cpu.model, cpu.clock, memory.size and the cache
+# section (line_size, the size and assoc of l1i, l1d and l2, and whether l2
+# is enabled: a cache section with no l2, or l2.enabled: false, means no
+# L2) and passes them to the simulator package's config scripts as options.
+# A campaign's cpu_model, cpu_clock, memory_size and cache_config win over
+# the board; the package's default comes last. Every other section
+# describes the board for people and changes no gem5 run.
+
+# ============================================================================
+# BOARD IDENTITY
+# ============================================================================
+
+board:
+  name: ""              # Human-readable name (e.g. "Raspberry Pi 5")
+  vendor: ""            # Chip vendor (e.g. "Broadcom")
+  soc: ""               # SoC model (e.g. "BCM2712")
+  architecture: ""      # ISA: "arm64", "arm", "riscv64", "x86_64"
+  notes: ""             # Free-text notes about the board
+
+# ============================================================================
+# CPU CONFIGURATION
+# ============================================================================
+
+cpu:
+  model: ""             # gem5 CPU model to use:
+                        #   "AtomicSimpleCPU"    -- fast, no pipeline detail
+                        #   "TimingSimpleCPU"    -- cycle-accurate memory, simple pipeline
+                        #   "MinorCPU"           -- in-order pipeline (like Cortex-A53/A55)
+                        #   "DerivO3CPU"         -- out-of-order (like Cortex-A72/A76/A78)
+  cores: 1              # Number of CPU cores
+  clock: "1GHz"         # CPU clock frequency
+  voltage: "1.0V"       # CPU voltage domain
+
+  # Pipeline parameters (only for DerivO3CPU / MinorCPU)
+  pipeline:
+    fetch_width: 4
+    decode_width: 4
+    dispatch_width: 4
+    issue_width: 4
+    commit_width: 4
+    rob_entries: 128
+    iq_entries: 64
+    lq_entries: 32
+    sq_entries: 32
+    num_phys_int_regs: 256
+    num_phys_float_regs: 256
+    branch_predictor: "TAGE"  # "BiMode", "TAGE", "LTAGE", "LocalBP"
+
+# ============================================================================
+# CACHE HIERARCHY
+# ============================================================================
+
+cache:
+  line_size: 64         # Cache line size in bytes (typically 64)
+
+  l1i:                  # L1 Instruction Cache (per-core, private)
+    size: "32kB"
+    assoc: 4
+    tag_latency: 1      # Cycles
+    data_latency: 1
+    response_latency: 1
+    mshrs: 4
+    write_buffers: 4
+
+  l1d:                  # L1 Data Cache (per-core, private)
+    size: "32kB"
+    assoc: 4
+    tag_latency: 1
+    data_latency: 1
+    response_latency: 1
+    mshrs: 4
+    write_buffers: 16
+
+  l2:                   # L2 Cache (per-core or shared, depends on 'shared' flag)
+    enabled: true
+    shared: false       # true = shared across all cores, false = per-core
+    size: "256kB"
+    assoc: 8
+    tag_latency: 10
+    data_latency: 10
+    response_latency: 10
+    mshrs: 20
+    write_buffers: 8
+
+  l3:                   # L3 Cache (shared across all cores, optional)
+    enabled: false
+    size: "2MB"
+    assoc: 16
+    tag_latency: 30
+    data_latency: 30
+    response_latency: 30
+    mshrs: 32
+    write_buffers: 16
+
+# ============================================================================
+# TLB CONFIGURATION
+# ============================================================================
+
+tlb:
+  itlb_entries: 32      # L1 Instruction TLB entries
+  dtlb_entries: 48      # L1 Data TLB entries
+  l2_tlb_entries: 1024  # L2 Unified TLB entries (0 = no L2 TLB)
+  page_sizes:           # Supported page sizes
+    - "4kB"
+    - "2MB"
+    - "1GB"
+
+# ============================================================================
+# MEMORY SYSTEM
+# ============================================================================
+
+memory:
+  type: "DDR4_2400_16x4"  # gem5 DRAM model name. Common options:
+                           #   DDR3_1600_8x8, DDR4_2400_16x4,
+                           #   LPDDR3_1600_1x32, LPDDR4_3200_1x16,
+                           #   LPDDR5_5500_1x16, HBM_1000_4H_1x128
+  size: "256MB"            # Total DRAM size
+  channels: 1              # Number of memory channels
+  ranks_per_channel: 1     # Ranks per channel
+  address_range:
+    start: "0x0"           # DRAM start address (SE mode: 0x0, FS: varies)
+    # end computed from start + size
+
+# ============================================================================
+# MEMORY MAP (for Full-System mode, optional for SE mode)
+# ============================================================================
+
+memory_map:
+  # List of address regions. Each region has:
+  #   name: human-readable label
+  #   start: hex address
+  #   size: size string
+  #   type: "dram", "mmio", "flash", "sram", "device"
+  #   device: optional device name for MMIO regions
+  regions:
+    - name: "DRAM"
+      start: "0x0"
+      size: "256MB"
+      type: "dram"
+
+    # Example FS-mode regions (uncomment for full-system):
+    # - name: "Boot ROM"
+    #   start: "0x00000000"
+    #   size: "64kB"
+    #   type: "flash"
+    #
+    # - name: "SRAM"
+    #   start: "0x00010000"
+    #   size: "128kB"
+    #   type: "sram"
+    #
+    # - name: "Peripheral MMIO"
+    #   start: "0x40000000"
+    #   size: "64MB"
+    #   type: "mmio"
+    #
+    # - name: "UART0"
+    #   start: "0x40034000"
+    #   size: "4kB"
+    #   type: "device"
+    #   device: "uart"
+    #
+    # - name: "GIC"
+    #   start: "0x41000000"
+    #   size: "64kB"
+    #   type: "device"
+    #   device: "gic"
+
+# ============================================================================
+# INTERRUPT CONTROLLER (FS mode)
+# ============================================================================
+
+interrupt_controller:
+  type: "GICv3"          # "GICv2", "GICv3", "PLIC" (RISC-V)
+  num_irqs: 256
+
+# ============================================================================
+# PERIPHERALS (FS mode, optional)
+# ============================================================================
+
+peripherals:
+  uart:
+    count: 1
+    base_address: "0x40034000"
+    irq: 33
+  # timer:
+  #   base_address: "0x40054000"
+  #   irq: 27
+  # gpio:
+  #   base_address: "0x400D0000"
+  #   irq: 113
+
+# ============================================================================
+# FAULT INJECTION TARGETS
+# ============================================================================
+# Which hardware structures are available for fault injection on this board.
+# FIM uses this to validate campaign configs against the board's capabilities.
+
+injection_targets:
+  register:
+    enabled: true
+    # Register set depends on architecture (auto-detected)
+  cache:
+    enabled: true
+    levels: ["l1d", "l1i", "l2"]  # Which cache levels exist
+  memory:
+    enabled: true
+  dram:
+    enabled: true
+    ecc_available: false  # Does this board have ECC DRAM?

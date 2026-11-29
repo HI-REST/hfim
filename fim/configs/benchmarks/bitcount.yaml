@@ -1,0 +1,11 @@
+# What a correct bitcount run produces, for the campaigns that include this
+# file. It lives under configs because a benchmark directory holds code
+# only.
+benchmark: bitcount
+
+# Population count (Hamming weight) over 128-element array
+observable_outputs:
+  comparison: "exact"
+  variables:
+    - name: "result"
+    - name: "total"

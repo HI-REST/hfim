@@ -1,0 +1,19 @@
+# A stub hfim-server checkout for the offline provision tests. The scripts only
+# record their arguments; the fake host plays their effect.
+name: hfim-server
+version: 1.2.0
+core: ">=1.11,<1.13"
+python: ">=3.11"
+components:
+  gateway:  {per: account, health: /healthz}
+  worker:   {per: account}
+  redis:    {per: server}
+forms:
+  native:
+    units: [deploy/systemd/fim-gateway@.service, deploy/systemd/fim-worker@.service]
+    account: add-user.sh
+    account_disable: deploy/systemd/fim-fleet-disable.sh
+    redis_user: deploy/systemd/fim-redis-acl.sh
+  docker:
+    image: Dockerfile
+    compose: docker-compose.yml

@@ -1,0 +1,28 @@
+# The Server Plan of the loopback stack.
+# In the Test Host it is copied to /etc/hfim/server.yaml, and then
+#   hfim server install --docker <server/ of this repository>
+# makes the stack: Redis, one compose project per account (each Gateway on
+# its socket /run/fim-<name>/api.sock) and the Public Endpoint on `port`.
+#
+# labowner has two workers, so the Concurrency Cap of a two-hart board (1)
+# is below the fleet size. machine_env gives the Server a Machine
+# Environment variable that is also an Environment Input (OPTFLAG), which a
+# Submission may not forward, and points the Notifier at the Telegram
+# stand-in of the tests.
+version: 1
+form: docker
+access:
+  accounts: true
+  identity: true
+  port: 127.0.0.1:8443
+accounts:
+  labowner: {workers: 2}
+  member1: {workers: 1}
+simulators: [hfim-sim-qemu]
+machine_env:
+  OPTFLAG: O1
+  FIM_TELEGRAM_API: http://127.0.0.1:18081
+ssh_tunnel: false
+redis:
+  url: null
+drain_minutes: 30

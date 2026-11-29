@@ -1,0 +1,26 @@
+# C906 ECC policy preset
+#
+# Source: T-Head XuanTie C906 TRM (with the caveat that the English-language
+# TRM table was not directly extractable; the policy below tracks
+# community sources + the Cortex-A53 analogue, both of which agree
+# on parity-on-L1 / SECDED-on-L2 for this microarchitectural class).
+#
+# Apply via a campaign include: or by passing these keys directly:
+#   cache_ecc_enabled: true
+#   cache_ecc_policy_l1d: parity
+#   cache_ecc_policy_l1i: parity
+#   cache_ecc_policy_l2: secded
+#
+# Outcome semantics by policy:
+#   parity: 1-bit detected (no correct) -> outcome=detected
+#           2-bit silent (parity flip cancels) -> outcome unchanged
+#           N-bit where N is odd -> detected
+#   secded: 1-bit corrected -> outcome=masked (decoder hands clean
+#           bytes to CPU); 2-bit detected; 3+ silent.
+#   none:   no ECC. Recorded bit_mask lands in the response packet
+#           verbatim.
+
+cache_ecc_enabled: true
+cache_ecc_policy_l1d: parity
+cache_ecc_policy_l1i: parity
+cache_ecc_policy_l2: secded

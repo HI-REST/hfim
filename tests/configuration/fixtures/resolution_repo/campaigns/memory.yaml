@@ -1,0 +1,11 @@
+benchmark: app
+include: app/app.yaml
+seed: 7
+num_injections: 5
+fault: memory
+section: .bss
+target_symbol: result
+fault_model: stuck_at_1
+timeout: 30
+memory_access_size: 4
+detection_string: "OVERRIDE"

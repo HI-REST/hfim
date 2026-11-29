@@ -1,0 +1,90 @@
+###############################################################################
+# The docker Server Form.
+#
+# `hfim server install --docker` and `hfim server update` run this file as
+# one project per part, never by hand:
+#
+#   docker compose -p fim-redis -f docker-compose.yml up -d redis
+#   docker compose -p fim-<name> -f docker-compose.yml \
+#       --env-file /etc/hfim/<name>.env up -d gateway worker
+#
+# /etc/hfim/<name>.env is the account env file that add-user.sh --form docker
+# writes (through fim-fleet-enable.sh). It gives every value below, so this
+# file names no account. Each account's containers run as its own uid, with
+# its User Base, socket directory and Redis password file mounted at the same
+# paths as on the host. The socket appears on the host at
+# /run/fim-<name>/api.sock. No container mounts the docker socket.
+#
+# Limits: the worker has `workers` cores, workers x 1024 MiB
+# and the worker share of the task limit; the gateway has 512 MiB and 256
+# tasks, so the account total is the one add-user.sh gives a native slice.
+###############################################################################
+
+x-account: &account
+  image: ${FIM_IMAGE:-hfim-server:unset}
+  user: "${FIM_ACCOUNT_UID:-65534}:${FIM_ACCOUNT_GID:-65534}"
+  group_add: ["${FIM_SOCKET_GID:-65534}"]
+  network_mode: host
+  working_dir: /srv/hfim
+  env_file: ["${FIM_ENV_FILE:-/dev/null}"]
+  environment:
+    HOME: ${FIM_USER_BASE:-/nonexistent}
+  volumes:
+    - ${FIM_USER_BASE:-/nonexistent}:${FIM_USER_BASE:-/nonexistent}
+    - ${FIM_RUNDIR:-/nonexistent}:${FIM_RUNDIR:-/nonexistent}
+    - ${FIM_REDIS_PASSWORD_FILE:-/dev/null}:${FIM_REDIS_PASSWORD_FILE:-/dev/null}:ro
+  restart: unless-stopped
+  stop_grace_period: 15s
+
+services:
+  redis:
+    image: ${FIM_REDIS_IMAGE:-redis:7}
+    container_name: fim-redis
+    network_mode: host
+    command: ["redis-server", "/usr/local/etc/redis/fim.conf"]
+    volumes:
+      - /etc/hfim/redis/redis.conf:/usr/local/etc/redis/fim.conf:ro
+      - ${FIM_REDIS_DATA:-/var/lib/hfim/redis}:/data
+    restart: unless-stopped
+
+  gateway:
+    <<: *account
+    command: ["python3", "-P", "-m", "hfim_server.api"]
+    volumes:
+      - ${FIM_USER_BASE:-/nonexistent}:${FIM_USER_BASE:-/nonexistent}
+      - ${FIM_RUNDIR:-/nonexistent}:${FIM_RUNDIR:-/nonexistent}
+      - ${FIM_REDIS_PASSWORD_FILE:-/dev/null}:${FIM_REDIS_PASSWORD_FILE:-/dev/null}:ro
+      - /etc/hfim/drain:/etc/hfim/drain:ro
+    cpus: ${FIM_CPUS:-1}
+    mem_limit: ${FIM_GATEWAY_MEMORY:-512m}
+    pids_limit: ${FIM_GATEWAY_TASKS:-256}
+
+  worker:
+    <<: *account
+    command: ["python3", "-P", "-m", "hfim_server.worker", "--pool", "${FIM_WORKER_COUNT:-1}"]
+    cpus: ${FIM_CPUS:-1}
+    mem_limit: ${FIM_WORKER_MEMORY:-1024m}
+    pids_limit: ${FIM_WORKER_TASKS:-256}
+
+  # The Public Endpoint: Server API v1 on access.port, one per
+  # Server, as the compose project fim-public_endpoint with the env file
+  # /etc/hfim/endpoint.env that `hfim server install` writes from the plan.
+  # It checks the Access Token, then passes the request to the token's
+  # account socket under /run, which only root may open: it runs as root
+  # with no capability but DAC_OVERRIDE.
+  public_endpoint:
+    image: ${FIM_IMAGE:-hfim-server:unset}
+    container_name: fim-endpoint
+    user: "0:0"
+    network_mode: host
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]
+    env_file: ["${FIM_ENDPOINT_ENV:-/etc/hfim/endpoint.env}"]
+    command: ["python3", "-P", "-m", "hfim_server.endpoint"]
+    volumes:
+      - /run:/run:ro
+      - /etc/hfim/endpoint:/etc/hfim/endpoint
+    mem_limit: 256m
+    pids_limit: 128
+    restart: unless-stopped
+    stop_grace_period: 5s

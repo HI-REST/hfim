@@ -1,0 +1,8 @@
+#!/usr/bin/env python3
+"""A stub password manager: `op read op://...` prints the token."""
+import os
+import sys
+
+if sys.argv[1:2] != ["read"] or not sys.argv[2:3]:
+    sys.exit("usage: op read op://vault/item")
+print(os.environ["HFIM_TEST_OP_TOKEN"])

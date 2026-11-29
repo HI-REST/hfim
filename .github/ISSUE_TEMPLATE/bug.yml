@@ -1,0 +1,28 @@
+name: Bug report
+description: Provide a small example that reproduces unexpected behavior.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: For a suspected vulnerability, follow [security reporting](https://github.com/HI-REST/hfim/blob/main/SECURITY.md).
+  - type: input
+    id: version
+    attributes:
+      label: Version and environment
+      description: Include the HFIM version or commit, operating system and simulator or board if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How can we reproduce this?
+      description: Give a command and the smallest usable configuration. Include the seed for a campaign. Remove private paths, addresses and credentials.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and observed result
+      description: Describe each and include the relevant error, result row or trace excerpt.
+    validations:
+      required: true

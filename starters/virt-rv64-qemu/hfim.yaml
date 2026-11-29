@@ -1,0 +1,13 @@
+template: hfim-template-virt-rv64-qemu
+version: 0.1.0
+description: Single-hart RV64 on the upstream QEMU virt machine.
+core: ">=1.15.4,<2"
+simulator: hfim-sim-qemu@9.2.4
+sdk: hfim-sdk==1.4.0
+board: board.yaml
+startup:
+  arch: riscv64
+  dir: startup/riscv64
+  start: startup/riscv64/start.S
+  linker: startup/riscv64/link.ld
+  build_target: qemu-bare

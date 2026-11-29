@@ -1,0 +1,11 @@
+# What a correct checksum run produces, for the campaigns that include this
+# file. It lives under configs because a benchmark directory holds code
+# only.
+benchmark: checksum
+
+# Declares what to observe for SDC detection
+observable_outputs:
+  comparison: "exact"
+  variables:
+    - name: "checksum"
+      type: "unsigned int"

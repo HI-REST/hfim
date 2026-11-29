@@ -1,0 +1,34 @@
+# The Public Endpoint: Server API v1 on the Server
+# Plan's access.port. One per Server. `hfim server install` copies this unit
+# and writes /etc/hfim/endpoint.env from the plan's Access Policy; it starts
+# only when the plan sets access.port.
+#
+# It checks each Access Token (hfim-server token issue NAME), then passes the
+# request to that Member's Gateway socket under /run/fim-<name>/, which only
+# the account and root may open; so it runs as root, with no capability but
+# CAP_DAC_OVERRIDE and no write access outside its token directory.
+
+[Unit]
+Description=FIM Public Endpoint (Server API v1 on access.port)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/srv/hfim
+EnvironmentFile=/etc/hfim/endpoint.env
+ExecStart=/opt/hfim/.venv/bin/python3 -P -m hfim_server.endpoint
+CapabilityBoundingSet=CAP_DAC_OVERRIDE
+NoNewPrivileges=true
+ProtectSystem=strict
+# systemd makes /etc/hfim/endpoint (the token file's directory, root only)
+# before it sets up the read-only view, so ReadWritePaths finds it on a new
+# Server too.
+ConfigurationDirectory=fim/endpoint
+ConfigurationDirectoryMode=0700
+ReadWritePaths=/etc/hfim/endpoint
+PrivateTmp=true
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

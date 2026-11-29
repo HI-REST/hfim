@@ -1,0 +1,6 @@
+injection_id,instruction_count,target_type,target_name,original_value,faulty_value,bit_position,hit_instance,actual_pc,outcome,exit_code,timed_out,hang_cutoff,sdc_details,state_match
+1,49295,register,x13,0x1,0x3,1,0,0x8000012c,masked,0,False,False,,True
+2,55988,register,x8,0x0,0x8000,15,0,0x8000012c,masked,0,False,False,,True
+3,22018,register,x14,0x43,0x3,6,0,0x80000126,sdc,0,False,False,"result[72]: expected 584, got 7262",False
+4,51738,register,x28,0xd0,0xf0,5,0,0x80000112,timeout,,True,False,,
+5,46088,register,x21,0x0,0x4,2,0,0x8000011c,masked,0,False,False,,True

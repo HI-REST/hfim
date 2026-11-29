@@ -1,0 +1,140 @@
+# FIM Campaign Configuration: Matrix Multiplication
+#
+# 16x16 integer matrix multiplication: C = A * B
+# No UART output - SDC detection via direct memory comparison of result matrix C.
+
+# ============================================================================
+# CAMPAIGN IDENTIFICATION
+# ============================================================================
+
+campaign_name: "mmult_register_campaign"
+description: "Register fault injection campaign for matrix multiplication benchmark"
+
+
+# ============================================================================
+# BENCHMARK TARGET
+# ============================================================================
+
+benchmark: "mmult"
+elf_path: null
+
+
+# ============================================================================
+# RANDOMIZATION AND REPRODUCIBILITY
+# ============================================================================
+
+seed: 42
+num_injections: 10
+num_workers: 1        # >1 enables parallel execution (e.g. 8, 16, 32)
+
+
+# ============================================================================
+# FAULT INJECTION TARGETS
+# ============================================================================
+
+target_types:
+  - "register"
+
+target_registers:
+  - "x1"   # ra - return address
+  - "x2"   # sp - stack pointer
+  - "x5"   # t0
+  - "x6"   # t1
+  - "x7"   # t2
+  - "x10"  # a0 - function arg / return value
+  - "x11"  # a1
+  - "x12"  # a2
+  - "x13"  # a3
+  - "x14"  # a4
+  - "x15"  # a5
+  - "x28"  # t3
+  - "x29"  # t4
+  - "x30"  # t5
+  - "x31"  # t6
+
+memory_start: null
+memory_end: null
+memory_access_size: 4
+
+
+# ============================================================================
+# FAULT MODEL
+# ============================================================================
+
+fault_model: "single_bit_flip"
+bit_width: 64
+
+
+# ============================================================================
+# INJECTION TIMING
+# ============================================================================
+
+checkpoint_locations:
+  - "main"
+
+injection_mode: "icount"
+
+min_instructions: 100
+max_instructions: 1000
+timer_scale_factor: 0.000001
+
+
+
+# ============================================================================
+# EXECUTION CONTROL
+# ============================================================================
+
+timeout: 30
+
+# Leave unset and the simulator package provides the binary
+# (hfim-sim-qemu: its manifest names it, for the Docker image or a
+# native install). Set it only to point at a build of your own.
+# qemu_path: "/opt/hfim/bin/qemu-system-riscv64"
+# gdb_path: "/opt/hfim/bin/riscv64-unknown-linux-gnu-gdb"
+qemu_args: []
+gdb_port: 1234
+qmp_port: 4444
+
+
+# ============================================================================
+# OUTPUT AND REPORTING
+# ============================================================================
+
+output_dir: "results"
+log_level: "INFO"
+
+results:
+  save_per_injection: true
+  save_uart_output: true
+  save_register_dump: true
+  save_observable_state: true
+  cleanup_injections: false
+
+
+# ============================================================================
+# ADVANCED OPTIONS
+# ============================================================================
+
+continue_on_error: true
+num_workers: 1
+
+# No UART detection string - benchmark has no prints
+detection_string: null
+
+
+# ============================================================================
+# VARIABLE-BASED SDC DETECTION
+# ============================================================================
+
+# Auto-resolved from ELF symbol table (fim_exit)
+# Set to null to auto-detect, or override with address like "*0x80000228"
+state_capture_function: null
+
+# Read the result matrix C directly from memory via GDB
+# C is a 16x16 int matrix (256 ints = 1024 bytes) at address 0x80003800
+# Golden run captures the correct values; campaign compares against them
+observable_outputs:
+  comparison: "exact"
+  variables:
+    - name: "C"
+      type: "int[256]"

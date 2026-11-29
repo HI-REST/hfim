@@ -1,0 +1,59 @@
+# SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
+# SPDX-License-Identifier: MIT
+#
+# Test data, not a package. The manifest of hfim-sim-ovp 0.6.9 as the OVP
+# tests install it (tests/ovp_support.py), with the fake driver
+# (fake_driver.py) as its binary. The package itself lives in its own
+# repository, HI-REST/hfim-sim-ovp. tests/test_ovp_package_parity.py checks
+# these values against a checkout of it (HFIM_SIM_OVP_SRC); change both
+# together when the package moves on.
+name: hfim-sim-ovp
+version: 0.6.9
+description: >-
+  HFIM's OVP driver: register and memory faults replayed on the OVP RISC-V model
+  (RV64GC, one hart or up to four harts of one processor), built against the OVP/Imperas SDK and licence of the execution host.
+core: ">=1.15,<2"
+backends: [ovp]
+protocol: 5
+harts: 4
+hart_histogram: true
+slice_edges: 3
+watch_range: true
+stack_live_sp: 2
+hart_coordinate: own
+quantum: 0.001
+register_classes: [int, fp, pc, csr]
+window_edges: true
+sdk:
+  build_target: qemu-bare
+  toolchains:
+    riscv64: riscv64-unknown-elf-gcc
+boards: [hfim-ovp-virt]
+archs:
+  riscv64:
+    machine: hfim-ovp-virt
+    cpu: RV64GC
+    model: riscv.ovpworld.org/processor/riscv/1.0
+    ram_base: "0x80000000"
+    ram_size: "0x08000000"
+runtime:
+  native:
+    install: install.sh
+    binary:
+      riscv64: ${HFIM_SIM_OVP}/bin/hfim-ovp-driver
+    root: ${HFIM_SIM_OVP}
+host:
+  requires: [IMPERAS_HOME]
+  licence_env: [IMPERASD_LICENSE_FILE, LM_LICENSE_FILE]
+  files:
+    runtime_loader: ${IMPERAS_HOME}/bin/Linux64/libRuntimeLoader.so
+    processor_model: ${IMPERAS_HOME}/lib/Linux64/ImperasLib/riscv.ovpworld.org/processor/riscv/1.0/model.so
+env:
+  LD_LIBRARY_PATH: ${IMPERAS_HOME}/bin/Linux64
+  IMPERAS_ARCH: Linux64
+  IMPERAS_UNAME: Linux
+  IMPERAS_SHRSUF: so
+  IMPERAS_VLNV: ${IMPERAS_HOME}/lib/Linux64/ImperasLib
+  IMPERAS_RUNTIME: CpuManager
+  IMPERAS_PERSONALITY: CPUMAN_MULTI
+firmware: []

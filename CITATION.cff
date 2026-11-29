@@ -1,0 +1,30 @@
+cff-version: 1.2.0
+type: software
+title: "HFIM (Fault-Injection Manager)"
+abstract: "An automated framework for early reliability assessment of embedded microprocessors by fault injection on QEMU, gem5, OVP and real boards."
+authors:
+  - given-names: Sergio
+    family-names: Cuenca Asensi
+    affiliation: HI-REST
+  - given-names: Alejandro
+    family-names: Serrano Cases
+    affiliation: HI-REST
+  - given-names: Enrique
+    family-names: Abma Romero
+    affiliation: HI-REST
+  - given-names: Maxim
+    family-names: IJzelendoorn
+    affiliation: HI-REST
+  - name: HI-REST
+message: "If you use HFIM in a publication, please cite it and include the release or commit you used."
+repository-code: "https://github.com/HI-REST/hfim"
+license: MIT
+version: 1.15.5
+keywords:
+  - fault injection
+  - reliability
+  - soft errors
+  - RISC-V
+  - QEMU
+  - gem5
+  - OVP

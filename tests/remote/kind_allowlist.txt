@@ -1,0 +1,12 @@
+# Reads of an attribute named `kind` outside fim/remote/access/ that are not
+# the kind of a Transport or a Credential. One entry per
+# line: <path>: <text the line must contain>. The list only shrinks.
+fim/cli.py: action.kind
+fim/core/artifacts/staleness.py: self.kind]
+fim/core/artifacts/staleness.py: a.kind == "refuse"
+fim/core/artifacts/staleness.py: (a.artifact_kind, a.kind)
+fim/core/artifacts/staleness.py: "action": a.kind
+fim/core/hardware_simulator.py: pending.kind
+fim/utils/config.py: var.kind
+fim/install/index.py: entry.kind in KINDS
+fim/install/index.py: e.kind == kind

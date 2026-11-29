@@ -1,0 +1,1396 @@
+# SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
+# SPDX-License-Identifier: MIT
+
+"""
+QEMU Controller for C906 RISC-V simulation with QMP protocol support.
+
+This module manages the QEMU process lifecycle, including startup, snapshot
+management via QMP (QEMU Machine Protocol), and graceful shutdown. It provides
+the foundation for fault injection by enabling checkpoint/restore functionality.
+"""
+
+import json
+import os
+import uuid
+import socket
+import subprocess
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+
+from fim.utils.elf_parser import ELFParser, ELFParserError
+
+
+# Node name of the snapshot drive on an SD-booted board (QEMUController
+# ._snapshot_devices_only).
+SNAPSHOT_NODE = "fim-snap"
+
+
+class QMPError(Exception):
+    """Exception raised for QMP protocol errors."""
+    pass
+
+
+def resolve_firmware_entry(firmware_path: str,
+                           firmware_entry: Union[None, int, str]) -> int:
+    """Address every hart starts at for a firmware boot.
+
+    None reads e_entry from the firmware ELF. A firmware that is not an ELF
+    is refused rather than guessed at: a wrong start address boots every
+    hart into memory the firmware never touched, with nothing to say so.
+    """
+    if firmware_entry is not None:
+        return int(str(firmware_entry), 0)
+    try:
+        return ELFParser(firmware_path).get_entry_point()
+    except ELFParserError as e:
+        raise ValueError(
+            f"Cannot read an entry point from firmware {firmware_path} "
+            f"({e}); set firmware_entry explicitly.") from e
+
+
+def qemu_kwargs_from_config(config: Dict[str, Any], default_machine: str,
+                            default_cpu: str) -> Dict[str, Any]:
+    """QEMUController arguments that must match between a golden and its
+    campaign, from the QEMU View (fim.core.qemu_launch)."""
+    from fim.core.qemu_launch import qemu_launch
+    return qemu_launch(config, default_machine, default_cpu).controller_kwargs()
+
+
+def alloc_free_tcp_port() -> int:
+    """Return a TCP port the OS guarantees is free *right now* on loopback.
+
+    Closed-loop allocation: bind to port 0, let the kernel pick an unused
+    ephemeral port, read it back, release the socket. This is the only way to
+    "know what's in use" across an arbitrary number of workers AND users on
+    one host. Deterministic base-plus-index offsets can collide with a stale
+    QEMU holding the port or
+    with a second user whose worker-0 computes the same base. The kernel's
+    allocator never hands the same port to two callers, so this is
+    collision-free by construction regardless of who else is running.
+
+    There is a small TOCTOU window between close() here and QEMU's bind(); we
+    shrink it by allocating immediately before launch. SO_REUSEADDR is NOT set
+    -- we want the port to be genuinely idle, not merely re-bindable.
+    """
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+    finally:
+        s.close()
+
+
+class QEMUController:
+    """
+    Manages a QEMU C906 instance with QMP and GDB server support.
+
+    The controller starts QEMU in stopped mode (-S) with a GDB server enabled,
+    and establishes a QMP socket connection for programmatic control of
+    snapshots (savevm/loadvm) and VM state.
+
+    Example:
+        >>> qemu = QEMUController(
+        ...     elf_path="/path/to/benchmark.elf",
+        ...     qemu_binary="/path/to/qemu-system-riscv64",
+        ...     gdb_port=1234,
+        ...     qmp_port=4444
+        ... )
+        >>> qemu.start()
+        >>> qemu.savevm("checkpoint1")
+        >>> # ... run benchmark ...
+        >>> qemu.loadvm("checkpoint1")
+        >>> qemu.stop()
+    """
+
+    # QMP protocol constants
+    QMP_CONNECT_TIMEOUT = 5.0  # seconds
+    QMP_COMMAND_TIMEOUT = 10.0  # seconds
+    QEMU_START_TIMEOUT = 5.0   # seconds
+
+    def __init__(
+        self,
+        elf_path: str,
+        qemu_binary: str,
+        gdb_port: int = 1234,
+        qmp_port: int = 4444,
+        machine: str = "virt",
+        cpu: str = "c906fdv",
+        memory: str = "256M",
+        working_dir: Optional[str] = None,
+        snapshot_file: Optional[str] = None,
+        snapshot_mode: bool = False,
+        plugin_path: Optional[str] = None,
+        plugin_args: Optional[str] = None,
+        serial_pty: bool = False,
+        num_cores: int = 1,
+        firmware_path: Optional[str] = None,
+        firmware_entry: Union[None, int, str] = None,
+        sd_image_path: Optional[str] = None,
+        guest_uart_serial: Optional[str] = None,
+        extra_args: Optional[List[str]] = None,
+        docker_image: Optional[str] = None,
+        docker_env: Optional[Dict[str, str]] = None,
+        precise_stops: Optional[bool] = None,
+    ):
+        """
+        Initialize QEMU controller.
+
+        Args:
+            elf_path: Path to the RISC-V ELF binary to execute.
+            qemu_binary: Path to qemu-system-riscv64 executable.
+            gdb_port: TCP port for GDB server (default: 1234).
+            qmp_port: TCP port for QMP socket (default: 4444).
+            machine: QEMU machine type (default: "virt").
+            cpu: QEMU CPU model (default: "c906fdv").
+            memory: RAM size (default: "256M").
+            working_dir: Working directory for QEMU process (default: current dir).
+            snapshot_file: Path to qcow2 file for snapshot storage. Required for
+                          savevm/loadvm to work. Without this, snapshots silently fail.
+            snapshot_mode: If True, open snapshot_file read-only (-snapshot flag).
+                          Use for campaign injections to avoid modifying the golden qcow2.
+            plugin_path: Optional path to QEMU TCG plugin .so file (e.g., icount_breakpoint.so).
+            plugin_args: Optional plugin arguments (e.g., "output=/tmp/icount.json,fim_init_addr=0x80000608").
+                        Only used if plugin_path is provided.
+            serial_pty: If True, add '-serial pty' to QEMU command line. QEMU will
+                       allocate a pseudo-terminal for UART I/O instead of using stdout.
+                       The PTY path is available via get_serial_pty_path() after start().
+            num_cores: Number of harts to launch (default 1 -> -smp 1, a
+                      single-core machine). num_cores>1 launches
+                      an SMP machine whose harts are addressable as GDB threads.
+                      Multicore campaigns are NOT bit-exact
+                      reproducible under QEMU; the campaign layer warns.
+            firmware_path: Optional path to a boot FIRMWARE ELF (a
+                      heterogeneous SoC e.g. PolarFire HSS). When set, QEMU
+                      boots the firmware (which launches the payload embedded
+                      in it on the application cores) instead of loading
+                      elf_path with -kernel: the command becomes
+                      `-bios none -device loader,file=<firmware>` plus a
+                      per-hart loader that sets every hart's PC to the
+                      firmware entry. elf_path is then the payload ELF
+                      used only for symbol/section resolution (it is NOT
+                      -kernel-loaded), so it need not be QEMU-bootable itself.
+            firmware_entry: Where every hart starts when firmware_path is
+                      set. Default None reads the firmware ELF's own
+                      e_entry, so the address travels with the binary and
+                      cannot drift from its linker script. An int or
+                      "0x..." string overrides it (a firmware with no ELF
+                      header needs one).
+            sd_image_path: Optional path to a raw disk image (GPT, boot
+                      partition holding an hss-payload-generator boot.bin)
+                      attached as an SD card (`-drive if=sd,...`). When set
+                      together with firmware_path, the firmware boots the
+                      OS off this image rather than from a payload linked
+                      into the firmware itself (the polarfire-u54-zephyr
+                      template's real SD/GPT boot path, distinct from the
+                      polarfire-u54 template's embedded-payload path - the
+                      two are mutually exclusive per run).
+            extra_args: Extra command-line arguments (the config's
+                      qemu_args), appended last, e.g. ["-icount", "shift=auto"].
+            guest_uart_serial: Optional path to a host file. When set
+                      together with firmware_path, wires a SECOND UART
+                      (MMUART1 on PolarFire) to this file via
+                      `-chardev file,... -serial chardev:...`, in addition
+                      to the firmware's own console on the first -serial.
+                      Needed because on this SoC the firmware (HSS) console
+                      and a Zephyr guest's own console are different
+                      physical UARTs; firmware_path alone only wires the
+                      first one. get_uart_output() never sees this second
+                      UART's bytes (they go straight to guest_uart_serial,
+                      not stdio) - read the file directly after the run.
+            docker_image: same meaning as in GEM5Controller. When
+                      set, qemu_binary and plugin_path are paths INSIDE this
+                      image (as the hfim-sim-qemu manifest gives them, e.g.
+                      /opt/qemu/bin/qemu-system-riscv64) rather than on the
+                      host, and start() runs `docker run <image> <qemu_binary>
+                      ...` instead of the binary directly. GDB/QMP are
+                      published to the host on the same port numbers via -p,
+                      so every other method (gdb_controller, _connect_qmp)
+                      is unchanged: they already dial 127.0.0.1, and never
+                      cared whether the far end of that socket was a native
+                      process or a container's. QMP's own bind address
+                      becomes 0.0.0.0 in this mode -- 127.0.0.1 inside a
+                      container is the container's loopback, unreachable
+                      from the host regardless of -p.
+            docker_env: extra `-e KEY=VALUE` for the container (the
+                      manifest's runtime.docker.env), not read from qemu_binary.
+
+        Raises:
+            FileNotFoundError: If elf_path, qemu_binary, or firmware_path
+                              (when given) doesn't exist.
+            ValueError: If ports are invalid.
+        """
+        # Validate inputs. elf_path is always a real host file: docker mode
+        # mounts it into the container at the same path it has on the host
+        # (see _build_docker_cmd), so this checks what will actually be
+        # mounted. qemu_binary is NOT checked against the host filesystem in
+        # docker mode -- it is a path INSIDE the image (per the manifest,
+        # e.g. /opt/qemu/bin/qemu-system-riscv64) that this host need not
+        # and generally will not have.
+        if not os.path.isfile(elf_path):
+            raise FileNotFoundError(f"ELF file not found: {elf_path}")
+        if firmware_path is not None and not os.path.isfile(firmware_path):
+            raise FileNotFoundError(f"Firmware ELF not found: {firmware_path}")
+        if docker_image is None and not os.path.isfile(qemu_binary):
+            raise FileNotFoundError(f"QEMU binary not found: {qemu_binary}")
+        if not (1024 <= gdb_port <= 65535):
+            raise ValueError(f"Invalid GDB port: {gdb_port}")
+        if not (1024 <= qmp_port <= 65535):
+            raise ValueError(f"Invalid QMP port: {qmp_port}")
+        if gdb_port == qmp_port:
+            raise ValueError("GDB and QMP ports must be different")
+
+        self.elf_path = os.path.abspath(elf_path)
+        self.qemu_binary = qemu_binary if docker_image else os.path.abspath(qemu_binary)
+        self.docker_image = docker_image
+        self.docker_env = dict(docker_env or {})
+        self.gdb_port = gdb_port
+        self.qmp_port = qmp_port
+        self.machine = machine
+        self.cpu = cpu
+        self.memory = memory
+        self.working_dir = working_dir or os.getcwd()
+        # Absolute so the path QEMU is given matches the path it is
+        # mounted at under the docker form (the mount is keyed on the
+        # host's absolute path); harmless natively.
+        self.snapshot_file = os.path.abspath(snapshot_file) if snapshot_file else snapshot_file
+        self.snapshot_mode = snapshot_mode
+        self.plugin_path = plugin_path
+        self.plugin_args = plugin_args
+        self.serial_pty = serial_pty
+        if not isinstance(num_cores, int) or num_cores < 1:
+            raise ValueError(f"num_cores must be a positive integer, got {num_cores!r}")
+        self.num_cores = num_cores
+        self.firmware_path = os.path.abspath(firmware_path) \
+            if firmware_path else None
+        self.firmware_entry: Optional[int] = (
+            resolve_firmware_entry(self.firmware_path, firmware_entry)
+            if self.firmware_path else None)
+        if sd_image_path is not None and not os.path.isfile(sd_image_path):
+            raise FileNotFoundError(f"SD image not found: {sd_image_path}")
+        self.sd_image_path = os.path.abspath(sd_image_path) \
+            if sd_image_path else None
+        self.guest_uart_serial = guest_uart_serial
+        # The config's qemu_args, appended last to whichever command is
+        # built (e.g. ["-icount", "shift=auto"]).
+        self.extra_args = [str(a) for a in (extra_args or [])]
+        self.precise_stops = precise_stops
+        # The file QEMU actually writes: the configured name plus this
+        # process and gdb port, so parallel workers (threads of one process
+        # or separate processes on one host) never share a console. Read
+        # back by get_uart_output and saved per injection in output.txt.
+        self._guest_console_path = None
+        if guest_uart_serial:
+            stem, ext = os.path.splitext(
+                os.path.join(self.working_dir, guest_uart_serial))
+            self._guest_console_path = f"{stem}.{os.getpid()}.{gdb_port}{ext}"
+        self._guest_console_final: Optional[str] = None
+
+        # Runtime state
+        self._process: Optional[subprocess.Popen] = None
+        # Unique per controller: several campaigns can share a machine,
+        # and two runs must never name the same container.
+        self._container_name = (
+            f"hfim-qemu-{os.getpid()}-{self.qmp_port}-{uuid.uuid4().hex[:8]}")
+        self._qmp_socket: Optional[socket.socket] = None
+        self._qmp_buffer = b""
+        self._uart_output: List[str] = []
+        self._reader_thread: Optional[threading.Thread] = None
+        self._stderr_reader_thread: Optional[threading.Thread] = None
+        self._stderr_lines: List[str] = []
+        self._stop_reader = threading.Event()
+        self._exit_code: Optional[int] = None  # Exit code if QEMU exited
+        self._serial_pty_path: Optional[str] = None
+        self._serial_pty_ready = threading.Event()
+
+    @property
+    def _qmp_bind_addr(self) -> str:
+        """Bind address for both the QMP socket and the gdbstub (a gdbstub
+        listening on every interface would let anyone on the network attach
+        to a running injection). In docker form the ports stay
+        published on every host interface: the containerised GDB reaches
+        them through host.docker.internal, which on Linux is the bridge
+        address, not the host loopback.
+
+        127.0.0.1 inside a container is the container's own loopback,
+        unreachable from the host through a published port regardless of
+        -p; bind 0.0.0.0 in docker mode so the container's port mapping
+        actually reaches it. Native mode keeps the tighter 127.0.0.1."""
+        return "0.0.0.0" if self.docker_image else "127.0.0.1"
+
+    def _icount_targeted(self) -> bool:
+        """True when this run must start with precise stops already on.
+
+        The golden run loads the same plugin to COUNT instructions, and
+        pays nothing for block-sized translation because it never stops
+        mid-run. Only a run carrying target_icount needs the precise stop.
+
+        A run that also carries prearm_icount turns the mode on partway
+        through instead, once the plugin says the target is close, so it
+        starts at full speed and pays only for the final stretch.
+        """
+        # Escape hatch for measuring what the precise mode costs, and for a
+        # campaign that would rather have the speed than the accuracy and
+        # says so. Off by default: the mode is on for a reason.
+        precise = getattr(self, "precise_stops", None)
+        if precise is None:
+            from fim.core.qemu_launch import precise_stops_on
+            precise = precise_stops_on()
+        if not precise:
+            return False
+        args = self.plugin_args or ""
+        return "target_icount=" in args and "prearm_icount=" not in args
+
+
+    def _build_docker_cmd(self, inner_cmd: List[str]) -> List[str]:
+        """Wrap a QEMU argv to run the binary INSIDE self.docker_image.
+
+        Mirrors GEM5Controller._build_docker_image_cmd: only the files a
+        run actually touches are mounted (the ELF, an optional snapshot
+        file, an optional firmware ELF); the binary and any plugin come
+        from the image, at the path the manifest gives them. GDB and QMP
+        are published on the same port numbers used inside the container,
+        so gdb_controller and _connect_qmp need no knowledge that the far
+        end is a container rather than a native process.
+        """
+        cmd = [
+            "docker", "run", "--rm", "-i",
+            # Naming the container is what makes it killable by something
+            # other than the local `docker run` process. That process
+            # forwards SIGTERM, but a SIGKILL never reaches it, and the
+            # container then outlives the run holding the fixed gdb and
+            # qmp ports, so the next campaign cannot publish them.
+            "--name", self._container_name,
+            # Run as the caller, so what QEMU writes on the host (the
+            # plugin's trigger and icount files, the guest console) belongs
+            # to them, and the campaign can remove a trigger to release the
+            # plugin's held vCPU instead of waiting out its 2 s timeout.
+            *(["--user", f"{os.getuid()}:{os.getgid()}"] if hasattr(os, "getuid") else []),
+            "-p", f"{self.gdb_port}:{self.gdb_port}",
+            "-p", f"{self.qmp_port}:{self.qmp_port}",
+        ]
+        for host_path in {self.elf_path, self.snapshot_file, self.firmware_path,
+                          self.sd_image_path}:
+            if host_path:
+                abs_path = os.path.abspath(host_path)
+                # Docker creates a DIRECTORY for a bind mount whose source
+                # is missing, and QEMU then reports "Is a directory" on a
+                # path that looks right, which reads like a corrupt ELF
+                # rather than an absent one. Say which file is missing.
+                if not os.path.isfile(abs_path):
+                    raise FileNotFoundError(
+                        f"cannot mount {abs_path}: "
+                        + ("it is a directory, not a file (a previous run "
+                           "mounted it while it did not exist)"
+                           if os.path.isdir(abs_path) else "no such file"))
+                cmd += ["-v", f"{abs_path}:{abs_path}"]
+        # A plugin writes its output to a host path named in plugin_args
+        # (the icount JSON the golden run reads back afterwards). Mount
+        # its DIRECTORY, since the file does not exist yet: bind-mounting
+        # a missing file would have docker create it as a directory.
+        for _out in self._plugin_output_dirs():
+            cmd += ["-v", f"{_out}:{_out}"]
+        if self._guest_console_path is not None:
+            _console_dir = os.path.dirname(self._guest_console_path)
+            cmd += ["-v", f"{_console_dir}:{_console_dir}"]
+        for k, v in self.docker_env.items():
+            cmd += ["-e", f"{k}={v}"]
+        cmd.append(self.docker_image)
+        cmd.extend(inner_cmd)
+        return cmd
+
+    def _plugin_output_dirs(self) -> List[str]:
+        """Host directories a plugin will write into, from plugin_args.
+
+        plugin_args is a comma-separated key=value string; any value that
+        looks like a path gets its parent directory mounted so the file
+        the plugin creates lands on the host, where the run reads it back.
+        """
+        dirs = []
+        for part in (self.plugin_args or "").split(","):
+            _, _, value = part.partition("=")
+            value = value.strip()
+            if not value or "/" not in value:
+                continue
+            parent = os.path.dirname(os.path.abspath(value))
+            if os.path.isdir(parent) and parent not in dirs:
+                dirs.append(parent)
+        return dirs
+
+    def _build_qemu_command(self) -> List[str]:
+        """
+        Build the QEMU command-line argument vector.
+
+        Kept out of start() so the exact flags (notably -smp for
+        multicore) can be unit-tested without launching a
+        process. Pure function of self; no side effects.
+        """
+        # Firmware boot (heterogeneous SoC, e.g. PolarFire). The
+        # machine boots the firmware ELF, which launches the payload embedded
+        # in it on the application cores. This is a structurally different
+        # command from the virt -kernel path, so it short-circuits here.
+        if self.firmware_path is not None:
+            return self._build_firmware_boot_command()
+
+        cmd = [
+            self.qemu_binary,
+            "-machine", self.machine,
+            "-cpu", self.cpu,
+            "-m", self.memory,
+        ]
+        # An icount injection names one instruction, and QEMU can only
+        # honour a pending stop at the end of a translation block. A hot
+        # loop is one block that jumps to itself, so every stop lands on
+        # its first instruction: measured on mmult, 13 of 14 injections
+        # reported the same PC although the 13 loop instructions each run
+        # 4096 times. One instruction per block makes the block boundary
+        # and the targeted instruction the same place. The instruction
+        # count is unchanged (the plugin counts instructions, not blocks),
+        # so a seed still replays.
+        #
+        # What it costs, emulation only, median of five with the plugin
+        # loaded: 7ms becomes 11ms at 60k instructions, and 617ms becomes
+        # 1071ms at 69M. So the mode really is most of twice the work.
+        #
+        # It disappears anyway in a campaign of short benchmarks. A whole
+        # fibonacci injection takes 11.8s, of which emulating its 1162
+        # instructions is single-digit milliseconds; the rest is bringing a
+        # simulator up, stopping it through GDB and tearing it down. Timed
+        # end to end, three injections came to 35.07s and 35.08s precise
+        # against 35.12s and 35.16s not, a difference of under 0.2%, while
+        # the stops went from three distinct addresses to the same one
+        # three times. On that scale there is no trade to make.
+        if self._icount_targeted():
+            cmd += ["-accel", "tcg,one-insn-per-tb=on"]
+        # -bios none disables OpenSBI firmware (RISC-V only).
+        # aarch64 virt has no "none" BIOS - omit the flag entirely.
+        if "riscv" in self.qemu_binary:
+            cmd += ["-bios", "none"]
+            # RISC-V virt defaults to a single hart, so the single-core
+            # path (num_cores==1) emits no -smp flag at all. Only add
+            # -smp N for a genuine multicore machine.
+            if self.num_cores > 1:
+                cmd += ["-smp", str(self.num_cores)]
+        else:
+            # aarch64 virt defaults to multi-core; FIM forces it to 1.
+            # Honor num_cores when >1, else 1.
+            cmd += ["-smp", str(self.num_cores) if self.num_cores > 1 else "1"]
+        # When serial_pty is enabled, route UART0 (serial0) to a PTY.
+        # -nographic implies "-serial mon:stdio" by default, but an explicit
+        # "-serial pty" overrides that, making serial0 the PTY.
+        # We also add "-monitor none" to keep QEMU's monitor off stdio.
+        if self.serial_pty:
+            cmd += [
+                "-nographic",
+                "-monitor", "none",
+                "-serial", "pty",
+                "-kernel", self.elf_path,
+                "-S",
+                "-gdb", f"tcp:{self._qmp_bind_addr}:{self.gdb_port}",
+                "-qmp", f"tcp:{self._qmp_bind_addr}:{self.qmp_port},server,wait=off",
+            ]
+        else:
+            cmd += [
+                "-nographic",
+                "-kernel", self.elf_path,
+                "-S",
+                "-gdb", f"tcp:{self._qmp_bind_addr}:{self.gdb_port}",
+                "-qmp", f"tcp:{self._qmp_bind_addr}:{self.qmp_port},server,wait=off",
+            ]
+
+        # Add qcow2 block device for snapshot storage (required for savevm/loadvm)
+        if self.snapshot_file:
+            cmd.extend([
+                "-drive", f"if=none,id=snap,file={self.snapshot_file},format=qcow2",
+            ])
+
+        # Add -snapshot flag for read-only mode (campaign injections)
+        if self.snapshot_mode:
+            cmd.append("-snapshot")
+
+        # Add TCG plugin if configured (e.g., icount_breakpoint.so for instruction counting)
+        if self.plugin_path:
+            if self.plugin_args:
+                plugin_spec = f"{self.plugin_path},{self.plugin_args}"
+            else:
+                plugin_spec = self.plugin_path
+            cmd.extend(["-plugin", plugin_spec])
+
+        cmd += self.extra_args
+        return cmd
+
+    def _build_firmware_boot_command(self) -> List[str]:
+        """
+        Build the QEMU command for a firmware boot (heterogeneous
+        SoC like PolarFire). The firmware ELF (self.firmware_path, the HSS)
+        is loaded as the boot image; it initialises the SoC and launches the
+        payload embedded in it on the application cores. Per-hart loaders
+        start every hart at the firmware entry. No -kernel and no -cpu (the machine defines its own
+        heterogeneous cores). This launch boots a U54 payload.
+        """
+        cmd = [
+            self.qemu_binary,
+            "-machine", self.machine,
+            "-m", self.memory,
+            "-nographic",
+            "-bios", "none",
+        ]
+        # A heterogeneous SoC has a fixed hart count (PolarFire: 5 = E51 + 4
+        # U54); num_cores names how many the campaign addresses. Emit -smp for
+        # the whole SoC so every hart exists as a GDB thread in its cluster.
+        if self.num_cores > 1:
+            cmd += ["-smp", str(self.num_cores)]
+        # Load the firmware, then point every hart (E51 + U54s on
+        # PolarFire) at its entry: the HSS parks the U54s in its own
+        # crt.S and only later hands them the payload, so a U54 started
+        # anywhere else never joins the boot. The address is whatever the
+        # firmware was linked for (see resolve_firmware_entry), not a
+        # board constant - the same HSS source links at 0x80000000 or
+        # 0x08000000 depending on the template's patch. A guest OS's own
+        # load address is applied later by the firmware, not here.
+        cmd += ["-device", f"loader,file={self.firmware_path}"]
+        if self.sd_image_path is not None:
+            # snapshot=on: writes go to a throwaway overlay, so a fault that
+            # makes the guest write the card cannot leak into the next
+            # injection, and parallel runs can share one image without
+            # fighting over its write lock.
+            cmd += ["-drive", f"if=sd,file={self.sd_image_path},format=raw,snapshot=on"]
+        for n in range(self.num_cores):
+            cmd += ["-device", f"loader,addr=0x{self.firmware_entry:x},cpu-num={n}"]
+        # UART off by default (the embedded-payload path is bare-metal; UART
+        # would race the boot poll). An SD-booted guest OS (e.g. Zephyr) has
+        # a real console worth capturing, so route the firmware's own first
+        # UART to stdio there instead of nulling it.
+        cmd += ["-serial", "mon:stdio" if self.sd_image_path is not None else "null"]
+        # A guest OS's console can be a SECOND, physically distinct UART
+        # from the firmware's own (e.g. PolarFire: HSS on MMUART0, Zephyr on
+        # MMUART1) - wire it to a file so it doesn't fight stdio for the
+        # first -serial slot.
+        if self._guest_console_path is not None:
+            os.makedirs(os.path.dirname(self._guest_console_path), exist_ok=True)
+            self._guest_console_final = None
+            cmd += ["-chardev", f"file,id=fim_guest_uart,path={self._guest_console_path}",
+                    "-serial", "chardev:fim_guest_uart"]
+        cmd += [
+            "-S",
+            "-gdb", f"tcp:{self._qmp_bind_addr}:{self.gdb_port}",
+            "-qmp", f"tcp:{self._qmp_bind_addr}:{self.qmp_port},server,wait=off",
+            "-no-reboot",
+        ]
+        if self.snapshot_file:
+            # Named, so a snapshot on an SD-booted board can be confined to
+            # this drive (see _snapshot_devices_only).
+            node = f",node-name={SNAPSHOT_NODE}" if self.sd_image_path is not None else ""
+            cmd += ["-drive",
+                    f"if=none,id=snap,file={self.snapshot_file},format=qcow2{node}"]
+        if self.snapshot_mode:
+            cmd.append("-snapshot")
+        if self.plugin_path:
+            plugin_spec = (f"{self.plugin_path},{self.plugin_args}"
+                           if self.plugin_args else self.plugin_path)
+            cmd += ["-plugin", plugin_spec]
+        cmd += self.extra_args
+        return cmd
+
+    def start(self) -> None:
+        """
+        Start QEMU process with GDB server and QMP socket.
+
+        The process starts in stopped mode (-S), waiting for GDB to connect
+        and continue execution.
+
+        Raises:
+            RuntimeError: If QEMU is already running or fails to start.
+            QMPError: If QMP connection fails.
+        """
+        if self._process is not None:
+            raise RuntimeError("QEMU is already running")
+
+        # Build QEMU command line
+        cmd = self._build_qemu_command()
+        if self.docker_image:
+            cmd = self._build_docker_cmd(cmd)
+
+        # Start QEMU process
+        # Use unbuffered binary mode to capture early output like PTY path
+        from fim.utils.coredump import disable_core_dumps
+        disable_core_dumps()
+        try:
+            self._process = subprocess.Popen(
+                cmd,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                cwd=self.working_dir,
+                bufsize=0,  # Unbuffered
+            )
+        except Exception as e:
+            raise RuntimeError(f"Failed to start QEMU: {e}") from e
+
+        # One controller serves every injection of a campaign (and of a
+        # parallel worker), so the UART buffer must start empty per boot.
+        # Otherwise a detection string or completion pattern printed by an
+        # earlier injection is still in get_uart_output() for this one.
+        self._uart_output = []
+        self._stderr_lines = []
+        self._exit_code = None
+
+        # Start background threads BEFORE sleeping, so they can capture
+        # early output (e.g., PTY path printed during QEMU startup)
+        self._stop_reader.clear()
+        self._serial_pty_path = None
+        self._serial_pty_ready.clear()
+
+        self._reader_thread = threading.Thread(target=self._read_output_thread, daemon=True)
+        self._reader_thread.start()
+
+        self._stderr_reader_thread = threading.Thread(target=self._read_stderr_thread, daemon=True)
+        self._stderr_reader_thread.start()
+
+        # Wait for process to start
+        time.sleep(0.5)
+
+        # Check if process crashed immediately
+        if self._process.poll() is not None:
+            stdout, stderr = self._process.communicate()
+            raise RuntimeError(
+                f"QEMU process exited immediately with code {self._process.returncode}\n"
+                f"stdout: {stdout}\nstderr: {stderr}"
+            )
+
+        # Connect to QMP
+        try:
+            self._connect_qmp()
+        except Exception as e:
+            self.stop()
+            raise QMPError(f"Failed to establish QMP connection: {e}") from e
+
+        # If serial PTY mode, discover PTY path via QMP query-chardev
+        if self.serial_pty:
+            pty_path = self._discover_serial_pty()
+            if pty_path:
+                self._serial_pty_path = pty_path
+                self._serial_pty_ready.set()
+            else:
+                # Fallback: check if stdout/stderr reader found it
+                if not self._serial_pty_ready.wait(timeout=2.0):
+                    self.stop()
+                    raise RuntimeError(
+                        "QEMU did not report serial PTY path. "
+                        "Check that -serial pty is supported."
+                    )
+
+    def _connect_qmp(self) -> None:
+        """
+        Establish QMP socket connection and negotiate capabilities.
+
+        Raises:
+            QMPError: If connection or capability negotiation fails.
+        """
+        # Connect to QMP port with retry
+        # QEMU has to start, and under Docker that means pulling the
+        # container up first. Two seconds covers an idle machine and
+        # nothing else: a loaded one, a cold image or a slow disk pushes
+        # first response past ten seconds, and the run then fails saying
+        # the connection was refused rather than that it gave up early.
+        #
+        # Each attempt gets a FRESH socket. A socket whose connect() failed
+        # is spent: on macOS every later connect() on it raises EINVAL
+        # whatever the port is doing, so reusing one turns "not up yet" into
+        # a permanent failure and the remaining retries are a formality.
+        # The greeting is part of the same wait. Under Docker the published
+        # port is held by the daemon's proxy, which accepts a connection
+        # before QEMU inside the container is listening: the connect then
+        # succeeds and the socket closes with nothing on it. Treating that
+        # as a failed attempt rather than a fatal error is what makes the
+        # retry cover the case it exists for.
+        greeting = None
+        from fim.core.qemu_launch import qmp_retries
+        max_retries = qmp_retries()
+        for attempt in range(max_retries):
+            try:
+                self._qmp_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                self._qmp_socket.settimeout(self.QMP_CONNECT_TIMEOUT)
+                self._qmp_socket.connect(("127.0.0.1", self.qmp_port))
+                greeting = self._qmp_receive()
+                if "QMP" not in greeting:
+                    raise QMPError(f"Invalid QMP greeting: {greeting}")
+                break
+            except (ConnectionRefusedError, OSError, QMPError) as e:
+                try:
+                    self._qmp_socket.close()
+                except OSError:
+                    pass
+                if attempt == max_retries - 1:
+                    _diag = ""
+                    try:
+                        if self._process and self._process.poll() is not None:
+                            _o, _e2 = self._process.communicate(timeout=2)
+                            _diag = (" | qemu exited rc=%s stderr=%r" %
+                                     (self._process.returncode,
+                                      (_e2 or b"")[-400:].decode(errors="replace")))
+                    except Exception:
+                        pass
+                    raise QMPError(
+                        f"QMP did not answer after {max_retries} attempts{_diag}") from e
+                time.sleep(0.2)
+
+        # Execute qmp_capabilities command
+        try:
+            result = self._qmp_command("qmp_capabilities")
+            if "return" not in result:
+                raise QMPError(f"qmp_capabilities failed: {result}")
+        except Exception as e:
+            raise QMPError(f"Failed to negotiate QMP capabilities: {e}") from e
+
+    def _qmp_receive(self, timeout: float = 10.0) -> Dict[str, Any]:
+        """
+        Receive and parse a QMP response.
+
+        Args:
+            timeout: Seconds to wait for data (default 10s).
+
+        Returns:
+            Parsed JSON response as dictionary.
+
+        Raises:
+            QMPError: If receive fails, times out, or JSON is invalid.
+        """
+        if self._qmp_socket is None:
+            raise QMPError("QMP socket not connected")
+
+        import select
+
+        try:
+            # Check buffer first for leftover data from previous recv
+            while b'\n' not in self._qmp_buffer:
+                ready, _, _ = select.select([self._qmp_socket], [], [], timeout)
+                if not ready:
+                    raise QMPError("timed out")
+                chunk = self._qmp_socket.recv(4096)
+                if not chunk:
+                    raise QMPError("QMP socket closed unexpectedly")
+                self._qmp_buffer += chunk
+
+            # Parse first complete JSON object, keep remainder in buffer
+            line, self._qmp_buffer = self._qmp_buffer.split(b'\n', 1)
+            return json.loads(line.decode('utf-8'))
+        except json.JSONDecodeError as e:
+            raise QMPError(f"Invalid QMP JSON response: {e}") from e
+        except QMPError:
+            raise
+        except Exception as e:
+            raise QMPError(f"QMP receive error: {e}") from e
+
+    def _qmp_command(self, command: str, arguments: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """
+        Send a QMP command and wait for response, skipping async events.
+
+        Args:
+            command: QMP command name (e.g., "savevm", "stop").
+            arguments: Optional command arguments.
+
+        Returns:
+            QMP response dictionary.
+
+        Raises:
+            QMPError: If command fails or response indicates error.
+        """
+        if self._qmp_socket is None:
+            raise QMPError("QMP socket not connected")
+
+        # Build command
+        cmd = {"execute": command}
+        if arguments:
+            cmd["arguments"] = arguments
+
+        # Send command
+        try:
+            cmd_json = json.dumps(cmd) + "\n"
+            self._qmp_socket.sendall(cmd_json.encode('utf-8'))
+        except Exception as e:
+            raise QMPError(f"Failed to send QMP command: {e}") from e
+
+        return self._qmp_await_response(command)
+
+    def _qmp_await_response(self, command: str) -> Dict[str, Any]:
+        """Read the reply to the command just sent, skipping async events."""
+        # Receive response - skip async events until we get return/error
+        for _ in range(20):
+            response = self._qmp_receive(timeout=30.0)
+            if "return" in response or "error" in response:
+                break
+        else:
+            raise QMPError(f"No command response after skipping events for '{command}'")
+
+        # Check for error
+        if "error" in response:
+            error_msg = response["error"].get("desc", str(response["error"]))
+            raise QMPError(f"QMP command '{command}' failed: {error_msg}")
+
+        return response
+
+    def _snapshot_devices_only(self) -> bool:
+        """An SD-booted board (PolarFire) attaches its card with
+        snapshot=on, a throwaway overlay QEMU counts as a snapshot device.
+        HMP savevm writes the snapshot into it too, and loadvm in the next
+        QEMU, whose overlay is new, fails with "does not exist in one or
+        more devices". There the snapshot goes into the snapshot drive
+        only, through the QMP snapshot jobs (QEMU 6.0 or later)."""
+        return bool(self.snapshot_file) and self.sd_image_path is not None
+
+    def _snapshot_job(self, kind: str, name: str, timeout: float = 600.0) -> None:
+        """Run snapshot-save or snapshot-load on the snapshot drive alone
+        and wait for the job to conclude."""
+        if not name or not isinstance(name, str):
+            raise ValueError("Snapshot name must be a non-empty string")
+        job = f"fim-{kind}-{uuid.uuid4().hex[:8]}"
+        self._qmp_command(f"snapshot-{kind}", {
+            "job-id": job, "tag": name,
+            "vmstate": SNAPSHOT_NODE, "devices": [SNAPSHOT_NODE]})
+        deadline = time.time() + timeout
+        while True:
+            jobs = self._qmp_command("query-jobs").get("return") or []
+            mine = next((j for j in jobs if j.get("id") == job), None)
+            if mine is None:
+                raise QMPError(f"snapshot-{kind} '{name}': job {job} disappeared")
+            if mine.get("status") == "concluded":
+                error = mine.get("error")
+                self._qmp_command("job-dismiss", {"id": job})
+                if error:
+                    raise QMPError(f"snapshot-{kind} '{name}' failed: {error}")
+                return
+            if time.time() > deadline:
+                raise QMPError(f"snapshot-{kind} '{name}': no result in {timeout:.0f}s")
+            time.sleep(0.05)
+
+    def savevm(self, name: str) -> None:
+        """
+        Create a named snapshot of VM state.
+
+        Args:
+            name: Snapshot name (must be unique).
+
+        Raises:
+            QMPError: If snapshot creation fails.
+            ValueError: If name is empty or invalid.
+        """
+        if not name or not isinstance(name, str):
+            raise ValueError("Snapshot name must be a non-empty string")
+
+        if self._snapshot_devices_only():
+            self._snapshot_job("save", name)
+            return
+        # Use human-monitor-command for savevm (not all QEMU versions support native QMP savevm)
+        try:
+            result = self._qmp_command(
+                "human-monitor-command",
+                {"command-line": f"savevm {name}"}
+            )
+            # Check response - savevm returns empty string on success
+            if "return" not in result:
+                raise QMPError(f"savevm '{name}': unexpected QMP response (no 'return' key): {result}")
+            return_value = result["return"].strip()
+            if return_value and "error" in return_value.lower():
+                raise QMPError(f"savevm failed: {return_value}")
+        except QMPError:
+            raise
+        except Exception as e:
+            raise QMPError(f"Failed to create snapshot '{name}': {e}") from e
+
+    def set_one_insn_per_tb(self, enabled: bool) -> None:
+        """Turn one-instruction-per-block translation on or off mid-run.
+
+        Grouping instructions into blocks is what makes emulation fast, and
+        it is also why a stop lands at the end of a block rather than on the
+        instruction that was asked for. Starting QEMU with the mode on costs
+        roughly a quarter of the run time on every instruction, including the
+        long stretch before the injection point that nobody is stopping in.
+
+        Switching it on only near the target keeps both properties. The
+        instruction count does not move when the mode changes, because the
+        plugin counts each instruction rather than each block, so a seed
+        still picks the same targets either way.
+
+        There is no QMP command for this, and the older `singlestep` spelling
+        was removed, so it goes through the human monitor.
+        """
+        word = "on" if enabled else "off"
+        try:
+            result = self._qmp_command(
+                "human-monitor-command",
+                {"command-line": f"one-insn-per-tb {word}"}
+            )
+        except Exception as e:
+            raise QMPError(f"one-insn-per-tb {word} failed: {e}") from e
+        # HMP answers with an empty string when it worked, and with the
+        # complaint itself when it did not.
+        said = (result.get("return") or "").strip()
+        if said:
+            raise QMPError(f"one-insn-per-tb {word}: {said}")
+
+    def loadvm(self, name: str) -> None:
+        """
+        Restore VM state from a named snapshot.
+
+        Args:
+            name: Snapshot name to restore.
+
+        Raises:
+            QMPError: If snapshot restoration fails.
+            ValueError: If name is empty or invalid.
+        """
+        if not name or not isinstance(name, str):
+            raise ValueError("Snapshot name must be a non-empty string")
+
+        if self._snapshot_devices_only():
+            self._snapshot_job("load", name)
+            return
+        # Use human-monitor-command for loadvm
+        try:
+            result = self._qmp_command(
+                "human-monitor-command",
+                {"command-line": f"loadvm {name}"}
+            )
+            # Check response
+            if "return" not in result:
+                raise QMPError(f"loadvm '{name}': unexpected QMP response (no 'return' key): {result}")
+            return_value = result["return"].strip()
+            if return_value and "error" in return_value.lower():
+                raise QMPError(f"loadvm failed: {return_value}")
+        except QMPError:
+            raise
+        except Exception as e:
+            raise QMPError(f"Failed to restore snapshot '{name}': {e}") from e
+
+    def _read_output_thread(self) -> None:
+        """Background thread to continuously read QEMU stdout."""
+        import re
+        if self._process is None or self._process.stdout is None:
+            return
+
+        while not self._stop_reader.is_set():
+            try:
+                line = self._process.stdout.readline()
+                if not line:
+                    # EOF - process likely exited
+                    break
+                # Decode bytes to string (lossy for binary UART data)
+                text = line.decode('utf-8', errors='replace')
+                self._uart_output.append(text)
+                # QEMU prints PTY path to stdout (with -nographic -monitor none)
+                if self.serial_pty and self._serial_pty_path is None:
+                    match = re.search(r'/dev/pts/\d+', text)
+                    if match:
+                        self._serial_pty_path = match.group(0)
+                        self._serial_pty_ready.set()
+            except Exception:
+                break
+
+    def _read_stderr_thread(self) -> None:
+        """Background thread to read QEMU stderr and detect serial PTY path."""
+        import re
+        if self._process is None or self._process.stderr is None:
+            return
+
+        while not self._stop_reader.is_set():
+            try:
+                line = self._process.stderr.readline()
+                if not line:
+                    break
+                text = line.decode('utf-8', errors='replace')
+                self._stderr_lines.append(text)
+                # QEMU prints: "char device redirected to /dev/pts/N (label serial0)"
+                match = re.search(r'/dev/pts/\d+', text)
+                if match:
+                    self._serial_pty_path = match.group(0)
+                    self._serial_pty_ready.set()
+            except Exception:
+                break
+
+    def _discover_serial_pty(self) -> Optional[str]:
+        """Discover serial PTY path via QMP query-chardev command."""
+        try:
+            result = self._qmp_command("query-chardev")
+            chardevs = result.get("return", [])
+            for dev in chardevs:
+                filename = dev.get("filename", "")
+                if filename.startswith("/dev/pts/"):
+                    return filename
+                # QMP may report as "pty:/dev/pts/N"
+                if filename.startswith("pty:"):
+                    return filename[4:]
+        except Exception:
+            pass
+        return None
+
+    def get_serial_pty_path(self) -> Optional[str]:
+        """
+        Get the PTY path allocated by QEMU for serial I/O.
+
+        Only available after start() when serial_pty=True.
+
+        Returns:
+            PTY path (e.g., "/dev/pts/3") or None if serial PTY is not enabled.
+        """
+        return self._serial_pty_path
+
+    def pause_vm(self, release: Optional[Callable[[], None]] = None,
+                 settle_s: float = 0.1) -> None:
+        """
+        Pause the VM via QMP 'stop' command.
+
+        release, when given, is called after the stop has been sent and
+        before its reply is awaited: the hook for letting go of a vCPU that
+        something (the icount plugin) is holding, which would otherwise
+        keep the reply from ever arriving.
+
+        This pauses all vCPUs. GDB will detect the stop and can then
+        read/write registers and memory. Use resume_vm() to continue.
+
+        Raises:
+            QMPError: If QMP command fails.
+        """
+        if release is None:
+            self._qmp_command("stop")
+            return
+        if self._qmp_socket is None:
+            raise QMPError("QMP socket not connected")
+        try:
+            self._qmp_socket.sendall(b'{"execute": "stop"}\n')
+        except Exception as e:
+            raise QMPError(f"Failed to send QMP command: {e}") from e
+        # QMP stop does not reply until every vCPU has paused
+        # (pause_all_vcpus waits on them), and a vCPU the icount plugin is
+        # holding in its callback cannot pause until it is released. Waiting
+        # for the reply first therefore stalled every icount injection for
+        # the plugin's full 2 s timeout. The stop request itself is acted on
+        # at once: cpu_pause() flags each vCPU to exit and kicks it, so once
+        # the main loop has read the command, releasing the vCPU lets it
+        # finish the current instruction and stop, exactly where it stopped
+        # before, just without the timeout. settle_s covers reading it.
+        time.sleep(settle_s)
+        release()
+        self._qmp_await_response("stop")
+
+    def resume_vm(self) -> None:
+        """
+        Resume the VM via QMP 'cont' command.
+
+        Resumes all vCPUs after a pause_vm() call.
+
+        Raises:
+            QMPError: If QMP command fails.
+        """
+        self._qmp_command("cont")
+
+    def qemu_error_line(self) -> Optional[str]:
+        """QEMU's own error message from this boot's stderr, if it printed
+        one ("qemu-system-riscv64: ..."). The guest never writes stderr, so
+        such a line means QEMU itself failed, not the benchmark."""
+        for line in self._stderr_lines:
+            if not (line.startswith("qemu-system-") or line.startswith("qemu: ")):
+                continue
+            # Startup warnings (deprecations, missing firmware defaults) do
+            # not stop QEMU; a run that prints one can still exit 1 through
+            # fim_exit and must stay DETECTED.
+            if "warning:" in line.lower():
+                continue
+            # "terminating on signal 15 from pid N" is QEMU acknowledging a
+            # signal someone sent it (the campaign stopping it), not an
+            # error of its own.
+            if "terminating on signal" in line:
+                continue
+            return line.strip()
+        return None
+
+    def get_uart_output(self, wait_time: float = 0.5) -> str:
+        """
+        Get accumulated UART output from QEMU stdout.
+
+        The output is collected by a background thread started when QEMU
+        launches. This method returns all accumulated output.
+
+        Args:
+            wait_time: Time to wait for any pending output (seconds).
+
+        Returns:
+            UART output as string.
+        """
+        # Give the reader thread time to collect any remaining output
+        time.sleep(wait_time)
+        out = "".join(self._uart_output)
+        # A guest OS whose console is a second UART (guest_uart_serial)
+        # prints its program output there, not on the firmware's stdio, so
+        # that file is part of the program's output: completion patterns
+        # and output.txt must see it.
+        if self._guest_console_final is not None:
+            out += self._guest_console_final
+        elif self._guest_console_path and os.path.isfile(self._guest_console_path):
+            with open(self._guest_console_path, encoding="utf-8", errors="replace") as fh:
+                out += fh.read()
+        return out
+
+    def stop(self) -> None:
+        """
+        Stop QEMU process and close connections.
+
+        This performs graceful shutdown: stops output reader thread,
+        closes QMP socket, terminates QEMU process, and waits for cleanup.
+        """
+        # Stop the reader threads
+        self._stop_reader.set()
+        if self._reader_thread is not None:
+            self._reader_thread.join(timeout=1.0)
+            self._reader_thread = None
+        if self._stderr_reader_thread is not None:
+            self._stderr_reader_thread.join(timeout=1.0)
+            self._stderr_reader_thread = None
+        self._serial_pty_path = None
+
+        # Close QMP socket
+        if self._qmp_socket is not None:
+            try:
+                self._qmp_socket.close()
+            except Exception:
+                pass  # Ignore errors during cleanup
+            finally:
+                self._qmp_socket = None
+
+        # Terminate QEMU process
+        if self._process is not None:
+            try:
+                self._process.terminate()
+                # Wait for graceful termination
+                try:
+                    self._process.wait(timeout=3.0)
+                except subprocess.TimeoutExpired:
+                    # Force kill if graceful termination fails
+                    self._process.kill()
+                    self._process.wait()
+            except Exception:
+                pass  # Ignore errors during cleanup
+            finally:
+                self._process = None
+
+        # Keep the guest console in memory and drop its file, so a long
+        # campaign does not leave one file per injection behind.
+        if self._guest_console_path and os.path.isfile(self._guest_console_path):
+            try:
+                with open(self._guest_console_path, encoding="utf-8",
+                          errors="replace") as fh:
+                    self._guest_console_final = fh.read()
+                os.unlink(self._guest_console_path)
+            except OSError:
+                pass
+
+        # Killing the local `docker run` does not necessarily stop the
+        # container: SIGTERM is forwarded, SIGKILL is not, and a survivor
+        # keeps the gdb and qmp ports the next run needs. Ask the daemon
+        # directly, which works either way.
+        if self.docker_image:
+            try:
+                subprocess.run(["docker", "kill", self._container_name],
+                               capture_output=True, timeout=10)
+            except Exception:
+                pass  # The container is usually already gone; that is fine.
+
+    def is_running(self) -> bool:
+        """
+        Check if QEMU process is running.
+
+        Returns:
+            True if process is active, False otherwise.
+        """
+        if self._process is None:
+            return False
+        return self._process.poll() is None
+
+    def get_exit_status(self) -> Tuple[bool, Optional[int]]:
+        """
+        Check if QEMU process has exited and return exit code.
+
+        This method performs a non-blocking check of the QEMU process status.
+        When the benchmark writes to the sifive_test device, QEMU exits with:
+        - Exit code 0: Benchmark passed (SIFIVE_TEST_PASS = 0x5555)
+        - Exit code N: Benchmark failed with code N
+
+        Returns:
+            Tuple of (has_exited, exit_code):
+                - (False, None) if QEMU is still running
+                - (True, exit_code) if QEMU has exited
+
+        Example:
+            >>> exited, code = qemu.get_exit_status()
+            >>> if exited:
+            ...     print(f"QEMU exited with code {code}")
+        """
+        if self._process is None:
+            return (True, self._exit_code)
+
+        exit_code = self._process.poll()
+        if exit_code is not None:
+            self._exit_code = exit_code
+            return (True, exit_code)
+
+        return (False, None)
+
+    def wait_for_exit(self, timeout: float = 60.0) -> Tuple[bool, Optional[int]]:
+        """
+        Wait for QEMU process to exit within timeout.
+
+        This method blocks until QEMU exits or timeout is reached. Use this
+        to wait for benchmark completion when the benchmark uses fim_exit()
+        to terminate QEMU via the sifive_test device.
+
+        Args:
+            timeout: Maximum time to wait in seconds (default: 60.0).
+
+        Returns:
+            Tuple of (exited, exit_code):
+                - (True, exit_code) if QEMU exited within timeout
+                - (False, None) if timeout was reached
+
+        Example:
+            >>> exited, code = qemu.wait_for_exit(timeout=30.0)
+            >>> if exited:
+            ...     if code == 0:
+            ...         print("Benchmark passed")
+            ...     elif code == 1:
+            ...         print("Benchmark detected error")
+            ...     else:
+            ...         print(f"Benchmark crashed with code {code}")
+        """
+        if self._process is None:
+            return (True, self._exit_code)
+
+        start_time = time.time()
+        while time.time() - start_time < timeout:
+            exit_code = self._process.poll()
+            if exit_code is not None:
+                self._exit_code = exit_code
+                return (True, exit_code)
+            time.sleep(0.1)
+
+        return (False, None)
+
+    @staticmethod
+    def create_overlay_file(
+        overlay_path: str,
+        backing_file: str,
+        qemu_img_binary: Optional[str] = None,
+    ) -> None:
+        """
+        Create a COW (copy-on-write) overlay qcow2 file backed by an existing qcow2.
+
+        The overlay inherits all data and snapshots from the backing file but
+        directs writes to the overlay, protecting the backing file. This enables
+        loadvm to find snapshots from the golden run while keeping it read-only.
+
+        Args:
+            overlay_path: Path for the new overlay qcow2 file.
+            backing_file: Path to the backing qcow2 file (e.g., golden snapshot).
+            qemu_img_binary: Path to qemu-img binary.
+
+        Raises:
+            RuntimeError: If overlay creation fails.
+        """
+        if qemu_img_binary is None:
+            qemu_img_binary = "qemu-img"
+
+        # Use absolute path for backing file to avoid path resolution issues
+        abs_backing = os.path.abspath(backing_file)
+
+        try:
+            result = subprocess.run(
+                [qemu_img_binary, "create", "-f", "qcow2",
+                 "-b", abs_backing, "-F", "qcow2",
+                 overlay_path],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            if result.returncode != 0:
+                raise RuntimeError(
+                    f"qemu-img create overlay failed (rc={result.returncode}): {result.stderr}"
+                )
+        except FileNotFoundError:
+            raise RuntimeError(
+                f"qemu-img not found at '{qemu_img_binary}'. "
+                "Ensure QEMU tools are installed."
+            )
+
+    @staticmethod
+    def create_snapshot_file(
+        path: str,
+        size: str = "64M",
+        qemu_img_binary: Optional[str] = None,
+        docker_image: Optional[str] = None,
+    ) -> None:
+        """
+        Create a qcow2 file for QEMU snapshot storage.
+
+        QEMU requires a block device with qcow2 format to store VM snapshots
+        (savevm/loadvm). Without this, snapshots silently fail.
+
+        Args:
+            path: Path for the qcow2 file.
+            size: Virtual disk size (default: "64M").
+            qemu_img_binary: Path to qemu-img. If None, derives from qemu binary path
+                            or falls back to "qemu-img" in PATH. With
+                            docker_image set this is a path inside that image.
+            docker_image: create the file inside this image instead of with a
+                            host qemu-img, which a docker-form install does not
+                            have. The file's own directory is mounted, so the
+                            qcow2 lands on the host where QEMU will read it.
+
+        Raises:
+            RuntimeError: If qcow2 creation fails.
+        """
+        if qemu_img_binary is None:
+            qemu_img_binary = "qemu-img"
+
+        if docker_image:
+            abs_path = os.path.abspath(path)
+            parent = os.path.dirname(abs_path)
+            os.makedirs(parent, exist_ok=True)
+            argv = ["docker", "run", "--rm",
+                    "--user", f"{os.getuid()}:{os.getgid()}",
+                    "-v", f"{parent}:{parent}",
+                    docker_image, qemu_img_binary,
+                    "create", "-f", "qcow2", abs_path, size]
+        else:
+            argv = [qemu_img_binary, "create", "-f", "qcow2", path, size]
+
+        try:
+            result = subprocess.run(
+                argv,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            if result.returncode != 0:
+                raise RuntimeError(
+                    f"qemu-img create failed (rc={result.returncode}): {result.stderr}"
+                )
+        except FileNotFoundError:
+            raise RuntimeError(
+                f"qemu-img not found at '{qemu_img_binary}'. "
+                "Ensure QEMU tools are installed."
+            )
+
+    def __enter__(self):
+        """Context manager entry."""
+        self.start()
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        """Context manager exit with cleanup."""
+        self.stop()
+        return False
+
+    def __repr__(self) -> str:
+        """String representation."""
+        status = "running" if self.is_running() else "stopped"
+        return f"QEMUController(elf={Path(self.elf_path).name}, status={status})"

@@ -1,0 +1,40 @@
+version = 1
+SPDX-PackageName = "HFIM"
+SPDX-PackageSupplier = "HI-REST"
+SPDX-PackageDownloadLocation = "https://github.com/HI-REST/hfim"
+
+[[annotations]]
+path = "**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 HI-REST and the HFIM contributors"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "fim/configs/dramsim3/**"
+precedence = "override"
+SPDX-FileCopyrightText = "2019 University of Maryland Memory-Systems Research Group"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "fim/configs/nvmain/**"
+precedence = "override"
+SPDX-FileCopyrightText = "2012-2014 The Microsystems Design Laboratory (MDL), The Pennsylvania State University"
+SPDX-License-Identifier = "BSD-3-Clause"
+
+[[annotations]]
+path = ["scripts/gem5_to_mcpat.py", "fim/configs/mcpat/sTemplate.xml"]
+precedence = "override"
+SPDX-FileCopyrightText = ["2018 Dhruv Acharya", "2026 HI-REST and the HFIM contributors"]
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = ["fim/configs/mcpat/c906.xml", "fim/configs/mcpat/template.xml", "fim/configs/mcpat/raspberry_pi_5.xml"]
+precedence = "override"
+SPDX-FileCopyrightText = ["2010-2014 Advanced Micro Devices, Inc.", "2012 Hewlett-Packard Development Company, L.P.", "2026 HI-REST and the HFIM contributors"]
+SPDX-License-Identifier = "BSD-3-Clause"
+
+[[annotations]]
+path = "CODE_OF_CONDUCT.md"
+precedence = "override"
+SPDX-FileCopyrightText = "Contributor Covenant contributors"
+SPDX-License-Identifier = "CC-BY-4.0"

@@ -1,0 +1,16 @@
+# HFIM runtime dependencies. Installing the package (pip install .)
+# pulls these from pyproject.toml; this file stays for the existing
+# `.venv/bin/pip3 install -r requirements.txt` workflow.
+#
+# The server's own dependencies are in server/pyproject.toml. httpx is the
+# client of Server API v1 (hfim run --on).
+
+pyyaml>=6.0          # campaign configs, simulator manifests
+pyelftools>=0.29     # ELF symbol / section resolution
+jinja2>=3.0          # HTML reports
+pygdbmi>=0.11.0.0    # GDB/MI transport for the QEMU backend
+httpx>=0.27          # Server API v1 client, over TCP or a Unix socket
+keyring>=24          # the keychain Credential (optional at run time)
+
+# Testing
+pytest>=7.0.0

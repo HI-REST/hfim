@@ -1,0 +1,3 @@
+board: {name: fixture}
+cpu: {clusters: 2, harts: [1, 4], model: C906}
+emulation: {exit_device: none, boot_seconds: 30}

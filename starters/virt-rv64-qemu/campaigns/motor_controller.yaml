@@ -1,0 +1,21 @@
+benchmark: motor_controller
+runtime: native
+elf_path: benchmarks/motor_controller/build/motor_controller_riscv64.elf
+num_injections: 8
+seed: 7
+fault: register
+fault_model: single_bit_flip
+auto_registers: true
+injection_mode: breakpoint
+inject_at_symbol: fim_breakpoint
+timeout: 120
+serial_pty: true
+coprocess:
+  injection: 'python3 "{benchmark_dir}/plant.py" --pty "{pty}" --trace "{injection_outdir}/motor.csv"'
+results:
+  save_per_injection: true
+observable_outputs:
+  comparison: exact
+  variables:
+    - name: drive_history
+    - name: completed_ticks

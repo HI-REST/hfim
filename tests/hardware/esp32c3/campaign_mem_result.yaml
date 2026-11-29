@@ -1,0 +1,25 @@
+# ESP32-C3 memory faults in the observable result[], time trigger.
+benchmark: c3_bench
+elf_path: tests/hardware/esp32c3/bench/build/c3_bench.elf
+simulator_backend: hardware
+board_spec: tests/hardware/esp32c3/board.yaml
+probe: hfim-probe-openocd-esp32@0.12.0-esp32-20260831
+gdb_path: gdb-multiarch
+arch: riscv32
+num_cores: 1
+fault_target: memory
+target_types: [memory]
+target_variable: result
+memory_access_size: 4
+fault_model: single_bit_flip
+injection_mode: timer
+num_injections: 10
+seed: 42
+timeout: 30
+golden_dir: golden/c3_bench
+output_dir: results/c3_mem_result
+observable_outputs:
+  comparison: exact
+  variables:
+    - name: result
+      type: "uint32_t[64]"

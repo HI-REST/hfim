@@ -1,0 +1,105 @@
+# SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
+# SPDX-License-Identifier: MIT
+
+"""The fault plan View.
+
+Every Setting the faultlist builder, the injection point selector and the
+register, memory and cache campaigns act on, derived once from the resolved
+configuration. Those modules read these fields and no key, so every
+reader of one key gets the same default: bit_width, for example, has one
+rule, derived_bit_width, instead of 64 in one module and
+memory_access_size * 8 in another.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Mapping, Optional
+
+
+@dataclass(frozen=True)
+class FaultPlan:
+    benchmark: str
+    seed: Any
+    num_injections: Any
+    fault_target: Optional[str]
+    target_types: Any
+    bit_width: int
+    bit_width_stated: bool
+    faultlist_csv: Optional[str]
+    multi_bit_count: int
+    memory_per_core: Any
+    memory_random_fallback: bool
+    memory_access_size: int
+    memory_start: Any
+    memory_end: Any
+    section: Any
+    target_variable: Any
+    target_registers: Any
+    auto_registers: bool
+    include_int: bool
+    include_floats: bool
+    allow_zero_register: bool
+    verify_injection: bool
+    cache_set: Any
+    cache_way: Any
+    cache_level_sweep: Any
+    num_cores: int
+    target_cluster: int
+    injection_mode: str
+    simulator_backend: str
+    injection_icounts: Any
+    injection_pc_exclude: Any
+    max_instructions: Any
+    min_instructions: Any
+    inject_at_addr: Any
+    inject_at_offset: Any
+    inject_at_symbol: Any
+    serial_pty: bool
+    elf_path: Optional[str]
+
+
+def fault_plan(config: Mapping[str, Any]) -> FaultPlan:
+    from fim.utils.config import (DEFAULT_MEMORY_ACCESS_SIZE, INJECTION_MODE_DEFAULT,
+                                  derived_bit_width)
+    g = config.get
+    return FaultPlan(
+        benchmark=g("benchmark"),
+        seed=g("seed"),
+        num_injections=g("num_injections"),
+        fault_target=g("fault_target"),
+        target_types=g("target_types"),
+        bit_width=derived_bit_width(config),
+        bit_width_stated=g("bit_width") is not None,
+        faultlist_csv=g("faultlist_csv"),
+        multi_bit_count=int(g("multi_bit_count", 1) or 1),
+        memory_per_core=g("memory_per_core"),
+        memory_random_fallback=bool(g("memory_random_fallback", False)),
+        memory_access_size=int(g("memory_access_size", DEFAULT_MEMORY_ACCESS_SIZE)),
+        memory_start=g("memory_start"),
+        memory_end=g("memory_end"),
+        section=g("section"),
+        target_variable=g("target_variable"),
+        target_registers=g("target_registers"),
+        auto_registers=bool(g("auto_registers", False)),
+        include_int=bool(g("include_int", True)),
+        include_floats=bool(g("include_floats", False)),
+        allow_zero_register=bool(g("allow_zero_register", False)),
+        verify_injection=bool(g("verify_injection", False)),
+        cache_set=g("cache_set"),
+        cache_way=g("cache_way"),
+        cache_level_sweep=g("cache_level_sweep"),
+        num_cores=int(g("num_cores", 1) or 1),
+        target_cluster=int(g("target_cluster", 0) or 0),
+        injection_mode=g("injection_mode", INJECTION_MODE_DEFAULT),
+        simulator_backend=g("simulator_backend", "qemu") or "qemu",
+        injection_icounts=g("injection_icounts"),
+        injection_pc_exclude=g("injection_pc_exclude"),
+        max_instructions=g("max_instructions"),
+        min_instructions=g("min_instructions", 0),
+        inject_at_addr=g("inject_at_addr"),
+        inject_at_offset=g("inject_at_offset", 0),
+        inject_at_symbol=g("inject_at_symbol"),
+        serial_pty=bool(g("serial_pty", False)),
+        elf_path=g("elf_path"),
+    )

@@ -1,0 +1,27 @@
+# Rig campaign: register faults at a hit of progress(), 4 harts.
+benchmark: rig_bench
+elf_path: tests/hardware/rig/bench/rig_bench.elf
+simulator_backend: hardware
+board_spec: tests/hardware/rig/board.yaml
+probe: hfim-probe-openocd@0.12.0
+gdb_path: gdb-multiarch
+arch: riscv64
+num_cores: 4
+target_cluster: 0
+target_core: random
+fault_target: register
+target_types: [register]
+target_registers: [a0, a1, a2, a3, a4, a5, s0, s1, t0, t1, sp, ra]
+fault_model: single_bit_flip
+injection_mode: breakpoint
+inject_at_symbol: progress
+num_injections: 10
+seed: 42
+timeout: 60
+golden_dir: golden/rig_bench_pc
+output_dir: results
+observable_outputs:
+  comparison: exact
+  variables:
+    - name: result
+      type: "uint64_t[4]"

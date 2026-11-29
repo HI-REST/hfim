@@ -1,0 +1,127 @@
+# FIM Board Specification: XuanTie C906
+#
+# T-Head XuanTie C906 - RISC-V 64-bit, single-issue in-order
+# Source: OpenC906 User Manual (Jun 2022), Pine64 Ox64 SoC spec,
+#         riscvschool.com C906 spec sheet
+#
+# ISA: RV64IMAFDC(V) -- RV64GCV
+# Pipeline: 5-stage, single-issue, sequential execution
+# Configurable cache: up to 64KB I-cache, up to 64KB D-cache
+# OpenC906 default config: 32KB I + 32KB D (used here)
+
+board:
+  name: "XuanTie C906"
+  vendor: "T-Head Semiconductor (Alibaba)"
+  soc: "C906"
+  architecture: "riscv64"
+  notes: "Single-core in-order RISC-V with 128-bit vector unit. Configurable cache 16-64KB."
+
+cpu:
+  model: "MinorCPU"       # Closest gem5 model for 5-stage in-order pipeline
+  cores: 1
+  clock: "1GHz"           # Typical; varies by SoC integration (480MHz on BL808)
+  voltage: "1.0V"
+
+  pipeline:
+    fetch_width: 1         # Single-issue
+    decode_width: 1
+    dispatch_width: 1
+    issue_width: 1
+    commit_width: 1
+    rob_entries: 0         # In-order: no ROB
+    iq_entries: 4
+    lq_entries: 4
+    sq_entries: 4
+    num_phys_int_regs: 32
+    num_phys_float_regs: 32
+    branch_predictor: "BiMode"  # BHT(8K) + BTB + RAS
+
+cache:
+  line_size: 64            # 64 bytes per cache line (confirmed in manual)
+
+  l1i:                     # VIPT, 2-way set-associative
+    size: "32kB"           # OpenC906 default (configurable up to 64KB)
+    assoc: 2               # 2-way (confirmed: riscvschool)
+    tag_latency: 1
+    data_latency: 1
+    response_latency: 1
+    mshrs: 2
+    write_buffers: 4
+
+  l1d:                     # 4-way set-associative
+    size: "32kB"           # OpenC906 default (configurable up to 64KB)
+    assoc: 4               # 4-way (confirmed: riscvschool "four-way set associative")
+    tag_latency: 2
+    data_latency: 2
+    response_latency: 2
+    mshrs: 4
+    write_buffers: 8
+
+  l2:
+    enabled: false          # C906 has NO L2 cache
+
+  l3:
+    enabled: false
+
+tlb:
+  itlb_entries: 10         # I-uTLB: 10-entry fully associative
+  dtlb_entries: 10         # D-uTLB: 10-entry fully associative
+  l2_tlb_entries: 128      # JTLB: up to 512-entry 4-way (OpenC906 default 128)
+  page_sizes:              # Sv39 MMU
+    - "4kB"
+    - "2MB"
+    - "1GB"
+
+memory:
+  type: "DDR3_1600_8x8"    # Varies by SoC; DDR3 typical for embedded
+  size: "256MB"
+  channels: 1
+  ranks_per_channel: 1
+  address_range:
+    start: "0x0"
+
+memory_map:
+  regions:
+    - name: "DRAM"
+      start: "0x80000000"  # QEMU virt machine DRAM base
+      size: "256MB"
+      type: "dram"
+    - name: "UART0"
+      start: "0x10000000"
+      size: "4kB"
+      type: "device"
+      device: "uart"
+    - name: "CLINT"
+      start: "0x02000000"
+      size: "64kB"
+      type: "device"
+      device: "clint"
+    - name: "PLIC"
+      start: "0x0C000000"
+      size: "4MB"
+      type: "device"
+      device: "plic"
+
+interrupt_controller:
+  type: "PLIC"
+  num_irqs: 128
+
+peripherals:
+  uart:
+    count: 1
+    base_address: "0x10000000"
+    irq: 10
+
+injection_targets:
+  register:
+    enabled: true
+    # 32 integer (x0-x31) + 32 float (f0-f31)
+    # Vector regs (v0-v31, 128-bit) not supported in gem5 v23.0 (needs v24+)
+  cache:
+    enabled: true
+    levels: ["l1d", "l1i"]   # No L2
+  memory:
+    enabled: true
+  dram:
+    enabled: true
+    ecc_available: false

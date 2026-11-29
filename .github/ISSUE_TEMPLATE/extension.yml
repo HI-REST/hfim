@@ -1,0 +1,25 @@
+name: Extension or interface proposal
+description: Discuss a new extension or a change to a shared interface before implementation.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: experiment
+    attributes:
+      label: What experiment or workflow do you need?
+      description: Describe the motor, connector, board, simulator or other component you want to use.
+    validations:
+      required: true
+  - type: textarea
+    id: interface
+    attributes:
+      label: Which interface would change?
+      description: Explain how the component communicates with HFIM and how existing users would be affected.
+    validations:
+      required: true
+  - type: textarea
+    id: verify
+    attributes:
+      label: How would another lab verify it?
+      description: Suggest one reproducible example. Mention dependencies, assets and redistribution terms where relevant.
+    validations:
+      required: true

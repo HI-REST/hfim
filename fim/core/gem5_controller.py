@@ -1,0 +1,1226 @@
+# SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
+# SPDX-License-Identifier: MIT
+
+"""
+GEM5Controller: subprocess-based gem5 driver for FIM fault injection.
+
+Launches gem5 as subprocesses (one per golden run or injection) and parses
+output files (stats.txt, simout, injection report JSON). Supports two
+execution modes transparently:
+
+1. Native Linux: gem5 binary at configured path → subprocess.run([binary, ...])
+2. macOS Docker fallback: gem5 binary not found → docker run with volume mounts
+
+Detection logic:
+- if os.path.isfile(self.gem5_binary) → native subprocess
+- elif shutil.which('docker') → docker run with volume mounts
+- else → raise RuntimeError
+
+The caller (GEM5SimulatorController) shouldn't know or care which mode is used.
+"""
+
+import json
+import logging
+import os
+import re
+import shutil
+import subprocess
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+from fim.core.simulator_controller import GoldenResult, InjectionRun
+
+logger = logging.getLogger(__name__)
+
+# --- Constants ---
+
+# Environment variable to override the gem5 binary path
+ENV_GEM5_BINARY = "FIM_GEM5_BINARY"
+# Image to run gem5 inside (bind-mount the binary, libpython matches)
+ENV_GEM5_IMAGE = "FIM_GEM5_IMAGE"
+# LD_LIBRARY_PATH the container needs (DRAMsim3, NVMain shared libs)
+ENV_GEM5_LD_PATH = "FIM_GEM5_LD_PATH"
+
+# Default paths
+DEFAULT_GEM5_BINARY = "build/RISCV/gem5.opt"
+DEFAULT_CPU_MODEL = "AtomicSimpleCPU"
+DEFAULT_MEMORY_SIZE = "256MB"
+DEFAULT_TIMEOUT_SECONDS = 300
+DEFAULT_WARMUP_INSTRUCTIONS = 1000
+DEFAULT_MAX_TICKS = 0  # 0 means no limit
+
+# Docker image name for the gem5 fallback (FIM_GEM5_IMAGE overrides)
+DOCKER_IMAGE = "fim-gem5"
+
+# Execution modes
+MODE_NATIVE = "native"           # gem5.opt invoked directly on host
+MODE_DOCKER = "docker"           # fim-gem5 image with gem5.opt on PATH
+MODE_DOCKER_IMAGE = "docker_image"  # simulator package image: binary + configs inside
+MODE_DOCKER_HOSTBIN = "docker_hostbin"  # bind-mount host gem5 dir into FIM_GEM5_IMAGE
+
+# gem5 exit cause patterns
+EXIT_CAUSE_NORMAL = "normal_exit"
+EXIT_CAUSE_TIMEOUT = "timeout"
+EXIT_CAUSE_MAX_INSTS = "max_insts"
+EXIT_CAUSE_UNKNOWN = "unknown"
+
+# Pattern for FIM_EXIT_CAUSE printed by FIMController SimObject
+FIM_EXIT_CAUSE_PATTERN = re.compile(r"FIM_EXIT_CAUSE:\s*(.+)")
+
+# Pattern for gem5's standard exit line
+GEM5_EXIT_PATTERN = re.compile(r"Exiting @ tick \d+ because (.+)")
+
+# stats.txt key patterns
+STATS_PATTERN = re.compile(r"^([\w.]+)\s+([^\s#]+)")
+
+# The cache geometry and its CLI arguments: the `cache_config` Setting is
+# read by the gem5 View (fim.core.gem5_launch).
+from fim.core.gem5_launch import (DEFAULT_CACHE_CONFIG, cache_args,  # noqa: E402,F401
+                                  default_cache_geometry)
+from fim.core.machine_binding import gem5_machine  # noqa: E402
+
+
+@dataclass
+class FaultSpec:
+    """Specification for a single fault injection in gem5."""
+
+    target_type: str  # register, cache, memory
+    target_name: str  # register ABI name (a0, sp) or cache level (l1d, l1i, l2)
+    fault_model: str  # bit_flip, stuck_at_0, stuck_at_1
+    fault_mask: int  # bit mask (0 = random single bit)
+    instruction_count: int  # instruction count at which to inject
+    warmup_instructions: int = DEFAULT_WARMUP_INSTRUCTIONS
+    # Cache slot. None = let C++ pick a random slot. Set to a
+    # non-negative int to target a specific cache slot. Range validation lives in CacheCampaign.
+    cache_set: Optional[int] = None
+    cache_way: Optional[int] = None
+    # The byte of the line, drawn from the campaign seed. None = gem5 draws.
+    cache_byte: Optional[int] = None
+    # Seed of the DRAM injector's own draws (address, bits), derived from
+    # the campaign seed and the injection id. None = gem5 seeds from the
+    # injection instant.
+    dram_seed: Optional[int] = None
+
+
+class GEM5Controller:
+    """Subprocess-based gem5 driver.
+
+    Launches gem5 as isolated subprocesses - one per golden run or injection.
+    Parses gem5 output files (stats.txt, simout, injection report JSON).
+    Transparently uses native execution or Docker fallback.
+    """
+
+    def __init__(
+        self,
+        gem5_binary: Optional[str] = None,
+        golden_config: Optional[str] = None,
+        inject_config: Optional[str] = None,
+        cpu_model: str = DEFAULT_CPU_MODEL,
+        # The CPU clock the board or the campaign states; None
+        # leaves the config script's own (1GHz) and passes nothing.
+        cpu_clock: Optional[str] = None,
+        cache_config: Optional[Dict] = None,
+        memory_size: str = DEFAULT_MEMORY_SIZE,
+        timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS,
+        max_ticks: int = DEFAULT_MAX_TICKS,
+        # Memory-backend selection plumbed to the gem5 Python config
+        mem_backend: str = "gem5_builtin",
+        dramsim3_ini: Optional[str] = None,
+        nvmain_config: Optional[str] = None,
+        # CPU count forwarded to fim_inject_ruby.py (--num-cpus).
+        # 1 is a single-core run.
+        num_cpus: int = 1,
+        # Simulator package image with the binary and
+        # config scripts INSIDE it (hfim-sim-gem5). When set, gem5_binary and
+        # the config scripts are in-image paths and only the run's own host
+        # dirs are mounted.
+        docker_image: Optional[str] = None,
+        docker_env: Optional[Dict[str, str]] = None,
+    ):
+        """Initialize GEM5Controller.
+
+        Args:
+            gem5_binary: Path to gem5 binary. Falls back to FIM_GEM5_BINARY
+                         env var, then DEFAULT_GEM5_BINARY.
+            golden_config: Path to fim_golden.py config script.
+            inject_config: Path to fim_inject.py config script.
+            cpu_model: CPU model for injection runs (TimingSimpleCPU, MinorCPU, etc.).
+            cpu_clock: CPU clock (e.g. "1GHz"); None passes no --cpu-clock.
+            cache_config: Cache hierarchy configuration dict.
+            memory_size: Memory size string (e.g. "256MB").
+            timeout_seconds: Subprocess timeout in seconds.
+            max_ticks: Maximum simulation ticks (0 = unlimited).
+        """
+        # A campaign hands the bound binary (fim.core.machine_binding); a
+        # controller built without one takes the machine's own the same way.
+        if not gem5_binary:
+            from fim.core.machine_binding import gem5_binding
+            gem5_binary = gem5_binding({}).binary
+        self.gem5_binary = gem5_binary
+        self.golden_config = golden_config
+        self.inject_config = inject_config
+        self.cpu_model = cpu_model
+        self.cpu_clock = cpu_clock
+        self.cache_config = cache_config if cache_config is not None else default_cache_geometry()
+        self.memory_size = memory_size
+        self.timeout_seconds = timeout_seconds
+        self.max_ticks = max_ticks
+        self.mem_backend = mem_backend
+        self.dramsim3_ini = dramsim3_ini
+        self.num_cpus = int(num_cpus or 1)
+        self._package_image = docker_image
+        self._package_env = dict(docker_env or {})
+        self.nvmain_config = nvmain_config
+        self._docker_image = ""  # set by _detect_execution_mode if MODE_DOCKER_HOSTBIN
+
+        self._mode = self._detect_execution_mode()
+        logger.info(
+            "GEM5Controller initialized: mode=%s, binary=%s, cpu=%s",
+            self._mode, self.gem5_binary, self.cpu_model,
+        )
+
+    @property
+    def execution_mode(self) -> str:
+        """Return current execution mode ('native' or 'docker')."""
+        return self._mode
+
+    def _detect_execution_mode(self) -> str:
+        """Detect whether to use native, docker_hostbin, or plain docker mode.
+
+        Priority:
+          1. If FIM_GEM5_IMAGE is set AND gem5 binary exists → docker_hostbin
+             (bind-mount host binary into a container with matching libpython).
+             This is the canonical path for our deployment: gem5 was built
+             inside ghcr.io/gem5/ubuntu-22.04_all-dependencies:v23-0 which has
+             libpython3.10; the host runs python3.11.
+          2. Else if binary exists → native (assume host libs match).
+          3. Else if docker available → docker fallback (fim-gem5 image).
+          4. Else RuntimeError.
+        """
+        if self._package_image:
+            logger.info("Using simulator package image %s (binary %s inside)",
+                        self._package_image, self.gem5_binary)
+            self._docker_image = self._package_image
+            return MODE_DOCKER_IMAGE
+        image = gem5_machine().image
+        if image and os.path.isfile(self.gem5_binary):
+            logger.info(
+                "Using docker_hostbin mode: binary=%s image=%s",
+                self.gem5_binary, image,
+            )
+            self._docker_image = image
+            return MODE_DOCKER_HOSTBIN
+
+        if os.path.isfile(self.gem5_binary):
+            logger.debug("Native gem5 binary found at %s", self.gem5_binary)
+            return MODE_NATIVE
+
+        if shutil.which("docker"):
+            logger.info(
+                "gem5 binary not found at %s, using Docker fallback",
+                self.gem5_binary,
+            )
+            return MODE_DOCKER
+
+        raise RuntimeError(
+            f"gem5 not available: binary not found at '{self.gem5_binary}' "
+            f"and Docker is not installed. Install gem5 natively or via Docker."
+        )
+
+    def _build_native_cmd(
+        self, config_script: str, outdir: str, extra_args: List[str]
+    ) -> List[str]:
+        """Build command list for native gem5 execution."""
+        cmd = [self.gem5_binary, f"--outdir={outdir}", config_script]
+        cmd.extend(extra_args)
+        return cmd
+
+    def _build_docker_hostbin_cmd(
+        self, config_script: str, outdir: str, extra_args: List[str],
+        volume_mounts: Optional[Dict[str, str]] = None,
+    ) -> List[str]:
+        """Bind-mount host gem5 dir into FIM_GEM5_IMAGE and invoke the binary.
+
+        Used when the gem5 binary was built inside a specific container image
+        (e.g. ghcr.io/gem5/ubuntu-22.04_all-dependencies:v23-0) with a libpython
+        version that doesn't match the host. We bind the absolute binary path
+        in unchanged so it can dlopen its build-time libs.
+        """
+        abs_outdir = os.path.abspath(outdir)
+        abs_config = os.path.abspath(config_script)
+        config_dir = os.path.dirname(abs_config)
+        gem5_root = os.path.dirname(os.path.dirname(os.path.dirname(self.gem5_binary)))
+        # gem5_root = .../nv-gem5; build/RISCV/gem5.opt is 3 dirs below
+        machine = gem5_machine()
+        ld_path = machine.ld_path
+
+        cmd = [
+            "docker", "run", "--rm",
+            "--user", f"{os.getuid()}:{os.getgid()}",
+            "-e", "PYTHONIOENCODING=utf-8",
+            "-e", "LC_ALL=C.UTF-8",
+            "-e", "LANG=C.UTF-8",
+            # fim_inject_ruby resolves gem5's stock configs/
+            # via FIM_GEM5_CONFIGS; pass it through when the export sets it.
+            *(
+                ["-e", f"FIM_GEM5_CONFIGS={fim_gem5_configs}"]
+                if (fim_gem5_configs := machine.configs)
+                else []
+            ),
+            "-v", f"{gem5_root}:{gem5_root}",
+            "-v", f"{abs_outdir}:{abs_outdir}",
+            "-v", f"{config_dir}:{config_dir}:ro",
+        ]
+        if ld_path:
+            cmd.extend(["-e", f"LD_LIBRARY_PATH={ld_path}"])
+        if volume_mounts:
+            for host_path, container_path in volume_mounts.items():
+                # Skip empty paths - gem5 campaigns without checkpoints pass
+                # checkpoint_dir="" which would produce a malformed -v spec.
+                if not host_path or not container_path:
+                    continue
+                abs_host = os.path.abspath(host_path)
+                cmd.extend(["-v", f"{abs_host}:{container_path}"])
+        cmd.extend([
+            self._docker_image,
+            self.gem5_binary,
+            f"--outdir={abs_outdir}",
+            abs_config,
+        ])
+        cmd.extend(extra_args)
+        return cmd
+
+    def _build_docker_image_cmd(
+        self, config_script: str, outdir: str, extra_args: List[str],
+        volume_mounts: Optional[Dict[str, str]] = None,
+    ) -> List[str]:
+        """Run the binary that lives INSIDE a simulator package image.
+
+        Only the run's host directories are mounted (output dir, ELF dir,
+        any extra mounts such as a DRAMsim3 ini dir); the binary, the
+        config scripts and the simulator libraries come from the image,
+        so what runs is exactly what the manifest version says.
+        """
+        abs_outdir = os.path.abspath(outdir)
+        cmd = [
+            "docker", "run", "--rm",
+            "--user", f"{os.getuid()}:{os.getgid()}",
+            "-e", "PYTHONIOENCODING=utf-8",
+            "-e", "LC_ALL=C.UTF-8",
+            "-e", "LANG=C.UTF-8",
+            "-v", f"{abs_outdir}:{abs_outdir}",
+        ]
+        for k, v in self._package_env.items():
+            cmd.extend(["-e", f"{k}={v}"])
+        if volume_mounts:
+            for host_path, container_path in volume_mounts.items():
+                if not host_path or not container_path:
+                    continue
+                cmd.extend(["-v", f"{os.path.abspath(host_path)}:{container_path}"])
+        cmd.extend([
+            self._package_image,
+            self.gem5_binary,
+            f"--outdir={abs_outdir}",
+            config_script,
+        ])
+        cmd.extend(extra_args)
+        return cmd
+
+    def _build_docker_cmd(
+        self, config_script: str, outdir: str, extra_args: List[str],
+        volume_mounts: Optional[Dict[str, str]] = None,
+    ) -> List[str]:
+        """Build command list for Docker-based gem5 execution.
+
+        Mounts the output directory and any additional paths as volumes
+        so gem5 output appears on the host filesystem.
+        """
+        # Resolve paths to absolute for Docker volume mounts
+        abs_outdir = os.path.abspath(outdir)
+        abs_config = os.path.abspath(config_script)
+        config_dir = os.path.dirname(abs_config)
+
+        cmd = [
+            "docker", "run", "--rm",
+            "-v", f"{abs_outdir}:{abs_outdir}",
+            "-v", f"{config_dir}:{config_dir}:ro",
+        ]
+
+        # Mount additional volumes (benchmarks, golden checkpoints, etc.)
+        if volume_mounts:
+            for host_path, container_path in volume_mounts.items():
+                if not host_path or not container_path:
+                    continue
+                abs_host = os.path.abspath(host_path)
+                cmd.extend(["-v", f"{abs_host}:{container_path}"])
+
+        cmd.extend([
+            DOCKER_IMAGE,
+            "gem5.opt",
+            f"--outdir={abs_outdir}",
+            abs_config,
+        ])
+        cmd.extend(extra_args)
+        return cmd
+
+    def _run_subprocess(
+        self,
+        config_script: str,
+        outdir: str,
+        extra_args: List[str],
+        timeout: Optional[int] = None,
+        volume_mounts: Optional[Dict[str, str]] = None,
+    ) -> Tuple[Optional[subprocess.CompletedProcess], bool, float]:
+        """Run a gem5 subprocess, handling timeouts.
+
+        Returns:
+            Tuple of (CompletedProcess or None, timed_out, execution_time).
+        """
+        if timeout is None:
+            timeout = self.timeout_seconds
+
+        os.makedirs(outdir, exist_ok=True)
+
+        if self._mode == MODE_NATIVE:
+            cmd = self._build_native_cmd(config_script, outdir, extra_args)
+        elif self._mode == MODE_DOCKER_IMAGE:
+            cmd = self._build_docker_image_cmd(
+                config_script, outdir, extra_args, volume_mounts)
+        elif self._mode == MODE_DOCKER_HOSTBIN:
+            cmd = self._build_docker_hostbin_cmd(
+                config_script, outdir, extra_args, volume_mounts
+            )
+        else:
+            cmd = self._build_docker_cmd(
+                config_script, outdir, extra_args, volume_mounts
+            )
+
+        logger.info("Running gem5: %s", " ".join(cmd))
+        start_time = time.monotonic()
+
+        # Write gem5 stdout/stderr to log files, not a capture_output
+        # PIPE: with a PIPE, gem5's output writes deadlock during the
+        # Py_FinalizeEx segfault teardown and stats.txt + checkpoint
+        # never reach disk. File-backed streams let the C++ flush its
+        # emit-then-segfault sequence cleanly.
+        stdout_log = os.path.join(outdir, "gem5_stdout.log")
+        stderr_log = os.path.join(outdir, "gem5_stderr.log")
+        try:
+            with open(stdout_log, "wb") as out_f, open(stderr_log, "wb") as err_f:
+                result = subprocess.run(
+                    cmd,
+                    stdout=out_f,
+                    stderr=err_f,
+                    timeout=timeout,
+                )
+            # Re-attach captured output to the result for downstream
+            # parsers (text=True semantics).
+            with open(stdout_log, "r", errors="replace") as f:
+                result.stdout = f.read()
+            with open(stderr_log, "r", errors="replace") as f:
+                result.stderr = f.read()
+            elapsed = time.monotonic() - start_time
+            logger.debug(
+                "gem5 exited with code %d in %.1fs", result.returncode, elapsed
+            )
+            return result, False, elapsed
+
+        except subprocess.TimeoutExpired as exc:
+            elapsed = time.monotonic() - start_time
+            logger.warning("gem5 subprocess timed out after %.1fs", elapsed)
+            # Kill any child processes that may linger
+            if exc.stdout is not None or exc.stderr is not None:
+                logger.debug(
+                    "Partial stdout: %s",
+                    (exc.stdout or b"")[:500] if isinstance(exc.stdout, bytes)
+                    else (exc.stdout or "")[:500],
+                )
+            return None, True, elapsed
+
+    def run_golden(
+        self,
+        benchmark_elf: str,
+        max_instructions: int,
+        output_dir: str,
+        checkpoint_at_end: bool = True,
+        timeout: Optional[int] = None,
+        fim_init_addr: int = 0,
+        fim_exit_addr: int = 0,
+        state_dump_path: Optional[str] = None,
+        observable_vars: Optional[str] = None,
+    ) -> GoldenResult:
+        """Run a golden (fault-free) simulation.
+
+        Launches gem5 with fim_golden.py config, runs the benchmark to
+        completion (or max_instructions), and creates a checkpoint.
+
+        Args:
+            benchmark_elf: Path to the benchmark ELF binary.
+            max_instructions: Maximum instruction count (0 = run to completion).
+            output_dir: Directory for gem5 output (m5out/, checkpoints/).
+            checkpoint_at_end: Whether to checkpoint at program exit.
+            timeout: Override default timeout in seconds.
+            fim_init_addr: ELF address of `fim_init` symbol. When non-zero
+                FIMController installs a RetiredInstsPC probe and snapshots
+                committedInsts at first hit; the value lands in
+                state_dump.json's `fim_init_icount`.
+            fim_exit_addr: ELF address of `fim_exit` symbol. Same semantics.
+            state_dump_path: Where FIMController should emit its state +
+                window-anchor JSON. None = derive `<m5out_dir>/state_dump.json`.
+
+        Returns:
+            GoldenResult with reference output, instruction count, and
+            checkpoint directory.
+
+        Raises:
+            FileNotFoundError: If golden config script is not set.
+            RuntimeError: If gem5 subprocess fails unexpectedly.
+        """
+        if not self.golden_config:
+            raise FileNotFoundError(
+                "Golden config script path not set. "
+                "Pass golden_config to GEM5Controller constructor."
+            )
+
+        m5out_dir = os.path.join(output_dir, "m5out")
+        checkpoint_dir = os.path.join(output_dir, "checkpoints")
+
+        # Ruby-topology golden. A multi-hart Ruby campaign's
+        # reference run must be the same topology and CPU count as the
+        # injection runs (the SE clone() contract needs the second CPU,
+        # and cpu0's retired-instruction clock depends on the memory
+        # model), so it runs fim_inject_ruby.py with the fault armed at
+        # an instant the program never reaches. Single-CPU goldens take
+        # the classic fim_golden.py route.
+        ruby_golden = (
+            self.num_cpus > 1
+            and bool(self.inject_config)
+            and self.inject_config.endswith("fim_inject_ruby.py")
+        )
+        if ruby_golden:
+            config_script = self.inject_config
+            checkpoint_at_end = False  # SE Ruby: no checkpoint restore path
+            extra_args = [
+                f"--cmd={benchmark_elf}",
+                f"--cpu-type={self.cpu_model}",
+                f"--mem-size={self.memory_size}",
+                f"--num-cpus={self.num_cpus}",
+                "--fault-type=ruby_directory",
+                "--fault-target=ruby_directory",
+                "--fault-mask=1",
+                "--inject-at-instr=4000000000000",
+                "--warmup-instr=0",
+                "--ruby-target-addr=0x8",
+                "--injection-report="
+                + os.path.join(m5out_dir, "golden_unarmed_report.json"),
+            ]
+        else:
+            config_script = self.golden_config
+            extra_args = [
+                f"--cmd={benchmark_elf}",
+                # The CPU the gem5 View derives, the one the injections
+                # run and the Golden Record names, so a cache target's
+                # reference runs on the same CPU as its injections.
+                f"--cpu-type={self.cpu_model}",
+                f"--mem-size={self.memory_size}",
+                f"--checkpoint-dir={checkpoint_dir}",
+            ]
+            if max_instructions > 0:
+                extra_args.append(f"--max-insts={max_instructions}")
+
+        if checkpoint_at_end:
+            extra_args.append("--checkpoint-at-end")
+
+        # Computation-window probes. We always set up the
+        # state_dump path (golden needs it to capture observables AND
+        # the icount fields). Symbols are passed in by the campaign
+        # layer from the ELF parser; 0 disables the probe per the C++
+        # contract.
+        if state_dump_path is None:
+            state_dump_path = os.path.join(m5out_dir, "state_dump.json")
+        extra_args.append(f"--state-dump={state_dump_path}")
+        if observable_vars:
+            # The golden needs the same --observable-vars wiring
+            # as injection runs, otherwise FIMController dumps state with
+            # an empty variables block and the bridge produces a 0-variable
+            # observable_state.json that silently masks every campaign row.
+            extra_args.append(f"--observable-vars={observable_vars}")
+        if fim_init_addr:
+            extra_args.append(f"--fim-init-addr=0x{fim_init_addr:x}")
+        if fim_exit_addr:
+            extra_args.append(f"--fim-exit-addr=0x{fim_exit_addr:x}")
+
+        # The machine the injections run: the clock and the caches, on
+        # the Ruby route too, so the Ruby golden runs the campaign's cache
+        # geometry and not gem5's stock Ruby one (64kB L1D, 2MB L2).
+        extra_args.extend(self._machine_args())
+        # Mem-backend args. A single-CPU golden executes through
+        # fim_golden.py, whose parser has no --mem-type (the Ruby-only arg
+        # _mem_backend_args emits when is_ruby=True), so is_ruby is False
+        # there. The multi-CPU Ruby-topology reference run (ruby_golden
+        # above) is fim_inject_ruby.py with no fault armed, and takes the
+        # Ruby args.
+        extra_args.extend(self._mem_backend_args(is_ruby=ruby_golden))
+
+        volume_mounts = {}
+        elf_dir = os.path.dirname(os.path.abspath(benchmark_elf))
+        if elf_dir:
+            volume_mounts[elf_dir] = elf_dir
+        # checkpoint_dir is a sibling of m5out_dir, NOT a
+        # child. The default _build_docker_hostbin_cmd only bind-mounts
+        # m5out_dir, so the C++ side fails to write the checkpoint
+        # (which is what every subsequent injection restores from).
+        # Explicitly add the parent so both m5out/ and checkpoints/ are
+        # writable inside the container.
+        if checkpoint_at_end:
+            abs_ckp = os.path.abspath(checkpoint_dir)
+            os.makedirs(abs_ckp, exist_ok=True)
+            volume_mounts[abs_ckp] = abs_ckp
+        # Same mem-backend INI mounts as run_injection, so DRAMsim3/NVMain
+        # can open the config from inside the container.
+        if self.mem_backend == "dramsim3" and self.dramsim3_ini:
+            ini_dir = os.path.dirname(os.path.abspath(self.dramsim3_ini))
+            if ini_dir:
+                volume_mounts[ini_dir] = ini_dir
+        if self.mem_backend == "nvmain" and getattr(self, "nvmain_config", None):
+            nv_dir = os.path.dirname(os.path.abspath(self.nvmain_config))
+            if nv_dir:
+                volume_mounts[nv_dir] = nv_dir
+
+        result, timed_out, elapsed = self._run_subprocess(
+            config_script=config_script,
+            outdir=m5out_dir,
+            extra_args=extra_args,
+            timeout=timeout,
+            volume_mounts=volume_mounts,
+        )
+
+        if timed_out:
+            raise RuntimeError(
+                f"Golden run timed out after {elapsed:.1f}s. A numeric timeout in "
+                f"the campaign is also the Golden's wall cap: raise it, or reduce "
+                f"max_instructions."
+            )
+
+        # gem5 v23 SE-mode hits a Py_FinalizeEx segfault at teardown
+        # which produces returncode 127 even when the simulation ran
+        # successfully (stats.txt + checkpoint both emit BEFORE the
+        # teardown crashes). Mirror the run_injection tolerance: only fail
+        # if stats.txt is missing/empty.
+        stats_file = os.path.join(m5out_dir, "stats.txt")
+        simout_file = os.path.join(m5out_dir, "simout")
+        stats_ok = os.path.isfile(stats_file) and os.path.getsize(stats_file) > 0
+
+        if result and result.returncode != 0 and not stats_ok:
+            stderr_excerpt = (result.stderr or "")[:500]
+            raise RuntimeError(
+                f"Golden run failed with exit code {result.returncode} "
+                f"AND no stats.txt: {stderr_excerpt}"
+            )
+
+        # Parse outputs
+        stats = self.parse_stats(stats_file)
+        simout = self.get_uart_output(m5out_dir)
+        total_insts = int(stats.get("simInsts", 0))
+
+        # Harvest fim_init / fim_exit committed-inst counts from
+        # FIMController's state_dump.json. The SimObject's PC probe
+        # gives the true workload window; `stats.txt::simInsts` also
+        # counts loader + libc init + atexit noise.
+        #
+        # Schema invariants (see fim_controller.cc::dumpState):
+        #   - state_dump.json's top-level keys include
+        #     `fim_init_icount`, `fim_exit_icount`, `total_committed_insts`.
+        #   - UINT64_MAX sentinel = probe didn't fire. Treat as "unset"
+        #     and fall back to stats.txt::simInsts with a logged warning.
+        ICOUNT_UNSET = (1 << 64) - 1
+        fim_init_icount = 0
+        # Track exit-probe-fired separately from
+        # total_insts. fim_exit_icount stays None when the probe
+        # didn't fire so downstream consumers don't read a value
+        # that's actually just simInsts. total_insts still gets
+        # tightened to the probe value when available so the
+        # injection-window upper bound semantics are unchanged.
+        fim_exit_icount: Optional[int] = None
+        try:
+            with open(state_dump_path, "r") as f:
+                dump = json.load(f)
+            raw_init = dump.get("fim_init_icount", ICOUNT_UNSET)
+            raw_exit = dump.get("fim_exit_icount", ICOUNT_UNSET)
+            if raw_init != ICOUNT_UNSET:
+                fim_init_icount = int(raw_init)
+            else:
+                logger.warning(
+                    "Golden state_dump missing fim_init_icount - was the "
+                    "workload built with the gem5-se fim_init stub? "
+                    "Falling back to fim_init_icount=0 (entire run window)."
+                )
+            if raw_exit != ICOUNT_UNSET:
+                fim_exit_icount = int(raw_exit)
+                # Use exit's committed count as the upper bound of the
+                # workload's instruction window - strictly tighter than
+                # simInsts, which counts the atexit/_exit syscall path.
+                total_insts = fim_exit_icount
+            else:
+                logger.warning(
+                    "Golden state_dump missing fim_exit_icount - workload "
+                    "may have crashed pre-exit. Falling back to "
+                    "stats.txt::simInsts (=%d) as upper bound.",
+                    total_insts,
+                )
+        except (FileNotFoundError, json.JSONDecodeError, KeyError) as e:
+            logger.warning(
+                "Could not harvest fim_init/fim_exit icount from %s (%s). "
+                "Falling back to bounds [0, simInsts].",
+                state_dump_path, e,
+            )
+
+        return GoldenResult(
+            output=simout,
+            total_instructions=total_insts,
+            fim_init_icount=fim_init_icount,
+            checkpoint_dir=checkpoint_dir,
+            trace=stats,
+            observable_state=None,
+            fim_exit_icount=fim_exit_icount,
+            # The golden's wall time, so `timeout: auto`
+            # scales from it as on QEMU instead of falling to the floor.
+            execution_time=elapsed,
+        )
+
+    def run_injection(
+        self,
+        benchmark_elf: str,
+        checkpoint_dir: str,
+        fault_spec: FaultSpec,
+        output_dir: str,
+        timeout: Optional[int] = None,
+        state_dump: bool = False,
+        observable_vars: Optional[str] = None,
+        dump_cache_dirty: bool = False,
+        fim_init_addr: int = 0,
+        fim_exit_addr: int = 0,
+        # DRAM physics fault model + parameters.
+        dram_error_model: str = "none",
+        dram_multi_bit_count: int = 2,
+        dram_row_size: int = 8192,
+        dram_ecc_enabled: bool = False,
+        # Cache ECC opt-in. Default off.
+        cache_ecc_enabled: bool = False,
+        cache_ecc_scope: str = "data",
+        # ECC check-bit injection.
+        check_bit_fault: bool = False,
+        # Per-level ECC policy. None = inherit global.
+        cache_ecc_policy_l1d: Optional[str] = None,
+        cache_ecc_policy_l1i: Optional[str] = None,
+        cache_ecc_policy_l2: Optional[str] = None,
+        # Transient vs permanent fault re-application.
+        fault_persistence: str = "transient",
+        # Ruby coherence target address. Forwarded as
+        # --ruby-target-addr=0x... to fim_inject_ruby.py only when
+        # non-zero. Ignored by the classic fim_inject.py argparse,
+        # so passing through unconditionally would error on it -
+        # gate on the value being set.
+        ruby_target_addr: int = 0,
+        # Icount hang cutoff. Absolute instruction ceiling
+        # (factor x golden_icount) at which gem5 stops the injection run and
+        # reports exit cause max_insts - the native equivalent of the QEMU
+        # icount-plugin hang trigger. 0 = no cutoff (run to completion). This is the gem5 resolution of hang_icount_factor; the QEMU
+        # resolution is the plugin hang_icount arg. Same semantic, two
+        # mechanisms.
+        hang_max_insts: int = 0,
+    ) -> InjectionRun:
+        """Run a single fault injection.
+
+        Launches gem5 with fim_inject.py config, restores from checkpoint,
+        configures the FIMController SimObject with fault parameters, and
+        runs to completion.
+
+        Args:
+            benchmark_elf: Path to the benchmark ELF binary.
+            checkpoint_dir: Path to golden checkpoint directory.
+            fault_spec: Fault specification (type, target, model, mask, timing).
+            output_dir: Directory for this injection's gem5 output.
+            timeout: Override default timeout in seconds.
+
+        Returns:
+            InjectionRun with execution outcome.
+
+        Raises:
+            FileNotFoundError: If inject config script is not set.
+        """
+        if not self.inject_config:
+            raise FileNotFoundError(
+                "Inject config script path not set. "
+                "Pass inject_config to GEM5Controller constructor."
+            )
+
+        injection_report = os.path.join(output_dir, "injection_report.json")
+
+        # Only request checkpoint restore when a checkpoint path is
+        # actually provided. The campaign may leave checkpoint_dir empty;
+        # --checkpoint-restore=1 with checkpoint-dir="" makes gem5
+        # "restore from anywhere" and segfault in cache injection
+        # campaigns, which need the warm cache state from real execution.
+        extra_args = [
+            f"--cmd={benchmark_elf}",
+            f"--cpu-type={self.cpu_model}",
+            f"--mem-size={self.memory_size}",
+            f"--checkpoint-dir={checkpoint_dir}",
+        ]
+        if checkpoint_dir:
+            extra_args.append("--checkpoint-restore=1")
+        extra_args += [
+            f"--fault-type={fault_spec.target_type}",
+            f"--fault-target={fault_spec.target_name}",
+            f"--fault-mask={fault_spec.fault_mask}",
+            f"--fault-model={fault_spec.fault_model}",
+            f"--inject-at-instr={fault_spec.instruction_count}",
+            f"--warmup-instr={fault_spec.warmup_instructions}",
+            f"--injection-report={injection_report}",
+        ]
+
+        # Arm the icount hang cutoff natively. gem5 stops at
+        # --max-insts and surfaces exit cause max_insts, which the campaign
+        # maps to the TIMEOUT outcome, matching SOFIA's hang detection.
+        if hang_max_insts > 0:
+            extra_args.append(f"--max-insts={hang_max_insts}")
+
+        if state_dump:
+            state_dump_path = os.path.join(output_dir, "state_dump.json")
+            extra_args.append(f"--state-dump={state_dump_path}")
+
+        if observable_vars:
+            extra_args.append(f"--observable-vars={observable_vars}")
+
+        if dump_cache_dirty:
+            extra_args.append("--dump-cache-dirty")
+
+        # DRAM physics fault model. The C++ FIMController
+        # implements single_bit / multi_bit / row / retention against
+        # the configured DRAM row size. Default "none" downgrades to
+        # the standard memory-bit-flip path (still calls
+        # applyDramFaultModel internally with model=single_bit).
+        if dram_error_model and dram_error_model != "none":
+            extra_args.append(f"--dram-error-model={dram_error_model}")
+            if dram_error_model == "multi_bit":
+                extra_args.append(f"--dram-mbu-count={dram_multi_bit_count}")
+            if dram_error_model == "row":
+                extra_args.append(f"--dram-row-size={dram_row_size}")
+            if dram_ecc_enabled:
+                extra_args.append("--dram-ecc")
+
+        # Cache ECC opt-in. Only emit when enabled so ECC-off cache
+        # campaigns carry no ECC flags on their cmdline.
+        if cache_ecc_enabled:
+            extra_args.append("--cache-ecc")
+            extra_args.append(f"--cache-ecc-scope={cache_ecc_scope}")
+
+        # Check-bit fault flag. Also auto-set by
+        # fim_inject.py when fault_target starts with ecc_parity_.
+        if check_bit_fault:
+            extra_args.append("--check-bit-fault")
+
+        # Per-level ECC policy. Only emit when set, so ECC-on
+        # campaigns without a per-level policy carry no extra flags.
+        for arg_name, val in (
+            ("--cache-ecc-policy-l1d", cache_ecc_policy_l1d),
+            ("--cache-ecc-policy-l1i", cache_ecc_policy_l1i),
+            ("--cache-ecc-policy-l2", cache_ecc_policy_l2),
+        ):
+            if val:
+                extra_args.append(f"{arg_name}={val}")
+
+        # Fault persistence. "transient" (default) is
+        # one-shot; "permanent" re-applies on every cycle (used for
+        # stuck-bit-across-workload studies).
+        if fault_persistence and fault_persistence != "transient":
+            extra_args.append(f"--fault-persistence={fault_persistence}")
+
+        # Pass window anchors so injection_report.json
+        # carries fim_init_icount / fim_exit_icount. Useful for
+        # diagnostics + symmetry with golden runs.
+        if fim_init_addr:
+            extra_args.append(f"--fim-init-addr=0x{fim_init_addr:x}")
+        if fim_exit_addr:
+            extra_args.append(f"--fim-exit-addr=0x{fim_exit_addr:x}")
+
+        # Ruby coherence target address. Only emitted when
+        # non-zero AND inject_config points at fim_inject_ruby.py.
+        # The classic fim_inject.py's argparse doesn't accept this
+        # flag, so gating prevents accidental crash on non-Ruby runs.
+        if ruby_target_addr and self.inject_config and \
+                self.inject_config.endswith("fim_inject_ruby.py"):
+            extra_args.append(f"--ruby-target-addr=0x{ruby_target_addr:x}")
+
+        if self.max_ticks > 0:
+            extra_args.append(f"--max-ticks={self.max_ticks}")
+
+        # Per-set/way cache targeting. The C++ side picks
+        # random when the flags are absent.
+        # When set, fim_inject.py is expected to forward to
+        # FIMController params. Forwarding is harmless on older gem5.opt
+        # builds that don't yet know the flag: fim_inject.py's argparse
+        # would barf - so guard on the FaultSpec field being set.
+        if getattr(fault_spec, "cache_set", None) is not None:
+            extra_args.append(f"--cache-set={fault_spec.cache_set}")
+        if getattr(fault_spec, "cache_way", None) is not None:
+            extra_args.append(f"--cache-way={fault_spec.cache_way}")
+        if getattr(fault_spec, "cache_byte", None) is not None:
+            extra_args.append(f"--cache-byte={fault_spec.cache_byte}")
+        if getattr(fault_spec, "dram_seed", None) is not None:
+            extra_args.append(f"--dram-seed={fault_spec.dram_seed}")
+
+        # The machine: the clock and the caches.
+        extra_args.extend(self._machine_args())
+        # Mem-backend args (is_ruby: emit --mem-type for the
+        # Ruby script; see _mem_backend_args docstring)
+        extra_args.extend(self._mem_backend_args(
+            is_ruby=self.inject_config.endswith("fim_inject_ruby.py"),
+            stats_dir=os.path.dirname(injection_report)))
+        # Multi-hart Ruby (bare-metal SMP via the SE clone()
+        # contract). Only the Ruby script accepts --num-cpus.
+        if self.num_cpus > 1 and \
+                self.inject_config.endswith("fim_inject_ruby.py"):
+            extra_args.append(f"--num-cpus={self.num_cpus}")
+        # Pin the NVM tag-store stats next to the injection
+        # artifacts. Without an explicit path the C++ side falls back to
+        # its process CWD (inside the ephemeral runtime container), so
+        # the JSON never reaches the host outdir.
+        if self.mem_backend == "nvmain" and \
+                self.inject_config.endswith("fim_inject_ruby.py"):
+            extra_args.append(
+                "--nvmain-tag-store-output="
+                f"{os.path.dirname(injection_report)}/tagstore_stats.json")
+
+        volume_mounts = {
+            checkpoint_dir: checkpoint_dir,
+        }
+        elf_dir = os.path.dirname(os.path.abspath(benchmark_elf))
+        if elf_dir:
+            volume_mounts[elf_dir] = elf_dir
+        # Bind-mount the DRAMsim3 INI directory so the controller can
+        # open() the config from inside the container at the same path.
+        if self.mem_backend == "dramsim3" and self.dramsim3_ini:
+            ini_dir = os.path.dirname(os.path.abspath(self.dramsim3_ini))
+            if ini_dir:
+                volume_mounts[ini_dir] = ini_dir
+        # Same for NVMain.
+        if self.mem_backend == "nvmain" and getattr(self, "nvmain_config", None):
+            nv_dir = os.path.dirname(os.path.abspath(self.nvmain_config))
+            if nv_dir:
+                volume_mounts[nv_dir] = nv_dir
+        # Bind-mount the per-injection output dir so state_dump.json and
+        # injection_report.json land on the host file system (carries
+        # the same fix that run_golden got for its checkpoint dir).
+        abs_out = os.path.abspath(output_dir)
+        if abs_out:
+            volume_mounts[abs_out] = abs_out
+
+        result, timed_out, elapsed = self._run_subprocess(
+            config_script=self.inject_config,
+            outdir=output_dir,
+            extra_args=extra_args,
+            timeout=timeout,
+            volume_mounts=volume_mounts,
+        )
+
+        # Parse outputs even on timeout (partial output may exist)
+        stats_file = os.path.join(output_dir, "stats.txt")
+        stats = self.parse_stats(stats_file)
+
+        # gem5 SE-mode prints to the launching shell's stdout/stderr, not to
+        # m5out/simout (which only exists for FS mode with a console redirect).
+        # Use captured subprocess output when the file is empty, so completion
+        # detection ("Exiting @ tick") works for our SE-mode runs.
+        simout = self.get_uart_output(output_dir)
+        if not simout and result is not None:
+            simout = (result.stdout or "") + (result.stderr or "")
+        exit_cause = self.get_exit_cause(simout)
+
+        # Merge injection report into stats if available
+        report = self._read_injection_report(injection_report)
+        if report:
+            stats["injection_report"] = report
+
+        exit_code = result.returncode if result else None
+        # A run is "completed" when gem5's natural stats-dump fired AND the
+        # FIMController wrote its injection report. Both artifacts are
+        # written BEFORE the Py_FinalizeEx teardown segfault that gem5 v23
+        # SE-mode hits on every run, so they're the reliable signal. The
+        # older "Exiting @ tick" stdout check is unreliable - Py segfaults
+        # before the print() reaches stdout.
+        completed = bool(stats) and bool(report)
+        crashed = self._is_crash(exit_cause, exit_code, completed=completed)
+
+        error_message = None
+        # Every injection path writes injection_report.json
+        # at the instant the fault lands, so a run with no report is a
+        # run in which NO fault was written. Whatever happened next
+        # (simulator abort inside the injector, target instruction never
+        # reached, structure had no resident state) is a framework
+        # outcome, not a silicon verdict: it must not become "masked"
+        # (clean exit) or "crash" (abort). Hand the classifier its
+        # infrastructure-failure marker.
+        if not timed_out and not report:
+            error_message = self._no_report_message(
+                crashed, (result.stderr or "")[:500] if result else "")
+        elif result and result.returncode != 0 and not timed_out:
+            stderr_excerpt = (result.stderr or "")[:500]
+            if completed:
+                # gem5 v23 SE-mode atexit segfault - simulation finished and
+                # stats.txt was written, but Py_FinalizeEx crashed during
+                # interpreter teardown. Surface as a soft warning rather than
+                # a hard crash so producer parsers run against the (valid) stats.
+                error_message = (
+                    "gem5 teardown noise (exit %d after successful run): %s"
+                    % (result.returncode, stderr_excerpt)
+                )
+            else:
+                error_message = stderr_excerpt
+
+        return InjectionRun(
+            output=simout,
+            exit_code=exit_code,
+            timed_out=timed_out,
+            crashed=crashed,
+            execution_time=elapsed,
+            error_message=error_message,
+            stats=stats,
+            completed=completed,
+        )
+
+    def parse_stats(self, stats_file: str) -> Dict[str, str]:
+        """Parse gem5 stats.txt into a dictionary.
+
+        gem5 stats.txt format:
+            simSeconds                                   0.000023
+            simTicks                                        22968
+            simInsts                                         5742
+
+        Args:
+            stats_file: Path to gem5 stats.txt file.
+
+        Returns:
+            Dict mapping stat names to their string values.
+            Returns empty dict if file doesn't exist.
+        """
+        if not os.path.isfile(stats_file):
+            logger.debug("Stats file not found: %s", stats_file)
+            return {}
+
+        stats = {}
+        try:
+            with open(stats_file, "r") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line or line.startswith("---") or line.startswith("#"):
+                        continue
+                    match = STATS_PATTERN.match(line)
+                    if match:
+                        stats[match.group(1)] = match.group(2)
+        except OSError as exc:
+            logger.warning("Failed to read stats file %s: %s", stats_file, exc)
+
+        return stats
+
+    def get_uart_output(self, output_dir: str) -> str:
+        """Read simulated program output from gem5 simout file.
+
+        In SE mode, gem5 captures stdout/stderr from the simulated
+        process into the simout file in the output directory.
+
+        Args:
+            output_dir: gem5 output directory containing simout.
+
+        Returns:
+            Program output as a string, or empty string if not found.
+        """
+        simout_path = os.path.join(output_dir, "simout")
+        if not os.path.isfile(simout_path):
+            logger.debug("simout not found: %s", simout_path)
+            return ""
+
+        try:
+            with open(simout_path, "r") as f:
+                return f.read()
+        except OSError as exc:
+            logger.warning("Failed to read simout %s: %s", simout_path, exc)
+            return ""
+
+    def get_exit_cause(self, simout_content: str) -> str:
+        """Parse exit cause from gem5 simulation output.
+
+        Checks for FIM_EXIT_CAUSE (from FIMController SimObject) first,
+        then falls back to gem5's standard exit line.
+
+        Known exit causes:
+        - normal_exit: program exited cleanly
+        - timeout: simulate() tick limit reached
+        - max_insts: instruction count limit reached
+        - injection_complete: FIMController finished injection + execution
+        - unknown: no recognizable exit pattern
+
+        Args:
+            simout_content: Contents of gem5 simout file.
+
+        Returns:
+            Exit cause string.
+        """
+        if not simout_content:
+            return EXIT_CAUSE_UNKNOWN
+
+        # Check for FIM-specific exit cause first (from FIMController SimObject)
+        for line in simout_content.splitlines():
+            fim_match = FIM_EXIT_CAUSE_PATTERN.search(line)
+            if fim_match:
+                return fim_match.group(1).strip()
+
+        # Fall back to gem5 standard exit line
+        for line in simout_content.splitlines():
+            gem5_match = GEM5_EXIT_PATTERN.search(line)
+            if gem5_match:
+                cause = gem5_match.group(1).strip()
+                if "exiting with last active thread context" in cause:
+                    return EXIT_CAUSE_NORMAL
+                if "simulate() limit reached" in cause:
+                    return EXIT_CAUSE_TIMEOUT
+                if "a thread reached the max instruction count" in cause:
+                    return EXIT_CAUSE_MAX_INSTS
+                return cause
+
+        # gem5 panic lines (no "Exiting @ tick" printed because the panic
+        # aborts the simulation event loop). Bit-flips that turn a valid
+        # register value into an unmapped pointer trip these on the next
+        # load/store. Surface the panic text so _is_crash() classifies as
+        # CRASH instead of falling through to UNKNOWN (which would mask the
+        # fault as INFRASTRUCTURE_FAILURE or MASKED depending on classifier
+        # state).
+        for line in simout_content.splitlines():
+            low = line.lower()
+            if "panic:" in low or "fatal:" in low:
+                return line.strip()
+
+        return EXIT_CAUSE_UNKNOWN
+
+    def _mem_backend_args(self, is_ruby: bool = False,
+                          stats_dir: str = "") -> List[str]:
+        """Build mem-backend CLI arguments for the gem5 Python config.
+
+        Emits ``--mem-backend=...`` plus the optional
+        ``--dramsim3-ini=...`` / ``--nvmain-config=...`` paths. When
+        mem_backend is the default ``gem5_builtin``, no arg is emitted.
+
+        On the Ruby config script (fim_inject_ruby.py), an
+        nvmain backend additionally emits ``--mem-type=NVMainMemory`` --
+        Ruby selects its directory backing store from --mem-type, and
+        NVMainMemory is an AbstractMemory rather than a DRAMInterface.
+        The classic script does NOT accept --mem-type (no
+        addNoISAOptions), so this is gated on is_ruby.
+        """
+        if self.mem_backend == "gem5_builtin":
+            return []
+        out = [f"--mem-backend={self.mem_backend}"]
+        if self.mem_backend == "dramsim3" and self.dramsim3_ini:
+            out.append(f"--dramsim3-ini={self.dramsim3_ini}")
+        if self.mem_backend == "nvmain" and self.nvmain_config:
+            out.append(f"--nvmain-config={self.nvmain_config}")
+            if is_ruby:
+                out.append("--mem-type=NVMainMemory")
+                # Close the StatsFile asymmetry: the classic path's
+                # _build_mem_ctrl rewrites the NVMain config to point
+                # StatsFile into gem5's outdir; on the Ruby path nobody
+                # did, so NVMainStats.log (per-bank/endurance data) never
+                # reached m5out. The --nvmain-* argv passthrough in
+                # NVMainMemory.__init__ injects this key into the config.
+                if stats_dir:
+                    out.append(
+                        f"--nvmain-StatsFile={stats_dir}/NVMainStats.log")
+        return out
+
+    def _cache_args(self) -> List[str]:
+        """Build cache configuration CLI arguments. Ruby's protocol has an
+        L2 whatever the board says."""
+        return cache_args(self.cache_config, ruby=self._ruby_route())
+
+    def _machine_args(self) -> List[str]:
+        """The CPU clock (when stated) and the cache hierarchy, the same on
+        the golden run and on every injection."""
+        clock = [f"--cpu-clock={self.cpu_clock}"] if self.cpu_clock else []
+        return clock + self._cache_args()
+
+    def _ruby_route(self) -> bool:
+        return bool(self.inject_config) and self.inject_config.endswith("fim_inject_ruby.py")
+
+    def _read_injection_report(self, report_path: str) -> Optional[Dict]:
+        """Read JSON injection report from FIMController SimObject.
+
+        The report contains: fault_type, target, fault_model, fault_mask,
+        original_value, faulty_value, instruction_count, tick.
+
+        Args:
+            report_path: Path to injection_report.json.
+
+        Returns:
+            Parsed JSON dict, or None if file doesn't exist.
+        """
+        if not os.path.isfile(report_path):
+            return None
+
+        try:
+            with open(report_path, "r") as f:
+                return json.load(f)
+        except (OSError, json.JSONDecodeError) as exc:
+            logger.warning(
+                "Failed to read injection report %s: %s", report_path, exc
+            )
+            return None
+
+    @staticmethod
+    def _no_report_message(crashed: bool, stderr_excerpt: str) -> str:
+        """Infrastructure-failure message for a run that wrote no
+        injection_report.json (the fault was never written)."""
+        why = ("simulator aborted before any fault was written"
+               if crashed else
+               "run finished without writing any fault (target never "
+               "reached, or no resident state to flip)")
+        msg = f"infrastructure failure: {why}; no injection_report.json"
+        if stderr_excerpt:
+            msg += f": {stderr_excerpt}"
+        return msg
+
+    @staticmethod
+    def _is_crash(
+        exit_cause: str,
+        exit_code: Optional[int],
+        completed: bool = False,
+    ) -> bool:
+        """Determine if the simulation result indicates a crash.
+
+        A crash is indicated by:
+        - Exit cause containing fault/panic/abort keywords (always)
+        - Non-zero exit code WITHOUT a completed run (otherwise it's gem5 v23
+          SE-mode teardown noise - Py_FinalizeEx segfaults *after* stats.txt
+          has been dumped and "Exiting @ tick" has been printed).
+
+        Args:
+            exit_cause: parsed gem5 exit cause string
+            exit_code: subprocess return code (None on timeout)
+            completed: True iff stats.txt is non-empty AND simout shows
+                       the "Exiting @ tick" line. Caller responsibility.
+        """
+        # The decision lives in the classifier; this wrapper keeps the
+        # controller's call shape while every backend shares one rule.
+        from fim.analysis.classifier import decide_crash
+        return decide_crash(exit_code=exit_code, completed=completed,
+                            exit_cause=exit_cause)
+
+    def is_available(self) -> bool:
+        """Check if gem5 is available (native binary or Docker)."""
+        try:
+            self._detect_execution_mode()
+            return True
+        except RuntimeError:
+            return False

@@ -1,0 +1,20 @@
+# A stub simulator package for SIM-1 and SIM-2.
+name: hfim-sim-stub
+version: 1.0.0
+core: ">=1.1,<2"
+backends: [qemu]
+runtime:
+  docker:
+    image: hfim-sim-stub:1.0.0
+    binary:
+      riscv64: /opt/qemu/bin/qemu-system-riscv64
+    root: /opt/qemu
+  native:
+    install: install.sh
+    binary:
+      riscv64: ${HFIM_SIM_STUB}/bin/qemu-system-riscv64
+    plugins:
+      icount_breakpoint: ${HFIM_SIM_STUB}/lib/libicount_breakpoint.so
+    root: ${HFIM_SIM_STUB}
+env: {}
+firmware: []

@@ -1,0 +1,12 @@
+benchmark: app
+include: app/app.yaml
+simulator_backend: gem5
+seed: 3
+num_injections: 4
+target_types: [cache_l1d, cache_l2]
+fault_model: single_bit_flip
+timeout: 600
+cpu_model: MinorCPU
+mem_backend: dramsim3
+dramsim3_ini: DDR4.ini
+serial_pty: false

@@ -1,0 +1,9 @@
+# Build requirements of the documentation site (mkdocs.yml).
+# Install: python3 -m pip install -r docs/requirements.txt
+mkdocs==1.6.1
+mkdocs-material==9.8.2
+mkdocs-redirects==1.2.3
+mkdocs-github-admonitions-plugin==0.1.2
+pymdown-extensions==13.1.2
+Markdown==3.11.4
+Pygments==2.21.0

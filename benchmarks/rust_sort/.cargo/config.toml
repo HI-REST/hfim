@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
+# SPDX-License-Identifier: MIT
+
+# Target is set by build.sh via --target flag (riscv64 or aarch64)
+
+[profile.release]
+debug = true       # Keep DWARF debug info so FIM can resolve variable addresses
+opt-level = 1      # Light optimisation; keeps fim_init/fim_exit as real symbols
+lto = false

@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
+# SPDX-License-Identifier: MIT
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hfim-server"
+version = "1.7.2"
+description = "HFIM server: API gateway, redis job queue, worker fleet, batch golden pre-pass and completion notifier"
+requires-python = ">=3.10"
+dependencies = [
+    # HFIM 1.15.5 is the first release under the new distribution name.
+    "hfim>=1.15.5,<1.16",
+    "fastapi>=0.110",
+    "uvicorn>=0.27",
+    "redis>=5.0",
+    "pyyaml>=6.0",
+    "httpx>=0.27",
+]
+
+[project.scripts]
+hfim-gateway = "hfim_server.api.__main__:main"
+hfim-worker = "hfim_server.worker.__main__:main"
+hfim-tcp = "hfim_server.tcp.fim_server:main"
+hfim-server = "hfim_server.tokens:main"
+
+[tool.setuptools.packages.find]
+include = ["hfim_server*"]

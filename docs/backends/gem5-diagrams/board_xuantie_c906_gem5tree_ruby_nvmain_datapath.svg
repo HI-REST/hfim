@@ -1,0 +1,1170 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 5430 4180" font-family="Inter, -apple-system, sans-serif">
+  <defs>
+    <style>
+      .title { font-size: 18px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 11px; fill: #64748b; }
+      .objname { font-size: 13px; font-weight: 700; fill: #fff; font-family: 'JetBrains Mono', Menlo, monospace; }
+      .objclass { font-size: 10px; fill: rgba(255,255,255,0.78); font-family: 'JetBrains Mono', Menlo, monospace; font-style: italic; }
+      .pkey { font-size: 10px; fill: #4338ca; font-family: 'JetBrains Mono', Menlo, monospace; font-weight: 600; }
+      .pval { font-size: 10px; fill: #1e293b; font-family: 'JetBrains Mono', Menlo, monospace; }
+      .portlabel { font-size: 9px; fill: #0369a1; font-family: 'JetBrains Mono', Menlo, monospace; font-style: italic; }
+    </style>
+    <filter id="shadow"><feDropShadow dx="0" dy="2" stdDeviation="3" flood-opacity="0.08"/></filter>
+    <marker id="portArrow" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+      <path d="M0,0 L8,3 L0,6 Z" fill="#0369a1"/>
+    </marker>
+  </defs>
+  <rect width="5430" height="4180" fill="#f8fafc"/>
+  <text x="32" y="32" class="title">Ruby MESI_Two_Level + NVMain -- datapath CPU a memoria (podado)</text>
+  <text x="32" y="48" class="subtitle">Generated from gem5 config.json - every SimObject, every scalar param</text>
+  <g transform="translate(32.0,60.0)">
+    <rect width="5350.4" height="4080.0" rx="8" fill="#fff" stroke="#0f172a" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="5350.4" height="32" rx="8" fill="#1e293b"/>
+    <rect y="24" width="5350.4" height="8" fill="#1e293b"/>
+    <text x="12" y="14" class="objname">root</text>
+    <text x="12" y="27" class="objclass">Root</text>
+    <text x="12" y="40.0" class="pkey">full_system</text><text x="84.2" y="40.0" class="pval">= False</text>
+    <text x="12" y="52.0" class="pkey">sim_quantum</text><text x="84.2" y="52.0" class="pval">= 0</text>
+    <text x="12" y="64.0" class="pkey">time_sync_enable</text><text x="115.2" y="64.0" class="pval">= False</text>
+    <text x="12" y="76.0" class="pkey">time_sync_period</text><text x="115.2" y="76.0" class="pval">= 100000000000</text>
+    <text x="12" y="88.0" class="pkey">time_sync_spin_threshold</text><text x="164.8" y="88.0" class="pval">= 100000000</text>
+  <g transform="translate(12.0,157.0)">
+    <rect width="5326.4" height="3878.0" rx="8" fill="#fff" stroke="#3730a3" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="5326.4" height="32" rx="8" fill="#4338ca"/>
+    <rect y="24" width="5326.4" height="8" fill="#4338ca"/>
+    <text x="12" y="14" class="objname">system</text>
+    <text x="12" y="27" class="objclass">System</text>
+    <text x="12" y="40.0" class="pkey">auto_unlink_shared_backstore</text><text x="189.6" y="40.0" class="pval">= False</text>
+    <text x="12" y="52.0" class="pkey">cache_line_size</text><text x="109.0" y="52.0" class="pval">= 64</text>
+    <text x="12" y="64.0" class="pkey">exit_on_work_items</text><text x="127.6" y="64.0" class="pval">= False</text>
+    <text x="12" y="76.0" class="pkey">init_param</text><text x="78.0" y="76.0" class="pval">= 0</text>
+    <text x="12" y="88.0" class="pkey">m5ops_base</text><text x="78.0" y="88.0" class="pval">= 0</text>
+    <text x="12" y="100.0" class="pkey">mem_mode</text><text x="65.6" y="100.0" class="pval">= 'timing'</text>
+    <text x="12" y="112.0" class="pkey">mem_ranges</text><text x="78.0" y="112.0" class="pval">= [0:536870912]</text>
+    <text x="12" y="124.0" class="pkey">memories</text><text x="65.6" y="124.0" class="pval">= [system.mem_ctrls]</text>
+    <text x="12" y="136.0" class="pkey">mmap_using_noreserve</text><text x="140.0" y="136.0" class="pval">= False</text>
+    <text x="12" y="148.0" class="pkey">multi_thread</text><text x="90.4" y="148.0" class="pval">= False</text>
+    <text x="12" y="160.0" class="pkey">num_work_ids</text><text x="90.4" y="160.0" class="pval">= 16</text>
+    <text x="12" y="172.0" class="pkey">readfile</text><text x="65.6" y="172.0" class="pval">= ''</text>
+    <text x="12" y="184.0" class="pkey">shadow_rom_ranges</text><text x="121.4" y="184.0" class="pval">= []</text>
+    <text x="12" y="196.0" class="pkey">shared_backstore</text><text x="115.2" y="196.0" class="pval">= ''</text>
+    <text x="12" y="208.0" class="pkey">symbolfile</text><text x="78.0" y="208.0" class="pval">= ''</text>
+    <text x="12" y="220.0" class="pkey">thermal_components</text><text x="127.6" y="220.0" class="pval">= []</text>
+    <text x="12" y="232.0" class="pkey">thermal_model</text><text x="96.6" y="232.0" class="pval">= None</text>
+    <text x="12" y="244.0" class="pkey">work_begin_ckpt_count</text><text x="146.2" y="244.0" class="pval">= 0</text>
+    <text x="12" y="256.0" class="pkey">work_begin_cpu_id_exit</text><text x="152.4" y="256.0" class="pval">= -1</text>
+    <text x="12" y="268.0" class="pkey">work_begin_exit_count</text><text x="146.2" y="268.0" class="pval">= 0</text>
+    <text x="12" y="280.0" class="pkey">work_cpus_ckpt_count</text><text x="140.0" y="280.0" class="pval">= 0</text>
+    <text x="12" y="292.0" class="pkey">work_end_ckpt_count</text><text x="133.8" y="292.0" class="pval">= 0</text>
+    <text x="12" y="304.0" class="pkey">work_end_exit_count</text><text x="133.8" y="304.0" class="pval">= 0</text>
+    <text x="12" y="316.0" class="pkey">work_item_id</text><text x="90.4" y="316.0" class="pval">= -1</text>
+  <g transform="translate(12.0,385.0)">
+    <rect width="303.0" height="76.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="303.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="303.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">redirect_paths0</text>
+    <text x="12" y="27" class="objclass">RedirectPath</text>
+    <text x="12" y="40.0" class="pkey">app_path</text><text x="65.6" y="40.0" class="pval">= '/proc'</text>
+    <text x="12" y="52.0" class="pkey">host_paths</text><text x="78.0" y="52.0" class="pval">= [/tmp/smoke_ruby_nvmain/fs/proc]</text>
+  </g>
+  <g transform="translate(339.0,385.0)">
+    <rect width="296.8" height="76.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="296.8" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="296.8" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">redirect_paths1</text>
+    <text x="12" y="27" class="objclass">RedirectPath</text>
+    <text x="12" y="40.0" class="pkey">app_path</text><text x="65.6" y="40.0" class="pval">= '/sys'</text>
+    <text x="12" y="52.0" class="pkey">host_paths</text><text x="78.0" y="52.0" class="pval">= [/tmp/smoke_ruby_nvmain/fs/sys]</text>
+  </g>
+  <g transform="translate(659.8,385.0)">
+    <rect width="296.8" height="76.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="296.8" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="296.8" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">redirect_paths2</text>
+    <text x="12" y="27" class="objclass">RedirectPath</text>
+    <text x="12" y="40.0" class="pkey">app_path</text><text x="65.6" y="40.0" class="pval">= '/tmp'</text>
+    <text x="12" y="52.0" class="pkey">host_paths</text><text x="78.0" y="52.0" class="pval">= [/tmp/smoke_ruby_nvmain/fs/tmp]</text>
+  </g>
+  <g transform="translate(980.6,385.0)">
+    <rect width="199.0" height="76.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="199.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="199.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">workload</text>
+    <text x="12" y="27" class="objclass">RiscvEmuLinux</text>
+    <text x="12" y="40.0" class="pkey">remote_gdb_port</text><text x="109.0" y="40.0" class="pval">= '#7000'</text>
+    <text x="12" y="52.0" class="pkey">wait_for_remote_gdb</text><text x="133.8" y="52.0" class="pval">= False</text>
+  </g>
+  <g transform="translate(1203.6,385.0)">
+    <rect width="265.0" height="242.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="265.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="265.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">clk_domain</text>
+    <text x="12" y="27" class="objclass">SrcClockDomain</text>
+    <text x="12" y="40.0" class="pkey">clock</text><text x="47.0" y="40.0" class="pval">= [1000]</text>
+    <text x="12" y="52.0" class="pkey">domain_id</text><text x="71.8" y="52.0" class="pval">= -1</text>
+    <text x="12" y="64.0" class="pkey">init_perf_level</text><text x="109.0" y="64.0" class="pval">= 0</text>
+  <g transform="translate(12.0,133.0)">
+    <rect width="241.0" height="64.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="241.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="241.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">voltage_domain</text>
+    <text x="12" y="27" class="objclass">VoltageDomain</text>
+    <text x="12" y="40.0" class="pkey">voltage</text><text x="59.4" y="40.0" class="pval">= [1.0]</text>
+  </g>
+  </g>
+  <g transform="translate(1492.6,385.0)">
+    <rect width="2340.2" height="822.0" rx="8" fill="#fff" stroke="#4f46e5" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="2340.2" height="32" rx="8" fill="#6366f1"/>
+    <rect y="24" width="2340.2" height="8" fill="#6366f1"/>
+    <text x="12" y="14" class="objname">cpu0</text>
+    <text x="12" y="27" class="objclass">BaseTimingSimpleCPU</text>
+    <text x="12" y="40.0" class="pkey">branchPred</text><text x="78.0" y="40.0" class="pval">= None</text>
+    <text x="12" y="52.0" class="pkey">checker</text><text x="59.4" y="52.0" class="pval">= None</text>
+    <text x="12" y="64.0" class="pkey">clk_domain</text><text x="78.0" y="64.0" class="pval">= 'system.clk_domain'</text>
+    <text x="12" y="76.0" class="pkey">cpu_id</text><text x="53.2" y="76.0" class="pval">= 0</text>
+    <text x="12" y="88.0" class="pkey">do_checkpoint_insts</text><text x="133.8" y="88.0" class="pval">= True</text>
+    <text x="12" y="100.0" class="pkey">do_statistics_insts</text><text x="133.8" y="100.0" class="pval">= True</text>
+    <text x="12" y="112.0" class="pkey">function_trace</text><text x="102.8" y="112.0" class="pval">= False</text>
+    <text x="12" y="124.0" class="pkey">function_trace_start</text><text x="140.0" y="124.0" class="pval">= 0</text>
+    <text x="12" y="136.0" class="pkey">max_insts_all_threads</text><text x="146.2" y="136.0" class="pval">= 0</text>
+    <text x="12" y="148.0" class="pkey">max_insts_any_thread</text><text x="140.0" y="148.0" class="pval">= 0</text>
+    <text x="12" y="160.0" class="pkey">numThreads</text><text x="78.0" y="160.0" class="pval">= 1</text>
+    <text x="12" y="172.0" class="pkey">power_gating_on_idle</text><text x="140.0" y="172.0" class="pval">= False</text>
+    <text x="12" y="184.0" class="pkey">progress_interval</text><text x="121.4" y="184.0" class="pval">= 0</text>
+    <text x="12" y="196.0" class="pkey">pwr_gating_latency</text><text x="127.6" y="196.0" class="pval">= 300</text>
+    <text x="12" y="208.0" class="pkey">simpoint_start_insts</text><text x="140.0" y="208.0" class="pval">= []</text>
+    <text x="12" y="220.0" class="pkey">socket_id</text><text x="71.8" y="220.0" class="pval">= 0</text>
+    <text x="12" y="232.0" class="pkey">switched_out</text><text x="90.4" y="232.0" class="pval">= False</text>
+    <text x="12" y="244.0" class="pkey">syscallRetryLatency</text><text x="133.8" y="244.0" class="pval">= 10000</text>
+    <text x="12" y="256.0" class="pkey">system</text><text x="53.2" y="256.0" class="pval">= 'system'</text>
+  <g transform="translate(12.0,325.0)">
+    <rect width="185.0" height="64.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="185.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="185.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">decoder</text>
+    <text x="12" y="27" class="objclass">RiscvDecoder</text>
+    <text x="12" y="40.0" class="pkey">isa</text><text x="34.6" y="40.0" class="pval">= 'system.cpu0.isa'</text>
+  </g>
+  <g transform="translate(221.0,325.0)">
+    <rect width="227.0" height="48.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="227.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="227.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">interrupts</text>
+    <text x="12" y="27" class="objclass">RiscvInterrupts</text>
+  </g>
+  <g transform="translate(472.0,325.0)">
+    <rect width="180.0" height="76.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="180.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="180.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">isa</text>
+    <text x="12" y="27" class="objclass">RiscvISA</text>
+    <text x="12" y="40.0" class="pkey">check_alignment</text><text x="109.0" y="40.0" class="pval">= False</text>
+    <text x="12" y="52.0" class="pkey">riscv_type</text><text x="78.0" y="52.0" class="pval">= 'RV64'</text>
+  </g>
+  <g transform="translate(676.0,325.0)">
+    <rect width="1104.2" height="452.0" rx="8" fill="#fff" stroke="#a16207" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="1104.2" height="32" rx="8" fill="#ca8a04"/>
+    <rect y="24" width="1104.2" height="8" fill="#ca8a04"/>
+    <text x="12" y="14" class="objname">mmu</text>
+    <text x="12" y="27" class="objclass">RiscvMMU</text>
+  <g transform="translate(12.0,93.0)">
+    <rect width="314.6" height="314.0" rx="8" fill="#fff" stroke="#a16207" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="314.6" height="32" rx="8" fill="#ca8a04"/>
+    <rect y="24" width="314.6" height="8" fill="#ca8a04"/>
+    <text x="12" y="14" class="objname">dtb</text>
+    <text x="12" y="27" class="objclass">RiscvTLB</text>
+    <text x="12" y="40.0" class="pkey">entry_type</text><text x="78.0" y="40.0" class="pval">= 'data'</text>
+    <text x="12" y="52.0" class="pkey">next_level</text><text x="78.0" y="52.0" class="pval">= None</text>
+    <text x="12" y="64.0" class="pkey">pma_checker</text><text x="84.2" y="64.0" class="pval">= 'system.cpu0.mmu.pma_checker'</text>
+    <text x="12" y="76.0" class="pkey">pmp</text><text x="34.6" y="76.0" class="pval">= 'system.cpu0.mmu.pmp'</text>
+    <text x="12" y="88.0" class="pkey">size</text><text x="40.8" y="88.0" class="pval">= 64  // 64B</text>
+  <g transform="translate(12.0,157.0)">
+    <rect width="290.6" height="112.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="290.6" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="290.6" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">walker</text>
+    <text x="12" y="27" class="objclass">RiscvPagetableWalker</text>
+    <text x="12" y="40.0" class="pkey">clk_domain</text><text x="78.0" y="40.0" class="pval">= 'system.clk_domain'</text>
+    <text x="12" y="52.0" class="pkey">num_squash_per_cycle</text><text x="140.0" y="52.0" class="pval">= 4</text>
+    <text x="12" y="64.0" class="pkey">pma_checker</text><text x="84.2" y="64.0" class="pval">= 'system.cpu0.mmu.pma_checker'</text>
+    <text x="12" y="76.0" class="pkey">pmp</text><text x="34.6" y="76.0" class="pval">= 'system.cpu0.mmu.pmp'</text>
+    <text x="12" y="88.0" class="pkey">system</text><text x="53.2" y="88.0" class="pval">= 'system'</text>
+  </g>
+  </g>
+  <g transform="translate(350.6,93.0)">
+    <rect width="314.6" height="314.0" rx="8" fill="#fff" stroke="#a16207" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="314.6" height="32" rx="8" fill="#ca8a04"/>
+    <rect y="24" width="314.6" height="8" fill="#ca8a04"/>
+    <text x="12" y="14" class="objname">itb</text>
+    <text x="12" y="27" class="objclass">RiscvTLB</text>
+    <text x="12" y="40.0" class="pkey">entry_type</text><text x="78.0" y="40.0" class="pval">= 'instruction'</text>
+    <text x="12" y="52.0" class="pkey">next_level</text><text x="78.0" y="52.0" class="pval">= None</text>
+    <text x="12" y="64.0" class="pkey">pma_checker</text><text x="84.2" y="64.0" class="pval">= 'system.cpu0.mmu.pma_checker'</text>
+    <text x="12" y="76.0" class="pkey">pmp</text><text x="34.6" y="76.0" class="pval">= 'system.cpu0.mmu.pmp'</text>
+    <text x="12" y="88.0" class="pkey">size</text><text x="40.8" y="88.0" class="pval">= 64  // 64B</text>
+  <g transform="translate(12.0,157.0)">
+    <rect width="290.6" height="112.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="290.6" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="290.6" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">walker</text>
+    <text x="12" y="27" class="objclass">RiscvPagetableWalker</text>
+    <text x="12" y="40.0" class="pkey">clk_domain</text><text x="78.0" y="40.0" class="pval">= 'system.clk_domain'</text>
+    <text x="12" y="52.0" class="pkey">num_squash_per_cycle</text><text x="140.0" y="52.0" class="pval">= 4</text>
+    <text x="12" y="64.0" class="pkey">pma_checker</text><text x="84.2" y="64.0" class="pval">= 'system.cpu0.mmu.pma_checker'</text>
+    <text x="12" y="76.0" class="pkey">pmp</text><text x="34.6" y="76.0" class="pval">= 'system.cpu0.mmu.pmp'</text>
+    <text x="12" y="88.0" class="pkey">system</text><text x="53.2" y="88.0" class="pval">= 'system'</text>
+  </g>
+  </g>
+  <g transform="translate(689.2,93.0)">
+    <rect width="199.0" height="64.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="199.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="199.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">pma_checker</text>
+    <text x="12" y="27" class="objclass">PMAChecker</text>
+    <text x="12" y="40.0" class="pkey">uncacheable</text><text x="84.2" y="40.0" class="pval">= []</text>
+  </g>
+  <g transform="translate(912.2,93.0)">
+    <rect width="180.0" height="64.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="180.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="180.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">pmp</text>
+    <text x="12" y="27" class="objclass">PMP</text>
+    <text x="12" y="40.0" class="pkey">pmp_entries</text><text x="84.2" y="40.0" class="pval">= 16</text>
+  </g>
+  </g>
+  <g transform="translate(1804.2,325.0)">
+    <rect width="180.0" height="48.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="180.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="180.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">tracer</text>
+    <text x="12" y="27" class="objclass">ExeTracer</text>
+  </g>
+  <g transform="translate(2008.2,325.0)">
+    <rect width="320.0" height="304.0" rx="8" fill="#fff" stroke="#6d28d9" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="320.0" height="32" rx="8" fill="#7c3aed"/>
+    <rect y="24" width="320.0" height="8" fill="#7c3aed"/>
+    <text x="12" y="14" class="objname">workload</text>
+    <text x="12" y="27" class="objclass">Process</text>
+    <text x="12" y="40.0" class="pkey">cmd</text><text x="34.6" y="40.0" class="pval">= [&lt;workspace&gt;/hfim/benchmarks/mmult/build/mmult_riscv64.elf]</text>
+    <text x="12" y="52.0" class="pkey">cwd</text><text x="34.6" y="52.0" class="pval">= '/'</text>
+    <text x="12" y="64.0" class="pkey">drivers</text><text x="59.4" y="64.0" class="pval">= []</text>
+    <text x="12" y="76.0" class="pkey">egid</text><text x="40.8" y="76.0" class="pval">= 100</text>
+    <text x="12" y="88.0" class="pkey">env</text><text x="34.6" y="88.0" class="pval">= []</text>
+    <text x="12" y="100.0" class="pkey">errout</text><text x="53.2" y="100.0" class="pval">= 'cerr'</text>
+    <text x="12" y="112.0" class="pkey">euid</text><text x="40.8" y="112.0" class="pval">= 100</text>
+    <text x="12" y="124.0" class="pkey">executable</text><text x="78.0" y="124.0" class="pval">= ''</text>
+    <text x="12" y="136.0" class="pkey">gid</text><text x="34.6" y="136.0" class="pval">= 100</text>
+    <text x="12" y="148.0" class="pkey">input</text><text x="47.0" y="148.0" class="pval">= 'cin'</text>
+    <text x="12" y="160.0" class="pkey">kvmInSE</text><text x="59.4" y="160.0" class="pval">= False</text>
+    <text x="12" y="172.0" class="pkey">maxStackSize</text><text x="90.4" y="172.0" class="pval">= 67108864</text>
+    <text x="12" y="184.0" class="pkey">output</text><text x="53.2" y="184.0" class="pval">= 'cout'</text>
+    <text x="12" y="196.0" class="pkey">pgid</text><text x="40.8" y="196.0" class="pval">= 100</text>
+    <text x="12" y="208.0" class="pkey">pid</text><text x="34.6" y="208.0" class="pval">= 100</text>
+    <text x="12" y="220.0" class="pkey">ppid</text><text x="40.8" y="220.0" class="pval">= 0</text>
+    <text x="12" y="232.0" class="pkey">release</text><text x="59.4" y="232.0" class="pval">= '5.1.0'</text>
+    <text x="12" y="244.0" class="pkey">simpoint</text><text x="65.6" y="244.0" class="pval">= 0</text>
+    <text x="12" y="256.0" class="pkey">system</text><text x="53.2" y="256.0" class="pval">= 'system'</text>
+    <text x="12" y="268.0" class="pkey">uid</text><text x="34.6" y="268.0" class="pval">= 100</text>
+    <text x="12" y="280.0" class="pkey">useArchPT</text><text x="71.8" y="280.0" class="pval">= False</text>
+  </g>
+  </g>
+  <g transform="translate(12.0,1297.0)">
+    <rect width="1996.2" height="834.0" rx="8" fill="#fff" stroke="#4f46e5" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="1996.2" height="32" rx="8" fill="#6366f1"/>
+    <rect y="24" width="1996.2" height="8" fill="#6366f1"/>
+    <text x="12" y="14" class="objname">cpu1</text>
+    <text x="12" y="27" class="objclass">BaseTimingSimpleCPU</text>
+    <text x="12" y="40.0" class="pkey">branchPred</text><text x="78.0" y="40.0" class="pval">= None</text>
+    <text x="12" y="52.0" class="pkey">checker</text><text x="59.4" y="52.0" class="pval">= None</text>
+    <text x="12" y="64.0" class="pkey">clk_domain</text><text x="78.0" y="64.0" class="pval">= 'system.clk_domain'</text>
+    <text x="12" y="76.0" class="pkey">cpu_id</text><text x="53.2" y="76.0" class="pval">= 1</text>
+    <text x="12" y="88.0" class="pkey">do_checkpoint_insts</text><text x="133.8" y="88.0" class="pval">= True</text>
+    <text x="12" y="100.0" class="pkey">do_statistics_insts</text><text x="133.8" y="100.0" class="pval">= True</text>
+    <text x="12" y="112.0" class="pkey">function_trace</text><text x="102.8" y="112.0" class="pval">= False</text>
+    <text x="12" y="124.0" class="pkey">function_trace_start</text><text x="140.0" y="124.0" class="pval">= 0</text>
+    <text x="12" y="136.0" class="pkey">max_insts_all_threads</text><text x="146.2" y="136.0" class="pval">= 0</text>
+    <text x="12" y="148.0" class="pkey">max_insts_any_thread</text><text x="140.0" y="148.0" class="pval">= 0</text>
+    <text x="12" y="160.0" class="pkey">numThreads</text><text x="78.0" y="160.0" class="pval">= 1</text>
+    <text x="12" y="172.0" class="pkey">power_gating_on_idle</text><text x="140.0" y="172.0" class="pval">= False</text>
+    <text x="12" y="184.0" class="pkey">progress_interval</text><text x="121.4" y="184.0" class="pval">= 0</text>
+    <text x="12" y="196.0" class="pkey">pwr_gating_latency</text><text x="127.6" y="196.0" class="pval">= 300</text>
+    <text x="12" y="208.0" class="pkey">simpoint_start_insts</text><text x="140.0" y="208.0" class="pval">= []</text>
+    <text x="12" y="220.0" class="pkey">socket_id</text><text x="71.8" y="220.0" class="pval">= 0</text>
+    <text x="12" y="232.0" class="pkey">switched_out</text><text x="90.4" y="232.0" class="pval">= False</text>
+    <text x="12" y="244.0" class="pkey">syscallRetryLatency</text><text x="133.8" y="244.0" class="pval">= 10000</text>
+    <text x="12" y="256.0" class="pkey">system</text><text x="53.2" y="256.0" class="pval">= 'system'</text>
+    <text x="12" y="268.0" class="pkey">workload</text><text x="65.6" y="268.0" class="pval">= [system.cpu0.workload]</text>
+  <g transform="translate(12.0,337.0)">
+    <rect width="185.0" height="64.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="185.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="185.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">decoder</text>
+    <text x="12" y="27" class="objclass">RiscvDecoder</text>
+    <text x="12" y="40.0" class="pkey">isa</text><text x="34.6" y="40.0" class="pval">= 'system.cpu1.isa'</text>
+  </g>
+  <g transform="translate(221.0,337.0)">
+    <rect width="227.0" height="48.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="227.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="227.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">interrupts</text>
+    <text x="12" y="27" class="objclass">RiscvInterrupts</text>
+  </g>
+  <g transform="translate(472.0,337.0)">
+    <rect width="180.0" height="76.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="180.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="180.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">isa</text>
+    <text x="12" y="27" class="objclass">RiscvISA</text>
+    <text x="12" y="40.0" class="pkey">check_alignment</text><text x="109.0" y="40.0" class="pval">= False</text>
+    <text x="12" y="52.0" class="pkey">riscv_type</text><text x="78.0" y="52.0" class="pval">= 'RV64'</text>
+  </g>
+  <g transform="translate(676.0,337.0)">
+    <rect width="1104.2" height="452.0" rx="8" fill="#fff" stroke="#a16207" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="1104.2" height="32" rx="8" fill="#ca8a04"/>
+    <rect y="24" width="1104.2" height="8" fill="#ca8a04"/>
+    <text x="12" y="14" class="objname">mmu</text>
+    <text x="12" y="27" class="objclass">RiscvMMU</text>
+  <g transform="translate(12.0,93.0)">
+    <rect width="314.6" height="314.0" rx="8" fill="#fff" stroke="#a16207" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="314.6" height="32" rx="8" fill="#ca8a04"/>
+    <rect y="24" width="314.6" height="8" fill="#ca8a04"/>
+    <text x="12" y="14" class="objname">dtb</text>
+    <text x="12" y="27" class="objclass">RiscvTLB</text>
+    <text x="12" y="40.0" class="pkey">entry_type</text><text x="78.0" y="40.0" class="pval">= 'data'</text>
+    <text x="12" y="52.0" class="pkey">next_level</text><text x="78.0" y="52.0" class="pval">= None</text>
+    <text x="12" y="64.0" class="pkey">pma_checker</text><text x="84.2" y="64.0" class="pval">= 'system.cpu1.mmu.pma_checker'</text>
+    <text x="12" y="76.0" class="pkey">pmp</text><text x="34.6" y="76.0" class="pval">= 'system.cpu1.mmu.pmp'</text>
+    <text x="12" y="88.0" class="pkey">size</text><text x="40.8" y="88.0" class="pval">= 64  // 64B</text>
+  <g transform="translate(12.0,157.0)">
+    <rect width="290.6" height="112.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="290.6" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="290.6" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">walker</text>
+    <text x="12" y="27" class="objclass">RiscvPagetableWalker</text>
+    <text x="12" y="40.0" class="pkey">clk_domain</text><text x="78.0" y="40.0" class="pval">= 'system.clk_domain'</text>
+    <text x="12" y="52.0" class="pkey">num_squash_per_cycle</text><text x="140.0" y="52.0" class="pval">= 4</text>
+    <text x="12" y="64.0" class="pkey">pma_checker</text><text x="84.2" y="64.0" class="pval">= 'system.cpu1.mmu.pma_checker'</text>
+    <text x="12" y="76.0" class="pkey">pmp</text><text x="34.6" y="76.0" class="pval">= 'system.cpu1.mmu.pmp'</text>
+    <text x="12" y="88.0" class="pkey">system</text><text x="53.2" y="88.0" class="pval">= 'system'</text>
+  </g>
+  </g>
+  <g transform="translate(350.6,93.0)">
+    <rect width="314.6" height="314.0" rx="8" fill="#fff" stroke="#a16207" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="314.6" height="32" rx="8" fill="#ca8a04"/>
+    <rect y="24" width="314.6" height="8" fill="#ca8a04"/>
+    <text x="12" y="14" class="objname">itb</text>
+    <text x="12" y="27" class="objclass">RiscvTLB</text>
+    <text x="12" y="40.0" class="pkey">entry_type</text><text x="78.0" y="40.0" class="pval">= 'instruction'</text>
+    <text x="12" y="52.0" class="pkey">next_level</text><text x="78.0" y="52.0" class="pval">= None</text>
+    <text x="12" y="64.0" class="pkey">pma_checker</text><text x="84.2" y="64.0" class="pval">= 'system.cpu1.mmu.pma_checker'</text>
+    <text x="12" y="76.0" class="pkey">pmp</text><text x="34.6" y="76.0" class="pval">= 'system.cpu1.mmu.pmp'</text>
+    <text x="12" y="88.0" class="pkey">size</text><text x="40.8" y="88.0" class="pval">= 64  // 64B</text>
+  <g transform="translate(12.0,157.0)">
+    <rect width="290.6" height="112.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="290.6" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="290.6" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">walker</text>
+    <text x="12" y="27" class="objclass">RiscvPagetableWalker</text>
+    <text x="12" y="40.0" class="pkey">clk_domain</text><text x="78.0" y="40.0" class="pval">= 'system.clk_domain'</text>
+    <text x="12" y="52.0" class="pkey">num_squash_per_cycle</text><text x="140.0" y="52.0" class="pval">= 4</text>
+    <text x="12" y="64.0" class="pkey">pma_checker</text><text x="84.2" y="64.0" class="pval">= 'system.cpu1.mmu.pma_checker'</text>
+    <text x="12" y="76.0" class="pkey">pmp</text><text x="34.6" y="76.0" class="pval">= 'system.cpu1.mmu.pmp'</text>
+    <text x="12" y="88.0" class="pkey">system</text><text x="53.2" y="88.0" class="pval">= 'system'</text>
+  </g>
+  </g>
+  <g transform="translate(689.2,93.0)">
+    <rect width="199.0" height="64.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="199.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="199.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">pma_checker</text>
+    <text x="12" y="27" class="objclass">PMAChecker</text>
+    <text x="12" y="40.0" class="pkey">uncacheable</text><text x="84.2" y="40.0" class="pval">= []</text>
+  </g>
+  <g transform="translate(912.2,93.0)">
+    <rect width="180.0" height="64.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="180.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="180.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">pmp</text>
+    <text x="12" y="27" class="objclass">PMP</text>
+    <text x="12" y="40.0" class="pkey">pmp_entries</text><text x="84.2" y="40.0" class="pval">= 16</text>
+  </g>
+  </g>
+  <g transform="translate(1804.2,337.0)">
+    <rect width="180.0" height="48.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="180.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="180.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">tracer</text>
+    <text x="12" y="27" class="objclass">ExeTracer</text>
+  </g>
+  </g>
+  <g transform="translate(2032.2,1297.0)">
+    <rect width="247.2" height="100.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="247.2" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="247.2" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">dvfs_handler</text>
+    <text x="12" y="27" class="objclass">DVFSHandler</text>
+    <text x="12" y="40.0" class="pkey">domains</text><text x="59.4" y="40.0" class="pval">= []</text>
+    <text x="12" y="52.0" class="pkey">enable</text><text x="53.2" y="52.0" class="pval">= False</text>
+    <text x="12" y="64.0" class="pkey">sys_clk_domain</text><text x="102.8" y="64.0" class="pval">= 'system.clk_domain'</text>
+    <text x="12" y="76.0" class="pkey">transition_latency</text><text x="127.6" y="76.0" class="pval">= 100000000</text>
+  </g>
+  <g transform="translate(2303.4,1297.0)">
+    <rect width="241.0" height="424.0" rx="8" fill="#fff" stroke="#be185d" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="241.0" height="32" rx="8" fill="#db2777"/>
+    <rect y="24" width="241.0" height="8" fill="#db2777"/>
+    <text x="12" y="14" class="objname">fim_controller</text>
+    <text x="12" y="27" class="objclass">FIMController</text>
+    <text x="12" y="40.0" class="pkey">cache_ecc_enabled</text><text x="121.4" y="40.0" class="pval">= False</text>
+    <text x="12" y="52.0" class="pkey">cache_ecc_policy</text><text x="115.2" y="52.0" class="pval">= ''</text>
+    <text x="12" y="64.0" class="pkey">cache_ecc_scope</text><text x="109.0" y="64.0" class="pval">= 'data'</text>
+    <text x="12" y="76.0" class="pkey">check_bit_fault</text><text x="109.0" y="76.0" class="pval">= False</text>
+    <text x="12" y="88.0" class="pkey">cpu</text><text x="34.6" y="88.0" class="pval">= 'system.cpu0'</text>
+    <text x="12" y="100.0" class="pkey">dram_ecc_enabled</text><text x="115.2" y="100.0" class="pval">= False</text>
+    <text x="12" y="112.0" class="pkey">dram_error_model</text><text x="115.2" y="112.0" class="pval">= 'none'</text>
+    <text x="12" y="124.0" class="pkey">dram_multi_bit_count</text><text x="140.0" y="124.0" class="pval">= 2</text>
+    <text x="12" y="136.0" class="pkey">dram_row_size</text><text x="96.6" y="136.0" class="pval">= 8192</text>
+    <text x="12" y="148.0" class="pkey">dump_cache_dirty</text><text x="115.2" y="148.0" class="pval">= False</text>
+    <text x="12" y="160.0" class="pkey">dump_registers</text><text x="102.8" y="160.0" class="pval">= False</text>
+    <text x="12" y="172.0" class="pkey">enabled</text><text x="59.4" y="172.0" class="pval">= True</text>
+    <text x="12" y="184.0" class="pkey">fault_mask</text><text x="78.0" y="184.0" class="pval">= 0</text>
+    <text x="12" y="196.0" class="pkey">fault_model</text><text x="84.2" y="196.0" class="pval">= 'bit_flip'</text>
+    <text x="12" y="208.0" class="pkey">fault_persistence</text><text x="121.4" y="208.0" class="pval">= 'transient'</text>
+    <text x="12" y="220.0" class="pkey">fault_type</text><text x="78.0" y="220.0" class="pval">= 'ruby_mshr'</text>
+    <text x="12" y="232.0" class="pkey">fim_exit_addr</text><text x="96.6" y="232.0" class="pval">= 0</text>
+    <text x="12" y="244.0" class="pkey">fim_init_addr</text><text x="96.6" y="244.0" class="pval">= 0</text>
+    <text x="12" y="256.0" class="pkey">inject_at_instruction</text><text x="146.2" y="256.0" class="pval">= 0</text>
+    <text x="12" y="268.0" class="pkey">manager</text><text x="59.4" y="268.0" class="pval">= 'system.cpu0'</text>
+    <text x="12" y="280.0" class="pkey">memory</text><text x="53.2" y="280.0" class="pval">= None</text>
+    <text x="12" y="292.0" class="pkey">observable_addrs</text><text x="115.2" y="292.0" class="pval">= []</text>
+    <text x="12" y="304.0" class="pkey">observable_names</text><text x="115.2" y="304.0" class="pval">= []</text>
+    <text x="12" y="316.0" class="pkey">observable_sizes</text><text x="115.2" y="316.0" class="pval">= []</text>
+    <text x="12" y="328.0" class="pkey">output_file</text><text x="84.2" y="328.0" class="pval">= ''</text>
+    <text x="12" y="340.0" class="pkey">ruby_system</text><text x="84.2" y="340.0" class="pval">= 'system.ruby'</text>
+    <text x="12" y="352.0" class="pkey">ruby_target_addr</text><text x="115.2" y="352.0" class="pval">= 0</text>
+    <text x="12" y="364.0" class="pkey">state_dump_file</text><text x="109.0" y="364.0" class="pval">= ''</text>
+    <text x="12" y="376.0" class="pkey">target_cache</text><text x="90.4" y="376.0" class="pval">= None</text>
+    <text x="12" y="388.0" class="pkey">target_name</text><text x="84.2" y="388.0" class="pval">= ''</text>
+    <text x="12" y="400.0" class="pkey">warmup_instructions</text><text x="133.8" y="400.0" class="pval">= 0</text>
+  </g>
+  <g transform="translate(2568.4,1297.0)">
+    <rect width="320.0" height="232.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="320.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="320.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">mem_ctrls</text>
+    <text x="12" y="27" class="objclass">NVMainMemory</text>
+    <text x="12" y="40.0" class="pkey">NVMainWarmUp</text><text x="90.4" y="40.0" class="pval">= False</text>
+    <text x="12" y="52.0" class="pkey">atomic_latency</text><text x="102.8" y="52.0" class="pval">= 30000</text>
+    <text x="12" y="64.0" class="pkey">atomic_mode</text><text x="84.2" y="64.0" class="pval">= False</text>
+    <text x="12" y="76.0" class="pkey">atomic_variance</text><text x="109.0" y="76.0" class="pval">= 30000</text>
+    <text x="12" y="88.0" class="pkey">clk_domain</text><text x="78.0" y="88.0" class="pval">= 'system.clk_domain'</text>
+    <text x="12" y="100.0" class="pkey">conf_table_reported</text><text x="133.8" y="100.0" class="pval">= True</text>
+    <text x="12" y="112.0" class="pkey">config</text><text x="53.2" y="112.0" class="pval">= '&lt;workspace&gt;/hfim/fim/configs/nvmain/PCM_ISSCC_2012_4GB.config'</text>
+    <text x="12" y="124.0" class="pkey">configparams</text><text x="90.4" y="124.0" class="pval">= 'StatsFile'</text>
+    <text x="12" y="136.0" class="pkey">configvalues</text><text x="90.4" y="136.0" class="pval">= 'NVMainStats.log'</text>
+    <text x="12" y="148.0" class="pkey">image_file</text><text x="78.0" y="148.0" class="pval">= ''</text>
+    <text x="12" y="160.0" class="pkey">in_addr_map</text><text x="84.2" y="160.0" class="pval">= True</text>
+    <text x="12" y="172.0" class="pkey">kvm_map</text><text x="59.4" y="172.0" class="pval">= True</text>
+    <text x="12" y="184.0" class="pkey">null</text><text x="40.8" y="184.0" class="pval">= False</text>
+    <text x="12" y="196.0" class="pkey">range</text><text x="47.0" y="196.0" class="pval">= '0:536870912'</text>
+    <text x="12" y="208.0" class="pkey">writeable</text><text x="71.8" y="208.0" class="pval">= True</text>
+  </g>
+  <g transform="translate(12.0,2221.0)">
+    <rect width="5037.4" height="1612.0" rx="8" fill="#fff" stroke="#3730a3" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="5037.4" height="32" rx="8" fill="#4338ca"/>
+    <rect y="24" width="5037.4" height="8" fill="#4338ca"/>
+    <text x="12" y="14" class="objname">ruby</text>
+    <text x="12" y="27" class="objclass">RubySystem</text>
+    <text x="12" y="40.0" class="pkey">access_backing_store</text><text x="140.0" y="40.0" class="pval">= False</text>
+    <text x="12" y="52.0" class="pkey">all_instructions</text><text x="115.2" y="52.0" class="pval">= False</text>
+    <text x="12" y="64.0" class="pkey">block_size_bytes</text><text x="115.2" y="64.0" class="pval">= 64</text>
+    <text x="12" y="76.0" class="pkey">hot_lines</text><text x="71.8" y="76.0" class="pval">= False</text>
+    <text x="12" y="88.0" class="pkey">memory_size_bits</text><text x="115.2" y="88.0" class="pval">= 48</text>
+    <text x="12" y="100.0" class="pkey">num_of_sequencers</text><text x="121.4" y="100.0" class="pval">= 2</text>
+    <text x="12" y="112.0" class="pkey">number_of_virtual_networks</text><text x="177.2" y="112.0" class="pval">= 3</text>
+    <text x="12" y="124.0" class="pkey">phys_mem</text><text x="65.6" y="124.0" class="pval">= None</text>
+    <text x="12" y="136.0" class="pkey">randomization</text><text x="96.6" y="136.0" class="pval">= False</text>
+    <text x="12" y="148.0" class="pkey">system</text><text x="53.2" y="148.0" class="pval">= 'system'</text>
+  <g transform="translate(12.0,217.0)">
+    <rect width="320.0" height="100.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="320.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="320.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">clk_domain</text>
+    <text x="12" y="27" class="objclass">SrcClockDomain</text>
+    <text x="12" y="40.0" class="pkey">clock</text><text x="47.0" y="40.0" class="pval">= [500]</text>
+    <text x="12" y="52.0" class="pkey">domain_id</text><text x="71.8" y="52.0" class="pval">= -1</text>
+    <text x="12" y="64.0" class="pkey">init_perf_level</text><text x="109.0" y="64.0" class="pval">= 0</text>
+    <text x="12" y="76.0" class="pkey">voltage_domain</text><text x="102.8" y="76.0" class="pval">= 'system.clk_domain.voltage_domain'</text>
+  </g>
+  <g transform="translate(356.0,217.0)">
+    <rect width="272.0" height="386.0" rx="8" fill="#fff" stroke="#be185d" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="272.0" height="32" rx="8" fill="#db2777"/>
+    <rect y="24" width="272.0" height="8" fill="#db2777"/>
+    <text x="12" y="14" class="objname">dir_cntrl0</text>
+    <text x="12" y="27" class="objclass">Directory_Controller</text>
+    <text x="12" y="40.0" class="pkey">addr_ranges</text><text x="84.2" y="40.0" class="pval">= [0:536870912]</text>
+    <text x="12" y="52.0" class="pkey">buffer_size</text><text x="84.2" y="52.0" class="pval">= 0</text>
+    <text x="12" y="64.0" class="pkey">clk_domain</text><text x="78.0" y="64.0" class="pval">= 'system.ruby.clk_domain'</text>
+    <text x="12" y="76.0" class="pkey">cluster_id</text><text x="78.0" y="76.0" class="pval">= 0</text>
+    <text x="12" y="88.0" class="pkey">directory_latency</text><text x="121.4" y="88.0" class="pval">= 6</text>
+    <text x="12" y="100.0" class="pkey">downstream_destinations</text><text x="158.6" y="100.0" class="pval">= []</text>
+    <text x="12" y="112.0" class="pkey">mandatory_queue_latency</text><text x="158.6" y="112.0" class="pval">= 1</text>
+    <text x="12" y="124.0" class="pkey">number_of_TBEs</text><text x="102.8" y="124.0" class="pval">= 256</text>
+    <text x="12" y="136.0" class="pkey">recycle_latency</text><text x="109.0" y="136.0" class="pval">= 10</text>
+    <text x="12" y="148.0" class="pkey">ruby_system</text><text x="84.2" y="148.0" class="pval">= 'system.ruby'</text>
+    <text x="12" y="160.0" class="pkey">system</text><text x="53.2" y="160.0" class="pval">= 'system'</text>
+    <text x="12" y="172.0" class="pkey">to_mem_ctrl_latency</text><text x="133.8" y="172.0" class="pval">= 1</text>
+    <text x="12" y="184.0" class="pkey">transitions_per_cycle</text><text x="146.2" y="184.0" class="pval">= 32</text>
+    <text x="12" y="196.0" class="pkey">upstream_destinations</text><text x="146.2" y="196.0" class="pval">= []</text>
+    <text x="12" y="208.0" class="pkey">version</text><text x="59.4" y="208.0" class="pval">= 0</text>
+  <g transform="translate(12.0,277.0)">
+    <rect width="248.0" height="64.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="248.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="248.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">directory</text>
+    <text x="12" y="27" class="objclass">RubyDirectoryMemory</text>
+    <text x="12" y="40.0" class="pkey">addr_ranges</text><text x="84.2" y="40.0" class="pval">= [0:536870912]</text>
+  </g>
+  </g>
+  <g transform="translate(652.0,217.0)">
+    <rect width="1138.2" height="708.0" rx="8" fill="#fff" stroke="#15803d" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="1138.2" height="32" rx="8" fill="#16a34a"/>
+    <rect y="24" width="1138.2" height="8" fill="#16a34a"/>
+    <text x="12" y="14" class="objname">l1_cntrl0</text>
+    <text x="12" y="27" class="objclass">L1Cache_Controller</text>
+    <text x="12" y="40.0" class="pkey">addr_ranges</text><text x="84.2" y="40.0" class="pval">= [0:18446744073709551615]</text>
+    <text x="12" y="52.0" class="pkey">buffer_size</text><text x="84.2" y="52.0" class="pval">= 0</text>
+    <text x="12" y="64.0" class="pkey">clk_domain</text><text x="78.0" y="64.0" class="pval">= 'system.ruby.clk_domain'</text>
+    <text x="12" y="76.0" class="pkey">cluster_id</text><text x="78.0" y="76.0" class="pval">= 0</text>
+    <text x="12" y="88.0" class="pkey">downstream_destinations</text><text x="158.6" y="88.0" class="pval">= []</text>
+    <text x="12" y="100.0" class="pkey">enable_prefetch</text><text x="109.0" y="100.0" class="pval">= False</text>
+    <text x="12" y="112.0" class="pkey">l1_request_latency</text><text x="127.6" y="112.0" class="pval">= 2</text>
+    <text x="12" y="124.0" class="pkey">l1_response_latency</text><text x="133.8" y="124.0" class="pval">= 2</text>
+    <text x="12" y="136.0" class="pkey">l2_select_num_bits</text><text x="127.6" y="136.0" class="pval">= 0</text>
+    <text x="12" y="148.0" class="pkey">mandatory_queue_latency</text><text x="158.6" y="148.0" class="pval">= 1</text>
+    <text x="12" y="160.0" class="pkey">number_of_TBEs</text><text x="102.8" y="160.0" class="pval">= 256</text>
+    <text x="12" y="172.0" class="pkey">recycle_latency</text><text x="109.0" y="172.0" class="pval">= 10</text>
+    <text x="12" y="184.0" class="pkey">ruby_system</text><text x="84.2" y="184.0" class="pval">= 'system.ruby'</text>
+    <text x="12" y="196.0" class="pkey">send_evictions</text><text x="102.8" y="196.0" class="pval">= False</text>
+    <text x="12" y="208.0" class="pkey">system</text><text x="53.2" y="208.0" class="pval">= 'system'</text>
+    <text x="12" y="220.0" class="pkey">to_l2_latency</text><text x="96.6" y="220.0" class="pval">= 1</text>
+    <text x="12" y="232.0" class="pkey">transitions_per_cycle</text><text x="146.2" y="232.0" class="pval">= 4</text>
+    <text x="12" y="244.0" class="pkey">upstream_destinations</text><text x="146.2" y="244.0" class="pval">= []</text>
+    <text x="12" y="256.0" class="pkey">version</text><text x="59.4" y="256.0" class="pval">= 0</text>
+  <g transform="translate(12.0,325.0)">
+    <rect width="272.0" height="338.0" rx="8" fill="#fff" stroke="#15803d" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="272.0" height="32" rx="8" fill="#16a34a"/>
+    <rect y="24" width="272.0" height="8" fill="#16a34a"/>
+    <text x="12" y="14" class="objname">L1Dcache</text>
+    <text x="12" y="27" class="objclass">RubyCache</text>
+    <text x="12" y="40.0" class="pkey">assoc</text><text x="47.0" y="40.0" class="pval">= 2</text>
+    <text x="12" y="52.0" class="pkey">block_size</text><text x="78.0" y="52.0" class="pval">= 0</text>
+    <text x="12" y="64.0" class="pkey">dataAccessLatency</text><text x="121.4" y="64.0" class="pval">= 1</text>
+    <text x="12" y="76.0" class="pkey">dataArrayBanks</text><text x="102.8" y="76.0" class="pval">= 1</text>
+    <text x="12" y="88.0" class="pkey">is_icache</text><text x="71.8" y="88.0" class="pval">= False</text>
+    <text x="12" y="100.0" class="pkey">resourceStalls</text><text x="102.8" y="100.0" class="pval">= False</text>
+    <text x="12" y="112.0" class="pkey">ruby_system</text><text x="84.2" y="112.0" class="pval">= 'system.ruby'</text>
+    <text x="12" y="124.0" class="pkey">size</text><text x="40.8" y="124.0" class="pval">= 65536  // 64KiB</text>
+    <text x="12" y="136.0" class="pkey">start_index_bit</text><text x="109.0" y="136.0" class="pval">= 6</text>
+    <text x="12" y="148.0" class="pkey">tagAccessLatency</text><text x="115.2" y="148.0" class="pval">= 1</text>
+    <text x="12" y="160.0" class="pkey">tagArrayBanks</text><text x="96.6" y="160.0" class="pval">= 1</text>
+  <g transform="translate(12.0,229.0)">
+    <rect width="248.0" height="64.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="248.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="248.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">replacement_policy</text>
+    <text x="12" y="27" class="objclass">TreePLRURP</text>
+    <text x="12" y="40.0" class="pkey">num_leaves</text><text x="78.0" y="40.0" class="pval">= 2</text>
+  </g>
+  </g>
+  <g transform="translate(308.0,325.0)">
+    <rect width="272.0" height="338.0" rx="8" fill="#fff" stroke="#15803d" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="272.0" height="32" rx="8" fill="#16a34a"/>
+    <rect y="24" width="272.0" height="8" fill="#16a34a"/>
+    <text x="12" y="14" class="objname">L1Icache</text>
+    <text x="12" y="27" class="objclass">RubyCache</text>
+    <text x="12" y="40.0" class="pkey">assoc</text><text x="47.0" y="40.0" class="pval">= 2</text>
+    <text x="12" y="52.0" class="pkey">block_size</text><text x="78.0" y="52.0" class="pval">= 0</text>
+    <text x="12" y="64.0" class="pkey">dataAccessLatency</text><text x="121.4" y="64.0" class="pval">= 1</text>
+    <text x="12" y="76.0" class="pkey">dataArrayBanks</text><text x="102.8" y="76.0" class="pval">= 1</text>
+    <text x="12" y="88.0" class="pkey">is_icache</text><text x="71.8" y="88.0" class="pval">= True</text>
+    <text x="12" y="100.0" class="pkey">resourceStalls</text><text x="102.8" y="100.0" class="pval">= False</text>
+    <text x="12" y="112.0" class="pkey">ruby_system</text><text x="84.2" y="112.0" class="pval">= 'system.ruby'</text>
+    <text x="12" y="124.0" class="pkey">size</text><text x="40.8" y="124.0" class="pval">= 32768  // 32KiB</text>
+    <text x="12" y="136.0" class="pkey">start_index_bit</text><text x="109.0" y="136.0" class="pval">= 6</text>
+    <text x="12" y="148.0" class="pkey">tagAccessLatency</text><text x="115.2" y="148.0" class="pval">= 1</text>
+    <text x="12" y="160.0" class="pkey">tagArrayBanks</text><text x="96.6" y="160.0" class="pval">= 1</text>
+  <g transform="translate(12.0,229.0)">
+    <rect width="248.0" height="64.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="248.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="248.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">replacement_policy</text>
+    <text x="12" y="27" class="objclass">TreePLRURP</text>
+    <text x="12" y="40.0" class="pkey">num_leaves</text><text x="78.0" y="40.0" class="pval">= 2</text>
+  </g>
+  </g>
+  <g transform="translate(604.0,325.0)">
+    <rect width="220.0" height="136.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="220.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="220.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">prefetcher</text>
+    <text x="12" y="27" class="objclass">RubyPrefetcher</text>
+    <text x="12" y="40.0" class="pkey">cross_page</text><text x="78.0" y="40.0" class="pval">= False</text>
+    <text x="12" y="52.0" class="pkey">nonunit_filter</text><text x="102.8" y="52.0" class="pval">= 8</text>
+    <text x="12" y="64.0" class="pkey">num_startup_pfs</text><text x="109.0" y="64.0" class="pval">= 1</text>
+    <text x="12" y="76.0" class="pkey">num_streams</text><text x="84.2" y="76.0" class="pval">= 4</text>
+    <text x="12" y="88.0" class="pkey">page_shift</text><text x="78.0" y="88.0" class="pval">= 12</text>
+    <text x="12" y="100.0" class="pkey">train_misses</text><text x="90.4" y="100.0" class="pval">= 4</text>
+    <text x="12" y="112.0" class="pkey">unit_filter</text><text x="84.2" y="112.0" class="pval">= 8</text>
+  </g>
+  <g transform="translate(848.0,325.0)">
+    <rect width="278.2" height="220.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="278.2" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="278.2" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">sequencer</text>
+    <text x="12" y="27" class="objclass">RubySequencer</text>
+    <text x="12" y="40.0" class="pkey">clk_domain</text><text x="78.0" y="40.0" class="pval">= 'system.ruby.clk_domain'</text>
+    <text x="12" y="52.0" class="pkey">coreid</text><text x="53.2" y="52.0" class="pval">= 99</text>
+    <text x="12" y="64.0" class="pkey">dcache</text><text x="53.2" y="64.0" class="pval">= 'system.ruby.l1_cntrl0.L1Dcache'</text>
+    <text x="12" y="76.0" class="pkey">deadlock_threshold</text><text x="127.6" y="76.0" class="pval">= 500000</text>
+    <text x="12" y="88.0" class="pkey">garnet_standalone</text><text x="121.4" y="88.0" class="pval">= False</text>
+    <text x="12" y="100.0" class="pkey">is_cpu_sequencer</text><text x="115.2" y="100.0" class="pval">= True</text>
+    <text x="12" y="112.0" class="pkey">max_outstanding_requests</text><text x="164.8" y="112.0" class="pval">= 16</text>
+    <text x="12" y="124.0" class="pkey">no_retry_on_stall</text><text x="121.4" y="124.0" class="pval">= False</text>
+    <text x="12" y="136.0" class="pkey">ruby_system</text><text x="84.2" y="136.0" class="pval">= 'system.ruby'</text>
+    <text x="12" y="148.0" class="pkey">support_data_reqs</text><text x="121.4" y="148.0" class="pval">= True</text>
+    <text x="12" y="160.0" class="pkey">support_inst_reqs</text><text x="121.4" y="160.0" class="pval">= True</text>
+    <text x="12" y="172.0" class="pkey">system</text><text x="53.2" y="172.0" class="pval">= 'system'</text>
+    <text x="12" y="184.0" class="pkey">using_ruby_tester</text><text x="121.4" y="184.0" class="pval">= False</text>
+    <text x="12" y="196.0" class="pkey">version</text><text x="59.4" y="196.0" class="pval">= 0</text>
+  </g>
+  </g>
+  <g transform="translate(1814.2,217.0)">
+    <rect width="1138.2" height="708.0" rx="8" fill="#fff" stroke="#15803d" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="1138.2" height="32" rx="8" fill="#16a34a"/>
+    <rect y="24" width="1138.2" height="8" fill="#16a34a"/>
+    <text x="12" y="14" class="objname">l1_cntrl1</text>
+    <text x="12" y="27" class="objclass">L1Cache_Controller</text>
+    <text x="12" y="40.0" class="pkey">addr_ranges</text><text x="84.2" y="40.0" class="pval">= [0:18446744073709551615]</text>
+    <text x="12" y="52.0" class="pkey">buffer_size</text><text x="84.2" y="52.0" class="pval">= 0</text>
+    <text x="12" y="64.0" class="pkey">clk_domain</text><text x="78.0" y="64.0" class="pval">= 'system.ruby.clk_domain'</text>
+    <text x="12" y="76.0" class="pkey">cluster_id</text><text x="78.0" y="76.0" class="pval">= 0</text>
+    <text x="12" y="88.0" class="pkey">downstream_destinations</text><text x="158.6" y="88.0" class="pval">= []</text>
+    <text x="12" y="100.0" class="pkey">enable_prefetch</text><text x="109.0" y="100.0" class="pval">= False</text>
+    <text x="12" y="112.0" class="pkey">l1_request_latency</text><text x="127.6" y="112.0" class="pval">= 2</text>
+    <text x="12" y="124.0" class="pkey">l1_response_latency</text><text x="133.8" y="124.0" class="pval">= 2</text>
+    <text x="12" y="136.0" class="pkey">l2_select_num_bits</text><text x="127.6" y="136.0" class="pval">= 0</text>
+    <text x="12" y="148.0" class="pkey">mandatory_queue_latency</text><text x="158.6" y="148.0" class="pval">= 1</text>
+    <text x="12" y="160.0" class="pkey">number_of_TBEs</text><text x="102.8" y="160.0" class="pval">= 256</text>
+    <text x="12" y="172.0" class="pkey">recycle_latency</text><text x="109.0" y="172.0" class="pval">= 10</text>
+    <text x="12" y="184.0" class="pkey">ruby_system</text><text x="84.2" y="184.0" class="pval">= 'system.ruby'</text>
+    <text x="12" y="196.0" class="pkey">send_evictions</text><text x="102.8" y="196.0" class="pval">= False</text>
+    <text x="12" y="208.0" class="pkey">system</text><text x="53.2" y="208.0" class="pval">= 'system'</text>
+    <text x="12" y="220.0" class="pkey">to_l2_latency</text><text x="96.6" y="220.0" class="pval">= 1</text>
+    <text x="12" y="232.0" class="pkey">transitions_per_cycle</text><text x="146.2" y="232.0" class="pval">= 4</text>
+    <text x="12" y="244.0" class="pkey">upstream_destinations</text><text x="146.2" y="244.0" class="pval">= []</text>
+    <text x="12" y="256.0" class="pkey">version</text><text x="59.4" y="256.0" class="pval">= 1</text>
+  <g transform="translate(12.0,325.0)">
+    <rect width="272.0" height="338.0" rx="8" fill="#fff" stroke="#15803d" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="272.0" height="32" rx="8" fill="#16a34a"/>
+    <rect y="24" width="272.0" height="8" fill="#16a34a"/>
+    <text x="12" y="14" class="objname">L1Dcache</text>
+    <text x="12" y="27" class="objclass">RubyCache</text>
+    <text x="12" y="40.0" class="pkey">assoc</text><text x="47.0" y="40.0" class="pval">= 2</text>
+    <text x="12" y="52.0" class="pkey">block_size</text><text x="78.0" y="52.0" class="pval">= 0</text>
+    <text x="12" y="64.0" class="pkey">dataAccessLatency</text><text x="121.4" y="64.0" class="pval">= 1</text>
+    <text x="12" y="76.0" class="pkey">dataArrayBanks</text><text x="102.8" y="76.0" class="pval">= 1</text>
+    <text x="12" y="88.0" class="pkey">is_icache</text><text x="71.8" y="88.0" class="pval">= False</text>
+    <text x="12" y="100.0" class="pkey">resourceStalls</text><text x="102.8" y="100.0" class="pval">= False</text>
+    <text x="12" y="112.0" class="pkey">ruby_system</text><text x="84.2" y="112.0" class="pval">= 'system.ruby'</text>
+    <text x="12" y="124.0" class="pkey">size</text><text x="40.8" y="124.0" class="pval">= 65536  // 64KiB</text>
+    <text x="12" y="136.0" class="pkey">start_index_bit</text><text x="109.0" y="136.0" class="pval">= 6</text>
+    <text x="12" y="148.0" class="pkey">tagAccessLatency</text><text x="115.2" y="148.0" class="pval">= 1</text>
+    <text x="12" y="160.0" class="pkey">tagArrayBanks</text><text x="96.6" y="160.0" class="pval">= 1</text>
+  <g transform="translate(12.0,229.0)">
+    <rect width="248.0" height="64.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="248.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="248.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">replacement_policy</text>
+    <text x="12" y="27" class="objclass">TreePLRURP</text>
+    <text x="12" y="40.0" class="pkey">num_leaves</text><text x="78.0" y="40.0" class="pval">= 2</text>
+  </g>
+  </g>
+  <g transform="translate(308.0,325.0)">
+    <rect width="272.0" height="338.0" rx="8" fill="#fff" stroke="#15803d" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="272.0" height="32" rx="8" fill="#16a34a"/>
+    <rect y="24" width="272.0" height="8" fill="#16a34a"/>
+    <text x="12" y="14" class="objname">L1Icache</text>
+    <text x="12" y="27" class="objclass">RubyCache</text>
+    <text x="12" y="40.0" class="pkey">assoc</text><text x="47.0" y="40.0" class="pval">= 2</text>
+    <text x="12" y="52.0" class="pkey">block_size</text><text x="78.0" y="52.0" class="pval">= 0</text>
+    <text x="12" y="64.0" class="pkey">dataAccessLatency</text><text x="121.4" y="64.0" class="pval">= 1</text>
+    <text x="12" y="76.0" class="pkey">dataArrayBanks</text><text x="102.8" y="76.0" class="pval">= 1</text>
+    <text x="12" y="88.0" class="pkey">is_icache</text><text x="71.8" y="88.0" class="pval">= True</text>
+    <text x="12" y="100.0" class="pkey">resourceStalls</text><text x="102.8" y="100.0" class="pval">= False</text>
+    <text x="12" y="112.0" class="pkey">ruby_system</text><text x="84.2" y="112.0" class="pval">= 'system.ruby'</text>
+    <text x="12" y="124.0" class="pkey">size</text><text x="40.8" y="124.0" class="pval">= 32768  // 32KiB</text>
+    <text x="12" y="136.0" class="pkey">start_index_bit</text><text x="109.0" y="136.0" class="pval">= 6</text>
+    <text x="12" y="148.0" class="pkey">tagAccessLatency</text><text x="115.2" y="148.0" class="pval">= 1</text>
+    <text x="12" y="160.0" class="pkey">tagArrayBanks</text><text x="96.6" y="160.0" class="pval">= 1</text>
+  <g transform="translate(12.0,229.0)">
+    <rect width="248.0" height="64.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="248.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="248.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">replacement_policy</text>
+    <text x="12" y="27" class="objclass">TreePLRURP</text>
+    <text x="12" y="40.0" class="pkey">num_leaves</text><text x="78.0" y="40.0" class="pval">= 2</text>
+  </g>
+  </g>
+  <g transform="translate(604.0,325.0)">
+    <rect width="220.0" height="136.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="220.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="220.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">prefetcher</text>
+    <text x="12" y="27" class="objclass">RubyPrefetcher</text>
+    <text x="12" y="40.0" class="pkey">cross_page</text><text x="78.0" y="40.0" class="pval">= False</text>
+    <text x="12" y="52.0" class="pkey">nonunit_filter</text><text x="102.8" y="52.0" class="pval">= 8</text>
+    <text x="12" y="64.0" class="pkey">num_startup_pfs</text><text x="109.0" y="64.0" class="pval">= 1</text>
+    <text x="12" y="76.0" class="pkey">num_streams</text><text x="84.2" y="76.0" class="pval">= 4</text>
+    <text x="12" y="88.0" class="pkey">page_shift</text><text x="78.0" y="88.0" class="pval">= 12</text>
+    <text x="12" y="100.0" class="pkey">train_misses</text><text x="90.4" y="100.0" class="pval">= 4</text>
+    <text x="12" y="112.0" class="pkey">unit_filter</text><text x="84.2" y="112.0" class="pval">= 8</text>
+  </g>
+  <g transform="translate(848.0,325.0)">
+    <rect width="278.2" height="220.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="278.2" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="278.2" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">sequencer</text>
+    <text x="12" y="27" class="objclass">RubySequencer</text>
+    <text x="12" y="40.0" class="pkey">clk_domain</text><text x="78.0" y="40.0" class="pval">= 'system.ruby.clk_domain'</text>
+    <text x="12" y="52.0" class="pkey">coreid</text><text x="53.2" y="52.0" class="pval">= 99</text>
+    <text x="12" y="64.0" class="pkey">dcache</text><text x="53.2" y="64.0" class="pval">= 'system.ruby.l1_cntrl1.L1Dcache'</text>
+    <text x="12" y="76.0" class="pkey">deadlock_threshold</text><text x="127.6" y="76.0" class="pval">= 500000</text>
+    <text x="12" y="88.0" class="pkey">garnet_standalone</text><text x="121.4" y="88.0" class="pval">= False</text>
+    <text x="12" y="100.0" class="pkey">is_cpu_sequencer</text><text x="115.2" y="100.0" class="pval">= True</text>
+    <text x="12" y="112.0" class="pkey">max_outstanding_requests</text><text x="164.8" y="112.0" class="pval">= 16</text>
+    <text x="12" y="124.0" class="pkey">no_retry_on_stall</text><text x="121.4" y="124.0" class="pval">= False</text>
+    <text x="12" y="136.0" class="pkey">ruby_system</text><text x="84.2" y="136.0" class="pval">= 'system.ruby'</text>
+    <text x="12" y="148.0" class="pkey">support_data_reqs</text><text x="121.4" y="148.0" class="pval">= True</text>
+    <text x="12" y="160.0" class="pkey">support_inst_reqs</text><text x="121.4" y="160.0" class="pval">= True</text>
+    <text x="12" y="172.0" class="pkey">system</text><text x="53.2" y="172.0" class="pval">= 'system'</text>
+    <text x="12" y="184.0" class="pkey">using_ruby_tester</text><text x="121.4" y="184.0" class="pval">= False</text>
+    <text x="12" y="196.0" class="pkey">version</text><text x="59.4" y="196.0" class="pval">= 1</text>
+  </g>
+  </g>
+  <g transform="translate(2976.4,217.0)">
+    <rect width="296.0" height="672.0" rx="8" fill="#fff" stroke="#15803d" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="296.0" height="32" rx="8" fill="#16a34a"/>
+    <rect y="24" width="296.0" height="8" fill="#16a34a"/>
+    <text x="12" y="14" class="objname">l2_cntrl0</text>
+    <text x="12" y="27" class="objclass">L2Cache_Controller</text>
+    <text x="12" y="40.0" class="pkey">addr_ranges</text><text x="84.2" y="40.0" class="pval">= [0:18446744073709551615]</text>
+    <text x="12" y="52.0" class="pkey">buffer_size</text><text x="84.2" y="52.0" class="pval">= 0</text>
+    <text x="12" y="64.0" class="pkey">clk_domain</text><text x="78.0" y="64.0" class="pval">= 'system.ruby.clk_domain'</text>
+    <text x="12" y="76.0" class="pkey">cluster_id</text><text x="78.0" y="76.0" class="pval">= 0</text>
+    <text x="12" y="88.0" class="pkey">downstream_destinations</text><text x="158.6" y="88.0" class="pval">= []</text>
+    <text x="12" y="100.0" class="pkey">l2_request_latency</text><text x="127.6" y="100.0" class="pval">= 2</text>
+    <text x="12" y="112.0" class="pkey">l2_response_latency</text><text x="133.8" y="112.0" class="pval">= 2</text>
+    <text x="12" y="124.0" class="pkey">mandatory_queue_latency</text><text x="158.6" y="124.0" class="pval">= 1</text>
+    <text x="12" y="136.0" class="pkey">number_of_TBEs</text><text x="102.8" y="136.0" class="pval">= 256</text>
+    <text x="12" y="148.0" class="pkey">recycle_latency</text><text x="109.0" y="148.0" class="pval">= 10</text>
+    <text x="12" y="160.0" class="pkey">ruby_system</text><text x="84.2" y="160.0" class="pval">= 'system.ruby'</text>
+    <text x="12" y="172.0" class="pkey">system</text><text x="53.2" y="172.0" class="pval">= 'system'</text>
+    <text x="12" y="184.0" class="pkey">to_l1_latency</text><text x="96.6" y="184.0" class="pval">= 1</text>
+    <text x="12" y="196.0" class="pkey">transitions_per_cycle</text><text x="146.2" y="196.0" class="pval">= 4</text>
+    <text x="12" y="208.0" class="pkey">upstream_destinations</text><text x="146.2" y="208.0" class="pval">= []</text>
+    <text x="12" y="220.0" class="pkey">version</text><text x="59.4" y="220.0" class="pval">= 0</text>
+  <g transform="translate(12.0,289.0)">
+    <rect width="272.0" height="338.0" rx="8" fill="#fff" stroke="#15803d" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="272.0" height="32" rx="8" fill="#16a34a"/>
+    <rect y="24" width="272.0" height="8" fill="#16a34a"/>
+    <text x="12" y="14" class="objname">L2cache</text>
+    <text x="12" y="27" class="objclass">RubyCache</text>
+    <text x="12" y="40.0" class="pkey">assoc</text><text x="47.0" y="40.0" class="pval">= 8</text>
+    <text x="12" y="52.0" class="pkey">block_size</text><text x="78.0" y="52.0" class="pval">= 0</text>
+    <text x="12" y="64.0" class="pkey">dataAccessLatency</text><text x="121.4" y="64.0" class="pval">= 1</text>
+    <text x="12" y="76.0" class="pkey">dataArrayBanks</text><text x="102.8" y="76.0" class="pval">= 1</text>
+    <text x="12" y="88.0" class="pkey">is_icache</text><text x="71.8" y="88.0" class="pval">= False</text>
+    <text x="12" y="100.0" class="pkey">resourceStalls</text><text x="102.8" y="100.0" class="pval">= False</text>
+    <text x="12" y="112.0" class="pkey">ruby_system</text><text x="84.2" y="112.0" class="pval">= 'system.ruby'</text>
+    <text x="12" y="124.0" class="pkey">size</text><text x="40.8" y="124.0" class="pval">= 2097152  // 2MiB</text>
+    <text x="12" y="136.0" class="pkey">start_index_bit</text><text x="109.0" y="136.0" class="pval">= 6</text>
+    <text x="12" y="148.0" class="pkey">tagAccessLatency</text><text x="115.2" y="148.0" class="pval">= 1</text>
+    <text x="12" y="160.0" class="pkey">tagArrayBanks</text><text x="96.6" y="160.0" class="pval">= 1</text>
+  <g transform="translate(12.0,229.0)">
+    <rect width="248.0" height="64.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="248.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="248.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">replacement_policy</text>
+    <text x="12" y="27" class="objclass">TreePLRURP</text>
+    <text x="12" y="40.0" class="pkey">num_leaves</text><text x="78.0" y="40.0" class="pval">= 8</text>
+  </g>
+  </g>
+  </g>
+  <g transform="translate(3296.4,217.0)">
+    <rect width="304.0" height="76.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="304.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="304.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">memctrl_clk_domain</text>
+    <text x="12" y="27" class="objclass">DerivedClockDomain</text>
+    <text x="12" y="40.0" class="pkey">clk_divider</text><text x="84.2" y="40.0" class="pval">= 3</text>
+    <text x="12" y="52.0" class="pkey">clk_domain</text><text x="78.0" y="52.0" class="pval">= 'system.ruby.clk_domain'</text>
+  </g>
+  <g transform="translate(12.0,1015.0)">
+    <rect width="5013.4" height="552.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="5013.4" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="5013.4" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">network</text>
+    <text x="12" y="27" class="objclass">SimpleNetwork</text>
+    <text x="12" y="40.0" class="pkey">buffer_size</text><text x="84.2" y="40.0" class="pval">= 0</text>
+    <text x="12" y="52.0" class="pkey">clk_domain</text><text x="78.0" y="52.0" class="pval">= 'system.ruby.clk_domain'</text>
+    <text x="12" y="64.0" class="pkey">control_msg_size</text><text x="115.2" y="64.0" class="pval">= 8</text>
+    <text x="12" y="76.0" class="pkey">data_msg_size</text><text x="96.6" y="76.0" class="pval">= 64</text>
+    <text x="12" y="88.0" class="pkey">endpoint_bandwidth</text><text x="127.6" y="88.0" class="pval">= 1000</text>
+    <text x="12" y="100.0" class="pkey">netifs</text><text x="53.2" y="100.0" class="pval">= []</text>
+    <text x="12" y="112.0" class="pkey">number_of_virtual_networks</text><text x="177.2" y="112.0" class="pval">= 3</text>
+    <text x="12" y="124.0" class="pkey">physical_vnets_bandwidth</text><text x="164.8" y="124.0" class="pval">= []</text>
+    <text x="12" y="136.0" class="pkey">physical_vnets_channels</text><text x="158.6" y="136.0" class="pval">= []</text>
+    <text x="12" y="148.0" class="pkey">ruby_system</text><text x="84.2" y="148.0" class="pval">= 'system.ruby'</text>
+    <text x="12" y="160.0" class="pkey">topology</text><text x="65.6" y="160.0" class="pval">= 'Crossbar'</text>
+  <g transform="translate(12.0,229.0)">
+    <rect width="278.2" height="136.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="278.2" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="278.2" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">ext_links0</text>
+    <text x="12" y="27" class="objclass">SimpleExtLink</text>
+    <text x="12" y="40.0" class="pkey">bandwidth_factor</text><text x="115.2" y="40.0" class="pval">= 16</text>
+    <text x="12" y="52.0" class="pkey">ext_node</text><text x="65.6" y="52.0" class="pval">= 'system.ruby.l1_cntrl0'</text>
+    <text x="12" y="64.0" class="pkey">int_node</text><text x="65.6" y="64.0" class="pval">= 'system.ruby.network.routers0'</text>
+    <text x="12" y="76.0" class="pkey">latency</text><text x="59.4" y="76.0" class="pval">= 1</text>
+    <text x="12" y="88.0" class="pkey">link_id</text><text x="59.4" y="88.0" class="pval">= 0</text>
+    <text x="12" y="100.0" class="pkey">supported_vnets</text><text x="109.0" y="100.0" class="pval">= []</text>
+    <text x="12" y="112.0" class="pkey">weight</text><text x="53.2" y="112.0" class="pval">= 1</text>
+  </g>
+  <g transform="translate(314.2,229.0)">
+    <rect width="278.2" height="136.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="278.2" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="278.2" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">ext_links1</text>
+    <text x="12" y="27" class="objclass">SimpleExtLink</text>
+    <text x="12" y="40.0" class="pkey">bandwidth_factor</text><text x="115.2" y="40.0" class="pval">= 16</text>
+    <text x="12" y="52.0" class="pkey">ext_node</text><text x="65.6" y="52.0" class="pval">= 'system.ruby.l1_cntrl1'</text>
+    <text x="12" y="64.0" class="pkey">int_node</text><text x="65.6" y="64.0" class="pval">= 'system.ruby.network.routers1'</text>
+    <text x="12" y="76.0" class="pkey">latency</text><text x="59.4" y="76.0" class="pval">= 1</text>
+    <text x="12" y="88.0" class="pkey">link_id</text><text x="59.4" y="88.0" class="pval">= 1</text>
+    <text x="12" y="100.0" class="pkey">supported_vnets</text><text x="109.0" y="100.0" class="pval">= []</text>
+    <text x="12" y="112.0" class="pkey">weight</text><text x="53.2" y="112.0" class="pval">= 1</text>
+  </g>
+  <g transform="translate(616.4,229.0)">
+    <rect width="278.2" height="136.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="278.2" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="278.2" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">ext_links2</text>
+    <text x="12" y="27" class="objclass">SimpleExtLink</text>
+    <text x="12" y="40.0" class="pkey">bandwidth_factor</text><text x="115.2" y="40.0" class="pval">= 16</text>
+    <text x="12" y="52.0" class="pkey">ext_node</text><text x="65.6" y="52.0" class="pval">= 'system.ruby.l2_cntrl0'</text>
+    <text x="12" y="64.0" class="pkey">int_node</text><text x="65.6" y="64.0" class="pval">= 'system.ruby.network.routers2'</text>
+    <text x="12" y="76.0" class="pkey">latency</text><text x="59.4" y="76.0" class="pval">= 1</text>
+    <text x="12" y="88.0" class="pkey">link_id</text><text x="59.4" y="88.0" class="pval">= 2</text>
+    <text x="12" y="100.0" class="pkey">supported_vnets</text><text x="109.0" y="100.0" class="pval">= []</text>
+    <text x="12" y="112.0" class="pkey">weight</text><text x="53.2" y="112.0" class="pval">= 1</text>
+  </g>
+  <g transform="translate(918.6,229.0)">
+    <rect width="278.2" height="136.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="278.2" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="278.2" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">ext_links3</text>
+    <text x="12" y="27" class="objclass">SimpleExtLink</text>
+    <text x="12" y="40.0" class="pkey">bandwidth_factor</text><text x="115.2" y="40.0" class="pval">= 16</text>
+    <text x="12" y="52.0" class="pkey">ext_node</text><text x="65.6" y="52.0" class="pval">= 'system.ruby.dir_cntrl0'</text>
+    <text x="12" y="64.0" class="pkey">int_node</text><text x="65.6" y="64.0" class="pval">= 'system.ruby.network.routers3'</text>
+    <text x="12" y="76.0" class="pkey">latency</text><text x="59.4" y="76.0" class="pval">= 1</text>
+    <text x="12" y="88.0" class="pkey">link_id</text><text x="59.4" y="88.0" class="pval">= 3</text>
+    <text x="12" y="100.0" class="pkey">supported_vnets</text><text x="109.0" y="100.0" class="pval">= []</text>
+    <text x="12" y="112.0" class="pkey">weight</text><text x="53.2" y="112.0" class="pval">= 1</text>
+  </g>
+  <g transform="translate(1220.8,229.0)">
+    <rect width="278.2" height="160.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="278.2" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="278.2" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">int_links0</text>
+    <text x="12" y="27" class="objclass">SimpleIntLink</text>
+    <text x="12" y="40.0" class="pkey">bandwidth_factor</text><text x="115.2" y="40.0" class="pval">= 16</text>
+    <text x="12" y="52.0" class="pkey">dst_inport</text><text x="78.0" y="52.0" class="pval">= ''</text>
+    <text x="12" y="64.0" class="pkey">dst_node</text><text x="65.6" y="64.0" class="pval">= 'system.ruby.network.routers4'</text>
+    <text x="12" y="76.0" class="pkey">latency</text><text x="59.4" y="76.0" class="pval">= 1</text>
+    <text x="12" y="88.0" class="pkey">link_id</text><text x="59.4" y="88.0" class="pval">= 4</text>
+    <text x="12" y="100.0" class="pkey">src_node</text><text x="65.6" y="100.0" class="pval">= 'system.ruby.network.routers0'</text>
+    <text x="12" y="112.0" class="pkey">src_outport</text><text x="84.2" y="112.0" class="pval">= ''</text>
+    <text x="12" y="124.0" class="pkey">supported_vnets</text><text x="109.0" y="124.0" class="pval">= []</text>
+    <text x="12" y="136.0" class="pkey">weight</text><text x="53.2" y="136.0" class="pval">= 1</text>
+  </g>
+  <g transform="translate(1523.0,229.0)">
+    <rect width="278.2" height="160.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="278.2" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="278.2" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">int_links1</text>
+    <text x="12" y="27" class="objclass">SimpleIntLink</text>
+    <text x="12" y="40.0" class="pkey">bandwidth_factor</text><text x="115.2" y="40.0" class="pval">= 16</text>
+    <text x="12" y="52.0" class="pkey">dst_inport</text><text x="78.0" y="52.0" class="pval">= ''</text>
+    <text x="12" y="64.0" class="pkey">dst_node</text><text x="65.6" y="64.0" class="pval">= 'system.ruby.network.routers4'</text>
+    <text x="12" y="76.0" class="pkey">latency</text><text x="59.4" y="76.0" class="pval">= 1</text>
+    <text x="12" y="88.0" class="pkey">link_id</text><text x="59.4" y="88.0" class="pval">= 5</text>
+    <text x="12" y="100.0" class="pkey">src_node</text><text x="65.6" y="100.0" class="pval">= 'system.ruby.network.routers1'</text>
+    <text x="12" y="112.0" class="pkey">src_outport</text><text x="84.2" y="112.0" class="pval">= ''</text>
+    <text x="12" y="124.0" class="pkey">supported_vnets</text><text x="109.0" y="124.0" class="pval">= []</text>
+    <text x="12" y="136.0" class="pkey">weight</text><text x="53.2" y="136.0" class="pval">= 1</text>
+  </g>
+  <g transform="translate(1825.2,229.0)">
+    <rect width="278.2" height="160.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="278.2" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="278.2" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">int_links2</text>
+    <text x="12" y="27" class="objclass">SimpleIntLink</text>
+    <text x="12" y="40.0" class="pkey">bandwidth_factor</text><text x="115.2" y="40.0" class="pval">= 16</text>
+    <text x="12" y="52.0" class="pkey">dst_inport</text><text x="78.0" y="52.0" class="pval">= ''</text>
+    <text x="12" y="64.0" class="pkey">dst_node</text><text x="65.6" y="64.0" class="pval">= 'system.ruby.network.routers4'</text>
+    <text x="12" y="76.0" class="pkey">latency</text><text x="59.4" y="76.0" class="pval">= 1</text>
+    <text x="12" y="88.0" class="pkey">link_id</text><text x="59.4" y="88.0" class="pval">= 6</text>
+    <text x="12" y="100.0" class="pkey">src_node</text><text x="65.6" y="100.0" class="pval">= 'system.ruby.network.routers2'</text>
+    <text x="12" y="112.0" class="pkey">src_outport</text><text x="84.2" y="112.0" class="pval">= ''</text>
+    <text x="12" y="124.0" class="pkey">supported_vnets</text><text x="109.0" y="124.0" class="pval">= []</text>
+    <text x="12" y="136.0" class="pkey">weight</text><text x="53.2" y="136.0" class="pval">= 1</text>
+  </g>
+  <g transform="translate(2127.4,229.0)">
+    <rect width="278.2" height="160.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="278.2" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="278.2" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">int_links3</text>
+    <text x="12" y="27" class="objclass">SimpleIntLink</text>
+    <text x="12" y="40.0" class="pkey">bandwidth_factor</text><text x="115.2" y="40.0" class="pval">= 16</text>
+    <text x="12" y="52.0" class="pkey">dst_inport</text><text x="78.0" y="52.0" class="pval">= ''</text>
+    <text x="12" y="64.0" class="pkey">dst_node</text><text x="65.6" y="64.0" class="pval">= 'system.ruby.network.routers4'</text>
+    <text x="12" y="76.0" class="pkey">latency</text><text x="59.4" y="76.0" class="pval">= 1</text>
+    <text x="12" y="88.0" class="pkey">link_id</text><text x="59.4" y="88.0" class="pval">= 7</text>
+    <text x="12" y="100.0" class="pkey">src_node</text><text x="65.6" y="100.0" class="pval">= 'system.ruby.network.routers3'</text>
+    <text x="12" y="112.0" class="pkey">src_outport</text><text x="84.2" y="112.0" class="pval">= ''</text>
+    <text x="12" y="124.0" class="pkey">supported_vnets</text><text x="109.0" y="124.0" class="pval">= []</text>
+    <text x="12" y="136.0" class="pkey">weight</text><text x="53.2" y="136.0" class="pval">= 1</text>
+  </g>
+  <g transform="translate(2429.6,229.0)">
+    <rect width="278.2" height="160.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="278.2" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="278.2" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">int_links4</text>
+    <text x="12" y="27" class="objclass">SimpleIntLink</text>
+    <text x="12" y="40.0" class="pkey">bandwidth_factor</text><text x="115.2" y="40.0" class="pval">= 16</text>
+    <text x="12" y="52.0" class="pkey">dst_inport</text><text x="78.0" y="52.0" class="pval">= ''</text>
+    <text x="12" y="64.0" class="pkey">dst_node</text><text x="65.6" y="64.0" class="pval">= 'system.ruby.network.routers0'</text>
+    <text x="12" y="76.0" class="pkey">latency</text><text x="59.4" y="76.0" class="pval">= 1</text>
+    <text x="12" y="88.0" class="pkey">link_id</text><text x="59.4" y="88.0" class="pval">= 8</text>
+    <text x="12" y="100.0" class="pkey">src_node</text><text x="65.6" y="100.0" class="pval">= 'system.ruby.network.routers4'</text>
+    <text x="12" y="112.0" class="pkey">src_outport</text><text x="84.2" y="112.0" class="pval">= ''</text>
+    <text x="12" y="124.0" class="pkey">supported_vnets</text><text x="109.0" y="124.0" class="pval">= []</text>
+    <text x="12" y="136.0" class="pkey">weight</text><text x="53.2" y="136.0" class="pval">= 1</text>
+  </g>
+  <g transform="translate(2731.8,229.0)">
+    <rect width="278.2" height="160.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="278.2" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="278.2" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">int_links5</text>
+    <text x="12" y="27" class="objclass">SimpleIntLink</text>
+    <text x="12" y="40.0" class="pkey">bandwidth_factor</text><text x="115.2" y="40.0" class="pval">= 16</text>
+    <text x="12" y="52.0" class="pkey">dst_inport</text><text x="78.0" y="52.0" class="pval">= ''</text>
+    <text x="12" y="64.0" class="pkey">dst_node</text><text x="65.6" y="64.0" class="pval">= 'system.ruby.network.routers1'</text>
+    <text x="12" y="76.0" class="pkey">latency</text><text x="59.4" y="76.0" class="pval">= 1</text>
+    <text x="12" y="88.0" class="pkey">link_id</text><text x="59.4" y="88.0" class="pval">= 9</text>
+    <text x="12" y="100.0" class="pkey">src_node</text><text x="65.6" y="100.0" class="pval">= 'system.ruby.network.routers4'</text>
+    <text x="12" y="112.0" class="pkey">src_outport</text><text x="84.2" y="112.0" class="pval">= ''</text>
+    <text x="12" y="124.0" class="pkey">supported_vnets</text><text x="109.0" y="124.0" class="pval">= []</text>
+    <text x="12" y="136.0" class="pkey">weight</text><text x="53.2" y="136.0" class="pval">= 1</text>
+  </g>
+  <g transform="translate(3034.0,229.0)">
+    <rect width="278.2" height="160.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="278.2" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="278.2" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">int_links6</text>
+    <text x="12" y="27" class="objclass">SimpleIntLink</text>
+    <text x="12" y="40.0" class="pkey">bandwidth_factor</text><text x="115.2" y="40.0" class="pval">= 16</text>
+    <text x="12" y="52.0" class="pkey">dst_inport</text><text x="78.0" y="52.0" class="pval">= ''</text>
+    <text x="12" y="64.0" class="pkey">dst_node</text><text x="65.6" y="64.0" class="pval">= 'system.ruby.network.routers2'</text>
+    <text x="12" y="76.0" class="pkey">latency</text><text x="59.4" y="76.0" class="pval">= 1</text>
+    <text x="12" y="88.0" class="pkey">link_id</text><text x="59.4" y="88.0" class="pval">= 10</text>
+    <text x="12" y="100.0" class="pkey">src_node</text><text x="65.6" y="100.0" class="pval">= 'system.ruby.network.routers4'</text>
+    <text x="12" y="112.0" class="pkey">src_outport</text><text x="84.2" y="112.0" class="pval">= ''</text>
+    <text x="12" y="124.0" class="pkey">supported_vnets</text><text x="109.0" y="124.0" class="pval">= []</text>
+    <text x="12" y="136.0" class="pkey">weight</text><text x="53.2" y="136.0" class="pval">= 1</text>
+  </g>
+  <g transform="translate(3336.2,229.0)">
+    <rect width="278.2" height="160.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="278.2" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="278.2" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">int_links7</text>
+    <text x="12" y="27" class="objclass">SimpleIntLink</text>
+    <text x="12" y="40.0" class="pkey">bandwidth_factor</text><text x="115.2" y="40.0" class="pval">= 16</text>
+    <text x="12" y="52.0" class="pkey">dst_inport</text><text x="78.0" y="52.0" class="pval">= ''</text>
+    <text x="12" y="64.0" class="pkey">dst_node</text><text x="65.6" y="64.0" class="pval">= 'system.ruby.network.routers3'</text>
+    <text x="12" y="76.0" class="pkey">latency</text><text x="59.4" y="76.0" class="pval">= 1</text>
+    <text x="12" y="88.0" class="pkey">link_id</text><text x="59.4" y="88.0" class="pval">= 11</text>
+    <text x="12" y="100.0" class="pkey">src_node</text><text x="65.6" y="100.0" class="pval">= 'system.ruby.network.routers4'</text>
+    <text x="12" y="112.0" class="pkey">src_outport</text><text x="84.2" y="112.0" class="pval">= ''</text>
+    <text x="12" y="124.0" class="pkey">supported_vnets</text><text x="109.0" y="124.0" class="pval">= []</text>
+    <text x="12" y="136.0" class="pkey">weight</text><text x="53.2" y="136.0" class="pval">= 1</text>
+  </g>
+  <g transform="translate(3638.4,229.0)">
+    <rect width="253.4" height="278.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="253.4" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="253.4" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">routers0</text>
+    <text x="12" y="27" class="objclass">Switch</text>
+    <text x="12" y="40.0" class="pkey">clk_domain</text><text x="78.0" y="40.0" class="pval">= 'system.ruby.clk_domain'</text>
+    <text x="12" y="52.0" class="pkey">ext_routing_latency</text><text x="133.8" y="52.0" class="pval">= 1</text>
+    <text x="12" y="64.0" class="pkey">int_routing_latency</text><text x="133.8" y="64.0" class="pval">= 1</text>
+    <text x="12" y="76.0" class="pkey">latency</text><text x="59.4" y="76.0" class="pval">= 1</text>
+    <text x="12" y="88.0" class="pkey">router_id</text><text x="71.8" y="88.0" class="pval">= 0</text>
+    <text x="12" y="100.0" class="pkey">virt_nets</text><text x="71.8" y="100.0" class="pval">= 3</text>
+  <g transform="translate(12.0,169.0)">
+    <rect width="213.0" height="64.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="213.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="213.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">routing_unit</text>
+    <text x="12" y="27" class="objclass">WeightBased</text>
+    <text x="12" y="40.0" class="pkey">adaptive_routing</text><text x="115.2" y="40.0" class="pval">= False</text>
+  </g>
+  </g>
+  <g transform="translate(3915.8,229.0)">
+    <rect width="253.4" height="278.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="253.4" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="253.4" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">routers1</text>
+    <text x="12" y="27" class="objclass">Switch</text>
+    <text x="12" y="40.0" class="pkey">clk_domain</text><text x="78.0" y="40.0" class="pval">= 'system.ruby.clk_domain'</text>
+    <text x="12" y="52.0" class="pkey">ext_routing_latency</text><text x="133.8" y="52.0" class="pval">= 1</text>
+    <text x="12" y="64.0" class="pkey">int_routing_latency</text><text x="133.8" y="64.0" class="pval">= 1</text>
+    <text x="12" y="76.0" class="pkey">latency</text><text x="59.4" y="76.0" class="pval">= 1</text>
+    <text x="12" y="88.0" class="pkey">router_id</text><text x="71.8" y="88.0" class="pval">= 1</text>
+    <text x="12" y="100.0" class="pkey">virt_nets</text><text x="71.8" y="100.0" class="pval">= 3</text>
+  <g transform="translate(12.0,169.0)">
+    <rect width="213.0" height="64.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="213.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="213.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">routing_unit</text>
+    <text x="12" y="27" class="objclass">WeightBased</text>
+    <text x="12" y="40.0" class="pkey">adaptive_routing</text><text x="115.2" y="40.0" class="pval">= False</text>
+  </g>
+  </g>
+  <g transform="translate(4193.2,229.0)">
+    <rect width="253.4" height="278.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="253.4" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="253.4" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">routers2</text>
+    <text x="12" y="27" class="objclass">Switch</text>
+    <text x="12" y="40.0" class="pkey">clk_domain</text><text x="78.0" y="40.0" class="pval">= 'system.ruby.clk_domain'</text>
+    <text x="12" y="52.0" class="pkey">ext_routing_latency</text><text x="133.8" y="52.0" class="pval">= 1</text>
+    <text x="12" y="64.0" class="pkey">int_routing_latency</text><text x="133.8" y="64.0" class="pval">= 1</text>
+    <text x="12" y="76.0" class="pkey">latency</text><text x="59.4" y="76.0" class="pval">= 1</text>
+    <text x="12" y="88.0" class="pkey">router_id</text><text x="71.8" y="88.0" class="pval">= 2</text>
+    <text x="12" y="100.0" class="pkey">virt_nets</text><text x="71.8" y="100.0" class="pval">= 3</text>
+  <g transform="translate(12.0,169.0)">
+    <rect width="213.0" height="64.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="213.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="213.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">routing_unit</text>
+    <text x="12" y="27" class="objclass">WeightBased</text>
+    <text x="12" y="40.0" class="pkey">adaptive_routing</text><text x="115.2" y="40.0" class="pval">= False</text>
+  </g>
+  </g>
+  <g transform="translate(4470.6,229.0)">
+    <rect width="253.4" height="278.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="253.4" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="253.4" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">routers3</text>
+    <text x="12" y="27" class="objclass">Switch</text>
+    <text x="12" y="40.0" class="pkey">clk_domain</text><text x="78.0" y="40.0" class="pval">= 'system.ruby.clk_domain'</text>
+    <text x="12" y="52.0" class="pkey">ext_routing_latency</text><text x="133.8" y="52.0" class="pval">= 1</text>
+    <text x="12" y="64.0" class="pkey">int_routing_latency</text><text x="133.8" y="64.0" class="pval">= 1</text>
+    <text x="12" y="76.0" class="pkey">latency</text><text x="59.4" y="76.0" class="pval">= 1</text>
+    <text x="12" y="88.0" class="pkey">router_id</text><text x="71.8" y="88.0" class="pval">= 3</text>
+    <text x="12" y="100.0" class="pkey">virt_nets</text><text x="71.8" y="100.0" class="pval">= 3</text>
+  <g transform="translate(12.0,169.0)">
+    <rect width="213.0" height="64.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="213.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="213.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">routing_unit</text>
+    <text x="12" y="27" class="objclass">WeightBased</text>
+    <text x="12" y="40.0" class="pkey">adaptive_routing</text><text x="115.2" y="40.0" class="pval">= False</text>
+  </g>
+  </g>
+  <g transform="translate(4748.0,229.0)">
+    <rect width="253.4" height="278.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="253.4" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="253.4" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">routers4</text>
+    <text x="12" y="27" class="objclass">Switch</text>
+    <text x="12" y="40.0" class="pkey">clk_domain</text><text x="78.0" y="40.0" class="pval">= 'system.ruby.clk_domain'</text>
+    <text x="12" y="52.0" class="pkey">ext_routing_latency</text><text x="133.8" y="52.0" class="pval">= 1</text>
+    <text x="12" y="64.0" class="pkey">int_routing_latency</text><text x="133.8" y="64.0" class="pval">= 1</text>
+    <text x="12" y="76.0" class="pkey">latency</text><text x="59.4" y="76.0" class="pval">= 1</text>
+    <text x="12" y="88.0" class="pkey">router_id</text><text x="71.8" y="88.0" class="pval">= 4</text>
+    <text x="12" y="100.0" class="pkey">virt_nets</text><text x="71.8" y="100.0" class="pval">= 3</text>
+  <g transform="translate(12.0,169.0)">
+    <rect width="213.0" height="64.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="213.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="213.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">routing_unit</text>
+    <text x="12" y="27" class="objclass">WeightBased</text>
+    <text x="12" y="40.0" class="pkey">adaptive_routing</text><text x="115.2" y="40.0" class="pval">= False</text>
+  </g>
+  </g>
+  </g>
+  </g>
+  <g transform="translate(5073.4,2221.0)">
+    <rect width="241.0" height="160.0" rx="8" fill="#fff" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+    <rect width="241.0" height="32" rx="8" fill="#64748b"/>
+    <rect y="24" width="241.0" height="8" fill="#64748b"/>
+    <text x="12" y="14" class="objname">sys_port_proxy</text>
+    <text x="12" y="27" class="objclass">RubyPortProxy</text>
+    <text x="12" y="40.0" class="pkey">clk_domain</text><text x="78.0" y="40.0" class="pval">= 'system.clk_domain'</text>
+    <text x="12" y="52.0" class="pkey">is_cpu_sequencer</text><text x="115.2" y="52.0" class="pval">= True</text>
+    <text x="12" y="64.0" class="pkey">no_retry_on_stall</text><text x="121.4" y="64.0" class="pval">= False</text>
+    <text x="12" y="76.0" class="pkey">ruby_system</text><text x="84.2" y="76.0" class="pval">= 'system.ruby'</text>
+    <text x="12" y="88.0" class="pkey">support_data_reqs</text><text x="121.4" y="88.0" class="pval">= True</text>
+    <text x="12" y="100.0" class="pkey">support_inst_reqs</text><text x="121.4" y="100.0" class="pval">= True</text>
+    <text x="12" y="112.0" class="pkey">system</text><text x="53.2" y="112.0" class="pval">= 'system'</text>
+    <text x="12" y="124.0" class="pkey">using_ruby_tester</text><text x="121.4" y="124.0" class="pval">= False</text>
+    <text x="12" y="136.0" class="pkey">version</text><text x="59.4" y="136.0" class="pval">= 0</text>
+  </g>
+  </g>
+  </g>
+  <g id="port-edges" opacity="0.85">
+    <path d="M2706.7,1424.0 C2706.7,1942.7 1695.1,1942.7 1695.1,2980.0" fill="none" stroke="#0369a1" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#portArrow)"/>
+    <text x="2403.2" y="1938.7" class="portlabel" text-anchor="middle">dcache_port → in_ports[1]</text>
+    <path d="M2706.7,1424.0 C2706.7,2461.3 1695.1,2461.3 1695.1,2980.0" fill="none" stroke="#0369a1" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#portArrow)"/>
+    <text x="1998.6" y="2457.3" class="portlabel" text-anchor="middle">icache_port → in_ports[0]</text>
+    <path d="M1054.1,2348.0 C1054.1,2558.7 2857.3,2558.7 2857.3,2980.0" fill="none" stroke="#0369a1" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#portArrow)"/>
+    <text x="1595.1" y="2554.7" class="portlabel" text-anchor="middle">dcache_port → in_ports[1]</text>
+    <path d="M1054.1,2348.0 C1054.1,2769.3 2857.3,2769.3 2857.3,2980.0" fill="none" stroke="#0369a1" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#portArrow)"/>
+    <text x="2316.3" y="2765.3" class="portlabel" text-anchor="middle">icache_port → in_ports[0]</text>
+    <path d="M548.0,3041.0 C548.0,2277.5 2772.4,2277.5 2772.4,1514.0" fill="none" stroke="#0369a1" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#portArrow)"/>
+    <text x="1660.2" y="2273.5" class="portlabel" text-anchor="middle">memory_out_port → port</text>
+    <path d="M2574.7,4005.0 C2574.7,3195.0 1277.1,3195.0 1277.1,2655.0" fill="none" stroke="#0369a1" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#portArrow)"/>
+    <text x="1861.0" y="3191.0" class="portlabel" text-anchor="middle">out_port → in_port</text>
+    <path d="M2574.7,4005.0 C2574.7,3060.0 1277.1,3060.0 1277.1,2655.0" fill="none" stroke="#0369a1" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#portArrow)"/>
+    <text x="1796.1" y="3056.0" class="portlabel" text-anchor="middle">out_port → in_port</text>
+    <path d="M2574.7,4005.0 C2574.7,3870.0 2439.3,3870.0 2439.3,2655.0" fill="none" stroke="#0369a1" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#portArrow)"/>
+    <text x="2534.1" y="3866.0" class="portlabel" text-anchor="middle">out_port → in_port</text>
+    <path d="M2574.7,4005.0 C2574.7,3735.0 2439.3,3735.0 2439.3,2655.0" fill="none" stroke="#0369a1" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#portArrow)"/>
+    <text x="2527.3" y="3731.0" class="portlabel" text-anchor="middle">out_port → in_port</text>
+    <path d="M2574.7,4005.0 C2574.7,3600.0 3180.4,3600.0 3180.4,2655.0" fill="none" stroke="#0369a1" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#portArrow)"/>
+    <text x="2817.0" y="3596.0" class="portlabel" text-anchor="middle">out_port → in_port</text>
+    <path d="M2574.7,4005.0 C2574.7,3465.0 3180.4,3465.0 3180.4,2655.0" fill="none" stroke="#0369a1" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#portArrow)"/>
+    <text x="2847.3" y="3461.0" class="portlabel" text-anchor="middle">out_port → in_port</text>
+    <path d="M2574.7,4005.0 C2574.7,3330.0 3180.4,3330.0 3180.4,2655.0" fill="none" stroke="#0369a1" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#portArrow)"/>
+    <text x="2877.5" y="3326.0" class="portlabel" text-anchor="middle">out_port → in_port</text>
+    <path d="M2574.7,4005.0 C2574.7,2925.0 548.0,2925.0 548.0,2655.0" fill="none" stroke="#0369a1" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#portArrow)"/>
+    <text x="1257.3" y="2921.0" class="portlabel" text-anchor="middle">out_port → in_port</text>
+    <path d="M2574.7,4005.0 C2574.7,2790.0 548.0,2790.0 548.0,2655.0" fill="none" stroke="#0369a1" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#portArrow)"/>
+    <text x="1156.0" y="2786.0" class="portlabel" text-anchor="middle">out_port → in_port</text>
+    <path d="M2707.2,4095.0 C2707.2,3266.5 5237.9,3266.5 5237.9,2438.0" fill="none" stroke="#0369a1" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#portArrow)"/>
+    <text x="3972.5" y="3262.5" class="portlabel" text-anchor="middle">system_port → in_ports[0]</text>
+  </g>
+</svg>

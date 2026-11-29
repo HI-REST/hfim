@@ -1,0 +1,9 @@
+# Lines outside fim/core/artifacts/ allowed to use hashlib or sha256(.
+# Format: <path>: <substring of the allowed line>   # reason
+#
+# Not a fingerprint: derives a per-injection PRNG stream. Permanent.
+fim/campaigns/base_campaign.py: import hashlib
+fim/campaigns/base_campaign.py: hashlib.sha256(f"{seed}:{stream}:{injection_id}"
+#
+# Every fingerprint outside fim/core/artifacts/ goes through the Staleness
+# service; this section stays empty.

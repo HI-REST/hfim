@@ -1,0 +1,37 @@
+/* SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors */
+/* SPDX-License-Identifier: MIT */
+
+/* HI-REST colors for the Material theme: navy header, teal accent. */
+[data-md-color-primary="custom"] {
+  --md-primary-fg-color: #0e283c;
+  --md-primary-fg-color--light: #1d3d55;
+  --md-primary-fg-color--dark: #08192a;
+  --md-primary-bg-color: #ffffff;
+  --md-primary-bg-color--light: #ffffffb3;
+}
+[data-md-color-accent="custom"] {
+  --md-accent-fg-color: #128595;
+  --md-accent-fg-color--transparent: #1285951a;
+  --md-accent-bg-color: #ffffff;
+  --md-accent-bg-color--light: #ffffffb3;
+}
+[data-md-color-scheme="default"] {
+  --md-typeset-a-color: #128595;
+}
+[data-md-color-scheme="slate"][data-md-color-primary="custom"] {
+  --md-primary-fg-color: #0e283c;
+  --md-typeset-a-color: #1fa6b8;
+}
+[data-md-color-scheme="slate"][data-md-color-accent="custom"] {
+  --md-accent-fg-color: #1fa6b8;
+  --md-accent-fg-color--transparent: #1fa6b81a;
+}
+[data-md-color-scheme="slate"] {
+  --md-default-bg-color: #0d1117;
+}
+/* The HI-REST logo is a wide wordmark. */
+.md-header__button.md-logo img,
+.md-nav__button.md-logo img {
+  height: 1.6rem;
+  width: auto;
+}

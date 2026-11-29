@@ -1,0 +1,71 @@
+# Per-student FIM gateway (FastAPI over a per-user UDS).
+#
+# Template instance %i is the STUDENT USERNAME (the suffix of the fim-<user>
+# account), e.g. `systemctl start fim-gateway@enrique`. Everything the gateway
+# writes is owned by fim-%i, so each student's results, ledger and work tree
+# stay inside their own mode-700 home -- the isolation guarantee. The socket
+# lives in that user's runtime dir, reachable only by that uid.
+#
+# Default-on distributed: FIM_PARALLEL=1 + FIM_USE_QUEUE=1 means a submitted
+# campaign fans out across this student's private worker fleet. The gateway's
+# own preflight degrades to inline if no worker of THIS namespace is live, so
+# enabling the gateway alone never hangs a campaign.
+#
+# Installed by `hfim server install`, which runs add-user.sh for
+# each account of the Server Plan. add-user.sh copies this template and runs
+# deploy/systemd/fim-fleet-enable.sh, which writes the env file and starts the
+# gateway and the workers.
+#
+# Reads its environment from /etc/hfim/%i.env (written by fim-fleet-enable.sh),
+# so paths/namespace are declared once per student and shared with the workers.
+
+[Unit]
+Description=FIM gateway for student %i (per-user UDS, distributed default)
+After=network.target docker.service
+Wants=network.target
+
+[Service]
+Type=simple
+User=fim-%i
+# fim and hfim_server are installed packages in the Server Release that
+# /opt/hfim/.venv links to. A source tree in the working directory once
+# shadowed them (seen live: consolidate broke and the campaign csv was never
+# written). `-P` below now keeps the working directory off sys.path, and
+# /srv/hfim stays the working directory of both units.
+WorkingDirectory=/srv/hfim
+EnvironmentFile=/etc/hfim/%i.env
+# Each student's gateway and workers share one slice, fim-%i.slice, whose
+# CPUQuota/MemoryMax/TasksMax add-user.sh writes from their --workers. The
+# limits it also puts on user-<uid>.slice only reach ssh sessions: these are
+# system units, so without Slice= they would run in system.slice with no cap at all
+# on the QEMU/GDB/feeder trees. Both units name it so an inline campaign in
+# the gateway and the worker fleet draw from the same budget. A '-' in a
+# slice name means nesting, so fim-ana-maria.slice sits under fim-ana.slice;
+# if a student "ana" also exists, ana's limits cap ana-maria as well.
+Slice=fim-%i.slice
+# The runtime dir (socket + pidfiles) is created and owned by systemd for this
+# unit at /run/fim-gateway-%i; XDG_RUNTIME_DIR-style code paths use FIM_RUNDIR.
+# Without Account Isolation `hfim server install` adds a drop-in
+# (fim-gateway@<name>.service.d/50-access.conf) that sets Group=fim-users and
+# a wider RuntimeDirectoryMode, so the members of fim-users reach the socket.
+RuntimeDirectory=fim-%i
+RuntimeDirectoryMode=0700
+# `python3 -P` keeps the working directory off sys.path, so no source tree can
+# shadow the release. hfim_server.api makes the socket itself: it removes a
+# stale one, applies FIM_SOCKET_MODE and FIM_SOCKET_GID from the env file, and
+# refuses at connect a peer the Access Policy does not allow (FIM_PEER_CHECK,
+# FIM_ACCOUNT_UID).
+ExecStart=/opt/hfim/.venv/bin/python3 -P -m hfim_server.api
+Restart=always
+RestartSec=2
+# What a gateway restart does to campaigns in flight:
+#   - queued/parallel campaigns keep running: their jobs live in redis and run
+#     in the separate fim-worker@ unit, and their progress is in the ledger.
+#     A client attached with --follow loses its stream; `hfim runs --on <server>`
+#     still reports it.
+#   - an INLINE campaign (no live worker at submit time) is a child of this
+#     process and is killed with the unit; the ledger row stays 'running'.
+KillMode=mixed
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,122 @@
+# FIM Board Specification: Raspberry Pi 5
+#
+# BCM2712 SoC -- Arm Cortex-A76, 4 cores @ 2.4GHz
+# Source: BCM2712 datasheet, ARM Cortex-A76 TRM
+
+board:
+  name: "Raspberry Pi 5"
+  vendor: "Broadcom"
+  soc: "BCM2712"
+  architecture: "arm64"
+  notes: "Quad-core Cortex-A76 @ 2.4GHz, LPDDR4X-4267"
+
+cpu:
+  model: "DerivO3CPU"
+  cores: 4
+  clock: "2.4GHz"
+  voltage: "0.9V"
+
+  pipeline:
+    fetch_width: 4
+    decode_width: 4
+    dispatch_width: 8
+    issue_width: 8
+    commit_width: 8
+    rob_entries: 128
+    iq_entries: 120
+    lq_entries: 68
+    sq_entries: 72
+    num_phys_int_regs: 256
+    num_phys_float_regs: 256
+    branch_predictor: "TAGE"
+
+cache:
+  line_size: 64
+
+  l1i:
+    size: "64kB"
+    assoc: 4
+    tag_latency: 1
+    data_latency: 1
+    response_latency: 1
+    mshrs: 4
+    write_buffers: 4
+
+  l1d:
+    size: "64kB"
+    assoc: 4
+    tag_latency: 4
+    data_latency: 4
+    response_latency: 4
+    mshrs: 16
+    write_buffers: 24
+
+  l2:
+    enabled: true
+    shared: false           # Per-core private L2 on A76
+    size: "512kB"
+    assoc: 8
+    tag_latency: 12
+    data_latency: 12
+    response_latency: 12
+    mshrs: 32
+    write_buffers: 16
+
+  l3:
+    enabled: false          # shared 2 MB silicon L3 is outside this simulation model
+
+tlb:
+  itlb_entries: 48
+  dtlb_entries: 48
+  l2_tlb_entries: 1024
+  page_sizes:
+    - "4kB"
+    - "16kB"
+    - "64kB"
+    - "2MB"
+    - "1GB"
+
+memory:
+  type: "LPDDR4_3200_1x16"
+  size: "4GB"
+  channels: 2
+  ranks_per_channel: 1
+  address_range:
+    start: "0x0"
+
+memory_map:
+  regions:
+    - name: "DRAM"
+      start: "0x0"
+      size: "4GB"
+      type: "dram"
+    - name: "Peripheral MMIO"
+      start: "0x107C000000"
+      size: "256MB"
+      type: "mmio"
+    - name: "PCIe"
+      start: "0x1000000000"
+      size: "64MB"
+      type: "mmio"
+
+interrupt_controller:
+  type: "GICv3"
+  num_irqs: 256
+
+peripherals:
+  uart:
+    count: 5
+    base_address: "0x107D001000"
+    irq: 153
+
+injection_targets:
+  register:
+    enabled: true
+  cache:
+    enabled: true
+    levels: ["l1d", "l1i", "l2"]
+  memory:
+    enabled: true
+  dram:
+    enabled: true
+    ecc_available: false

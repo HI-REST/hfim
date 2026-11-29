@@ -1,0 +1,149 @@
+# FIM Campaign Configuration: Sum benchmark
+#
+# Simple sum(1..1000) benchmark - no DMR protection.
+# Uses variable-based SDC detection (reads 'result' via GDB, not UART).
+#
+# NOT RUNNABLE AS-IS: benchmarks/sum/ does not exist in this repository,
+# so there is nothing to build or inject into. Kept as a worked example of
+# a register campaign; copy it and point benchmark: at a real directory.
+
+# ============================================================================
+# CAMPAIGN IDENTIFICATION
+# ============================================================================
+
+campaign_name: "sum_register_campaign"
+description: "Register fault injection campaign for sum benchmark"
+
+
+# ============================================================================
+# BENCHMARK TARGET
+# ============================================================================
+
+benchmark: "sum"
+elf_path: null
+
+
+# ============================================================================
+# RANDOMIZATION AND REPRODUCIBILITY
+# ============================================================================
+
+seed: 42
+num_injections: 10
+
+
+# ============================================================================
+# FAULT INJECTION TARGETS
+# ============================================================================
+
+target_types:
+  - "register"
+
+target_registers:
+  - "x1"   # ra - return address
+  - "x2"   # sp - stack pointer
+  - "x5"   # t0
+  - "x6"   # t1
+  - "x7"   # t2
+  - "x10"  # a0 - function arg / return value
+  - "x11"  # a1
+  - "x12"  # a2
+  - "x13"  # a3
+  - "x14"  # a4
+  - "x15"  # a5
+  - "x28"  # t3
+  - "x29"  # t4
+  - "x30"  # t5
+  - "x31"  # t6
+
+memory_start: null
+memory_end: null
+memory_access_size: 4
+
+
+# ============================================================================
+# FAULT MODEL
+# ============================================================================
+
+fault_model: "single_bit_flip"
+bit_width: 64
+
+
+# ============================================================================
+# INJECTION TIMING
+# ============================================================================
+
+checkpoint_locations:
+  - "main"
+
+injection_mode: "icount"
+
+min_instructions: 100
+max_instructions: 1000
+timer_scale_factor: 0.000001
+
+
+
+# ============================================================================
+# EXECUTION CONTROL
+# ============================================================================
+
+timeout: 30
+
+# Leave unset and the simulator package provides the binary
+# (hfim-sim-qemu: its manifest names it, for the Docker image or a
+# native install). Set it only to point at a build of your own.
+# qemu_path: "/opt/hfim/bin/qemu-system-riscv64"
+# gdb_path: "/opt/hfim/bin/riscv64-unknown-linux-gnu-gdb"
+qemu_args: []
+gdb_port: 1234
+qmp_port: 4444
+
+
+# ============================================================================
+# OUTPUT AND REPORTING
+# ============================================================================
+
+output_dir: "results"
+log_level: "INFO"
+
+results:
+  save_per_injection: true
+  save_uart_output: true
+  save_register_dump: true
+  save_observable_state: true
+  cleanup_injections: false
+
+
+# ============================================================================
+# ADVANCED OPTIONS
+# ============================================================================
+
+continue_on_error: true
+num_workers: 1
+
+detection_string: "MISMATCH"
+
+
+# ============================================================================
+# VARIABLE-BASED SDC DETECTION
+# ============================================================================
+
+# UART patterns that indicate program completion
+completion_patterns:
+  - "VERIFICATION PASSED"
+  - "MISMATCH"
+
+# Auto-resolved from ELF symbol table (fim_exit)
+# Set to null to auto-detect, or override with address like "*0x8000024e"
+state_capture_function: null
+
+# Read the 'result' variable via GDB memory read
+# Compare against golden run value to detect SDC
+# This catches cases where UART says "PASSED" but result is actually wrong
+observable_outputs:
+  comparison: "exact"
+  variables:
+    - name: "result"
+      type: "uint64_t"
+    - name: "expected"
+      type: "uint64_t"
