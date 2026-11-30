@@ -401,6 +401,15 @@ class GEM5Controller:
                 config_script, outdir, extra_args, volume_mounts
             )
 
+        # A container outlives the `docker run` client a timeout kills, and
+        # a hung gem5 kept running in it (one per hung injection). Name it
+        # so the timeout path can remove it.
+        container = None
+        if len(cmd) > 2 and cmd[0] == "docker" and cmd[1] == "run":
+            import uuid
+            container = f"hfim-gem5-{uuid.uuid4().hex[:12]}"
+            cmd = cmd[:2] + ["--name", container] + cmd[2:]
+
         logger.info("Running gem5: %s", " ".join(cmd))
         start_time = time.monotonic()
 
@@ -434,6 +443,10 @@ class GEM5Controller:
         except subprocess.TimeoutExpired as exc:
             elapsed = time.monotonic() - start_time
             logger.warning("gem5 subprocess timed out after %.1fs", elapsed)
+            if container:
+                subprocess.run(["docker", "rm", "-f", container],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               timeout=60, check=False)
             # Kill any child processes that may linger
             if exc.stdout is not None or exc.stderr is not None:
                 logger.debug(
