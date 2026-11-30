@@ -110,3 +110,81 @@ def test_hit_budget_fails_loudly():
     r._is_pure_sp_probe_stop("breakpoint-hit")
     with pytest.raises(GoldenRunError, match="probe stops"):
         r._is_pure_sp_probe_stop("breakpoint-hit")
+
+
+# -- the probe pass and when it runs -----------------------------------------
+
+from fim.campaigns.fault_plan import needs_stack_envelope  # noqa: E402
+
+_LIVE = {"target_types": ["memory"], "section": ".stack-live", "injection_mode": "icount"}
+
+
+@pytest.mark.parametrize("changes,expected", [
+    ({}, True),
+    ({"injection_mode": "timer"}, True),
+    ({"section": None, "memory_start": ".stack-live"}, True),
+    ({"simulator_backend": "qemu"}, True),
+    ({"injection_mode": "breakpoint"}, False),
+    ({"section": ".data"}, False),
+    ({"target_types": ["register"]}, False),
+    ({"memory_random_fallback": True}, False),
+    ({"simulator_backend": "ovp"}, False),
+    ({"simulator_backend": "gem5-se"}, False),
+    ({"simulator_backend": "hardware"}, False),
+])
+def test_which_campaigns_need_the_envelope(changes, expected):
+    assert needs_stack_envelope({**_LIVE, **changes}) is expected
+
+
+class _ProbeGdb:
+    """Stops at the probes in order, then at fim_exit."""
+
+    def __init__(self, stops, fim_exit):
+        self.stops = list(stops) + [(fim_exit, 0x80008000)]
+        self.pc = self.sp = None
+
+    def continue_execution(self, timeout, uart_patterns=None):
+        self.pc, self.sp = self.stops.pop(0)
+        return "breakpoint-hit"
+
+    def is_connected(self):
+        return True
+
+    def get_pc(self):
+        return self.pc
+
+    def read_register(self, name):
+        return self.sp
+
+
+def test_probe_pass_is_a_run_of_its_own(monkeypatch):
+    """The probes run in a pass before the timed Golden and leave nothing
+    behind: the Golden after it starts fresh controllers with no probes."""
+    top, fim_exit = 0x80008260, 0x500
+    r = GoldenRunner.__new__(GoldenRunner)
+    r._sp_probes, r._sp_probe_hits, r._sp_probe_min = set(), 0, None
+    r.sp_probe_max_hits, r.timeout, r._stop_breakpoints = 100, 5, ["*0x500"]
+    r.logger = Mock()
+    gdb = _ProbeGdb([(0x10, top - 16), (0x20, top - 400), (0x10, top - 16)], fim_exit)
+    cleaned = []
+
+    def init():
+        r.gdb, r.qemu, r.fim_exit_addr = gdb, Mock(), fim_exit
+
+    def install():
+        r._sp_probes.update({0x10, 0x20})
+
+    monkeypatch.setattr(r, "_initialize_controllers", init, raising=False)
+    monkeypatch.setattr(r, "_install_sp_probes", install, raising=False)
+    monkeypatch.setattr(r, "_cleanup", lambda: cleaned.append(True), raising=False)
+    spec = Mock()
+    spec.golden_completion_patterns.return_value = None
+
+    r._measure_sp_envelope(spec)
+
+    assert r._sp_probe_min == top - 400
+    assert r._sp_probe_hits == 3
+    assert not gdb.stops, "the pass ran to fim_exit"
+    assert cleaned and r.gdb is None and r.qemu is None
+    assert r._stop_breakpoints == []
+

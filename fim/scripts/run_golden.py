@@ -35,6 +35,7 @@ from fim.core.gdb_controller import GDBError
 from fim.utils import get_logger, initialize_logging, ELFParser
 from fim.utils.config import load_config, ConfigError
 from fim.utils.sp_probes import sp_probe_addresses
+from fim.campaigns.fault_plan import needs_stack_envelope
 from fim.analysis import ObservableState, StateCaptureError
 
 
@@ -136,9 +137,6 @@ class GoldenRunner:
         self._sp_probes: set = set()
         self._sp_probe_hits = 0
         self._sp_probe_min: Optional[int] = None
-        # Addresses whose stop has another purpose (state capture); a probe
-        # landing there must not swallow the stop.
-        self._extra_stop_addrs: set = set()
         # fim_exit's argument when the run ended there without QEMU exiting.
         self._fim_exit_code: Optional[int] = None
 
@@ -701,11 +699,9 @@ class GoldenRunner:
         for name, (addr, size) in sections.items():
             insns.extend(self.gdb.disassemble_range(addr, addr + size))
         insns.sort()
-        reserved = (set(self._checkpoint_address_map) | self._extra_stop_addrs
-                    | ({self.fim_exit_addr} if self.fim_exit_addr is not None else set()))
         for addr in sp_probe_addresses(insns):
-            if addr in reserved:
-                continue  # a normal stop here already records sp in the trace
+            if addr == self.fim_exit_addr:
+                continue  # the pass ends there, and reads sp at that stop
             self.gdb.set_breakpoint(addr)
             self._sp_probes.add(addr)
         if not self._sp_probes:
@@ -732,6 +728,45 @@ class GoldenRunner:
                 "an sp-lowering instruction is on a hot path"
             )
         return True
+
+    def _measure_sp_envelope(self, spec) -> None:
+        """Run the program once with the sp probes, before the timed Golden.
+
+        Every probe stop is a GDB round trip, so a run with probes is far
+        slower than the program. It is its own run, from reset to the end,
+        that records only the sp minimum; the Golden after it runs without
+        probes, so its wall time (and timeout: auto, which scales from it)
+        is the program's alone.
+        """
+        self.logger.info("sp envelope: probe pass (not timed, before the Golden)")
+        try:
+            self._initialize_controllers()
+            self._install_sp_probes()
+            patterns = spec.golden_completion_patterns(self.fim_exit_addr is not None)
+            while True:
+                result = self.gdb.continue_execution(timeout=self.timeout, uart_patterns=patterns)
+                if self._is_pure_sp_probe_stop(result):
+                    continue
+                if result in ("exited", "qemu-exited", "uart-pattern-detected"):
+                    break
+                if result == "breakpoint-hit":
+                    if self.fim_exit_addr is not None and self.gdb.get_pc() == self.fim_exit_addr:
+                        break
+                    continue  # another stop (a checkpoint location): no business here
+                if result == "timeout":
+                    raise GoldenRunError(
+                        f"sp envelope: the probe pass found no stop within {self.timeout}s")
+                raise GoldenRunError(f"sp envelope: the probe pass ended with {result!r}")
+        finally:
+            self._cleanup()
+            self.gdb = None
+            self.qemu = None
+            self._stop_breakpoints = []
+        if self._sp_probe_min is None:
+            self.logger.info(f"sp envelope: {self._sp_probe_hits} probe stops, no sp observed")
+        else:
+            self.logger.info(f"sp envelope: {self._sp_probe_hits} probe stops, "
+                             f"sp_min=0x{self._sp_probe_min:x}")
 
     def _execute_until_checkpoint_or_completion(self, uart_patterns: Optional[List[str]] = None) -> str:
         """
@@ -784,8 +819,6 @@ class GoldenRunner:
                 )
 
             result = self.gdb.continue_execution(timeout=self.timeout, uart_patterns=uart_patterns)
-            while self._is_pure_sp_probe_stop(result):
-                result = self.gdb.continue_execution(timeout=self.timeout, uart_patterns=uart_patterns)
 
             # Record first stop time for execution timing calibration
             if timing_this_continue and self._first_stop_after_checkpoint_time is None:
@@ -1270,6 +1303,16 @@ class GoldenRunner:
             if config and not self.checkpoint_locations:
                 self.checkpoint_locations = list(spec.checkpoint_locations)
 
+            # A campaign that draws from the sp envelope gets it without a
+            # flag: its Golden Input Record already says the probes ran.
+            if not self.sp_envelope and config and needs_stack_envelope(config):
+                self.logger.info("sp envelope: this campaign needs it (.stack-live, "
+                                 "icount/timer), turning the sp probes on")
+                self.sp_envelope = True
+            if self.sp_envelope:
+                self._setup_directories()
+                self._measure_sp_envelope(spec)
+
             # Setup
             self._setup_directories()
             self._initialize_controllers()
@@ -1338,8 +1381,6 @@ class GoldenRunner:
                                     state_capture_address = self.elf_parser.get_symbol_address(
                                         state_capture_function
                                     )
-                        if state_capture_address is not None:
-                            self._extra_stop_addrs.add(state_capture_address)
                         self.logger.info(
                             f"Set state capture breakpoint at: {state_capture_function}"
                             + (f" (0x{state_capture_address:x})" if state_capture_address else "")
@@ -1368,9 +1409,6 @@ class GoldenRunner:
             # floor with no scaling for the workload's actual size. This
             # is the fallback that fires for every golden run.
             _exec_loop_start_time = time.time()
-
-            if self.sp_envelope:
-                self._install_sp_probes()
 
             while True:
                 # Execute until next stop point
@@ -1716,8 +1754,9 @@ Examples:
         "--sp-envelope",
         action="store_true",
         default=False,
-        help="Capture the exact deepest stack pointer by probing every sp-lowering "
-             "instruction (required for section .stack-live in icount/timer mode; QEMU only)",
+        help="Capture the exact deepest stack pointer in a probe run of its own, "
+             "before the timed Golden. On by itself for a --config campaign that "
+             "needs it (.stack-live in icount/timer mode); QEMU only",
     )
 
     parser.add_argument(

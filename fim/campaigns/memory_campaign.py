@@ -153,7 +153,7 @@ class MemoryCampaign(BaseCampaign):
         #   - icount/timer mode (normal non-feeder benchmarks): there is no
         #     breakpoint stop, so use SOFIA's method -- the SP envelope
         #     [stack_sp_min, stack_sp_initial] captured during the golden run
-        #     (run_golden.py writes these from the sampled trace). Static bounds
+        #     (run_golden.py measures them with sp probes). Static bounds
         #     for the whole campaign, no per-injection read.
         if self._is_stack_live():
             stack_low, stack_size = self.elf_parser.get_stack_region()
@@ -525,14 +525,17 @@ class MemoryCampaign(BaseCampaign):
             raise CampaignSetupError(
                 f"stack_sp_min in {trace_path} was not captured by exact sp "
                 "probes (a trace-sampled minimum covers only a few frames). "
-                "Re-run the golden run with --sp-envelope."
+                "`hfim run` measures a new Golden with the probes for this "
+                "campaign; by hand, `hfim golden <benchmark> --config "
+                "<campaign> --sp-envelope`."
             )
         if sp_min is None or sp_initial is None:
             raise CampaignSetupError(
                 f"section: {STACK_LIVE_SECTION} needs stack_sp_min/"
                 f"stack_sp_initial in {trace_path}, but they are absent or null. "
-                "Re-run the golden run with --sp-envelope, or use breakpoint "
-                "mode (live SP read)."
+                "`hfim run` measures a Golden with the sp probes for this "
+                "campaign; by hand, pass --sp-envelope to `hfim golden`, or "
+                "use breakpoint mode (live SP read)."
             )
         if sp_initial - sp_min < self._memory_access_size:
             raise CampaignSetupError(

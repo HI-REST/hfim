@@ -109,3 +109,36 @@ def fault_plan(config: Mapping[str, Any]) -> FaultPlan:
         serial_pty=bool(g("serial_pty", False)),
         elf_path=g("elf_path"),
     )
+
+
+STACK_LIVE_SECTION = ".stack-live"
+
+
+def needs_stack_envelope(config: Mapping[str, Any]) -> bool:
+    """Whether this campaign's QEMU Golden must carry the exact sp envelope.
+
+    A `.stack-live` memory campaign in icount or timer mode has no stop at
+    which to read sp, so it draws from [stack_sp_min, stack_sp_initial] as
+    the Golden measured them. Only sp probes measure that minimum exactly,
+    so the Golden runs them for such a campaign, and its Input Record says
+    so (a Golden without the envelope is a different Golden). breakpoint
+    mode reads sp live, and memory_random_fallback ignores the window. OVP
+    steps every instruction and gem5 and hardware have Goldens of their own.
+
+    It takes the configuration, not a FaultPlan, because the Golden's Input
+    Record asks it of any resolved configuration, complete or not.
+    """
+    from fim.utils.config import INJECTION_MODE_DEFAULT
+    g = config.get
+    backend = str(g("simulator_backend") or "qemu")
+    if backend.startswith("gem5") or backend in ("hardware", "ovp"):
+        return False
+    target_types = g("target_types")
+    if isinstance(target_types, str):
+        target_types = [target_types]
+    if not isinstance(target_types, (list, tuple)):
+        return False
+    return ("memory" in target_types
+            and STACK_LIVE_SECTION in (g("section"), g("memory_start"))
+            and g("injection_mode", INJECTION_MODE_DEFAULT) in ("icount", "timer")
+            and g("memory_random_fallback") is not True)
