@@ -2257,6 +2257,21 @@ class BaseCampaign(ABC):
         mcpat_translator = self.campaign_spec.mcpat_translator
         timeout = self._timeout_s(300)
 
+        # A full-system platform's golden counts its window from the
+        # checkpoint it took (fim_golden_<platform>.py), so every injection
+        # must restore that checkpoint, or its instruction count lands in
+        # the boot. The SE route keeps not restoring. A missing checkpoint
+        # stops the campaign rather than degrading to a cold boot.
+        platform = getattr(getattr(sim, "launch", None), "gem5_platform", "") or ""
+        if platform and not getattr(sim, "_checkpoint_dir", ""):
+            ckpt = os.path.abspath(os.path.join(self._golden_dir(), "checkpoints"))
+            if not os.path.isfile(os.path.join(ckpt, "m5.cpt")):
+                raise CampaignSetupError(
+                    f"gem5_platform {platform!r}: the golden left no checkpoint in "
+                    f"{ckpt}; measure the golden again")
+            sim.restore_checkpoint(ckpt)
+            self.logger.info("gem5 %s: injections restore %s", platform, ckpt)
+
         # Parallel gem5 dispatch when num_workers > 1.
         # Pre-runs the gem5 subprocesses in a ProcessPoolExecutor and
         # caches each InjectionRun under its injection_id. The

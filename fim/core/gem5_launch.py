@@ -112,6 +112,9 @@ class Gem5Launch:
     # The arguments a campaign adds to every golden and injection command
     # (gem5_args), after the ones the launch derives.
     gem5_args: Tuple[str, ...] = ()
+    # The platform the image runs on (gem5_platform): "" for SE, else a
+    # full-system board whose golden counts from its own checkpoint.
+    gem5_platform: str = ""
 
     def controller_kwargs(self, **overrides: Any) -> Dict[str, Any]:
         """Keyword arguments for GEM5Controller(...)."""
@@ -279,6 +282,7 @@ def gem5_launch(config: Mapping[str, Any], simulator=None,
         is_ruby=is_ruby,
         cpu_model_reason=reason,
         gem5_args=_gem5_args(config),
+        gem5_platform="" if platform == "se" else platform,
     )
 
 
