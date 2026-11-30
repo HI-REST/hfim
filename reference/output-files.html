@@ -1,0 +1,3848 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Fault injection campaigns for RISC-V programs on QEMU, gem5, OVP and real boards.">
+      
+      
+      
+        <link rel="canonical" href="https://hi-rest.github.io/hfim/reference/output-files.html">
+      
+      
+        <link rel="prev" href="configuration-keys.html">
+      
+      
+        <link rel="next" href="glossary.html">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/hi-rest-logo.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Output files - HFIM</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/hfim.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#output-files" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../index.html" title="HFIM" class="md-header__button md-logo" aria-label="HFIM" data-md-component="logo">
+      
+  <img src="../assets/hi-rest-logo-dark.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            HFIM
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Output files
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/HI-REST/hfim" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    HI-REST/hfim
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../index.html" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../manual/index.html" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Manual
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../backends/index.html" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Backends
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../boards/index.html" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Boards
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="index.html" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../developers/index.html" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Developers
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../index.html" title="HFIM" class="md-nav__button md-logo" aria-label="HFIM" data-md-component="logo">
+      
+  <img src="../assets/hi-rest-logo-dark.svg" alt="logo">
+
+    </a>
+    HFIM
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/HI-REST/hfim" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    HI-REST/hfim
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../index.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../manual/index.html" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Manual
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_2" id="__nav_2_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Manual
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/campaign-configuration.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Campaign configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2_3" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../manual/fault-targets/index.html" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fault targets
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_2_3" id="__nav_2_3_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_2_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Fault targets
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/registers.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Registers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/csr.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Control and status registers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/memory.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/cache-data.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cache data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/cache-tags.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cache tags
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/cache-ecc.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cache ECC check bits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/dram.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DRAM
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/nvm-tags.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    NVM tag store and endurance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/physical-registers.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Physical registers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/rename-map.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rename map
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/reorder-buffer.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reorder buffer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/load-store-queue.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Load/store queue
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/branch-predictor.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Branch predictor
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/tlb.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TLB
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/coherence.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Coherence state
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/ruby-controllers.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ruby controllers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2_4" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../manual/fault-models/index.html" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fault models
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_2_4" id="__nav_2_4_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_2_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Fault models
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-models/single-bit-flip.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Single-bit flip
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-models/multi-bit.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Multi-bit
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-models/stuck-at.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Stuck-at
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-models/combined.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Combined fault models
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-models/dram-error-models.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DRAM error models
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-classification.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fault classification
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/running-campaigns.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Running campaigns
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/writing-a-benchmark.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Writing a benchmark
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/multicore.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Multicore
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/another-simulator.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Use another simulator
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/updating.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Updating
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/uninstalling.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Uninstalling
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../backends/index.html" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Backends
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3" id="__nav_3_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Backends
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backends/qemu.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    QEMU
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backends/gem5.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    gem5
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backends/ovp.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OVP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backends/hardware.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hardware
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backends/gem5-diagrams/index.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    gem5 diagrams
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../boards/index.html" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Boards
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_4" id="__nav_4_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Boards
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../boards/nezha-c906.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Nezha C906 on QEMU
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../boards/nezha-c906-gem5.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Nezha C906 on gem5
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../boards/polarfire-zephyr.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PolarFire SoC with Zephyr on QEMU
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../boards/polarfire-zephyr-hardware.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PolarFire SoC with Zephyr on the board
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../boards/diagrams/index.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Board diagrams
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" checked>
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="index.html" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_5" id="__nav_5_label" tabindex="">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="commands.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Commands
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="configuration-keys.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration keys
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Output files
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="output-files.html" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Output files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#directory-layout" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Directory layout
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#injectionscsv" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        injections.csv
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="injections.csv">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#core-columns" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Core columns
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#present-when-filled" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Present when filled
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#other-outcome-values" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Other outcome values
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reading-a-row" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reading a row
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#faultlistjson" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        faultlist.json
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#metadatajson" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        metadata.json
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#provenancejson" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        provenance.json
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reporttsv" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        report.tsv
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#resultstxt" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        results.txt
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#marker_readbackcsv" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        marker_readback.csv
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#per-injection-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Per-injection files
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Per-injection files">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#qemu-injectionsnnnn" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        QEMU: injections/NNNN/
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#gem5-injection_nnnn" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        gem5: injection_NNNN/
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#golden-run-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Golden run files
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#files-kept-in-git" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Files kept in git
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="glossary.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Glossary
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../developers/index.html" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Developers
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_6" id="__nav_6_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Developers
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../developers/internals.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Internals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../developers/extensions.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Extending HFIM
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../developers/server-administration.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Server administration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../contributing/index.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../contributing/core-contracts.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Core contracts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#directory-layout" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Directory layout
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#injectionscsv" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        injections.csv
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="injections.csv">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#core-columns" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Core columns
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#present-when-filled" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Present when filled
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#other-outcome-values" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Other outcome values
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reading-a-row" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reading a row
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#faultlistjson" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        faultlist.json
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#metadatajson" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        metadata.json
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#provenancejson" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        provenance.json
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reporttsv" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        report.tsv
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#resultstxt" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        results.txt
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#marker_readbackcsv" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        marker_readback.csv
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#per-injection-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Per-injection files
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Per-injection files">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#qemu-injectionsnnnn" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        QEMU: injections/NNNN/
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#gem5-injection_nnnn" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        gem5: injection_NNNN/
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#golden-run-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Golden run files
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#files-kept-in-git" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Files kept in git
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/HI-REST/hfim/blob/main/docs/reference/output-files.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="output-files">Output files<a class="headerlink" href="#output-files" title="Permanent link">&para;</a></h1>
+<p>Every campaign writes one directory, <code>&lt;output_dir&gt;/&lt;campaign_id&gt;/</code>. <code>output_dir</code> defaults to <code>results</code>. The campaign ID is the benchmark name and the start time: <code>fibonacci_20260916_124622_491942</code>.</p>
+<h2 id="directory-layout">Directory layout<a class="headerlink" href="#directory-layout" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code>results/fibonacci_20260916_124622_491942/
+├── injections.csv          one row per injection
+├── faultlist.json          what each injection was asked to do
+├── metadata.json           campaign identity and outcome counts
+├── provenance.json         inputs, tool versions and hashes
+├── report.tsv              tab-separated summary, one line per injection
+├── results.txt             human-readable summary
+├── report.html             written by `hfim report`
+├── marker_readback.csv     only with record_at_injection
+├── infra_diagnostics/      only when a run never reached its injection point
+│   └── injection_0076.txt
+├── source/                 benchmark sources and the injected ELF
+└── injections/
+    ├── 0001/
+    │   ├── output.txt
+    │   └── state.json
+    └── 0002/
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>Written</th>
+<th>Contents</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>injections.csv</code></td>
+<td>always</td>
+<td>one row per injection: target, bit, values, outcome. See <a href="#injectionscsv">injections.csv</a></td>
+</tr>
+<tr>
+<td><code>faultlist.json</code></td>
+<td>always, before the first injection</td>
+<td>the drawn faults. See <a href="#faultlistjson">faultlist.json</a></td>
+</tr>
+<tr>
+<td><code>metadata.json</code></td>
+<td>always</td>
+<td>campaign ID, benchmark, seed, fault model, outcome counts. See <a href="#metadatajson">metadata.json</a></td>
+</tr>
+<tr>
+<td><code>provenance.json</code></td>
+<td>always</td>
+<td>hashes of every input, tool versions, parameters. See <a href="#provenancejson">provenance.json</a></td>
+</tr>
+<tr>
+<td><code>report.tsv</code></td>
+<td>always</td>
+<td>the main columns of <code>injections.csv</code>, tab-separated. See <a href="#reporttsv">report.tsv</a></td>
+</tr>
+<tr>
+<td><code>results.txt</code></td>
+<td>always</td>
+<td>outcome table, per-register and per-hart breakdown, error margin. See <a href="#resultstxt">results.txt</a></td>
+</tr>
+<tr>
+<td><code>report.html</code></td>
+<td>by <code>hfim report [campaign_id]</code></td>
+<td>HTML report with charts</td>
+</tr>
+<tr>
+<td><code>marker_readback.csv</code></td>
+<td>when an observable sets <code>record_at_injection: true</code></td>
+<td>the value of each observable at the injection point, before the fault. See <a href="#marker_readbackcsv">marker_readback.csv</a></td>
+</tr>
+<tr>
+<td><code>infra_diagnostics/injection_NNNN.txt</code></td>
+<td>when a run timed out waiting for its injection point</td>
+<td>whether it reached <code>fim_init</code>, the PC and registers of every hart, the end of the consoles</td>
+</tr>
+<tr>
+<td><code>source/</code></td>
+<td>parallel and server campaigns <!-- VERIFY: whether a local single-process hfim run also writes source/ --></td>
+<td>the benchmark's <code>.c</code>, <code>.h</code>, <code>.S</code>, <code>.rs</code>, <code>.py</code>, <code>Makefile</code>, <code>Cargo.toml</code>, and the ELF under <code>source/build/</code></td>
+</tr>
+<tr>
+<td><code>injections/NNNN/</code></td>
+<td>with <code>results.save_per_injection: true</code> (default)</td>
+<td>per-injection files, see <a href="#per-injection-files">Per-injection files</a></td>
+</tr>
+</tbody>
+</table>
+<p>The <code>results:</code> block of the campaign controls the per-injection files:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Default</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>results.save_per_injection</code></td>
+<td><code>true</code></td>
+<td>a directory per injection</td>
+</tr>
+<tr>
+<td><code>results.save_uart_output</code></td>
+<td><code>true</code></td>
+<td><code>output.txt</code></td>
+</tr>
+<tr>
+<td><code>results.save_register_dump</code></td>
+<td><code>false</code></td>
+<td><code>registers.json</code></td>
+</tr>
+<tr>
+<td><code>results.save_observable_state</code></td>
+<td><code>true</code></td>
+<td><code>state.json</code> for <code>sdc</code> injections</td>
+</tr>
+<tr>
+<td><code>results.cleanup_injections</code></td>
+<td><code>false</code></td>
+<td>delete <code>injections/</code> after <code>injections.csv</code> and <code>report.tsv</code> are written</td>
+</tr>
+</tbody>
+</table>
+<p>The four <code>save_*</code> keys are read only under <code>results:</code>. At the top level of the campaign file they are ignored.</p>
+<h2 id="injectionscsv">injections.csv<a class="headerlink" href="#injectionscsv" title="Permanent link">&para;</a></h2>
+<p>One row per injection, sorted by <code>injection_id</code>. The header is the union of every backend's columns. A column outside the always-present set is dropped when it is empty in every row, so a QEMU register campaign has no cache or power columns.</p>
+<h3 id="core-columns">Core columns<a class="headerlink" href="#core-columns" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Column</th>
+<th>Filled by</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>injection_id</code></td>
+<td>all</td>
+<td>1-based index; equals the faultlist <code>index</code> plus 1</td>
+</tr>
+<tr>
+<td><code>timestamp</code></td>
+<td>all</td>
+<td>ISO 8601 time the row was recorded</td>
+</tr>
+<tr>
+<td><code>instruction_count</code></td>
+<td>all</td>
+<td><code>icount</code> mode: the retired-instruction count at which the fault was applied. <code>breakpoint</code> mode: the drawn program counter, in decimal. gem5: committed-instruction count</td>
+</tr>
+<tr>
+<td><code>target_type</code></td>
+<td>all</td>
+<td><code>register</code>, <code>memory</code>, or a gem5 target such as <code>cache</code>, <code>dram</code>, <code>phys_reg</code></td>
+</tr>
+<tr>
+<td><code>target_name</code></td>
+<td>all</td>
+<td>register name (<code>x14</code>, <code>fa0</code>), byte address (<code>0x80000210</code>), or gem5 structure (<code>cache_l1d</code>)</td>
+</tr>
+<tr>
+<td><code>original_value</code></td>
+<td>all</td>
+<td>value read before the fault, hex</td>
+</tr>
+<tr>
+<td><code>faulty_value</code></td>
+<td>all</td>
+<td>value written after the fault, hex</td>
+</tr>
+<tr>
+<td><code>bit_position</code></td>
+<td>all</td>
+<td>the bit that was flipped or forced; the first one for a multi-bit fault</td>
+</tr>
+<tr>
+<td><code>hit_instance</code></td>
+<td>all</td>
+<td><code>breakpoint</code> mode: which execution of the drawn address the fault fired on, 0 = first. <code>0</code> in other modes</td>
+</tr>
+<tr>
+<td><code>actual_pc</code></td>
+<td>QEMU</td>
+<td>address where execution stopped. QEMU honours a pending stop only at the end of a translation block, so in a tight loop it can differ from the requested point. Empty for a backend that reports no stop address</td>
+</tr>
+<tr>
+<td><code>outcome</code></td>
+<td>classifier</td>
+<td><code>masked</code>, <code>sdc</code>, <code>detected</code>, <code>crash</code>, <code>timeout</code>, or one of the <a href="#other-outcome-values">other outcomes</a></td>
+</tr>
+<tr>
+<td><code>execution_time</code></td>
+<td>all</td>
+<td>wall-clock seconds of the run</td>
+</tr>
+<tr>
+<td><code>exit_code</code></td>
+<td>all</td>
+<td>the program's exit code; empty when the run did not end (timeout, crash pattern)</td>
+</tr>
+<tr>
+<td><code>timed_out</code></td>
+<td>all</td>
+<td><code>True</code> when the run was stopped by a time or instruction limit</td>
+</tr>
+<tr>
+<td><code>hang_cutoff</code></td>
+<td>QEMU</td>
+<td><code>True</code> when the instruction limit (<code>hang_icount_factor</code>) stopped the run, <code>False</code> otherwise</td>
+</tr>
+<tr>
+<td><code>sdc_details</code></td>
+<td>classifier</td>
+<td>for <code>sdc</code>: which observable differed, for example <code>result[6]: expected 8, got 24</code></td>
+</tr>
+<tr>
+<td><code>state_match</code></td>
+<td>classifier</td>
+<td><code>True</code> when the observables equal the golden run, <code>False</code> when not, empty when no state was compared</td>
+</tr>
+</tbody>
+</table>
+<p><code>hit_instance</code>, <code>actual_pc</code> and <code>hang_cutoff</code> are outside the always-kept set but carry a value in every QEMU row, so they appear in every QEMU campaign.</p>
+<h3 id="present-when-filled">Present when filled<a class="headerlink" href="#present-when-filled" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Column</th>
+<th>Filled by</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>bit_positions</code></td>
+<td>all</td>
+<td><code>;</code>-separated bits of a multi-bit fault (<code>multi_bit_count</code> above 1)</td>
+</tr>
+<tr>
+<td><code>target_core</code></td>
+<td>QEMU, gem5</td>
+<td>multicore: the hart whose registers took the fault, numbered within <code>target_cluster</code></td>
+</tr>
+<tr>
+<td><code>target_cluster</code></td>
+<td>QEMU, gem5</td>
+<td>multicore: the cluster of that hart</td>
+</tr>
+<tr>
+<td><code>target_pc</code></td>
+<td>QEMU</td>
+<td>multicore register fault: where the targeted hart was when the fault landed; can differ from <code>actual_pc</code>, the hart that reached the injection point</td>
+</tr>
+<tr>
+<td><code>error_message</code></td>
+<td>all</td>
+<td>reason for <code>crash</code>, <code>infrastructure_failure</code> or <code>unknown</code></td>
+</tr>
+<tr>
+<td><code>cache_level</code></td>
+<td>gem5</td>
+<td><code>l1d</code>, <code>l1i</code> or <code>l2</code></td>
+</tr>
+<tr>
+<td><code>set</code></td>
+<td>gem5</td>
+<td>cache set index</td>
+</tr>
+<tr>
+<td><code>way</code></td>
+<td>gem5</td>
+<td>cache way index</td>
+</tr>
+<tr>
+<td><code>block_offset</code></td>
+<td>gem5</td>
+<td>byte offset in the cache line</td>
+</tr>
+<tr>
+<td><code>cache_ecc_corrected</code></td>
+<td>gem5</td>
+<td><code>True</code> when the cache ECC model undid the fault</td>
+</tr>
+<tr>
+<td><code>cache_ecc_detected_bits</code></td>
+<td>gem5</td>
+<td>number of flipped bits the ECC model saw when it detected but did not correct</td>
+</tr>
+<tr>
+<td><code>cache_ecc_engaged</code></td>
+<td>gem5</td>
+<td><code>True</code> when the faulty line was read while the fault was present</td>
+</tr>
+<tr>
+<td><code>cache_evicted_unread</code></td>
+<td>gem5</td>
+<td><code>True</code> when the faulty line was evicted without being read</td>
+</tr>
+<tr>
+<td><code>ecc_false_correct</code></td>
+<td>gem5</td>
+<td>ECC check-bit fault: <code>True</code> when the decoder flipped a clean data bit</td>
+</tr>
+<tr>
+<td><code>tag_fault_engaged</code></td>
+<td>gem5</td>
+<td>tag fault: <code>True</code> when a lookup used the corrupted tag</td>
+</tr>
+<tr>
+<td><code>dram_energy_J</code></td>
+<td>gem5, DRAMsim3</td>
+<td>DRAM energy, joules</td>
+</tr>
+<tr>
+<td><code>dram_writes_per_cell_max</code></td>
+<td>gem5, NVMain</td>
+<td>highest write count of any cell</td>
+</tr>
+<tr>
+<td><code>endurance_failed</code></td>
+<td>gem5, NVMain</td>
+<td><code>True</code> when a cell exceeded its write endurance</td>
+</tr>
+<tr>
+<td><code>ecp_corrected_count</code></td>
+<td>gem5, NVMain</td>
+<td>corrections made by the active NVMain fault model (ECP)</td>
+</tr>
+<tr>
+<td><code>total_power_W</code></td>
+<td>gem5, McPAT</td>
+<td>total power, watts</td>
+</tr>
+<tr>
+<td><code>core_power_W</code>, <code>l1d_power_W</code>, <code>l2_power_W</code></td>
+<td>gem5, McPAT</td>
+<td>power per block, watts</td>
+</tr>
+<tr>
+<td><code>total_area_mm2</code></td>
+<td>gem5, McPAT</td>
+<td>area, mm²</td>
+</tr>
+<tr>
+<td><code>power_model</code></td>
+<td>gem5, McPAT</td>
+<td>the power model, for example <code>mcpat_c906_inorder</code></td>
+</tr>
+<tr>
+<td><code>power_model_note</code></td>
+<td>gem5, McPAT</td>
+<td>known bias of that power model</td>
+</tr>
+<tr>
+<td><code>total_power_W_silicon_typ</code></td>
+<td>gem5, McPAT</td>
+<td>datasheet typical power for comparison, watts</td>
+</tr>
+</tbody>
+</table>
+<h3 id="other-outcome-values">Other outcome values<a class="headerlink" href="#other-outcome-values" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Value</th>
+<th>Meaning</th>
+<th>Counted in rates</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>infrastructure_failure</code></td>
+<td>the injection was not carried out: the simulator did not start, GDB did not connect, or the run never reached its injection point</td>
+<td>no</td>
+</tr>
+<tr>
+<td><code>unknown</code></td>
+<td>the run could not be classified</td>
+<td>no</td>
+</tr>
+<tr>
+<td><code>stuck_after_wear</code></td>
+<td>NVMain: a cell exceeded its write endurance</td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>latent_clean</code>, <code>latent_dirty</code></td>
+<td>gem5 cache ECC: the faulty line was evicted unread, clean or dirty</td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>ecc_false_correct</code></td>
+<td>gem5 ECC check-bit fault: the decoder miscorrected a clean bit</td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>tag_false_miss</code>, <code>tag_false_hit</code>, <code>tag_latent</code></td>
+<td>gem5 tag fault: a hit became a miss, a miss matched the wrong line, or the tag was never looked up</td>
+<td>yes</td>
+</tr>
+</tbody>
+</table>
+<p>Percentages in <code>results.txt</code> and <code>metadata.json</code> are taken over the valid rows: all rows minus <code>infrastructure_failure</code> and <code>unknown</code>.</p>
+<h3 id="reading-a-row">Reading a row<a class="headerlink" href="#reading-a-row" title="Permanent link">&para;</a></h3>
+<p>A memory campaign on <code>fibonacci</code>, <code>icount</code> mode:</p>
+<div class="highlight"><pre><span></span><code>injection_id,timestamp,instruction_count,target_type,target_name,original_value,faulty_value,bit_position,hit_instance,actual_pc,outcome,...
+2,2026-09-16T12:46:43,942,memory,0x80000210,0x8,0x18,4,0,0x8000021e,sdc,...
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Column</th>
+<th>Value</th>
+<th>Reads as</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>instruction_count</code></td>
+<td><code>942</code></td>
+<td>the fault was applied after 942 retired instructions</td>
+</tr>
+<tr>
+<td><code>target_name</code></td>
+<td><code>0x80000210</code></td>
+<td>one byte at this address, inside <code>result[]</code></td>
+</tr>
+<tr>
+<td><code>original_value</code>, <code>faulty_value</code></td>
+<td><code>0x8</code>, <code>0x18</code></td>
+<td>the byte held 8 and holds 24 after the flip</td>
+</tr>
+<tr>
+<td><code>bit_position</code></td>
+<td><code>4</code></td>
+<td><code>0x8 XOR (1 &lt;&lt; 4) = 0x18</code></td>
+</tr>
+<tr>
+<td><code>actual_pc</code></td>
+<td><code>0x8000021e</code></td>
+<td>execution stopped at this instruction</td>
+</tr>
+<tr>
+<td><code>outcome</code></td>
+<td><code>sdc</code></td>
+<td>the program ended with <code>fim_exit(0)</code> and its observables differ</td>
+</tr>
+<tr>
+<td><code>sdc_details</code></td>
+<td><code>result[6]: expected 8, got 24</code></td>
+<td>element 6 of <code>result</code> carries the corruption</td>
+</tr>
+</tbody>
+</table>
+<p>A multicore campaign on PolarFire, <code>breakpoint</code> mode:</p>
+<div class="highlight"><pre><span></span><code>injection_id,timestamp,instruction_count,target_type,target_name,original_value,faulty_value,bit_position,hit_instance,actual_pc,target_core,target_cluster,outcome,execution_time,exit_code,timed_out,hang_cutoff,sdc_details,state_match
+1,2026-10-14T00:30:36.811049,2147509430,memory,0x80021098,0x10,0x4010,14,1963,0x800064b6,0,1,timeout,38.655,,True,False,,
+</code></pre></div>
+<p><code>instruction_count</code> 2147509430 is <code>0x800064b6</code>, the drawn address, equal to <code>actual_pc</code>. The fault fired on execution 1964 of that address (<code>hit_instance</code> 1963, counted from 0). Bit 14 of the 8-byte word at <code>0x80021098</code> was flipped (<code>0x10</code> to <code>0x4010</code>). The run then exceeded the 30 s wall-clock limit (<code>timed_out</code> True, <code>hang_cutoff</code> False) and never called <code>fim_exit</code>, so <code>exit_code</code> and <code>state_match</code> are empty. <code>target_core</code> 0 in <code>target_cluster</code> 1 is U54_1. For a memory fault in shared memory this only names the first hart of the cluster; the fault itself lands in memory every hart reads.</p>
+<h2 id="faultlistjson">faultlist.json<a class="headerlink" href="#faultlistjson" title="Permanent link">&para;</a></h2>
+<p>Written before the first injection. It is a pure function of the seed, the ELF and the configuration, so the same inputs give the same file on any machine.</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span>
+<span class="w">  </span><span class="nt">"campaign_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"fibonacci_20260916_124622_491942"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"benchmark"</span><span class="p">:</span><span class="w"> </span><span class="s2">"fibonacci"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"seed"</span><span class="p">:</span><span class="w"> </span><span class="mi">7</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"num_injections"</span><span class="p">:</span><span class="w"> </span><span class="mi">20</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"faults"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+<span class="w">    </span><span class="p">{</span><span class="w"> </span><span class="nt">"index"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nt">"instruction_count"</span><span class="p">:</span><span class="w"> </span><span class="mi">607</span><span class="p">,</span><span class="w"> </span><span class="nt">"target_type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"memory"</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">"target_name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"0x80000278"</span><span class="p">,</span><span class="w"> </span><span class="nt">"bit_position"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="nt">"hit_instance"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="p">]</span>
+<span class="p">}</span>
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Field of <code>faults[]</code></th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>index</code></td>
+<td>0-based; <code>injection_id</code> is <code>index + 1</code></td>
+</tr>
+<tr>
+<td><code>instruction_count</code></td>
+<td>instruction count, or the address in <code>breakpoint</code> mode</td>
+</tr>
+<tr>
+<td><code>target_type</code>, <code>target_name</code>, <code>bit_position</code></td>
+<td>as in <code>injections.csv</code></td>
+</tr>
+<tr>
+<td><code>hit_instance</code></td>
+<td>which execution of the address, 0 = first</td>
+</tr>
+<tr>
+<td><code>bit_positions</code></td>
+<td>multi-bit faults only</td>
+</tr>
+<tr>
+<td><code>target_core</code></td>
+<td>multicore only: the drawn hart</td>
+</tr>
+</tbody>
+</table>
+<h2 id="metadatajson">metadata.json<a class="headerlink" href="#metadatajson" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>campaign_id</code>, <code>benchmark</code>, <code>seed</code>, <code>num_injections</code>, <code>fault_model</code>, <code>target_types</code></td>
+<td>from the campaign</td>
+</tr>
+<tr>
+<td><code>config_path</code></td>
+<td>the campaign file</td>
+</tr>
+<tr>
+<td><code>num_workers</code></td>
+<td>injections run at once</td>
+</tr>
+<tr>
+<td><code>multi_bit_count</code></td>
+<td>bits per fault</td>
+</tr>
+<tr>
+<td><code>detection_string</code></td>
+<td>the console line that ends a run as <code>detected</code>, if set</td>
+</tr>
+<tr>
+<td><code>statistics</code></td>
+<td><code>total</code>, <code>valid_total</code>, and per outcome <code>count</code> and <code>percentage</code></td>
+</tr>
+<tr>
+<td><code>completed_at</code></td>
+<td>end time</td>
+</tr>
+<tr>
+<td><code>target</code></td>
+<td>memory campaigns: the resolved address range and its size in bytes</td>
+</tr>
+<tr>
+<td><code>expected_injections</code>, <code>partial</code></td>
+<td>parallel and server campaigns: the planned count, and whether rows are missing</td>
+</tr>
+</tbody>
+</table>
+<h2 id="provenancejson">provenance.json<a class="headerlink" href="#provenancejson" title="Permanent link">&para;</a></h2>
+<p>Binds the result to the exact inputs and tools that produced it. Two campaigns with the same <code>integrity.manifest_hash</code> had identical inputs, tools and parameters.</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Contents</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>schema_version</code></td>
+<td><code>fim/provenance/v1</code></td>
+</tr>
+<tr>
+<td><code>campaign_id</code></td>
+<td>the campaign ID</td>
+</tr>
+<tr>
+<td><code>inputs.benchmark</code></td>
+<td><code>name</code>, <code>elf_path</code>, <code>elf_sha256</code>, <code>elf_size_bytes</code>, <code>section_hashes</code>, <code>entry_point</code>, <code>embedded_provenance</code></td>
+</tr>
+<tr>
+<td><code>inputs.golden_run</code></td>
+<td>SHA-256 of the golden run's <code>trace.json</code>, <code>expected_output.txt</code>, <code>observable_state.json</code></td>
+</tr>
+<tr>
+<td><code>inputs.config</code></td>
+<td>path and SHA-256 of the campaign file</td>
+</tr>
+<tr>
+<td><code>inputs.included_files</code></td>
+<td>every file of the campaign's include chain, in the order it was read: path and SHA-256 of the content the run used</td>
+</tr>
+<tr>
+<td><code>inputs.qemu_plugin</code></td>
+<td><code>icount</code> mode: path and SHA-256 of the icount plugin</td>
+</tr>
+<tr>
+<td><code>toolchain.fim</code></td>
+<td>hfim <code>version</code>, <code>source_tree_sha256</code>, and git state</td>
+</tr>
+<tr>
+<td><code>toolchain.qemu</code>, <code>toolchain.gdb</code></td>
+<td>path, binary SHA-256, version string</td>
+</tr>
+<tr>
+<td><code>toolchain.qemu_resolved</code></td>
+<td>the simulator package used: <code>simulator</code>, <code>form</code>, <code>image</code>, <code>qemu_path</code>, <code>gdb_path</code>, <code>icount_plugin</code></td>
+</tr>
+<tr>
+<td><code>toolchain.python</code></td>
+<td>version and interpreter</td>
+</tr>
+<tr>
+<td><code>parameters</code></td>
+<td><code>seed</code>, <code>num_injections</code>, <code>fault_model</code>, <code>injection_mode</code>, <code>target_types</code>, <code>target_registers</code>, <code>bit_width</code>, <code>timeout</code>, and when set <code>campaign_name</code>, <code>description</code>, <code>memory_start</code>, <code>memory_end</code>, <code>board_spec</code>, <code>board_qemu_clock</code></td>
+</tr>
+<tr>
+<td><code>environment</code></td>
+<td><code>platform</code>, <code>arch</code>, <code>kernel</code>, <code>hostname_sha256</code></td>
+</tr>
+<tr>
+<td><code>execution</code></td>
+<td><code>started_at</code>, <code>completed_at</code>, <code>injections_completed</code>, <code>injections_failed</code></td>
+</tr>
+<tr>
+<td><code>outputs</code></td>
+<td>path and SHA-256 of <code>injections.csv</code>, <code>report.tsv</code>, <code>faultlist.json</code></td>
+</tr>
+<tr>
+<td><code>artifacts</code></td>
+<td>the build, golden-run and campaign records the result was made from, with their keys</td>
+</tr>
+<tr>
+<td><code>campaign_machine</code></td>
+<td>server campaigns: <code>machine</code>, <code>core_identity</code>, <code>server_release</code>, <code>submission_id</code>, <code>snapshot_identity</code>, <code>transport</code></td>
+</tr>
+<tr>
+<td><code>fleet</code></td>
+<td>parallel and server campaigns: <code>indices_with_provenance</code>, <code>reference_index</code>, <code>consistent</code>, <code>differing_indices</code></td>
+</tr>
+<tr>
+<td><code>integrity.manifest_hash</code></td>
+<td>SHA-256 over every field above</td>
+</tr>
+<tr>
+<td><code>snapshot_time</code>, <code>benchmark</code>, <code>elf</code>, <code>restore_hint</code></td>
+<td>added with <code>source/</code>: when it was taken and how to restore it</td>
+</tr>
+</tbody>
+</table>
+<p><code>board_spec</code> and <code>board_qemu_clock</code> record the board description and the QEMU clock arguments it asked for. Both change what the guest does without appearing in the campaign file.</p>
+<p><code>fleet.consistent</code> is <code>false</code> when the per-injection provenance files disagree, for example after a rebuild or a new golden run during the campaign. <code>differing_indices</code> lists those injections.</p>
+<h2 id="reporttsv">report.tsv<a class="headerlink" href="#reporttsv" title="Permanent link">&para;</a></h2>
+<p>One line per injection, tab-separated, for <code>grep</code> and <code>awk</code>.</p>
+<div class="highlight"><pre><span></span><code>index   target_type target_name instruction_count   bit_position    original_value  faulty_value    outcome exit_code   execution_time  timed_out   state_match error_message
+</code></pre></div>
+<p>Multicore campaigns append <code>target_core</code>, <code>target_cluster</code>, <code>target_pc</code>. <code>index</code> is <code>injection_id</code>. <code>timed_out</code> is lowercase <code>true</code> or <code>false</code>.</p>
+<h2 id="resultstxt">results.txt<a class="headerlink" href="#resultstxt" title="Permanent link">&para;</a></h2>
+<p>Sections, in order:</p>
+<table>
+<thead>
+<tr>
+<th>Section</th>
+<th>Contents</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>header</td>
+<td>benchmark, architecture, fault model, injection mode, seed, total, duration, average time per injection</td>
+</tr>
+<tr>
+<td><code>OUTCOME DISTRIBUTION</code></td>
+<td>count and percentage per outcome, <code>VALID</code> and <code>TOTAL</code></td>
+</tr>
+<tr>
+<td>DMR effectiveness</td>
+<td>when the campaign has <code>detected</code> rows: <code>detected / (detected + sdc + crash)</code></td>
+</tr>
+<tr>
+<td><code>PER-REGISTER BREAKDOWN</code></td>
+<td>outcome counts per <code>target_name</code></td>
+</tr>
+<tr>
+<td><code>PER-HART BREAKDOWN (target_core)</code></td>
+<td>multicore: outcome counts per hart, named as in <code>board.yaml</code></td>
+</tr>
+<tr>
+<td><code>STATISTICAL CONFIDENCE</code></td>
+<td>sample size, error margin at 95 % and 99 %, injections needed for ±1 %</td>
+</tr>
+<tr>
+<td><code>PROVENANCE</code></td>
+<td>campaign ID, date, benchmark, ELF, seed, fault model, targets; what ran: the simulator package with its form and image, the QEMU binary with its machine and CPU (on the hardware backend, the probe), and the GDB; injection mode and timeout</td>
+</tr>
+</tbody>
+</table>
+<h2 id="marker_readbackcsv">marker_readback.csv<a class="headerlink" href="#marker_readbackcsv" title="Permanent link">&para;</a></h2>
+<p>One row per observable with <code>record_at_injection: true</code>, per injection. The value is read with the machine halted at the injection point, before the fault is applied.</p>
+<table>
+<thead>
+<tr>
+<th>Column</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>format</code></td>
+<td>row format version</td>
+</tr>
+<tr>
+<td><code>symbol</code></td>
+<td>the observable</td>
+</tr>
+<tr>
+<td><code>pc</code></td>
+<td>where the machine was halted</td>
+</tr>
+<tr>
+<td><code>hit_instance</code></td>
+<td>which execution of that address</td>
+</tr>
+<tr>
+<td><code>size</code></td>
+<td>bytes read, at most 64</td>
+</tr>
+<tr>
+<td><code>size_source</code></td>
+<td><code>elf</code>, or <code>fallback</code> (4 bytes) when the symbol has no size</td>
+</tr>
+<tr>
+<td><code>truncated</code></td>
+<td><code>yes</code> when the symbol is larger than 64 bytes</td>
+</tr>
+<tr>
+<td><code>raw_hex</code></td>
+<td>the bytes</td>
+</tr>
+<tr>
+<td><code>value</code></td>
+<td>little-endian integer, for sizes 1, 2, 4, 8</td>
+</tr>
+<tr>
+<td><code>typed_value</code></td>
+<td>the value decoded with the declared or debug-info type</td>
+</tr>
+</tbody>
+</table>
+<h2 id="per-injection-files">Per-injection files<a class="headerlink" href="#per-injection-files" title="Permanent link">&para;</a></h2>
+<h3 id="qemu-injectionsnnnn">QEMU: <code>injections/NNNN/</code><a class="headerlink" href="#qemu-injectionsnnnn" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>Written</th>
+<th>Contents</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>output.txt</code></td>
+<td><code>save_uart_output: true</code></td>
+<td>the console output of the run</td>
+</tr>
+<tr>
+<td><code>state.json</code></td>
+<td><code>save_observable_state: true</code> and outcome <code>sdc</code></td>
+<td>the observables as the faulty run left them</td>
+</tr>
+<tr>
+<td><code>registers.json</code></td>
+<td><code>save_register_dump: true</code></td>
+<td>register dump</td>
+</tr>
+<tr>
+<td><code>injections.csv</code></td>
+<td>parallel and server campaigns</td>
+<td>this injection's row, merged into the campaign's <code>injections.csv</code></td>
+</tr>
+<tr>
+<td><code>provenance.json</code></td>
+<td>parallel and server campaigns</td>
+<td>this injection's provenance, merged into the campaign's</td>
+</tr>
+</tbody>
+</table>
+<div class="highlight"><pre><span></span><code><span class="p">{</span>
+<span class="w">  </span><span class="nt">"variables"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="nt">"result"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="nt">"address"</span><span class="p">:</span><span class="w"> </span><span class="s2">"0x800001e0"</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">"size"</span><span class="p">:</span><span class="w"> </span><span class="mi">512</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">"value"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="mi">5</span><span class="p">,</span><span class="w"> </span><span class="mi">8</span><span class="p">,</span><span class="w"> </span><span class="mi">13</span><span class="p">,</span><span class="w"> </span><span class="mi">21</span><span class="p">,</span><span class="w"> </span><span class="mi">34</span><span class="p">,</span><span class="w"> </span><span class="mi">55</span><span class="p">,</span><span class="w"> </span><span class="mi">89</span><span class="p">,</span><span class="w"> </span><span class="mi">8388752</span><span class="p">,</span><span class="w"> </span><span class="mi">233</span><span class="p">]</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">}</span>
+</code></pre></div>
+<p>In this <code>state.json</code>, entry 12 should be <code>144</code>. A <code>masked</code> run writes no <code>state.json</code>: its state equals the golden run.</p>
+<h3 id="gem5-injection_nnnn">gem5: <code>injection_NNNN/</code><a class="headerlink" href="#gem5-injection_nnnn" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>Contents</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>injection_report.json</code></td>
+<td>what the gem5 controller planned and applied; the authoritative record of the fault</td>
+</tr>
+<tr>
+<td><code>state_dump.json</code></td>
+<td>registers and observables at <code>fim_exit</code></td>
+</tr>
+<tr>
+<td><code>gem5_stdout.log</code>, <code>gem5_stderr.log</code></td>
+<td>simulator output</td>
+</tr>
+<tr>
+<td><code>stats.txt</code></td>
+<td>gem5 statistics (<code>simInsts</code>, <code>simTicks</code>)</td>
+</tr>
+</tbody>
+</table>
+<h2 id="golden-run-files">Golden run files<a class="headerlink" href="#golden-run-files" title="Permanent link">&para;</a></h2>
+<p>A <a href="../manual/running-campaigns.html#the-golden-run">golden run</a> is stored under <code>golden/&lt;benchmark&gt;/&lt;record key&gt;/</code>. The key identifies the inputs that produced the run.</p>
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>Contents</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>trace.json</code></td>
+<td>the golden run's trace, including <code>fim_init</code> and <code>fim_exit</code> instruction counts</td>
+</tr>
+<tr>
+<td><code>expected_output.txt</code></td>
+<td>the console output</td>
+</tr>
+<tr>
+<td><code>observable_state.json</code></td>
+<td>the observables at <code>fim_exit</code></td>
+</tr>
+<tr>
+<td><code>initial_registers.json</code>, <code>final_registers.json</code></td>
+<td>registers at the start and end</td>
+</tr>
+<tr>
+<td><code>icount.json</code></td>
+<td>instruction counts from the icount plugin</td>
+</tr>
+<tr>
+<td><code>checkpoints/&lt;key&gt;/snapshot.qcow2</code></td>
+<td>the QEMU checkpoint image, for campaigns with <code>checkpoint:</code></td>
+</tr>
+</tbody>
+</table>
+<h2 id="files-kept-in-git">Files kept in git<a class="headerlink" href="#files-kept-in-git" title="Permanent link">&para;</a></h2>
+<p>A campaign repository commits <code>injections.csv</code>, <code>faultlist.json</code>, <code>metadata.json</code>, <code>provenance.json</code>, <code>report.tsv</code> and <code>results.txt</code>. The per-injection tree is ignored and goes to a results store with <code>hfim results push</code>, see <a href="../boards/index.html#results-in-a-campaign-repository">Boards</a>.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="configuration-keys.html" class="md-footer__link md-footer__link--prev" aria-label="Previous: Configuration keys">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Configuration keys
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="glossary.html" class="md-footer__link md-footer__link--next" aria-label="Next: Glossary">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Glossary
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.sections", "navigation.indexes", "navigation.footer", "toc.follow", "search.highlight", "search.suggest", "content.code.copy", "content.code.annotate", "content.action.edit"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../assets/javascripts/old-anchors.js"></script>
+      
+    
+  </body>
+</html>

@@ -1,0 +1,410 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 1060" font-family="Inter, -apple-system, sans-serif">
+  <defs>
+    <style>
+      .title { font-size: 20px; font-weight: 700; fill: #1a1a2e; }
+      .subtitle { font-size: 12px; fill: #6b7280; }
+      .block-label { font-size: 13px; font-weight: 600; fill: #fff; }
+      .block-detail { font-size: 10.5px; fill: rgba(255,255,255,0.88); }
+      .section-label { font-size: 12px; font-weight: 600; fill: #374151; text-transform: uppercase; letter-spacing: 0.5px; }
+      .note { font-size: 10px; fill: #6b7280; }
+      .bus-label { font-size: 10px; font-weight: 600; fill: #6366f1; }
+      .inject-badge { font-size: 8.5px; font-weight: 700; fill: #dc2626; letter-spacing: 0.3px; }
+      .inject-no { font-size: 9px; fill: #9ca3af; }
+      .dim-label { font-size: 10px; font-weight: 600; fill: #374151; }
+      .dim-value { font-size: 10px; fill: #6b7280; }
+    </style>
+    <filter id="shadow">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-opacity="0.08"/>
+    </filter>
+    <marker id="arrow" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+      <path d="M0,0 L8,3 L0,6 Z" fill="#94a3b8"/>
+    </marker>
+    <marker id="arrow-bus" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+      <path d="M0,0 L8,3 L0,6 Z" fill="#6366f1"/>
+    </marker>
+    <linearGradient id="pipeGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#4338ca"/>
+      <stop offset="100%" stop-color="#6366f1"/>
+    </linearGradient>
+    <linearGradient id="regGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#059669"/>
+      <stop offset="100%" stop-color="#047857"/>
+    </linearGradient>
+    <linearGradient id="cacheGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#16a34a"/>
+      <stop offset="100%" stop-color="#15803d"/>
+    </linearGradient>
+    <linearGradient id="memGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ea580c"/>
+      <stop offset="100%" stop-color="#c2410c"/>
+    </linearGradient>
+    <linearGradient id="periphGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#be185d"/>
+      <stop offset="100%" stop-color="#9d174d"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Background -->
+  <rect width="960" height="880" rx="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+
+  <!-- Title block -->
+  <text x="36" y="40" class="title">XuanTie C906 - SoC Block Diagram</text>
+  <text x="36" y="58" class="subtitle">T-Head Semiconductor (Alibaba) | RV64IMAFDC(V) | 5-stage in-order | 1 core @ 1GHz</text>
+
+  <!-- Legend -->
+  <g transform="translate(720, 16)">
+    <rect width="220" height="50" rx="6" fill="#fff" stroke="#e2e8f0" stroke-width="1"/>
+    <rect x="12" y="10" width="14" height="14" rx="3" fill="#dc2626" opacity="0.15" stroke="#dc2626" stroke-width="1.5"/>
+    <text x="32" y="22" class="inject-badge" style="font-size:10px;">FIM injection target</text>
+    <rect x="12" y="30" width="14" height="14" rx="3" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1"/>
+    <text x="32" y="42" class="inject-no" style="font-size:10px;">Not injectable</text>
+  </g>
+
+  <!-- ========== CPU CORE 0 ========== -->
+  <rect x="24" y="78" width="912" height="380" rx="8" fill="#eef2ff" stroke="#c7d2fe" stroke-width="1.5"/>
+  <text x="44" y="100" class="section-label">CPU Core 0 - MinorCPU (5-stage in-order, single-issue)</text>
+
+  <!-- Pipeline stages - full width, bigger -->
+  <g transform="translate(40, 112)">
+    <rect width="160" height="70" rx="6" fill="url(#pipeGrad)" filter="url(#shadow)"/>
+    <text x="80" y="30" text-anchor="middle" class="block-label">Fetch</text>
+    <text x="80" y="46" text-anchor="middle" class="block-detail">width: 1</text>
+    <text x="80" y="60" text-anchor="middle" class="block-detail">single instruction/cyc</text>
+  </g>
+  <g transform="translate(216, 112)">
+    <rect width="160" height="70" rx="6" fill="url(#pipeGrad)" filter="url(#shadow)"/>
+    <text x="80" y="30" text-anchor="middle" class="block-label">Decode</text>
+    <text x="80" y="46" text-anchor="middle" class="block-detail">width: 1</text>
+    <text x="80" y="60" text-anchor="middle" class="block-detail">RV64IMAFDC(V)</text>
+  </g>
+  <g transform="translate(392, 112)">
+    <rect width="160" height="70" rx="6" fill="url(#pipeGrad)" filter="url(#shadow)"/>
+    <text x="80" y="30" text-anchor="middle" class="block-label">Execute</text>
+    <text x="80" y="46" text-anchor="middle" class="block-detail">IQ: 4 entries</text>
+    <text x="80" y="60" text-anchor="middle" class="block-detail">ALU + MUL/DIV + FPU</text>
+  </g>
+  <g transform="translate(568, 112)">
+    <rect width="160" height="70" rx="6" fill="url(#pipeGrad)" filter="url(#shadow)"/>
+    <text x="80" y="30" text-anchor="middle" class="block-label">Memory</text>
+    <text x="80" y="46" text-anchor="middle" class="block-detail">LQ: 4 / SQ: 4</text>
+    <text x="80" y="60" text-anchor="middle" class="block-detail">load-store unit</text>
+  </g>
+  <g transform="translate(744, 112)">
+    <rect width="160" height="70" rx="6" fill="url(#pipeGrad)" filter="url(#shadow)"/>
+    <text x="80" y="30" text-anchor="middle" class="block-label">Commit</text>
+    <text x="80" y="46" text-anchor="middle" class="block-detail">width: 1</text>
+    <text x="80" y="60" text-anchor="middle" class="block-detail">in-order retire</text>
+  </g>
+
+  <!-- Pipeline arrows -->
+  <line x1="200" y1="147" x2="216" y2="147" stroke="#a5b4fc" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="376" y1="147" x2="392" y2="147" stroke="#a5b4fc" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="552" y1="147" x2="568" y2="147" stroke="#a5b4fc" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="728" y1="147" x2="744" y2="147" stroke="#a5b4fc" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Row 2: Branch Predictor + Register Files + Vector -->
+  <!-- Branch Predictor -->
+  <g transform="translate(40, 200)">
+    <rect width="200" height="66" rx="6" fill="#7c3aed" filter="url(#shadow)"/>
+    <text x="100" y="26" text-anchor="middle" class="block-label">Branch Predictor</text>
+    <text x="100" y="42" text-anchor="middle" class="block-detail">BiMode - BHT (8K entries)</text>
+    <text x="100" y="56" text-anchor="middle" class="block-detail">BTB + RAS</text>
+  </g>
+
+  <!-- Integer Regs -->
+  <g transform="translate(260, 200)">
+    <rect width="200" height="66" rx="6" fill="url(#regGrad)" filter="url(#shadow)"/>
+    <rect width="200" height="66" rx="6" fill="none" stroke="#dc2626" stroke-width="2.5" stroke-dasharray="5,3"/>
+    <text x="100" y="26" text-anchor="middle" class="block-label">Integer Registers</text>
+    <text x="100" y="42" text-anchor="middle" class="block-detail">x0 - x31 (32 regs)</text>
+    <text x="100" y="56" text-anchor="middle" class="block-detail">64-bit each</text>
+    <text x="4" y="-4" class="inject-badge">INJECT</text>
+  </g>
+
+  <!-- Float Regs -->
+  <g transform="translate(480, 200)">
+    <rect width="200" height="66" rx="6" fill="url(#regGrad)" filter="url(#shadow)"/>
+    <rect width="200" height="66" rx="6" fill="none" stroke="#dc2626" stroke-width="2.5" stroke-dasharray="5,3"/>
+    <text x="100" y="26" text-anchor="middle" class="block-label">Float Registers</text>
+    <text x="100" y="42" text-anchor="middle" class="block-detail">f0 - f31 (32 regs)</text>
+    <text x="100" y="56" text-anchor="middle" class="block-detail">64-bit double precision</text>
+    <text x="4" y="-4" class="inject-badge">INJECT</text>
+  </g>
+
+  <!-- Vector Unit -->
+  <g transform="translate(700, 200)">
+    <rect width="204" height="66" rx="6" fill="#0891b2" filter="url(#shadow)"/>
+    <rect width="204" height="66" rx="6" fill="none" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="5,3"/>
+    <text x="102" y="26" text-anchor="middle" class="block-label">Vector Unit</text>
+    <text x="102" y="42" text-anchor="middle" class="block-detail">v0-v31 (128-bit VLEN)</text>
+    <text x="102" y="56" text-anchor="middle" class="block-detail">gem5 v23: not supported</text>
+  </g>
+
+  <!-- Row 3: TLBs -->
+  <g transform="translate(40, 284)">
+    <rect width="280" height="60" rx="6" fill="#d97706" filter="url(#shadow)"/>
+    <text x="140" y="24" text-anchor="middle" class="block-label">I-uTLB + D-uTLB (L1)</text>
+    <text x="140" y="40" text-anchor="middle" class="block-detail">10 + 10 entries, fully associative</text>
+    <text x="140" y="54" text-anchor="middle" class="block-detail">VIPT lookup, Sv39 MMU</text>
+  </g>
+
+  <g transform="translate(340, 284)">
+    <rect width="280" height="60" rx="6" fill="#b45309" filter="url(#shadow)"/>
+    <text x="140" y="24" text-anchor="middle" class="block-label">JTLB - Unified L2 TLB</text>
+    <text x="140" y="40" text-anchor="middle" class="block-detail">128-entry, 4-way set associative</text>
+    <text x="140" y="54" text-anchor="middle" class="block-detail">4kB / 2MB / 1GB pages</text>
+  </g>
+
+  <!-- ISA badge -->
+  <g transform="translate(700, 284)">
+    <rect width="204" height="60" rx="6" fill="#1e293b" filter="url(#shadow)"/>
+    <text x="102" y="22" text-anchor="middle" style="font-size:11px; font-weight:700; fill:#94a3b8; letter-spacing:1px;">ISA</text>
+    <text x="102" y="40" text-anchor="middle" style="font-size:13px; font-weight:700; fill:#e2e8f0;">RV64GCV</text>
+    <text x="102" y="54" text-anchor="middle" class="block-detail">IMAFDC + Vector</text>
+  </g>
+
+  <!-- Row 3.5: In-order note -->
+  <g transform="translate(40, 358)">
+    <rect width="864" height="28" rx="4" fill="#f1f5f9" stroke="#e2e8f0" stroke-width="1"/>
+    <text x="432" y="18" text-anchor="middle" style="font-size:10.5px; fill:#64748b; font-style:italic;">In-order pipeline: no ROB, no speculative execution, no reorder buffer - faults propagate deterministically</text>
+  </g>
+
+  <!-- ========== CACHE HIERARCHY ========== -->
+  <rect x="24" y="400" width="912" height="120" rx="8" fill="#f0fdf4" stroke="#bbf7d0" stroke-width="1.5"/>
+  <text x="44" y="422" class="section-label">Cache Hierarchy - 64-byte cache lines</text>
+
+  <!-- L1I -->
+  <g transform="translate(40, 432)">
+    <rect width="260" height="72" rx="6" fill="url(#cacheGrad)" filter="url(#shadow)"/>
+    <rect width="260" height="72" rx="6" fill="none" stroke="#dc2626" stroke-width="2.5" stroke-dasharray="5,3"/>
+    <text x="130" y="24" text-anchor="middle" class="block-label">L1 Instruction Cache</text>
+    <text x="130" y="42" text-anchor="middle" class="block-detail">32kB, 2-way set associative, VIPT</text>
+    <text x="130" y="58" text-anchor="middle" class="block-detail">1 cycle latency | MSHRS: 2 | WB: 4</text>
+    <text x="4" y="-4" class="inject-badge">INJECT</text>
+  </g>
+
+  <!-- L1D -->
+  <g transform="translate(320, 432)">
+    <rect width="260" height="72" rx="6" fill="url(#cacheGrad)" filter="url(#shadow)"/>
+    <rect width="260" height="72" rx="6" fill="none" stroke="#dc2626" stroke-width="2.5" stroke-dasharray="5,3"/>
+    <text x="130" y="24" text-anchor="middle" class="block-label">L1 Data Cache</text>
+    <text x="130" y="42" text-anchor="middle" class="block-detail">32kB, 4-way set associative</text>
+    <text x="130" y="58" text-anchor="middle" class="block-detail">2 cycle latency | MSHRS: 4 | WB: 8</text>
+    <text x="4" y="-4" class="inject-badge">INJECT</text>
+  </g>
+
+  <!-- No L2 -->
+  <g transform="translate(620, 432)">
+    <rect width="280" height="72" rx="6" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="6,4"/>
+    <text x="140" y="28" text-anchor="middle" style="font-size:14px; fill:#94a3b8; font-weight:600;">No L2 Cache</text>
+    <text x="140" y="48" text-anchor="middle" style="font-size:10.5px; fill:#94a3b8;">C906 connects L1 directly to bus</text>
+    <text x="140" y="62" text-anchor="middle" style="font-size:10.5px; fill:#94a3b8;">Higher memory latency sensitivity</text>
+  </g>
+
+  <!-- ========== SYSTEM BUS ========== -->
+  <rect x="40" y="538" width="896" height="20" rx="6" fill="#6366f1" opacity="0.1"/>
+  <line x1="40" y1="548" x2="936" y2="548" stroke="#6366f1" stroke-width="3"/>
+  <text x="488" y="535" text-anchor="middle" class="bus-label">System Bus - AXI4 Interconnect</text>
+
+  <!-- Bus connections up from caches -->
+  <line x1="170" y1="504" x2="170" y2="538" stroke="#6366f1" stroke-width="2" marker-end="url(#arrow-bus)"/>
+  <line x1="450" y1="504" x2="450" y2="538" stroke="#6366f1" stroke-width="2" marker-end="url(#arrow-bus)"/>
+
+  <!-- ========== MEMORY ========== -->
+  <rect x="24" y="574" width="450" height="130" rx="8" fill="#fff7ed" stroke="#fed7aa" stroke-width="1.5"/>
+  <text x="44" y="596" class="section-label">Main Memory</text>
+
+  <g transform="translate(40, 606)">
+    <rect width="240" height="82" rx="6" fill="url(#memGrad)" filter="url(#shadow)"/>
+    <rect width="240" height="82" rx="6" fill="none" stroke="#dc2626" stroke-width="2.5" stroke-dasharray="5,3"/>
+    <text x="120" y="24" text-anchor="middle" class="block-label">DRAM</text>
+    <text x="120" y="42" text-anchor="middle" class="block-detail">256MB DDR3-1600 (8x8)</text>
+    <text x="120" y="58" text-anchor="middle" class="block-detail">1 channel, 1 rank</text>
+    <text x="120" y="72" text-anchor="middle" class="block-detail">No ECC protection</text>
+    <text x="4" y="-4" class="inject-badge">INJECT</text>
+  </g>
+
+  <g transform="translate(300, 606)">
+    <rect width="160" height="82" rx="6" fill="#fdba74" stroke="#f97316" stroke-width="1" filter="url(#shadow)"/>
+    <text x="80" y="20" text-anchor="middle" style="font-size:11px; font-weight:600; fill:#7c2d12;">Memory Map</text>
+    <text x="80" y="38" text-anchor="middle" style="font-size:10px; fill:#9a3412;">DRAM</text>
+    <text x="80" y="52" text-anchor="middle" style="font-size:12px; font-weight:600; fill:#7c2d12; font-family:monospace;">0x8000_0000</text>
+    <text x="80" y="68" text-anchor="middle" style="font-size:10px; fill:#9a3412;">256MB contiguous</text>
+  </g>
+
+  <!-- Memory bus connection -->
+  <line x1="160" y1="574" x2="160" y2="558" stroke="#6366f1" stroke-width="2" marker-end="url(#arrow-bus)"/>
+
+  <!-- ========== PERIPHERALS ========== -->
+  <rect x="494" y="574" width="442" height="130" rx="8" fill="#fdf2f8" stroke="#fbcfe8" stroke-width="1.5"/>
+  <text x="514" y="596" class="section-label">Peripherals (Memory-Mapped I/O)</text>
+
+  <g transform="translate(510, 606)">
+    <rect width="126" height="82" rx="6" fill="url(#periphGrad)" filter="url(#shadow)"/>
+    <text x="63" y="24" text-anchor="middle" class="block-label">UART0</text>
+    <text x="63" y="42" text-anchor="middle" class="block-detail">Serial console</text>
+    <text x="63" y="56" text-anchor="middle" style="font-size:10px; fill:rgba(255,255,255,0.9); font-family:monospace;">0x1000_0000</text>
+    <text x="63" y="72" text-anchor="middle" class="block-detail">IRQ 10</text>
+  </g>
+
+  <g transform="translate(650, 606)">
+    <rect width="126" height="82" rx="6" fill="url(#periphGrad)" filter="url(#shadow)"/>
+    <text x="63" y="24" text-anchor="middle" class="block-label">CLINT</text>
+    <text x="63" y="42" text-anchor="middle" class="block-detail">Timer + IPI</text>
+    <text x="63" y="56" text-anchor="middle" style="font-size:10px; fill:rgba(255,255,255,0.9); font-family:monospace;">0x0200_0000</text>
+    <text x="63" y="72" text-anchor="middle" class="block-detail">64kB region</text>
+  </g>
+
+  <g transform="translate(790, 606)">
+    <rect width="130" height="82" rx="6" fill="url(#periphGrad)" filter="url(#shadow)"/>
+    <text x="65" y="24" text-anchor="middle" class="block-label">PLIC</text>
+    <text x="65" y="42" text-anchor="middle" class="block-detail">Interrupt controller</text>
+    <text x="65" y="56" text-anchor="middle" style="font-size:10px; fill:rgba(255,255,255,0.9); font-family:monospace;">0x0C00_0000</text>
+    <text x="65" y="72" text-anchor="middle" class="block-detail">128 IRQs</text>
+  </g>
+
+  <!-- Peripheral bus connections -->
+  <line x1="573" y1="574" x2="573" y2="558" stroke="#6366f1" stroke-width="2" marker-end="url(#arrow-bus)"/>
+  <line x1="713" y1="574" x2="713" y2="558" stroke="#6366f1" stroke-width="2" marker-end="url(#arrow-bus)"/>
+  <line x1="855" y1="574" x2="855" y2="558" stroke="#6366f1" stroke-width="2" marker-end="url(#arrow-bus)"/>
+
+  <!-- ========== INJECTION TARGETS SUMMARY ========== -->
+  <rect x="24" y="722" width="912" height="320" rx="8" fill="#fef2f2" stroke="#fecaca" stroke-width="1.5"/>
+  <text x="44" y="744" class="section-label">FIM Fault Injection Targets</text>
+  <text x="44" y="760" class="note">Tier-1 architectural state, Tier-2 DRAM physics, Tier-3 microarchitectural ultras (gem5 + FIMController)</text>
+
+  <!-- Target cards -->
+  <g transform="translate(40, 756)">
+    <rect width="160" height="90" rx="6" fill="#fff" stroke="#dc2626" stroke-width="2" filter="url(#shadow)"/>
+    <rect x="0" y="0" width="160" height="24" rx="6" fill="#dc2626"/>
+    <rect x="0" y="12" width="160" height="12" fill="#dc2626"/>
+    <text x="80" y="16" text-anchor="middle" style="font-size:11px; font-weight:700; fill:#fff;">Registers</text>
+    <text x="80" y="42" text-anchor="middle" style="font-size:10px; fill:#374151; font-weight:600;">x0-x31 + f0-f31</text>
+    <text x="80" y="58" text-anchor="middle" class="note">64 architectural regs</text>
+    <text x="80" y="74" text-anchor="middle" class="note">Single bit-flip / stuck-at</text>
+  </g>
+
+  <g transform="translate(220, 756)">
+    <rect width="160" height="90" rx="6" fill="#fff" stroke="#dc2626" stroke-width="2" filter="url(#shadow)"/>
+    <rect x="0" y="0" width="160" height="24" rx="6" fill="#dc2626"/>
+    <rect x="0" y="12" width="160" height="12" fill="#dc2626"/>
+    <text x="80" y="16" text-anchor="middle" style="font-size:11px; font-weight:700; fill:#fff;">L1 I-Cache</text>
+    <text x="80" y="42" text-anchor="middle" style="font-size:10px; fill:#374151; font-weight:600;">32kB, 2-way</text>
+    <text x="80" y="58" text-anchor="middle" class="note">Tag + data corruption</text>
+    <text x="80" y="74" text-anchor="middle" class="note">gem5 SimObject inject</text>
+  </g>
+
+  <g transform="translate(400, 756)">
+    <rect width="160" height="90" rx="6" fill="#fff" stroke="#dc2626" stroke-width="2" filter="url(#shadow)"/>
+    <rect x="0" y="0" width="160" height="24" rx="6" fill="#dc2626"/>
+    <rect x="0" y="12" width="160" height="12" fill="#dc2626"/>
+    <text x="80" y="16" text-anchor="middle" style="font-size:11px; font-weight:700; fill:#fff;">L1 D-Cache</text>
+    <text x="80" y="42" text-anchor="middle" style="font-size:10px; fill:#374151; font-weight:600;">32kB, 4-way</text>
+    <text x="80" y="58" text-anchor="middle" class="note">Tag + data corruption</text>
+    <text x="80" y="74" text-anchor="middle" class="note">gem5 SimObject inject</text>
+  </g>
+
+  <g transform="translate(580, 756)">
+    <rect width="160" height="90" rx="6" fill="#fff" stroke="#dc2626" stroke-width="2" filter="url(#shadow)"/>
+    <rect x="0" y="0" width="160" height="24" rx="6" fill="#dc2626"/>
+    <rect x="0" y="12" width="160" height="12" fill="#dc2626"/>
+    <text x="80" y="16" text-anchor="middle" style="font-size:11px; font-weight:700; fill:#fff;">Memory</text>
+    <text x="80" y="42" text-anchor="middle" style="font-size:10px; fill:#374151; font-weight:600;">Targeted or random</text>
+    <text x="80" y="58" text-anchor="middle" class="note">8-byte RMW (gem5)</text>
+    <text x="80" y="74" text-anchor="middle" class="note">section name or hex</text>
+  </g>
+
+  <g transform="translate(760, 756)">
+    <rect width="160" height="90" rx="6" fill="#fff" stroke="#dc2626" stroke-width="2" filter="url(#shadow)"/>
+    <rect x="0" y="0" width="160" height="24" rx="6" fill="#dc2626"/>
+    <rect x="0" y="12" width="160" height="12" fill="#dc2626"/>
+    <text x="80" y="16" text-anchor="middle" style="font-size:11px; font-weight:700; fill:#fff;">DRAM physics</text>
+    <text x="80" y="42" text-anchor="middle" style="font-size:10px; fill:#374151; font-weight:600;">single / multi / row / retention</text>
+    <text x="80" y="58" text-anchor="middle" class="note">SECDED ECC opt-in</text>
+    <text x="80" y="74" text-anchor="middle" class="note">DRAMsim3 + NVMain</text>
+  </g>
+
+  <!-- ========== TIER-3 ULTRAS ROW ========== -->
+  <g transform="translate(40, 856)">
+    <rect width="105" height="80" rx="6" fill="#fff" stroke="#dc2626" stroke-width="2" filter="url(#shadow)"/>
+    <rect x="0" y="0" width="105" height="22" rx="6" fill="#dc2626"/>
+    <rect x="0" y="11" width="105" height="11" fill="#dc2626"/>
+    <text x="52" y="15" text-anchor="middle" style="font-size:10px; font-weight:700; fill:#fff;">phys_reg</text>
+    <text x="52" y="40" text-anchor="middle" class="note">DerivO3CPU only</text>
+    <text x="52" y="56" text-anchor="middle" class="note">post-rename file</text>
+    <text x="52" y="72" text-anchor="middle" class="note">UltraInjector</text>
+  </g>
+  <g transform="translate(160, 856)">
+    <rect width="105" height="80" rx="6" fill="#fff" stroke="#dc2626" stroke-width="2" filter="url(#shadow)"/>
+    <rect x="0" y="0" width="105" height="22" rx="6" fill="#dc2626"/>
+    <rect x="0" y="11" width="105" height="11" fill="#dc2626"/>
+    <text x="52" y="15" text-anchor="middle" style="font-size:10px; font-weight:700; fill:#fff;">rename_map</text>
+    <text x="52" y="40" text-anchor="middle" class="note">DerivO3CPU only</text>
+    <text x="52" y="56" text-anchor="middle" class="note">arch→phys map</text>
+    <text x="52" y="72" text-anchor="middle" class="note">UltraInjector</text>
+  </g>
+  <g transform="translate(280, 856)">
+    <rect width="105" height="80" rx="6" fill="#fff" stroke="#dc2626" stroke-width="2" filter="url(#shadow)"/>
+    <rect x="0" y="0" width="105" height="22" rx="6" fill="#dc2626"/>
+    <rect x="0" y="11" width="105" height="11" fill="#dc2626"/>
+    <text x="52" y="15" text-anchor="middle" style="font-size:10px; font-weight:700; fill:#fff;">rob</text>
+    <text x="52" y="40" text-anchor="middle" class="note">DerivO3CPU only</text>
+    <text x="52" y="56" text-anchor="middle" class="note">reorder buffer entry</text>
+    <text x="52" y="72" text-anchor="middle" class="note">UltraInjector</text>
+  </g>
+  <g transform="translate(400, 856)">
+    <rect width="105" height="80" rx="6" fill="#fff" stroke="#dc2626" stroke-width="2" filter="url(#shadow)"/>
+    <rect x="0" y="0" width="105" height="22" rx="6" fill="#dc2626"/>
+    <rect x="0" y="11" width="105" height="11" fill="#dc2626"/>
+    <text x="52" y="15" text-anchor="middle" style="font-size:10px; font-weight:700; fill:#fff;">lsq</text>
+    <text x="52" y="40" text-anchor="middle" class="note">DerivO3CPU only</text>
+    <text x="52" y="56" text-anchor="middle" class="note">load/store queue</text>
+    <text x="52" y="72" text-anchor="middle" class="note">UltraInjector</text>
+  </g>
+  <g transform="translate(520, 856)">
+    <rect width="105" height="80" rx="6" fill="#fff" stroke="#dc2626" stroke-width="2" filter="url(#shadow)"/>
+    <rect x="0" y="0" width="105" height="22" rx="6" fill="#dc2626"/>
+    <rect x="0" y="11" width="105" height="11" fill="#dc2626"/>
+    <text x="52" y="15" text-anchor="middle" style="font-size:10px; font-weight:700; fill:#fff;">branch_pred</text>
+    <text x="52" y="40" text-anchor="middle" class="note">any CPU</text>
+    <text x="52" y="56" text-anchor="middle" class="note">BHT table entry</text>
+    <text x="52" y="72" text-anchor="middle" class="note">UltraInjector</text>
+  </g>
+  <g transform="translate(640, 856)">
+    <rect width="105" height="80" rx="6" fill="#fff" stroke="#dc2626" stroke-width="2" filter="url(#shadow)"/>
+    <rect x="0" y="0" width="105" height="22" rx="6" fill="#dc2626"/>
+    <rect x="0" y="11" width="105" height="11" fill="#dc2626"/>
+    <text x="52" y="15" text-anchor="middle" style="font-size:10px; font-weight:700; fill:#fff;">tlb</text>
+    <text x="52" y="40" text-anchor="middle" class="note">any CPU</text>
+    <text x="52" y="56" text-anchor="middle" class="note">TLB entry</text>
+    <text x="52" y="72" text-anchor="middle" class="note">UltraInjector</text>
+  </g>
+  <g transform="translate(760, 856)">
+    <rect width="80" height="80" rx="6" fill="#fff" stroke="#dc2626" stroke-width="2" filter="url(#shadow)"/>
+    <rect x="0" y="0" width="80" height="22" rx="6" fill="#dc2626"/>
+    <rect x="0" y="11" width="80" height="11" fill="#dc2626"/>
+    <text x="40" y="15" text-anchor="middle" style="font-size:10px; font-weight:700; fill:#fff;">cache_tag</text>
+    <text x="40" y="40" text-anchor="middle" class="note">tag bits</text>
+    <text x="40" y="56" text-anchor="middle" class="note">classic</text>
+    <text x="40" y="72" text-anchor="middle" class="note">cache</text>
+  </g>
+  <g transform="translate(855, 856)">
+    <rect width="80" height="80" rx="6" fill="#fff" stroke="#dc2626" stroke-width="2" filter="url(#shadow)"/>
+    <rect x="0" y="0" width="80" height="22" rx="6" fill="#dc2626"/>
+    <rect x="0" y="11" width="80" height="11" fill="#dc2626"/>
+    <text x="40" y="15" text-anchor="middle" style="font-size:10px; font-weight:700; fill:#fff;">coherence</text>
+    <text x="40" y="40" text-anchor="middle" class="note">M/E/S/I</text>
+    <text x="40" y="56" text-anchor="middle" class="note">marker</text>
+    <text x="40" y="72" text-anchor="middle" class="note">(no Ruby)</text>
+  </g>
+
+  <!-- ========== ECC ORACLE NOTE ========== -->
+  <g transform="translate(40, 950)">
+    <rect width="880" height="78" rx="6" fill="#fff" stroke="#f59e0b" stroke-width="2"/>
+    <text x="16" y="20" style="font-size:11px; font-weight:700; fill:#92400e;">SECDED ECC oracle (DRAM only, opt-in via fim.yaml dram_ecc_enabled: true)</text>
+    <text x="16" y="38" style="font-size:10px; fill:#374151;">1 bit flipped → CORRECTED (outcome marked dram_ecc_corrected, bytes unchanged)</text>
+    <text x="16" y="52" style="font-size:10px; fill:#374151;">2 bits flipped → DETECTED (bytes corrupted; classifier sees SDC/crash downstream)</text>
+    <text x="16" y="66" style="font-size:10px; fill:#374151;">3+ bits flipped → UNDETECTED (silent corruption; pass-through to outcome classifier)</text>
+  </g>
+
+</svg>
