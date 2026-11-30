@@ -98,6 +98,8 @@ SECTIONS = (
             'restrict a cache fault to one set', '[gem5 backend](../backends/gem5.md#parameters)'),
         Row(('cache_way',), 'integer >= 0', 'random', 'gem5',
             'restrict a cache fault to one way', '[gem5 backend](../backends/gem5.md#parameters)'),
+        Row(('cache_lines',), '`valid`, `all`', '`valid`', 'gem5',
+            'pick the line among those holding data at the injection, or draw set and way over the whole array', '[Cache data](../manual/fault-targets/cache-data.md)'),
         Row(('cache_level_sweep',), 'list of `l1d`, `l1i`, `l2`', 'none', 'gem5',
             'inject across these cache levels', '[gem5 backend](../backends/gem5.md#parameters)'),
         Row(('cache_ecc_enabled',), 'boolean', '`false`', 'gem5',

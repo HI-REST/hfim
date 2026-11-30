@@ -27,7 +27,7 @@ QEMU does not support cache injection: the QEMU dispatcher rejects
 that invariant.
 """
 
-from typing import Optional, Tuple
+from typing import Dict, Optional, Tuple
 
 from fim.campaigns.base_campaign import (
     BaseCampaign,
@@ -37,6 +37,13 @@ from fim.core.fault_models import FaultModel
 
 
 VALID_CACHE_LEVELS = {"cache_l1d", "cache_l1i", "cache_l2"}
+
+# cache_lines: which lines a cache fault can hit.
+CACHE_LINES = {"valid", "all"}
+# cache_lines: valid draws a number in [0, VALID_PICK_RANGE) that gem5 takes
+# modulo the valid count (at most a few thousand lines), so the line it
+# names is uniform over the valid ones to within 1e-6.
+VALID_PICK_RANGE = 1 << 30
 # ECC check-bit (parity) targets route through this same
 # campaign. fim_inject.py rewrites the target back to cache_<level>
 # at the gem5 cmdline boundary; we just need the Python layer to
@@ -115,28 +122,56 @@ class CacheCampaign(BaseCampaign):
                 f"or {sorted(VALID_ULTRA_TARGETS)}, got {target!r}"
             )
 
-        # Per-set/way targeting is optional.
-        # When set, validate against the cache geometry gem5 is given; when
-        # unset, the C++ side picks a random set and way.
+        # Per-set/way targeting is optional. When set, validate against the
+        # cache geometry gem5 is given; the rest of the cell is drawn per
+        # fault from the campaign seed (_select_cache_cell).
         self._cache_set = self.fault_plan.cache_set
         self._cache_way = self.fault_plan.cache_way
         self._cache_level_sweep = self.fault_plan.cache_level_sweep
         if (self._cache_set is not None or self._cache_way is not None) and not self._is_ultra:
             self._validate_cache_geometry()
+        # Which lines a fault can hit: only the lines that hold data at the
+        # injection (valid, the default), or every line of the array (all),
+        # where an upset in an invalid line is a fault with no effect.
+        stated = self.fault_plan.cache_lines
+        self._cache_lines = stated or "valid"
+        if self._cache_lines not in CACHE_LINES:
+            raise CampaignExecutionError(
+                f"cache_lines must be one of {sorted(CACHE_LINES)}, "
+                f"got {self._cache_lines!r}")
+        slot = self._cache_set is not None or self._cache_way is not None
+        if stated == "valid" and slot:
+            raise CampaignExecutionError(
+                "cache_lines: valid picks the line among the valid ones; "
+                "cache_set and cache_way name one slot instead. State one "
+                "or the other.")
+        if self._cache_lines == "all" and not self._is_ultra:
+            for level in self._levels():
+                if self._cache_geometry(level) is None:
+                    raise CampaignExecutionError(
+                        f"cache_lines: all draws the set and the way over the "
+                        f"geometry of {level}, and gem5 is given none for it.")
 
-    def _cache_geometry(self) -> Optional[dict]:
-        """{n_sets, n_ways, line_size} of the current cache_level in the
-        hierarchy gem5 is given: the campaign's cache_config over the
+    def _levels(self):
+        """The cache levels this campaign faults."""
+        if self._cache_level_sweep:
+            return list(self._cache_level_sweep)
+        return [self._cache_level]
+
+    def _cache_geometry(self, level: Optional[str] = None) -> Optional[dict]:
+        """{n_sets, n_ways, line_size} of `level` (the campaign's cache_level
+        when not given) in the hierarchy gem5 is given: the campaign's cache_config over the
         board's cache over the package default, the geometry the launch
         passes, so the check matches the cache gem5 runs. None for a level gem5 does not build or a size that
         does not parse; the C++ side then validates against the cache it has."""
         from fim.core.gem5_launch import campaign_caches
+        level = level or self._cache_level
         caches = campaign_caches(self.config)
-        if self._cache_level == "l2" and not caches["l2_enabled"]:
+        if level == "l2" and not caches["l2_enabled"]:
             return None
         line_size = int(caches["line_size"])
-        assoc = int(caches[f"{self._cache_level}_assoc"])
-        size_bytes = self._parse_size(caches[f"{self._cache_level}_size"])
+        assoc = int(caches[f"{level}_assoc"])
+        size_bytes = self._parse_size(caches[f"{level}_size"])
         if not assoc or not size_bytes:
             return None
         return {
@@ -183,19 +218,45 @@ class CacheCampaign(BaseCampaign):
                 f"(n_ways={geom['n_ways']})."
             )
 
-    def _select_cache_byte(self, randint) -> Optional[int]:
-        """The byte of the line one fault lands in, drawn with `randint`
-        (the campaign PRNG) over the line size gem5 is given. gem5 flips
-        or faults this byte; left to gem5, the byte came from a generator
-        that starts from the same state in every gem5 process.
+    def _select_cache_cell(self, level: str, randint) -> Optional[Dict[str, int]]:
+        """The cell of one fault, drawn with `randint` (the campaign PRNG),
+        as the FaultSpec keys it fills. Everything random about a cache
+        fault comes from the campaign seed.
 
-        None leaves the byte to gem5: an ultra target (it picks its own
-        site), a Ruby run (whose script takes no byte), or a geometry that
+        cache_lines: valid (the default) draws the byte and a number gem5
+        takes modulo the count of valid lines at the injection
+        (cache_valid_pick), so every fault hits a line that holds data.
+        Which line that is depends on the cache state, which only gem5
+        knows; the injection report names it.
+
+        cache_lines: all draws set, way and byte uniformly over every cell
+        of `level`: an upset can hit any cell of the array, whether its
+        line holds data or not, so a cell whose line is invalid at the
+        injection is a fault with no effect. A stated cache_set or
+        cache_way is kept.
+
+        With cache_set and cache_way stated and cache_lines unstated, the
+        slot is fixed and only the byte is drawn.
+
+        None leaves the choice to gem5: an ultra target (it picks its own
+        site), a Ruby run (whose script takes no cell), or a geometry that
         does not parse."""
         if self._is_ultra or str(self.fault_plan.simulator_backend) == "gem5-ruby":
             return None
-        geom = self._cache_geometry()
-        return None if geom is None else randint(0, geom["line_size"] - 1)
+        geom = self._cache_geometry(level)
+        if geom is None:
+            return None
+        if self._cache_lines == "all":
+            cache_set = self._cache_set if self._cache_set is not None \
+                else randint(0, geom["n_sets"] - 1)
+            cache_way = self._cache_way if self._cache_way is not None \
+                else randint(0, geom["n_ways"] - 1)
+            return {"cache_set": cache_set, "cache_way": cache_way,
+                    "cache_byte": randint(0, geom["line_size"] - 1)}
+        if self._cache_set is not None or self._cache_way is not None:
+            return {"cache_byte": randint(0, geom["line_size"] - 1)}
+        return {"cache_valid_pick": randint(0, VALID_PICK_RANGE - 1),
+                "cache_byte": randint(0, geom["line_size"] - 1)}
 
     def _select_injection_target(self) -> Tuple[str, str]:
         """

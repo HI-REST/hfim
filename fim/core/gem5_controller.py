@@ -102,6 +102,8 @@ class FaultSpec:
     # the campaign seed and the injection id. None = gem5 seeds from the
     # injection instant.
     dram_seed: Optional[int] = None
+    # cache_lines: valid - the number gem5 takes modulo the valid lines
+    cache_valid_pick: Optional[int] = None
 
 
 class GEM5Controller:
@@ -891,6 +893,8 @@ class GEM5Controller:
             extra_args.append(f"--cache-byte={fault_spec.cache_byte}")
         if getattr(fault_spec, "dram_seed", None) is not None:
             extra_args.append(f"--dram-seed={fault_spec.dram_seed}")
+        if getattr(fault_spec, "cache_valid_pick", None) is not None:
+            extra_args.append(f"--cache-valid-pick={fault_spec.cache_valid_pick}")
 
         # The machine: the clock and the caches.
         extra_args.extend(self._machine_args())

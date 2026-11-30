@@ -459,12 +459,12 @@ class Gem5SimulatorController(SimulatorController):
                 "Cache injection not supported in this gem5 build. "
                 "Rebuild gem5 with the FIM cache injector."
             )
-        # Per-set/way targeting comes from the campaign config.
-        # None means "let the C++ side pick random".
+        # The cell: the faultlist's draw, else the campaign config's
+        # set/way. None leaves that part to the C++ side.
         cache_set = fault_params.get("cache_set", self.view.cache_set)
         cache_way = fault_params.get("cache_way", self.view.cache_way)
-        # The byte the faultlist drew; None leaves it to gem5.
         cache_byte = fault_params.get("cache_byte")
+        cache_valid_pick = fault_params.get("cache_valid_pick")
         self._pending_fault = FaultSpec(
             target_type="cache",
             target_name=cache_level,
@@ -486,6 +486,7 @@ class Gem5SimulatorController(SimulatorController):
             cache_set=cache_set,
             cache_way=cache_way,
             cache_byte=cache_byte,
+            cache_valid_pick=cache_valid_pick,
         )
         logger.debug(
             "Cache fault spec stored: level=%s set=%s way=%s byte=%s",
@@ -497,6 +498,7 @@ class Gem5SimulatorController(SimulatorController):
             "cache_set": cache_set,
             "cache_way": cache_way,
             "cache_byte": cache_byte,
+            "cache_valid_pick": cache_valid_pick,
             **fault_params,
         }
 

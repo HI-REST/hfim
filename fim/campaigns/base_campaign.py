@@ -371,6 +371,10 @@ def injection_core(config: Dict[str, Any], drawn: Optional[int]) -> int:
     return core_candidates(config)[0]
 
 
+# The FaultSpec keys naming the cache cell of a fault.
+CACHE_CELL_KEYS = ('cache_set', 'cache_way', 'cache_byte', 'cache_valid_pick')
+
+
 class FaultSpec:
     """
     Specification for a single fault injection.
@@ -392,8 +396,12 @@ class FaultSpec:
         target_core: Multicore campaigns: the hart (within target_cluster)
             this fault lands on, drawn per injection when the config names
             several. None for single-core campaigns.
-        cache_byte: Cache campaigns: the byte of the line the fault lands
-            in, drawn from the campaign seed. None leaves it to gem5.
+        cache_set, cache_way, cache_byte: Cache campaigns: the cell the
+            fault lands in, drawn from the campaign seed (set and way only
+            with cache_lines: all). None leaves that part to gem5.
+        cache_valid_pick: Cache campaigns with cache_lines: valid: the
+            number gem5 takes modulo the valid lines at the injection to
+            pick the line.
     """
 
     def __init__(
@@ -406,7 +414,10 @@ class FaultSpec:
         bit_positions: Optional[List[int]] = None,
         hit_instance: int = 0,
         target_core: Optional[int] = None,
+        cache_set: Optional[int] = None,
+        cache_way: Optional[int] = None,
         cache_byte: Optional[int] = None,
+        cache_valid_pick: Optional[int] = None,
     ):
         """Initialize fault specification.
 
@@ -428,7 +439,10 @@ class FaultSpec:
         self.bit_positions = bit_positions
         self.hit_instance = hit_instance
         self.target_core = target_core
+        self.cache_set = cache_set
+        self.cache_way = cache_way
         self.cache_byte = cache_byte
+        self.cache_valid_pick = cache_valid_pick
 
     @property
     def fault_mask(self) -> int:
@@ -455,8 +469,9 @@ class FaultSpec:
             d['bit_positions'] = list(self.bit_positions)
         if self.target_core is not None:
             d['target_core'] = self.target_core
-        if self.cache_byte is not None:
-            d['cache_byte'] = self.cache_byte
+        for key in CACHE_CELL_KEYS:
+            if getattr(self, key) is not None:
+                d[key] = getattr(self, key)
         return d
 
     @classmethod
@@ -471,7 +486,7 @@ class FaultSpec:
             bit_positions=data.get('bit_positions'),
             hit_instance=data.get('hit_instance', 0),
             target_core=data.get('target_core'),
-            cache_byte=data.get('cache_byte'),
+            **{key: data.get(key) for key in CACHE_CELL_KEYS},
         )
 
     # Columns a pre-generated faultlist CSV must carry. A strict subset of
@@ -513,10 +528,10 @@ class FaultSpec:
             )
 
         target_type = str(row['target_type']).strip()
-        if target_type not in ('register', 'memory', 'csr'):
+        if target_type not in ('register', 'memory', 'cache', 'csr'):
             raise ValueError(
-                f"faultlist row target_type must be 'register', 'memory' or "
-                f"'csr' (OVP only), got {target_type!r}"
+                f"faultlist row target_type must be 'register', 'memory', "
+                f"'cache' or 'csr' (OVP only), got {target_type!r}"
             )
         target_name = str(row['target_name']).strip()
 
@@ -534,17 +549,42 @@ class FaultSpec:
             if not bit_positions:
                 bit_positions = None
 
+        # A cache fault may name its cell (set, way, byte, or the valid-line
+        # pick); a column left blank leaves that part to the campaign's
+        # setting or to gem5, as a drawn faultlist does.
+        cache_cell: Dict[str, Optional[int]] = {}
+        if target_type == 'cache':
+            for key in CACHE_CELL_KEYS:
+                raw = row.get(key)
+                if raw in (None, ''):
+                    continue
+                try:
+                    cache_cell[key] = int(raw)
+                except (TypeError, ValueError):
+                    raise ValueError(
+                        f"faultlist row (injection_id={injection_id}) has a "
+                        f"non-integer {key}: {raw!r}"
+                    )
+                if cache_cell[key] < 0:
+                    raise ValueError(
+                        f"faultlist row (injection_id={injection_id}) has a "
+                        f"negative {key}: {cache_cell[key]}"
+                    )
+
         # Memory cap: the widest bit the injector actually writes.
         # memory_bits is 8 on gem5 (a 1-byte RMW, where a bit >= 8 would AND
         # to 0 and silently flip nothing) and 8 * memory_access_size on QEMU,
         # which reads and writes the whole access. Reject out-of-range bits
-        # at load time rather than miscompare later.
-        if target_type == 'memory':
+        # at load time rather than miscompare later. A cache fault flips
+        # bits of one byte of the line, as gem5 memory does.
+        if target_type in ('memory', 'cache'):
+            if target_type == 'cache':
+                memory_bits = 8
             bits_to_check = bit_positions if bit_positions else [bit_position]
             bad = [b for b in bits_to_check if b < 0 or b >= memory_bits]
             if bad:
                 raise ValueError(
-                    f"memory faultlist row (injection_id={injection_id}) has "
+                    f"{target_type} faultlist row (injection_id={injection_id}) has "
                     f"bit position(s) outside the injected "
                     f"{'byte' if memory_bits == 8 else 'access'} "
                     f"[0,{memory_bits - 1}]: {bad}"
@@ -591,6 +631,7 @@ class FaultSpec:
             bit_positions=bit_positions,
             hit_instance=hit_instance,
             target_core=target_core,
+            **cache_cell,
         )
 
 
@@ -2401,10 +2442,10 @@ class BaseCampaign(ABC):
                             'fault_mask': fault_spec.fault_mask,
                             'instruction_count': fault_spec.instruction_count,
                         }
-                        # The byte of the line the faultlist drew, when it
-                        # drew one.
-                        if getattr(fault_spec, 'cache_byte', None) is not None:
-                            cache_params['cache_byte'] = fault_spec.cache_byte
+                        # The cell the faultlist drew, when it drew one.
+                        for key in CACHE_CELL_KEYS:
+                            if getattr(fault_spec, key, None) is not None:
+                                cache_params[key] = getattr(fault_spec, key)
                         sim.inject_cache_fault(cache_level, cache_params)
                     elif fault_target == 'memory':
                         # target_name is a hex address string from the faultlist
@@ -2797,8 +2838,10 @@ class BaseCampaign(ABC):
                 # cache_level_sweep: the faultlist entry names its level.
                 if fs.target_name in ("l1d", "l1i", "l2"):
                     target_name = fs.target_name
-                cell = {"cache_set": view.cache_set, "cache_way": view.cache_way,
-                        "cache_byte": getattr(fs, "cache_byte", None)}
+                cell = {key: getattr(fs, key, None) for key in CACHE_CELL_KEYS}
+                for key in ("cache_set", "cache_way"):
+                    if cell[key] is None:
+                        cell[key] = getattr(view, key)
             fault_spec = FaultSpec(
                 target_type=target_type,
                 target_name=target_name,

@@ -43,6 +43,7 @@ class FaultPlan:
     verify_injection: bool
     cache_set: Any
     cache_way: Any
+    cache_lines: Any
     cache_level_sweep: Any
     num_cores: int
     target_cluster: int
@@ -88,6 +89,7 @@ def fault_plan(config: Mapping[str, Any]) -> FaultPlan:
         verify_injection=bool(g("verify_injection", False)),
         cache_set=g("cache_set"),
         cache_way=g("cache_way"),
+        cache_lines=g("cache_lines"),
         cache_level_sweep=g("cache_level_sweep"),
         num_cores=int(g("num_cores", 1) or 1),
         target_cluster=int(g("target_cluster", 0) or 0),
