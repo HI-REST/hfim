@@ -6,7 +6,7 @@
 The footprint of a Local Machine: $HFIM_HOME, the native prefixes the
 registered manifests name, and the hfim-* Docker images (the simulators'
 and the templates' Build Images). A dry run lists them; --yes removes them and names the last
-step, `pipx uninstall hfim`. Campaign repositories are never touched.
+step, `pipx uninstall hfim-cli`. Campaign repositories are never touched.
 A Server is taken down by its own steps, not by this command.
 """
 
@@ -121,7 +121,7 @@ def uninstall(yes: bool) -> int:
           "where they are.")
     if not yes:
         print("\nDry run: nothing was removed. `hfim uninstall --yes` removes the above; "
-              "`pipx uninstall hfim` then removes the hfim command.")
+              "`pipx uninstall hfim-cli` then removes the hfim command.")
         return 0
 
     failed = False
@@ -145,5 +145,5 @@ def uninstall(yes: bool) -> int:
             print(f"  could not remove all of {path}")
     print("\nDone." if not failed else "\nSome of it is still there (above).")
     print("Last step, the hfim command itself:")
-    print("  pipx uninstall hfim")
+    print("  pipx uninstall hfim-cli")
     return 1 if failed else 0

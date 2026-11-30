@@ -92,11 +92,11 @@ Docker is not running. Run `sudo systemctl start docker` (Linux) or open Docker 
 **1. Install HFIM.**
 
 ```sh
-pipx install hfim
+pipx install hfim-cli
 pipx ensurepath
 ```
 
-In a Python virtual environment, use `python3 -m pip install hfim` instead. To install an unreleased revision, use `pipx install git+https://github.com/HI-REST/hfim.git@<commit>`.
+In a Python virtual environment, use `python3 -m pip install hfim-cli` instead. The package is called `hfim-cli` on PyPI; the command it installs is `hfim`. To install an unreleased revision, use `pipx install git+https://github.com/HI-REST/hfim.git@<commit>`.
 
 Open a new terminal if `pipx ensurepath` changed your PATH.
 

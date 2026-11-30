@@ -6,8 +6,8 @@
 </p>
 
 <p align="center">
-  <a href="https://pypi.org/project/hfim/"><img src="https://img.shields.io/pypi/v/hfim?color=127c8c&label=PyPI" alt="PyPI version"></a>
-  <a href="https://pypi.org/project/hfim/"><img src="https://img.shields.io/pypi/pyversions/hfim?color=1d2340" alt="Python versions"></a>
+  <a href="https://pypi.org/project/hfim-cli/"><img src="https://img.shields.io/pypi/v/hfim-cli?color=127c8c&label=PyPI" alt="PyPI version"></a>
+  <a href="https://pypi.org/project/hfim-cli/"><img src="https://img.shields.io/pypi/pyversions/hfim-cli?color=1d2340" alt="Python versions"></a>
   <a href="https://github.com/HI-REST/hfim/blob/main/LICENSE"><img src="https://img.shields.io/badge/licence-MIT-127c8c" alt="MIT licence"></a>
   <a href="https://hi-rest.github.io/hfim/"><img src="https://img.shields.io/badge/docs-manual-1d2340" alt="Manual"></a>
   <a href="https://hi-rest.github.io/hfim/backends/index.html"><img src="https://img.shields.io/badge/backends-QEMU%20%C2%B7%20gem5%20%C2%B7%20OVP%20%C2%B7%20boards-e0a21b" alt="Backends: QEMU, gem5, OVP, boards"></a>
@@ -24,10 +24,10 @@ HFIM (Fault-Injection Manager) is an automated framework for early reliability a
 
 ## Quick start
 
-You need Linux or macOS, Python 3.9 or newer, git, pipx and a running Docker.
+You need Linux or macOS, Python 3.9 or newer, git, pipx and a running Docker. The PyPI package is `hfim-cli`; the command it installs is `hfim`.
 
 ```sh
-pipx install hfim
+pipx install hfim-cli                    # or: python3 -m pip install hfim-cli
 hfim init                                # pick a board template; installs its simulator and SDK
 cd nezha-c906-qemu
 hfim run campaigns/fibonacci/register.yaml

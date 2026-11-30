@@ -13,7 +13,7 @@
 ```sh
 hfim uninstall           # lists them; removes nothing
 hfim uninstall --yes     # removes them
-pipx uninstall hfim # last: removes the hfim command itself
+pipx uninstall hfim-cli # last: removes the hfim command itself
 ```
 
 Campaign directories are never touched: their campaigns, benchmarks, results and Goldens stay where they are. A native build that a package manifest names outside hfim's own directories is left in place; the list says which and why.

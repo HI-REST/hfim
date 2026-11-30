@@ -223,7 +223,7 @@ _FAKE_RUNNER = '''\
 the release, the hfim and hfim-server versions of the Job that ran it."""
 import json, os, sys, time
 from importlib.metadata import version
-core_version = version("hfim")
+core_version = version("hfim-cli")
 start = time.time()
 time.sleep(float(os.environ["FAKE_SECONDS"]))
 out = {"cid": os.environ["FAKE_CID"], "release": os.environ.get("FIM_RELEASE"),

@@ -154,7 +154,7 @@ def test_update_installs_the_latest_pypi_release_and_main_from_git(
     assert run(capsys, "update", "v1.15.5")[0] == 0
     assert run(capsys, "update", "main")[0] == 0
     assert machine.pipx_log.read_text().splitlines() == [
-        "pipx install --force hfim==1.16.0", "pipx install --force hfim==1.15.5",
+        "pipx install --force hfim-cli==1.16.0", "pipx install --force hfim-cli==1.15.5",
         "pipx install --force git+https://github.com/HI-REST/hfim.git@main"]
 
 
@@ -164,7 +164,7 @@ def test_update_in_a_virtual_environment_uses_its_pip(machine, capsys, monkeypat
     monkeypatch.setattr(sys, "base_prefix", "/usr")
     rc, out, _ = run(capsys, "update", "v1.15.5", "--dry-run")
     assert rc == 0
-    assert f"  {sys.executable} -m pip install --upgrade hfim==1.15.5" in out.splitlines()
+    assert f"  {sys.executable} -m pip install --upgrade hfim-cli==1.15.5" in out.splitlines()
     rc, out, _ = run(capsys, "update", "main", "--dry-run")
     assert "--force-reinstall git+https://github.com/HI-REST/hfim.git@main" in out
 
@@ -172,7 +172,7 @@ def test_update_in_a_virtual_environment_uses_its_pip(machine, capsys, monkeypat
 def test_a_release_comes_from_pypi_unless_a_mirror_is_stated(monkeypatch):
     from fim.install.remote import core_requirement
     monkeypatch.delenv("HFIM_PACKAGE_ORG", raising=False)
-    assert core_requirement("v1.14.0") == "hfim==1.14.0"
+    assert core_requirement("v1.14.0") == "hfim-cli==1.14.0"
     assert core_requirement("main") == "git+https://github.com/HI-REST/hfim.git@main"
     monkeypatch.setenv("HFIM_PACKAGE_ORG", "git@github.com:lab")
     assert core_requirement("v1.14.0") == "git+ssh://git@github.com/lab/hfim.git@v1.14.0"

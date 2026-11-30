@@ -5,7 +5,7 @@
 
 It lists what hfim put on this machine: $HFIM_HOME, the native prefixes the
 registered manifests name and the hfim-* Docker images. A dry run by default; --yes removes exactly
-those and names `pipx uninstall hfim` last. Campaign repositories are
+those and names `pipx uninstall hfim-cli` last. Campaign repositories are
 never touched, and on a Server it refuses.
 """
 
@@ -72,7 +72,7 @@ def test_yes_removes_exactly_those_and_names_pipx_last(machine, capsys, installe
                        "hfim-zephyr-build:3"]
     assert machine.images.read_text().split() == ["debian:bookworm-slim"]
     assert machine.tree(repo) == campaign               # the campaign repository is untouched
-    assert out.rstrip().splitlines()[-1] == "  pipx uninstall hfim"
+    assert out.rstrip().splitlines()[-1] == "  pipx uninstall hfim-cli"
 
 
 def test_on_a_server_it_refuses(machine, capsys, installed, monkeypatch):

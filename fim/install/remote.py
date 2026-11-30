@@ -71,7 +71,7 @@ def package_url(name: str) -> str:
     return f"{_machine().package_org()}/{name}.git"
 
 
-PYPI_PROJECT = "https://pypi.org/pypi/hfim/json"
+PYPI_PROJECT = "https://pypi.org/pypi/hfim-cli/json"
 
 
 def core_repo_url() -> str:
@@ -85,7 +85,7 @@ def core_from_pypi() -> bool:
 
 
 def _pypi_releases(timeout: float) -> List[str]:
-    """The release versions PyPI lists for hfim, yanked ones left out."""
+    """The release versions PyPI lists for hfim-cli, yanked ones left out."""
     try:
         with urllib.request.urlopen(PYPI_PROJECT, timeout=timeout) as r:  # noqa: S310 (fixed URL)
             data = json.load(r)
@@ -103,12 +103,12 @@ def core_releases(timeout: float = 30) -> List[str]:
 
 
 def core_requirement(ref: str) -> str:
-    """What pip installs for hfim at `ref`: `hfim==<version>` from PyPI for a
+    """What pip installs for hfim at `ref`: `hfim-cli==<version>` from PyPI for a
     release (v1.15.5 or 1.15.5), else a git requirement for a branch or a
     tag of the repository (main, or any ref of a mirror)."""
     version = ref[1:] if ref.startswith("v") else ref
     if core_from_pypi() and _RELEASE.match(version):
-        return f"hfim=={version}"
+        return f"hfim-cli=={version}"
     return core_pipx_spec(ref)
 
 

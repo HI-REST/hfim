@@ -35,7 +35,7 @@ import sys
 
 version, dry = sys.argv[1:]
 # The version is stated in two places. The install guide names no version:
-# `pipx install hfim` takes the latest release from PyPI.
+# `pipx install hfim-cli` takes the latest release from PyPI.
 semver = r"\d+\.\d+\.\d+"
 rules = {
     "fim/__init__.py": [r'^(__version__ = ")' + semver + r'(?="$)'],

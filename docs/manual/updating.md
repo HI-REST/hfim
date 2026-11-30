@@ -17,7 +17,7 @@ hfim update main         # the development branch, from git
 hfim doctor              # confirms the version it reports
 ```
 
-`hfim update` installs with what installed hfim: `pipx install --force hfim==<version>` for a pipx installation, or the pip of the virtual environment hfim runs in. With `HFIM_PACKAGE_ORG` set to a mirror, the releases are the `v<x.y.z>` tags of that mirror's `hfim` repository.
+`hfim update` installs with what installed hfim: `pipx install --force hfim-cli==<version>` for a pipx installation, or the pip of the virtual environment hfim runs in. With `HFIM_PACKAGE_ORG` set to a mirror, the releases are the `v<x.y.z>` tags of that mirror's `hfim` repository.
 
 A template names the HFIM versions it works with (`core: ">=1.14,<2"` in `hfim.yaml`). Outside that range `hfim run`, `hfim golden`, `hfim build`, `hfim doctor` and `hfim setup` stop and print the `hfim update` that installs the highest release inside it.
 
