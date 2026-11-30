@@ -329,6 +329,11 @@ SETTINGS: Tuple[Setting, ...] = (
        probe=("gem5", "/c/a/fim_inject.py", "/c/b/fim_inject.py", "/c/b/fim_inject.py"), backends=GEM5),
     _s("golden_config", ES, "gem5_launch golden", backends=GEM5,
        sources=(Source.COMMAND_OPTION,) + CAMPAIGN_SOURCES, command_option="--gem5-config"),
+    # The platform the image runs on, and the arguments a campaign adds to
+    # every gem5 golden and injection command (d1: the Allwinner D1
+    # full-system board, its scripts golden_d1 / inject_d1).
+    _s("gem5_platform", ES, "gem5_launch", backends=GEM5),
+    _s("gem5_args", ES, "gem5_launch", backends=GEM5),
     _s("memory_size", ES, "gem5_launch", probe=("gem5", None, "512MB", "--mem-size=512MB"), backends=GEM5),
     _s("max_ticks", ES, "gem5_launch", backends=GEM5,
        probe=("gem5_run", None, 777, "--max-ticks=777")),
@@ -355,6 +360,10 @@ SETTINGS: Tuple[Setting, ...] = (
     _s("cache_level_sweep", IP, "fault_plan", family="cache", backends=GEM5),
     _s("cache_set", IP, "gem5_launch fault_plan", family="cache", backends=GEM5),
     _s("cache_way", IP, "gem5_launch fault_plan", family="cache", backends=GEM5),
+    _s("cache_lines", IP, "fault_plan", family="cache", backends=GEM5,
+       choices=frozenset({"valid", "all"}),
+       doc="valid (the default) picks the line among those holding data at "
+           "the injection; all draws set, way and byte over the whole array"),
     _s("comparison_mode", IP, "classifier_view", choices=frozenset({"strict", "normalized"}),
        doc="strict compares the output byte for byte; normalized (the default) "
            "ignores whitespace and order differences"),

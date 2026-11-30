@@ -22,7 +22,7 @@ import logging
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, Mapping, Optional
+from typing import Any, Callable, Dict, Mapping, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -109,6 +109,12 @@ class Gem5Launch:
     is_ruby: bool = False
     # Why cpu_model differs from what the campaign asked for, if it does.
     cpu_model_reason: Optional[str] = None
+    # The arguments a campaign adds to every golden and injection command
+    # (gem5_args), after the ones the launch derives.
+    gem5_args: Tuple[str, ...] = ()
+    # The platform the image runs on (gem5_platform): "" for SE, else a
+    # full-system board whose golden counts from its own checkpoint.
+    gem5_platform: str = ""
 
     def controller_kwargs(self, **overrides: Any) -> Dict[str, Any]:
         """Keyword arguments for GEM5Controller(...)."""
@@ -128,6 +134,7 @@ class Gem5Launch:
             num_cpus=self.num_cpus,
             docker_image=self.docker_image,
             docker_env=dict(self.docker_env) if self.docker_env else None,
+            extra_args=list(self.gem5_args),
         )
         kwargs.update(overrides)
         return kwargs
@@ -201,16 +208,31 @@ def gem5_launch(config: Mapping[str, Any], simulator=None,
     from fim.core.machine_binding import gem5_binding
     gem5_binary = gem5_binding(config, simulator, route).binary or ""
 
+    # The platform the image runs on. Unstated, the package's SE scripts
+    # (golden / inject / inject_ruby). Stated, the package's scripts for that
+    # platform, golden_<platform> and inject_<platform>: a full-system board
+    # (d1, the Allwinner D1 for its bare-metal images) boots the image as
+    # the board does, so it has its own scripts.
+    platform = config.get("gem5_platform") or ""
+    if platform and platform != "se" and (simulator is None and not (inject_config and golden_config)):
+        raise ValueError(
+            f"gem5_platform {platform!r} needs a simulator package with "
+            f"golden_{platform} and inject_{platform} scripts, or both "
+            f"golden_config and inject_config")
     if simulator is not None:
-        inject_config = simulator.config("inject_ruby" if route == "gem5-ruby" else "inject")
-        golden_config = simulator.config("golden")
+        if platform and platform != "se":
+            inject_config = simulator.config(f"inject_{platform}")
+            golden_config = simulator.config(f"golden_{platform}")
+        else:
+            inject_config = simulator.config("inject_ruby" if route == "gem5-ruby" else "inject")
+            golden_config = simulator.config("golden")
 
     # Ruby dispatch: any one of three signals is enough. Without the swap
     # the classic fim_inject.py boots a non-Ruby system and silently ignores
     # the ruby target.
     is_ruby = (backend == "gem5-ruby" or "MESI_Two_Level" in gem5_binary
                or ft.startswith("ruby_"))
-    if is_ruby and inject_config and str(inject_config).endswith("fim_inject.py"):
+    if is_ruby and not platform and inject_config and str(inject_config).endswith("fim_inject.py"):
         ruby_inject = str(inject_config)[:-len("fim_inject.py")] + "fim_inject_ruby.py"
         if exists(ruby_inject):
             inject_config = ruby_inject
@@ -259,7 +281,17 @@ def gem5_launch(config: Mapping[str, Any], simulator=None,
         docker_env=dict(simulator.env) if simulator is not None else {},
         is_ruby=is_ruby,
         cpu_model_reason=reason,
+        gem5_args=_gem5_args(config),
+        gem5_platform="" if platform == "se" else platform,
     )
+
+
+def _gem5_args(config: Mapping[str, Any]) -> Tuple[str, ...]:
+    """The campaign's gem5_args: a list of strings, each one argument."""
+    value = config.get("gem5_args") or []
+    if isinstance(value, str) or not all(isinstance(a, str) for a in value):
+        raise ValueError("gem5_args must be a list of strings, one argument each")
+    return tuple(value)
 
 
 def _is_ruby(config: Mapping[str, Any]) -> bool:

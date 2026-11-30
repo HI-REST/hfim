@@ -170,6 +170,154 @@ def test_ultra_and_ruby_leave_the_byte_to_gem5(tmp_path):
     assert all(f.cache_byte is None for f in _faultlist(ruby))
 
 
+# -- cache_lines: which lines a cache fault can hit ---------------------------
+
+def _geometry(campaign, level="l1d"):
+    return campaign._cache_geometry(level)
+
+
+def test_by_default_the_campaign_picks_among_the_valid_lines(tmp_path):
+    from fim.campaigns.cache_campaign import VALID_PICK_RANGE
+    faults = _faultlist(_cache_campaign(tmp_path, "cache_l1d"))
+    picks = [f.cache_valid_pick for f in faults]
+    assert all(p is not None and 0 <= p < VALID_PICK_RANGE for p in picks)
+    assert len(set(picks)) == len(picks)
+    assert all(f.cache_set is None and f.cache_way is None for f in faults)
+    again = _faultlist(_cache_campaign(tmp_path, "cache_l1d"))
+    assert [f.cache_valid_pick for f in again] == picks
+
+
+def test_all_lines_draws_set_and_way_over_the_whole_array(tmp_path):
+    campaign = _cache_campaign(tmp_path, "cache_l1d", cache_lines="all")
+    geom = _geometry(campaign)
+    faults = _faultlist(campaign)
+    assert all(f.cache_valid_pick is None for f in faults)
+    assert all(0 <= f.cache_set < geom["n_sets"] and 0 <= f.cache_way < geom["n_ways"]
+               and 0 <= f.cache_byte < geom["line_size"] for f in faults)
+    # 200 draws reach every way and many sets, not a handful of cells.
+    assert {f.cache_way for f in faults} == set(range(geom["n_ways"]))
+    assert len({f.cache_set for f in faults}) > geom["n_sets"] // 4
+
+
+def test_all_lines_keeps_a_stated_set(tmp_path):
+    faults = _faultlist(_cache_campaign(tmp_path, "cache_l1d", cache_lines="all", cache_set=3))
+    assert {f.cache_set for f in faults} == {3}
+    assert len({f.cache_way for f in faults}) > 1
+
+
+def test_a_stated_slot_draws_only_the_byte(tmp_path):
+    faults = _faultlist(_cache_campaign(tmp_path, "cache_l1d", cache_set=3, cache_way=1))
+    assert all(f.cache_valid_pick is None and f.cache_set is None and f.cache_byte is not None
+               for f in faults)
+
+
+def test_valid_lines_refuse_a_stated_slot(tmp_path):
+    from fim.campaigns.base_campaign import CampaignExecutionError
+    with pytest.raises(CampaignExecutionError, match="cache_lines: valid"):
+        _cache_campaign(tmp_path, "cache_l1d", cache_lines="valid", cache_set=3)
+
+
+def _package(tmp_path, version):
+    """The hfim-sim-gem5 package of `version`, resolved from its manifest."""
+    from fim import __version__
+    from fim.core.simulator_manifest import resolve_simulator
+    manifest = tmp_path / f"pkg-{version}" / "manifest.yaml"
+    manifest.parent.mkdir()
+    manifest.write_text(yaml.safe_dump({
+        "name": "hfim-sim-gem5", "version": version, "core": ">=1.1,<2",
+        "backends": ["gem5"],
+        "configs": {"golden": "fim_golden.py", "inject": "fim_inject.py"},
+        "runtime": {"docker": {"image": f"hfim-sim-gem5:{version}",
+                               "binary": {"gem5": "/opt/gem5.opt"}}},
+    }))
+    return resolve_simulator({"simulator": f"hfim-sim-gem5@{version}",
+                              "simulator_manifest": str(manifest), "runtime": "docker"},
+                             __version__)
+
+
+def test_valid_lines_refuse_a_package_without_the_pick(tmp_path):
+    from fim.campaigns.base_campaign import CampaignExecutionError
+    campaign = _cache_campaign(tmp_path, "cache_l1d")
+    with pytest.raises(CampaignExecutionError,
+                       match=r"needs hfim-sim-gem5 23\.2\.0 or newer \(installed: 23\.1\.0\)"):
+        campaign._check_simulator(_package(tmp_path, "23.1.0"))
+
+
+@pytest.mark.parametrize("extra", [{"cache_lines": "all"}, {"cache_set": 3, "cache_way": 1}])
+def test_all_lines_and_a_slot_run_on_a_package_without_the_pick(tmp_path, extra):
+    campaign = _cache_campaign(tmp_path, "cache_l1d", **extra)
+    campaign._check_simulator(_package(tmp_path, "23.1.0"))
+    assert all(f.cache_valid_pick is None for f in _faultlist(campaign))
+
+
+def test_valid_lines_run_on_a_package_with_the_pick(tmp_path):
+    campaign = _cache_campaign(tmp_path, "cache_l1d")
+    campaign._check_simulator(_package(tmp_path, "23.2.0"))
+    campaign._check_simulator(None)   # explicit gem5 paths name no version
+
+
+def test_setup_checks_the_package_the_controller_resolved(tmp_path, monkeypatch):
+    import fim.core
+    campaign = _cache_campaign(tmp_path, "cache_l1d")
+    package = _package(tmp_path, "23.1.0")
+
+    class Controller:
+        simulator = package
+
+        def setup(self, config):
+            self.config = config
+
+    class Checked(Exception):
+        pass
+
+    seen = []
+
+    def check(simulator):
+        seen.append(simulator)
+        raise Checked
+
+    monkeypatch.setattr(fim.core, "create_simulator_controller", lambda config: Controller())
+    monkeypatch.setattr(campaign, "_bind_golden", lambda: None)
+    monkeypatch.setattr(campaign, "_golden_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(campaign, "_resolve_elf_path", lambda: str(tmp_path / "fim.elf"))
+    monkeypatch.setattr(campaign, "_check_simulator", check)
+    with pytest.raises(Checked):
+        campaign.setup()
+    assert seen == [package]
+
+
+def test_the_valid_pick_reaches_gem5(tmp_path, stub_gem5_binary):
+    sim = _sim({"fault_target": "cache_l1i", "simulator_backend": "gem5"})
+    sim.inject_cache_fault("l1i", {"fault_model": "bit_flip", "fault_mask": 8,
+                                   "instruction_count": 100, "cache_byte": 5,
+                                   "cache_valid_pick": 123456})
+    args = _cmdline(tmp_path, sim._pending_fault)
+    assert "--cache-valid-pick=123456" in args and "--cache-byte=5" in args, args
+    assert not any(a.startswith("--cache-set") for a in args)
+
+
+def test_the_faultlist_keeps_the_cell(tmp_path):
+    from fim.campaigns.base_campaign import FaultSpec as Entry
+    entry = Entry(index=0, instruction_count=5, target_type="cache", target_name="l1d",
+                  bit_position=3, cache_set=9, cache_way=1, cache_byte=12,
+                  cache_valid_pick=77)
+    back = Entry.from_dict(entry.to_dict())
+    assert (back.cache_set, back.cache_way, back.cache_byte, back.cache_valid_pick) == (9, 1, 12, 77)
+
+
+def test_a_csv_row_replays_the_cell():
+    from fim.campaigns.base_campaign import FaultSpec as Entry
+    row = {"injection_id": "4", "instruction_count": "900", "target_type": "cache",
+           "target_name": "l1i", "bit_position": "6", "cache_set": "17",
+           "cache_way": "1", "cache_byte": "40", "cache_valid_pick": ""}
+    spec = Entry.from_csv_row(row)
+    assert (spec.cache_set, spec.cache_way, spec.cache_byte, spec.cache_valid_pick) == (17, 1, 40, None)
+    with pytest.raises(ValueError, match="outside the injected byte"):
+        Entry.from_csv_row(dict(row, bit_position="9"))
+    with pytest.raises(ValueError, match="non-integer cache_way"):
+        Entry.from_csv_row(dict(row, cache_way="x"))
+
+
 # -- ecc_parity_dram: refused at load ----------------------------------------
 
 @pytest.mark.parametrize("key", ["fault_target", "target_types"])

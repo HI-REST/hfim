@@ -2,7 +2,7 @@
 
 gem5 only. Fault models: single-bit flip, multi-bit, stuck-at. `fault: cache_l1d`, `cache_l1i`, `cache_l2`.
 
-A cache keeps copies of the memory lines the program is using close to the CPU, in a small array of static RAM cells. A particle strike on one of those cells changes a byte of a line without the program writing it. This target corrupts one byte of one valid line in the data array of the L1 data cache (L1D), the L1 instruction cache (L1I) or the level-2 cache (L2), at an instant drawn from the campaign seed. As in every HFIM campaign, each run applies one fault and HFIM compares the result with a fault-free golden run of the same program.
+A cache keeps copies of the memory lines the program is using close to the CPU, in a small array of static RAM cells. A particle strike on one of those cells changes a byte of a line without the program writing it. This target corrupts one byte of one line in the data array of the L1 data cache (L1D), the L1 instruction cache (L1I) or the level-2 cache (L2), at an instant drawn from the campaign seed. By default the line is one that holds data at that instant. As in every HFIM campaign, each run applies one fault and HFIM compares the result with a fault-free golden run of the same program.
 
 A cache fault is different from a memory fault because the byte lives in a copy. If the program never reads the byte and the line leaves the cache clean, the fault disappears with the line. If the line leaves dirty, the corrupted byte is written back and the fault moves to the next level.
 
@@ -11,9 +11,14 @@ A cache fault is different from a memory fault because the byte lives in a copy.
 
 ## How HFIM applies the fault
 
-Before the campaign starts, HFIM draws three things per injection from the seed: the instant, as an instruction count inside the benchmark's computation window (between its calls to `fim_init` and `fim_exit`, the two markers that bracket the work HFIM measures), the bit or bits to change, between 0 and 7, and the byte of the line they are in. A cache line is made of bytes, so the fault always stays inside one byte.
+Before the campaign starts, HFIM draws four things per injection from the seed: the instant, as an instruction count inside the benchmark's computation window (between its calls to `fim_init` and `fim_exit`, the two markers that bracket the work HFIM measures), the bit or bits to change, between 0 and 7, the line, and the byte of the line the bits are in. A cache line is made of bytes, so the fault always stays inside one byte. Everything random about a cache fault comes from the campaign seed, so running the same campaign again hits the same cells.
 
-gem5 then runs the benchmark and stops at that instruction. The injector inside gem5 looks at the cache you named, collects every line whose valid bit is set, and picks one of them. This choice comes from a random stream seeded with the injection's instruction count, so running the same campaign again picks the same line. Lines whose valid bit is clear hold nothing and are never picked. The byte inside the line is the one the campaign drew, from 0 to 63 for 64-byte lines.
+gem5 then runs the benchmark and stops at that instruction. How the line is chosen depends on `cache_lines`:
+
+- **`valid`, the default.** The campaign draws a number, and the injector inside gem5 collects every line of the cache you named whose valid bit is set and takes the one at that number modulo their count. Lines whose valid bit is clear hold nothing and are never picked. Which line that is depends on what the cache holds at that instant, which only gem5 knows, so the injection report names it.
+- **`all`.** The campaign draws the set and the way over the whole array, as a particle strike would. A cell whose line is invalid at that instant holds nothing the program can read: the fault has no effect, and the report says `invalid`.
+
+The byte inside the line is the one the campaign drew, from 0 to 63 for 64-byte lines.
 
 The injector changes the byte in the line's data array itself and lets the program continue. From then on the cache behaves as it would after a real upset:
 
@@ -32,7 +37,13 @@ The three levels differ in who reads the byte and whether the line can become di
 
 The default geometry applies when neither the board nor the campaign describes the caches. A board's `cache:` section replaces it. The `nezha-c906-gem5` template's board gives the L1D 32 kB in 4 ways (128 sets), the L1I 32 kB in 2 ways (256 sets), and no L2.
 
-To aim at one slot instead of a random valid line, set both `cache_set` and `cache_way`. HFIM checks both against the cache geometry before the first run.
+To aim at one slot instead of a drawn line, set both `cache_set` and `cache_way`; only the byte is drawn. HFIM checks both against the cache geometry before the first run. With `cache_lines: all`, a stated `cache_set` or `cache_way` is kept and the other one is drawn. `cache_lines: valid` stated together with `cache_set` or `cache_way` is refused, since the two name the line in different ways.
+
+### Valid lines or the whole array
+
+The two values answer different questions. `all` measures what an upset anywhere in the array does. On a small program most lines of an instruction cache are empty: a 32 kB L1I has 512 lines, and a benchmark whose code fits in 2 kB keeps about 32 of them valid, so about 94 % of the faults land on empty lines and few runs tell you anything about the code. `valid` measures what an upset does once it has hit a line that holds data. It is a conditional rate: to compare it with an `all` campaign, multiply it by the fraction of valid lines at the injection, which every report states.
+
+`valid` needs hfim-sim-gem5 23.2.0 or newer, the first release whose injection script takes the campaign's pick. With an older package, a campaign that draws the pick stops before its first injection and names the installed version. Run `hfim sim install gem5` to update the package, or set `cache_lines: all`. A stated `cache_set` and `cache_way`, an ultra target and a Ruby run draw no pick and run on any release.
 
 ## A campaign
 
@@ -85,7 +96,7 @@ Each run adds one row to [`injections.csv`](../../reference/output-files.md#inje
 | `set`, `way` | the values of `cache_set` and `cache_way` when you set them, empty otherwise |
 | `outcome` | what the run ended as |
 
-The line and byte gem5 picked are recorded in the run's own folder, `injection_NNNN/injection_report.json`. Its `target` field reads `cache[set=S,way=W,off=B]`: the set, the way and the byte offset of the fault. The `block_offset` column is not filled for this target, so read the offset there.
+The line and byte gem5 picked are recorded in the run's own folder, `injection_NNNN/injection_report.json`. Its `target` field reads `cache[set=S,way=W,off=B]`: the set, the way and the byte offset of the fault. With `cache_lines: valid` it ends `,valid=K/LINES`, the number of valid lines at the injection out of all the lines of the cache. With `cache_lines: all` a fault in an invalid line ends `,invalid`. The `block_offset` column is not filled for this target, so read the offset there.
 
 A cache data fault often ends `masked`. Many valid lines are never read again before the run ends or before they are evicted clean, and a store to the faulted byte also erases it. An L1D fault becomes `sdc` (silent data corruption) when the program loads the byte and the wrong value reaches an observable such as `result`. An L1I fault changes an instruction, so the next fetch of that byte runs a different instruction or an illegal one: the run can end `crash`, `timeout` or `sdc`. An L2 fault matters only if an L1 refills the line from the L2, or if the line is written back to memory and read again. The outcome follows the same rules as any other target; see [Fault classification](../fault-classification.md) for the full decision order.
 
@@ -96,13 +107,14 @@ A cache data fault often ends `masked`. Many valid lines are never read again be
 | [`fault`](../../reference/configuration-keys.md#target) or `target_types` | `cache_l1d`, `cache_l1i`, `cache_l2`; `target_types` also takes a list of them | required |
 | `fault_model` | `single_bit_flip`, `stuck_at_0`, `stuck_at_1` | required |
 | `multi_bit_count` | 1 to 8 distinct bits in the byte | `1` |
-| `cache_set` | set index, below the number of sets | random valid line |
-| `cache_way` | way index, below the associativity | random valid line |
+| `cache_lines` | `valid`, `all` | `valid` |
+| `cache_set` | set index, below the number of sets | drawn as `cache_lines` says |
+| `cache_way` | way index, below the associativity | drawn as `cache_lines` says |
 | `cache_level_sweep` | list of `l1d`, `l1i`, `l2`: runs take turns between the levels | unset |
 | `cache_config` | `line_size`, `l1i_size`, `l1i_assoc`, `l1d_size`, `l1d_assoc`, `l2_enabled`, `l2_size`, `l2_assoc` | the board's `cache:`, else the default geometry above |
 | `cpu_model` | `TimingSimpleCPU`, `MinorCPU`, `DerivO3CPU` (`AtomicSimpleCPU` is refused) | the board's `cpu.model`, else `TimingSimpleCPU` |
 
-`cache_set`, `cache_way`, `cache_level_sweep` and the ECC keys belong to the cache family. A register or memory campaign that sets them is rejected before anything runs.
+`cache_lines`, `cache_set`, `cache_way`, `cache_level_sweep` and the ECC keys belong to the cache family. A register or memory campaign that sets them is rejected before anything runs.
 
 ## Limits
 

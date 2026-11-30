@@ -135,6 +135,40 @@ def test_a_package_supplies_binary_scripts_and_image(tmp_path, no_gem5_env):
     assert launch.cpu_model == "TimingSimpleCPU"
 
 
+def test_a_platform_takes_its_own_package_scripts(tmp_path, no_gem5_env):
+    from fim import __version__
+    from fim.core.simulator_manifest import resolve_simulator
+    manifest = tmp_path / "pkg" / "manifest.yaml"
+    manifest.parent.mkdir()
+    manifest.write_text(MANIFEST.replace(
+        "  inject_ruby: integration/configs/fim_inject_ruby.py\n",
+        "  inject_ruby: integration/configs/fim_inject_ruby.py\n"
+        "  golden_d1: integration/configs/fim_golden_d1.py\n"
+        "  inject_d1: integration/configs/fim_inject_d1.py\n"))
+    cfg = dict(simulator="hfim-sim-gem5@23.0.2", simulator_manifest=str(manifest),
+               runtime="docker", simulator_backend="gem5", fault_target="cache_l1i",
+               gem5_platform="d1")
+    launch = gem5_launch(cfg, resolve_simulator(cfg, __version__))
+    assert launch.inject_config == "/opt/hfim-sim-gem5/integration/configs/fim_inject_d1.py"
+    assert launch.golden_config == "/opt/hfim-sim-gem5/integration/configs/fim_golden_d1.py"
+    se = dict(cfg, gem5_platform="se")
+    assert gem5_launch(se, resolve_simulator(se, __version__)).inject_config.endswith("/fim_inject.py")
+
+
+def test_a_platform_without_a_package_needs_both_scripts():
+    with pytest.raises(ValueError, match="golden_d1 and inject_d1"):
+        gem5_launch({"fault_target": "cache_l1d", "gem5_platform": "d1"})
+
+
+def test_gem5_args_reach_the_controller_last():
+    launch = gem5_launch({"fault_target": "register", "gem5_args": ["--no-l2", "--poke=x=1@f"]})
+    assert launch.gem5_args == ("--no-l2", "--poke=x=1@f")
+    assert launch.controller_kwargs()["extra_args"] == ["--no-l2", "--poke=x=1@f"]
+    assert gem5_launch({"fault_target": "register"}).gem5_args == ()
+    with pytest.raises(ValueError, match="list of strings"):
+        gem5_launch({"fault_target": "register", "gem5_args": "--no-l2"})
+
+
 # -- the worker launches as the sequential path does ----------------------------
 
 @pytest.mark.parametrize("make", [_packaged, _legacy], ids=["package", "legacy"])

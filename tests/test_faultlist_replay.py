@@ -210,7 +210,7 @@ def test_bad_target_type_raises():
     with pytest.raises(ValueError, match="target_type"):
         FaultSpec.from_csv_row({
             "injection_id": "1", "instruction_count": "100",
-            "target_type": "cache", "target_name": "x10",
+            "target_type": "flash", "target_name": "x10",
             "bit_position": "6",
         })
 

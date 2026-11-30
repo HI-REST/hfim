@@ -32,7 +32,7 @@ machine: cpu MinorCPU at 1GHz, L1I 32kB 2-way, L1D 32kB 4-way, no L2, 64 B lines
 | Package | Version | Install |
 |---|---|---|
 | hfim | `>=1.15,<2` | `hfim update` |
-| `hfim-sim-gem5` | `23.1.0` | `hfim init` or `hfim run` |
+| `hfim-sim-gem5` | `23.2.0` | `hfim init` or `hfim run` |
 | `hfim-sdk` | `>=1.5,<2` | `hfim init` or `hfim run` |
 
 The `hfim-sim-gem5` image compiles gem5 twice, once for the classic memory system and once for Ruby, the first time it is installed on a machine. It also carries the compiler the benchmarks need, `riscv64-linux-gnu-gcc`, so the build runs inside it on any host.

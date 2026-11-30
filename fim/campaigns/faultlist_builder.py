@@ -321,12 +321,12 @@ class FaultlistBuilder:
                 lo, hi = windows[target_core if target_core is not None else cores[0]]
                 instruction_count = self._prng.randint(lo, hi)
 
-            # The byte of a cache line, drawn last so the other draws keep
-            # their stream.
-            cache_byte = None
-            select_byte = getattr(self._campaign, '_select_cache_byte', None)
-            if target_type == 'cache' and select_byte is not None:
-                cache_byte = select_byte(self._prng.randint)
+            # The cache cell (the line and its byte), drawn last so the
+            # other draws keep their stream.
+            cache_cell = None
+            select_cell = getattr(self._campaign, '_select_cache_cell', None)
+            if target_type == 'cache' and select_cell is not None:
+                cache_cell = select_cell(target_name, self._prng.randint)
 
             # Create fault specification
             fault_spec = FaultSpec(
@@ -338,7 +338,7 @@ class FaultlistBuilder:
                 bit_positions=bit_positions,
                 hit_instance=hit_instance,
                 target_core=target_core,
-                cache_byte=cache_byte,
+                **(cache_cell or {}),
             )
             faultlist.append(fault_spec)
 

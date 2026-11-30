@@ -102,6 +102,8 @@ class FaultSpec:
     # the campaign seed and the injection id. None = gem5 seeds from the
     # injection instant.
     dram_seed: Optional[int] = None
+    # cache_lines: valid - the number gem5 takes modulo the valid lines
+    cache_valid_pick: Optional[int] = None
 
 
 class GEM5Controller:
@@ -138,6 +140,9 @@ class GEM5Controller:
         # dirs are mounted.
         docker_image: Optional[str] = None,
         docker_env: Optional[Dict[str, str]] = None,
+        # The campaign's gem5_args, appended to every golden and injection
+        # command after the derived arguments.
+        extra_args: Optional[List[str]] = None,
     ):
         """Initialize GEM5Controller.
 
@@ -172,6 +177,7 @@ class GEM5Controller:
         self.num_cpus = int(num_cpus or 1)
         self._package_image = docker_image
         self._package_env = dict(docker_env or {})
+        self.extra_args = list(extra_args or [])
         self.nvmain_config = nvmain_config
         self._docker_image = ""  # set by _detect_execution_mode if MODE_DOCKER_HOSTBIN
 
@@ -397,6 +403,15 @@ class GEM5Controller:
                 config_script, outdir, extra_args, volume_mounts
             )
 
+        # A container outlives the `docker run` client a timeout kills, and
+        # a hung gem5 kept running in it (one per hung injection). Name it
+        # so the timeout path can remove it.
+        container = None
+        if len(cmd) > 2 and cmd[0] == "docker" and cmd[1] == "run":
+            import uuid
+            container = f"hfim-gem5-{uuid.uuid4().hex[:12]}"
+            cmd = cmd[:2] + ["--name", container] + cmd[2:]
+
         logger.info("Running gem5: %s", " ".join(cmd))
         start_time = time.monotonic()
 
@@ -430,6 +445,10 @@ class GEM5Controller:
         except subprocess.TimeoutExpired as exc:
             elapsed = time.monotonic() - start_time
             logger.warning("gem5 subprocess timed out after %.1fs", elapsed)
+            if container:
+                subprocess.run(["docker", "rm", "-f", container],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               timeout=60, check=False)
             # Kill any child processes that may linger
             if exc.stdout is not None or exc.stderr is not None:
                 logger.debug(
@@ -588,6 +607,8 @@ class GEM5Controller:
             nv_dir = os.path.dirname(os.path.abspath(self.nvmain_config))
             if nv_dir:
                 volume_mounts[nv_dir] = nv_dir
+
+        extra_args.extend(self.extra_args)
 
         result, timed_out, elapsed = self._run_subprocess(
             config_script=config_script,
@@ -872,6 +893,8 @@ class GEM5Controller:
             extra_args.append(f"--cache-byte={fault_spec.cache_byte}")
         if getattr(fault_spec, "dram_seed", None) is not None:
             extra_args.append(f"--dram-seed={fault_spec.dram_seed}")
+        if getattr(fault_spec, "cache_valid_pick", None) is not None:
+            extra_args.append(f"--cache-valid-pick={fault_spec.cache_valid_pick}")
 
         # The machine: the clock and the caches.
         extra_args.extend(self._machine_args())
@@ -918,6 +941,8 @@ class GEM5Controller:
         abs_out = os.path.abspath(output_dir)
         if abs_out:
             volume_mounts[abs_out] = abs_out
+
+        extra_args.extend(self.extra_args)
 
         result, timed_out, elapsed = self._run_subprocess(
             config_script=self.inject_config,

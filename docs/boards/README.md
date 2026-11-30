@@ -9,7 +9,7 @@ SoC block diagrams with the injectable parts marked: [Board diagrams](diagrams/R
 | Template | `hfim init` name | Board | CPU | Simulator | Page |
 |---|---|---|---|---|---|
 | `hfim-template-nezha-c906-qemu` | `nezha-c906-qemu` | Allwinner Nezha D1 | XuanTie C906 (QEMU `c906fdv`), RV64, 1 hart, bare metal | `hfim-sim-qemu-xuantie@9.0.2` | [nezha-c906.md](nezha-c906.md) |
-| `hfim-template-nezha-c906-gem5` | `nezha-c906-gem5` | Allwinner Nezha D1 | XuanTie C906 as gem5 `MinorCPU`, RV64, 1 hart (2 on Ruby), syscall emulation | `hfim-sim-gem5@23.1.0` | [nezha-c906-gem5.md](nezha-c906-gem5.md) |
+| `hfim-template-nezha-c906-gem5` | `nezha-c906-gem5` | Allwinner Nezha D1 | XuanTie C906 as gem5 `MinorCPU`, RV64, 1 hart (2 on Ruby), syscall emulation | `hfim-sim-gem5@23.2.0` | [nezha-c906-gem5.md](nezha-c906-gem5.md) |
 | `hfim-template-polarfire-zephyr-qemu` | `polarfire-zephyr-qemu` | Microchip PolarFire SoC Icicle Kit | 1 E51 and 4 U54, RV64, Zephyr SMP on the U54s | `hfim-sim-qemu@9.2.4` | [polarfire-zephyr.md](polarfire-zephyr.md) |
 | `hfim-template-polarfire-zephyr-hardware` | `polarfire-zephyr-hardware` | Microchip PolarFire SoC Discovery Kit, the physical board | 1 E51 and 4 U54, RV64, Zephyr SMP on the U54s | none: the board, through the probe `hfim-probe-openocd@0.12.0` | [polarfire-zephyr-hardware.md](polarfire-zephyr-hardware.md) |
 
