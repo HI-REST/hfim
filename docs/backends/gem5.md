@@ -1,6 +1,6 @@
 # gem5 backend
 
-Injects into microarchitectural state: caches, ECC check bits, DRAM, non-volatile memory, pipeline structures and coherence, in addition to registers and memory. RISC-V, syscall-emulation mode. 10 to 60 seconds per injection.
+Injects into microarchitectural state: caches, ECC check bits, DRAM, non-volatile memory, pipeline structures and coherence, in addition to registers and memory. RISC-V, in syscall-emulation mode or, for the Allwinner D1, in full system ([below](#full-system-d1-platform)). 10 to 60 seconds per injection.
 
 The SimObject tree of each configuration (classic, DRAMsim3, NVMain, Ruby) is drawn in [gem5 diagrams](gem5-diagrams/README.md).
 
@@ -98,6 +98,41 @@ The Provenance of the campaign records the same values and who set each. The boa
 
 A board-driven run needs hfim-sim-gem5 23.0.3 or later. Version 23.0.2 rejects `--cpu-clock`, `--cacheline-size` and `--no-l2` and the run stops; before 23.0.3 every timing CPU had a 256 kB L2, whatever the board said.
 
+## Full-system D1 platform
+
+By default gem5 runs a benchmark in syscall-emulation mode: a static Linux ELF built for gem5, in user mode. `gem5_platform: d1` runs a bare-metal image built for the Allwinner D1 board (the XuanTie C906 of the Nezha) instead, unmodified, in full system, with the T-Head instructions the C906 adds. The package's `golden_d1` and `inject_d1` scripts replace the SE ones; hfim-sim-gem5 23.1.0 and later ship them.
+
+The golden boots the image and takes a checkpoint at the first instruction of a symbol you name. The golden and every injection start from that checkpoint, so a run does not repeat the boot, and the injection instant counts from there. A campaign whose golden left no checkpoint stops before the first injection and asks you to measure the golden again.
+
+A board image usually has no `fim_init` and `fim_exit` and loops over its work. `gem5_args` passes the run controls the D1 scripts take, each one string:
+
+| Argument | What it does |
+|---|---|
+| `--checkpoint-symbol=SYM` | the golden checkpoints at the first commit of `SYM`; every run starts there |
+| `--window-start=SYM`, `--window-end=SYM` | the first commit of each symbol after the checkpoint opens and closes the injection window |
+| `--poke=VAR=VALUE@PC[:SIZE]` | every commit of `PC` writes `VALUE` to `VAR` (symbols or numbers), for example to end the image's loop early |
+| `--stop-after-lines=N` | the run stops after `N` UART lines, counted from the checkpoint |
+| `--uart-drop-column=N` | leaves the 0-based tab-separated column `N` out of the compared output, for example a cycle count |
+
+```yaml
+benchmark: mmult_TMR
+elf_path: benchmarks/mmult_TMR/build/mmult_TMR_riscv64.elf   # the board image, as built for the board
+simulator_backend: gem5
+gem5_platform: d1
+gem5_args:
+  - --checkpoint-symbol=bench_run
+  - --window-start=start_timer
+  - --window-end=stop_timer
+  - --poke=run_counter=10000@start_timer
+  - --stop-after-lines=3
+  - --uart-drop-column=2
+fault: cache_l1i
+fault_model: single_bit_flip
+num_injections: 2000
+```
+
+The output the classifier compares is the UART text of the image, without the dropped columns. The machine is the board's, as for SE: the Nezha C906 board gives MinorCPU at 1 GHz, a 32 kB 2-way L1I, a 32 kB 4-way L1D and no L2.
+
 ## Parameters
 
 The keys below are read only by the gem5 backend. Keys common to every backend: [Campaign configuration](../manual/campaign-configuration.md). All keys: [Configuration keys](../reference/configuration-keys.md).
@@ -115,6 +150,8 @@ The keys below are read only by the gem5 backend. Keys common to every backend: 
 | `max_ticks` | simulation tick limit, `0` for none | `0` |
 | `warmup_instructions` | committed instructions before the injection window opens | `0` |
 | `fault_persistence` | `transient`: written once; `permanent`: re-applied every cycle | `transient` |
+| `gem5_platform` | `se`, or a platform the package ships scripts for: `d1` | `se` |
+| `gem5_args` | list of strings appended last to every golden and injection command | none |
 | `timeout` | wall-clock seconds per injection, or `auto`: `timeout_factor` (1.5) times the golden run's wall time, at least `timeout_floor` (30 s) | required |
 
 The golden run stops after the campaign's `timeout` when it is a number, and after 900 seconds when it is `auto`. Its wall time is recorded in `trace.json`, so `timeout: auto` scales from it as on QEMU.
@@ -133,8 +170,9 @@ The golden run stops after the campaign's `timeout` when it is a number, and aft
 | Key | Values | Default |
 |---|---|---|
 | `cache_config` | map with `line_size`, `l1i_size`, `l1i_assoc`, `l1d_size`, `l1d_assoc`, `l2_enabled`, `l2_size`, `l2_assoc` | the board's `cache` section, else `32kB`/2, `32kB`/2, `256kB`/8, 64-byte lines |
-| `cache_set` | set index; checked against the hierarchy gem5 is given | random |
-| `cache_way` | way index; checked the same way | random |
+| `cache_lines` | `valid`: the line is drawn among those holding data at the injection; `all`: set, way and byte are drawn over the whole array ([Cache data](../manual/fault-targets/cache-data.md#valid-lines-or-the-whole-array)) | `valid` |
+| `cache_set` | set index; checked against the hierarchy gem5 is given | drawn as `cache_lines` says |
+| `cache_way` | way index; checked the same way | drawn as `cache_lines` says |
 | `cache_level_sweep` | list of `l1d`, `l1i`, `l2`: injections cycle through the levels | unset |
 
 ```yaml
@@ -288,7 +326,7 @@ A `register` fault on `DerivO3CPU` ends with gem5's message `Program aborted at 
 ## Limitations
 
 - RISC-V only.
-- Syscall-emulation mode: the program runs in user mode, with no CSRs and no `mhartid`. The TLB is not filled, so a `tlb` fault injects nothing.
+- In syscall-emulation mode the program runs in user mode, with no CSRs and no `mhartid`. The TLB is not filled, so a `tlb` fault injects nothing. The one full-system platform is the single-core Allwinner D1.
 - The classic backend is single-core. Multicore needs `gem5-ruby`, with the MESI_Two_Level protocol only.
 - Cache ECC is single-core. There is no DRAM check-bit target: `ecc_parity_dram` is refused at load.
 - A `register` fault on `DerivO3CPU` aborts gem5; use `phys_reg`.
