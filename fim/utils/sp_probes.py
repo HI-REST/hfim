@@ -89,3 +89,53 @@ def sp_probe_addresses(insns: Iterable[Tuple[int, str]]) -> List[int]:
         elif writes_sp_downward(inst):
             probes.add(seq[i + 1][0])
     return sorted(probes)
+
+
+# -- probes run by GDB itself -------------------------------------------------
+#
+# A probe handled by hfim is a round trip per stop: GDB reports the stop, hfim
+# reads pc and sp, and resumes. A gdb.Breakpoint whose stop() returns False
+# never reports the stop: GDB reads sp, keeps the minimum and resumes on its
+# own, and hfim asks for the minimum once at the end.
+
+GDB_TRACKER = """
+import gdb
+
+class HfimSpProbe(gdb.Breakpoint):
+    hits = 0
+    low = None
+
+    def stop(self):
+        sp = int(gdb.selected_frame().read_register("sp"))
+        HfimSpProbe.hits += 1
+        if sp and (HfimSpProbe.low is None or sp < HfimSpProbe.low):
+            HfimSpProbe.low = sp
+        return False
+"""
+
+GDB_REPORT = ("python print('HFIM_SP %d %d' % "
+              "(HfimSpProbe.hits, HfimSpProbe.low or 0))")
+
+_REPORT_RE = re.compile(r"HFIM_SP (\d+) (\d+)")
+
+
+def gdb_tracker_commands(addresses: Iterable[int], per_command: int = 200) -> List[str]:
+    """GDB console commands that define the tracker and set one probe per
+    address (several per command: a large program has thousands)."""
+    import base64
+    code = base64.b64encode(GDB_TRACKER.encode()).decode()
+    cmds = [f"python import base64; exec(base64.b64decode('{code}').decode())"]
+    addrs = list(addresses)
+    for i in range(0, len(addrs), per_command):
+        cmds.append("python " + "; ".join(
+            f"HfimSpProbe('*0x{a:x}', internal=True)" for a in addrs[i:i + per_command]))
+    return cmds
+
+
+def parse_gdb_report(text: str) -> Tuple[int, "int | None"]:
+    """(probe hits, lowest sp or None) from GDB_REPORT's output."""
+    m = _REPORT_RE.search(text or "")
+    if not m:
+        raise ValueError(f"no HFIM_SP line in {text!r}")
+    hits, low = int(m.group(1)), int(m.group(2))
+    return hits, (low or None)

@@ -34,7 +34,8 @@ from fim.utils import board as _board
 from fim.core.gdb_controller import GDBError
 from fim.utils import get_logger, initialize_logging, ELFParser
 from fim.utils.config import load_config, ConfigError
-from fim.utils.sp_probes import sp_probe_addresses
+from fim.utils.sp_probes import (GDB_REPORT, gdb_tracker_commands, parse_gdb_report,
+                                 sp_probe_addresses)
 from fim.campaigns.fault_plan import needs_stack_envelope
 from fim.analysis import ObservableState, StateCaptureError
 
@@ -45,7 +46,7 @@ DEFAULT_GDB = "gdb-multiarch"
 DEFAULT_GDB_PORT = 1234
 DEFAULT_QMP_PORT = 4444
 DEFAULT_TIMEOUT = 60  # seconds; a gem5 Golden takes its campaign's (_run_gem5_golden)
-DEFAULT_SP_PROBE_MAX_HITS = 2_000_000
+DEFAULT_SP_PROBE_BUDGET = 1800  # seconds the sp probe pass may take
 TRACE_SAMPLE_INTERVAL = 100  # Sample trace every N instructions
 
 
@@ -92,7 +93,7 @@ class GoldenRunner:
         config_path: Optional[str] = None,
         force_checkpoints: bool = False,
         sp_envelope: bool = False,
-        sp_probe_max_hits: int = DEFAULT_SP_PROBE_MAX_HITS,
+        sp_probe_budget: float = DEFAULT_SP_PROBE_BUDGET,
     ):
         """
         Initialize golden runner.
@@ -112,8 +113,8 @@ class GoldenRunner:
             sp_envelope: If True, capture the exact deepest stack pointer by
                 probing every sp-lowering instruction (needed for .stack-live
                 in icount/timer mode).
-            sp_probe_max_hits: Abort if sp probes stop the target more often
-                than this (the run would be impractically slow).
+            sp_probe_budget: Seconds the sp probe pass may take before it
+                stops with an error (the probes are slow on a call-heavy program).
 
         Raises:
             FileNotFoundError: If ELF file doesn't exist.
@@ -133,7 +134,9 @@ class GoldenRunner:
         self.force_checkpoints = force_checkpoints
         self.fim_exit_addr = None  # Set during _initialize_controllers
         self.sp_envelope = sp_envelope
-        self.sp_probe_max_hits = sp_probe_max_hits
+        self.sp_probe_budget = sp_probe_budget
+        self._sp_probe_deadline: Optional[float] = None
+        self._sp_probe_count = 0
         self._sp_probes: set = set()
         self._sp_probe_hits = 0
         self._sp_probe_min: Optional[int] = None
@@ -690,8 +693,8 @@ class GoldenRunner:
         except Exception as e:
             self.logger.debug(f"Failed to capture trace entry: {e}")
 
-    def _install_sp_probes(self) -> None:
-        """Breakpoint the instruction after every sp-lowering write (exact sp minimum)."""
+    def _sp_probe_addresses(self) -> List[int]:
+        """The address after every sp-lowering instruction (exact sp minimum)."""
         sections = self.elf_parser.get_executable_sections()
         if not sections:
             raise GoldenRunError("sp envelope: ELF has no executable section")
@@ -699,14 +702,45 @@ class GoldenRunner:
         for name, (addr, size) in sections.items():
             insns.extend(self.gdb.disassemble_range(addr, addr + size))
         insns.sort()
-        for addr in sp_probe_addresses(insns):
-            if addr == self.fim_exit_addr:
-                continue  # the pass ends there, and reads sp at that stop
+        # The pass ends at fim_exit, whose own stop must stay a stop.
+        addrs = [a for a in sp_probe_addresses(insns) if a != self.fim_exit_addr]
+        if not addrs:
+            raise GoldenRunError("sp envelope: no sp-lowering instruction found")
+        self.logger.info(f"sp envelope: {len(addrs)} probes over {len(insns)} instructions")
+        self._sp_probe_count = len(addrs)
+        return addrs
+
+    def _install_sp_probes(self) -> None:
+        """Probes hfim handles itself, one GDB round trip per stop."""
+        for addr in self._sp_probe_addresses():
             self.gdb.set_breakpoint(addr)
             self._sp_probes.add(addr)
-        if not self._sp_probes:
-            raise GoldenRunError("sp envelope: no sp-lowering instruction found")
-        self.logger.info(f"sp envelope: {len(self._sp_probes)} probes over {len(insns)} instructions")
+
+    def _install_gdb_sp_probes(self) -> bool:
+        """Probes GDB handles itself (GDB_TRACKER): a probe never stops hfim.
+        False when this GDB has no Python, so hfim handles them instead."""
+        addrs = self._sp_probe_addresses()
+        try:
+            self.gdb.console("python import gdb")
+        except GDBError as e:
+            self.logger.info(f"sp envelope: GDB has no Python ({e}); hfim handles each probe stop")
+            for addr in addrs:
+                self.gdb.set_breakpoint(addr)
+                self._sp_probes.add(addr)
+            return False
+        for cmd in gdb_tracker_commands(addrs):
+            self.gdb.console(cmd, timeout=max(self.timeout, 120))
+        return True
+
+    def _over_budget(self, hits: int) -> GoldenRunError:
+        return GoldenRunError(
+            f"sp envelope: the probe pass ran past its {self.sp_probe_budget:.0f} s "
+            f"budget{f' after {hits} probe stops' if hits else ''}. "
+            "This benchmark makes too many calls "
+            "to measure the stack this way. Use injection_mode: breakpoint (reads "
+            "sp at each injection), a smaller input, or a larger budget: "
+            "`hfim golden <benchmark> --config <campaign> --sp-probe-budget <s>`, "
+            "then `hfim run` reuses that Golden.")
 
     def _is_pure_sp_probe_stop(self, result: str) -> bool:
         """Record sp at a probe stop; True if the stop was only a probe."""
@@ -722,29 +756,42 @@ class GoldenRunner:
         if self._sp_probe_min is None or sp < self._sp_probe_min:
             if sp != 0:  # sp is still unset before the startup code runs
                 self._sp_probe_min = sp
-        if self._sp_probe_hits > self.sp_probe_max_hits:
-            raise GoldenRunError(
-                f"sp envelope: more than {self.sp_probe_max_hits} probe stops; "
-                "an sp-lowering instruction is on a hot path"
-            )
+        if self._sp_probe_deadline is not None and time.time() > self._sp_probe_deadline:
+            raise self._over_budget(self._sp_probe_hits)
         return True
 
     def _measure_sp_envelope(self, spec) -> None:
         """Run the program once with the sp probes, before the timed Golden.
 
-        Every probe stop is a GDB round trip, so a run with probes is far
-        slower than the program. It is its own run, from reset to the end,
-        that records only the sp minimum; the Golden after it runs without
-        probes, so its wall time (and timeout: auto, which scales from it)
-        is the program's alone.
+        A run with probes is far slower than the program. It is its own run,
+        from reset to the end, that records only the sp minimum; the Golden
+        after it runs without probes, so its wall time (and timeout: auto,
+        which scales from it) is the program's alone. GDB handles the probes
+        itself when it has Python; otherwise hfim handles each stop. Either
+        way the pass stops at sp_probe_budget seconds.
         """
         self.logger.info("sp envelope: probe pass (not timed, before the Golden)")
+        started = time.time()
+        self._sp_probe_deadline = started + self.sp_probe_budget
+        in_gdb = False
         try:
             self._initialize_controllers()
-            self._install_sp_probes()
+            in_gdb = self._install_gdb_sp_probes()
             patterns = spec.golden_completion_patterns(self.fim_exit_addr is not None)
             while True:
-                result = self.gdb.continue_execution(timeout=self.timeout, uart_patterns=patterns)
+                remaining = self._sp_probe_deadline - time.time()
+                if remaining <= 0:
+                    raise self._over_budget(self._sp_probe_hits)
+                try:
+                    result = self.gdb.continue_execution(
+                        timeout=remaining if in_gdb else min(self.timeout, remaining),
+                        uart_patterns=patterns)
+                except GDBError as e:
+                    # A wait cut short by the budget raises rather than
+                    # returning "timeout".
+                    if time.time() >= self._sp_probe_deadline - 1:
+                        raise self._over_budget(self._sp_probe_hits) from e
+                    raise
                 if self._is_pure_sp_probe_stop(result):
                     continue
                 if result in ("exited", "qemu-exited", "uart-pattern-detected"):
@@ -754,18 +801,29 @@ class GoldenRunner:
                         break
                     continue  # another stop (a checkpoint location): no business here
                 if result == "timeout":
+                    if time.time() >= self._sp_probe_deadline:
+                        raise self._over_budget(self._sp_probe_hits)
                     raise GoldenRunError(
                         f"sp envelope: the probe pass found no stop within {self.timeout}s")
                 raise GoldenRunError(f"sp envelope: the probe pass ended with {result!r}")
+            if in_gdb:
+                # The report needs a live GDB; a program that exits QEMU
+                # leaves GDB up, just without its target.
+                self._sp_probe_hits, self._sp_probe_min = parse_gdb_report(
+                    self.gdb.console(GDB_REPORT))
         finally:
             self._cleanup()
             self.gdb = None
             self.qemu = None
             self._stop_breakpoints = []
+            self._sp_probe_deadline = None
+        took = time.time() - started
         if self._sp_probe_min is None:
-            self.logger.info(f"sp envelope: {self._sp_probe_hits} probe stops, no sp observed")
+            self.logger.info(f"sp envelope: {self._sp_probe_hits} probe stops in {took:.1f}s, "
+                             "no sp observed")
         else:
-            self.logger.info(f"sp envelope: {self._sp_probe_hits} probe stops, "
+            self.logger.info(f"sp envelope: {self._sp_probe_hits} probe stops in {took:.1f}s "
+                             f"({'in GDB' if in_gdb else 'through hfim'}), "
                              f"sp_min=0x{self._sp_probe_min:x}")
 
     def _execute_until_checkpoint_or_completion(self, uart_patterns: Optional[List[str]] = None) -> str:
@@ -1089,7 +1147,7 @@ class GoldenRunner:
                 f"Stack SP envelope: sp_min=0x{stack_sp_min:x} "
                 f"sp_initial(__stack_top)=0x{stack_sp_initial:x} "
                 f"({stack_sp_initial - stack_sp_min} live bytes, "
-                f"{len(self._sp_probes)} probes, {self._sp_probe_hits} probe stops)"
+                f"{self._sp_probe_count} probes, {self._sp_probe_hits} probe stops)"
             )
         else:
             # Only a .stack-live campaign in icount/timer mode reads it, and
@@ -1759,11 +1817,11 @@ Examples:
     )
 
     parser.add_argument(
-        "--sp-probe-max-hits",
-        type=int,
-        default=DEFAULT_SP_PROBE_MAX_HITS,
-        help=f"Abort if sp probes stop the target more than this many times "
-             f"(default: {DEFAULT_SP_PROBE_MAX_HITS})",
+        "--sp-probe-budget",
+        type=float,
+        default=DEFAULT_SP_PROBE_BUDGET,
+        help=f"Seconds the sp probe pass may take before it stops with an error "
+             f"(default: {DEFAULT_SP_PROBE_BUDGET})",
     )
 
     parser.add_argument(
@@ -2213,7 +2271,7 @@ def _measure(args, elf_path: str, logger) -> int:
             config_path=args.config_path,
             force_checkpoints=args.force,
             sp_envelope=args.sp_envelope,
-            sp_probe_max_hits=args.sp_probe_max_hits,
+            sp_probe_budget=args.sp_probe_budget,
         )
 
         # Execute golden run

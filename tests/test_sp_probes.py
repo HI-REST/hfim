@@ -73,12 +73,13 @@ def test_lone_upper_imm_is_probed():
     assert sp_probe_addresses(insns) == [0x4]
 
 
-def _runner(probes, max_hits=10):
+def _runner(probes, deadline=None):
     r = GoldenRunner.__new__(GoldenRunner)
     r._sp_probes = set(probes)
     r._sp_probe_hits = 0
     r._sp_probe_min = None
-    r.sp_probe_max_hits = max_hits
+    r.sp_probe_budget = 1800
+    r._sp_probe_deadline = deadline
     r.gdb = Mock()
     r.gdb.is_connected.return_value = True
     return r
@@ -103,12 +104,11 @@ def test_non_probe_stop_is_not_swallowed():
     assert r._sp_probe_hits == 0
 
 
-def test_hit_budget_fails_loudly():
-    r = _runner({0x10}, max_hits=1)
+def test_time_budget_fails_loudly():
+    r = _runner({0x10}, deadline=0.0)   # long past
     r.gdb.get_pc.return_value = 0x10
     r.gdb.read_register.return_value = 0x80008000
-    r._is_pure_sp_probe_stop("breakpoint-hit")
-    with pytest.raises(GoldenRunError, match="probe stops"):
+    with pytest.raises(GoldenRunError, match="budget.*breakpoint"):
         r._is_pure_sp_probe_stop("breakpoint-hit")
 
 
@@ -163,7 +163,8 @@ def test_probe_pass_is_a_run_of_its_own(monkeypatch):
     top, fim_exit = 0x80008260, 0x500
     r = GoldenRunner.__new__(GoldenRunner)
     r._sp_probes, r._sp_probe_hits, r._sp_probe_min = set(), 0, None
-    r.sp_probe_max_hits, r.timeout, r._stop_breakpoints = 100, 5, ["*0x500"]
+    r.sp_probe_budget, r.timeout, r._stop_breakpoints = 100, 5, ["*0x500"]
+    r._sp_probe_deadline = None
     r.logger = Mock()
     gdb = _ProbeGdb([(0x10, top - 16), (0x20, top - 400), (0x10, top - 16)], fim_exit)
     cleaned = []
@@ -175,7 +176,7 @@ def test_probe_pass_is_a_run_of_its_own(monkeypatch):
         r._sp_probes.update({0x10, 0x20})
 
     monkeypatch.setattr(r, "_initialize_controllers", init, raising=False)
-    monkeypatch.setattr(r, "_install_sp_probes", install, raising=False)
+    monkeypatch.setattr(r, "_install_gdb_sp_probes", lambda: install() or False, raising=False)
     monkeypatch.setattr(r, "_cleanup", lambda: cleaned.append(True), raising=False)
     spec = Mock()
     spec.golden_completion_patterns.return_value = None
@@ -188,3 +189,110 @@ def test_probe_pass_is_a_run_of_its_own(monkeypatch):
     assert cleaned and r.gdb is None and r.qemu is None
     assert r._stop_breakpoints == []
 
+
+
+# -- probes GDB handles itself ------------------------------------------------
+
+import sys  # noqa: E402
+import types  # noqa: E402
+
+from fim.core.gdb_controller import GDBError  # noqa: E402
+from fim.utils.sp_probes import (GDB_REPORT, GDB_TRACKER, gdb_tracker_commands,  # noqa: E402
+                                 parse_gdb_report)
+
+
+def test_tracker_keeps_the_minimum_and_never_stops(monkeypatch):
+    """GDB_TRACKER, run against a stand-in gdb module: every probe resumes
+    (stop() is False) and the class keeps the hit count and lowest sp."""
+    frame = Mock()
+    fake = types.SimpleNamespace(Breakpoint=type("Breakpoint", (), {
+        "__init__": lambda self, spec, internal=False: None}),
+        selected_frame=lambda: frame)
+    monkeypatch.setitem(sys.modules, "gdb", fake)
+    scope = {}
+    exec(GDB_TRACKER, scope)
+    probe = scope["HfimSpProbe"]("*0x10", internal=True)
+    for sp in (0x80004280, 0, 0x80003e20, 0x80004000):
+        frame.read_register.return_value = sp
+        assert probe.stop() is False
+    assert scope["HfimSpProbe"].hits == 4
+    assert scope["HfimSpProbe"].low == 0x80003e20   # 0 (sp not set yet) ignored
+
+
+def test_tracker_commands_define_once_and_batch_the_probes():
+    cmds = gdb_tracker_commands(range(0x100, 0x100 + 2 * 450, 2), per_command=200)
+    assert cmds[0].startswith("python import base64; exec(")
+    assert len(cmds) == 1 + 3               # 450 probes in batches of 200
+    assert cmds[1].count("HfimSpProbe(") == 200 and "*0x100'" in cmds[1]
+    assert '"' not in "".join(cmds)         # safe inside the MI console string
+
+
+def test_report_parsing():
+    assert parse_gdb_report("~HFIM_SP 13513 2147499552\n") == (13513, 0x80003e20)
+    assert parse_gdb_report("HFIM_SP 0 0") == (0, None)
+    with pytest.raises(ValueError):
+        parse_gdb_report("Python Exception")
+
+
+def _pass_runner(monkeypatch, gdb):
+    r = GoldenRunner.__new__(GoldenRunner)
+    r._sp_probes, r._sp_probe_hits, r._sp_probe_min = set(), 0, None
+    r.sp_probe_budget, r.timeout, r._stop_breakpoints = 100, 5, []
+    r._sp_probe_deadline = None
+    r.logger = Mock()
+
+    def init():
+        r.gdb, r.qemu, r.fim_exit_addr = gdb, Mock(), 0x500
+
+    monkeypatch.setattr(r, "_initialize_controllers", init, raising=False)
+    monkeypatch.setattr(r, "_sp_probe_addresses", lambda: [0x10, 0x20], raising=False)
+    monkeypatch.setattr(r, "_cleanup", lambda: None, raising=False)
+    return r
+
+
+def test_gdb_side_pass_needs_one_continue(monkeypatch):
+    """With Python in GDB the whole pass is one continue to fim_exit; the
+    hit count and minimum come from GDB's report."""
+    gdb = Mock()
+    gdb.console.side_effect = lambda cmd, timeout=None: (
+        "HFIM_SP 13513 2147499552\n" if cmd == GDB_REPORT else "")
+    gdb.continue_execution.return_value = "breakpoint-hit"
+    gdb.get_pc.return_value = 0x500
+    r = _pass_runner(monkeypatch, gdb)
+    spec = Mock()
+    spec.golden_completion_patterns.return_value = None
+    r._measure_sp_envelope(spec)
+    assert gdb.continue_execution.call_count == 1
+    assert gdb.continue_execution.call_args.kwargs["timeout"] > 5   # the budget, not self.timeout
+    gdb.set_breakpoint.assert_not_called()
+    assert (r._sp_probe_hits, r._sp_probe_min) == (13513, 0x80003e20)
+
+
+def test_without_python_hfim_handles_the_probes(monkeypatch):
+    gdb = Mock()
+    gdb.console.side_effect = GDBError("Python scripting is not supported")
+    r = _pass_runner(monkeypatch, gdb)
+    r.gdb = gdb
+    assert r._install_gdb_sp_probes() is False
+    assert r._sp_probes == {0x10, 0x20}
+    assert gdb.set_breakpoint.call_count == 2
+
+
+def test_budget_cut_wait_names_the_budget(monkeypatch):
+    """GDB raises when the continue outlives the budget; the pass turns that
+    into the budget message, not a bare GDB timeout."""
+    gdb = Mock()
+    gdb.console.return_value = ""
+    r = _pass_runner(monkeypatch, gdb)
+    r.sp_probe_budget = 0.5
+
+    def slow(timeout, uart_patterns=None):
+        import time as _t
+        _t.sleep(timeout)
+        raise GDBError(f"Timeout waiting for stop notification ({timeout}s)")
+
+    gdb.continue_execution.side_effect = slow
+    spec = Mock()
+    spec.golden_completion_patterns.return_value = None
+    with pytest.raises(GoldenRunError, match="budget"):
+        r._measure_sp_envelope(spec)

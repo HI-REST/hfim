@@ -1027,6 +1027,21 @@ class GDBController:
             raise GDBError(f"monitor {command!r} failed: {text.strip() or response}")
         return text
 
+    def console(self, command: str, timeout: Optional[float] = None) -> str:
+        """Run a GDB console (CLI) command, return its console text.
+
+        Raises GDBError when GDB answers with an error.
+        """
+        self._check_connected()
+        escaped = command.replace("\\", "\\\\").replace('"', '\\"')
+        response = self._read_until_result(
+            self._send_only(f'-interpreter-exec console "{escaped}"'), timeout=timeout)
+        text = "".join(str(m.get("payload") or "") for m in response
+                       if m.get("type") in ("console", "target", "log"))
+        if not self._is_success(response):
+            raise GDBError(f"{command[:60]!r} failed: {text.strip() or response}")
+        return text
+
     def load_program(self, timeout: float = 120.0) -> None:
         """Write the loadable sections of the connected ELF to the target."""
         self._check_connected()
