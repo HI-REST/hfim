@@ -329,6 +329,11 @@ SETTINGS: Tuple[Setting, ...] = (
        probe=("gem5", "/c/a/fim_inject.py", "/c/b/fim_inject.py", "/c/b/fim_inject.py"), backends=GEM5),
     _s("golden_config", ES, "gem5_launch golden", backends=GEM5,
        sources=(Source.COMMAND_OPTION,) + CAMPAIGN_SOURCES, command_option="--gem5-config"),
+    # The platform the image runs on, and the arguments a campaign adds to
+    # every gem5 golden and injection command (d1: the Allwinner D1
+    # full-system board, its scripts golden_d1 / inject_d1).
+    _s("gem5_platform", ES, "gem5_launch", backends=GEM5),
+    _s("gem5_args", ES, "gem5_launch", backends=GEM5),
     _s("memory_size", ES, "gem5_launch", probe=("gem5", None, "512MB", "--mem-size=512MB"), backends=GEM5),
     _s("max_ticks", ES, "gem5_launch", backends=GEM5,
        probe=("gem5_run", None, 777, "--max-ticks=777")),

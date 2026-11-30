@@ -138,6 +138,9 @@ class GEM5Controller:
         # dirs are mounted.
         docker_image: Optional[str] = None,
         docker_env: Optional[Dict[str, str]] = None,
+        # The campaign's gem5_args, appended to every golden and injection
+        # command after the derived arguments.
+        extra_args: Optional[List[str]] = None,
     ):
         """Initialize GEM5Controller.
 
@@ -172,6 +175,7 @@ class GEM5Controller:
         self.num_cpus = int(num_cpus or 1)
         self._package_image = docker_image
         self._package_env = dict(docker_env or {})
+        self.extra_args = list(extra_args or [])
         self.nvmain_config = nvmain_config
         self._docker_image = ""  # set by _detect_execution_mode if MODE_DOCKER_HOSTBIN
 
@@ -589,6 +593,8 @@ class GEM5Controller:
             if nv_dir:
                 volume_mounts[nv_dir] = nv_dir
 
+        extra_args.extend(self.extra_args)
+
         result, timed_out, elapsed = self._run_subprocess(
             config_script=config_script,
             outdir=m5out_dir,
@@ -918,6 +924,8 @@ class GEM5Controller:
         abs_out = os.path.abspath(output_dir)
         if abs_out:
             volume_mounts[abs_out] = abs_out
+
+        extra_args.extend(self.extra_args)
 
         result, timed_out, elapsed = self._run_subprocess(
             config_script=self.inject_config,
