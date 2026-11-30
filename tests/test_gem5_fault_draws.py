@@ -256,6 +256,36 @@ def test_valid_lines_run_on_a_package_with_the_pick(tmp_path):
     campaign._check_simulator(None)   # explicit gem5 paths name no version
 
 
+def test_setup_checks_the_package_the_controller_resolved(tmp_path, monkeypatch):
+    import fim.core
+    campaign = _cache_campaign(tmp_path, "cache_l1d")
+    package = _package(tmp_path, "23.1.0")
+
+    class Controller:
+        simulator = package
+
+        def setup(self, config):
+            self.config = config
+
+    class Checked(Exception):
+        pass
+
+    seen = []
+
+    def check(simulator):
+        seen.append(simulator)
+        raise Checked
+
+    monkeypatch.setattr(fim.core, "create_simulator_controller", lambda config: Controller())
+    monkeypatch.setattr(campaign, "_bind_golden", lambda: None)
+    monkeypatch.setattr(campaign, "_golden_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(campaign, "_resolve_elf_path", lambda: str(tmp_path / "fim.elf"))
+    monkeypatch.setattr(campaign, "_check_simulator", check)
+    with pytest.raises(Checked):
+        campaign.setup()
+    assert seen == [package]
+
+
 def test_the_valid_pick_reaches_gem5(tmp_path, stub_gem5_binary):
     sim = _sim({"fault_target": "cache_l1i", "simulator_backend": "gem5"})
     sim.inject_cache_fault("l1i", {"fault_model": "bit_flip", "fault_mask": 8,
