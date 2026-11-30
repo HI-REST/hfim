@@ -2978,7 +2978,7 @@
 <tbody>
 <tr>
 <td>hfim</td>
-<td>1.15.6</td>
+<td>1.16.0</td>
 <td>CLI, campaign engine, fault models, classifier, Server provisioning</td>
 <td>nothing in this list</td>
 </tr>
@@ -2996,7 +2996,7 @@
 </tr>
 <tr>
 <td>hfim-sim-gem5</td>
-<td>23.1.0</td>
+<td>23.2.0</td>
 <td><code>gem5.opt</code> (classic and Ruby), DRAMsim3, config scripts</td>
 <td>hfim <code>&gt;=1.1,&lt;2</code></td>
 </tr>
@@ -3008,9 +3008,9 @@
 </tr>
 <tr>
 <td>hfim-server</td>
-<td>1.7.2</td>
+<td>1.7.3</td>
 <td>Gateway, workers, Redis ACL, systemd units</td>
-<td>hfim <code>&gt;=1.15.0,&lt;1.16</code></td>
+<td>hfim <code>&gt;=1.16.0,&lt;1.17</code></td>
 </tr>
 <tr>
 <td>hfim-template-nezha-c906-qemu</td>
@@ -3020,15 +3020,15 @@
 </tr>
 <tr>
 <td>hfim-template-nezha-c906-gem5</td>
-<td>1.1.0</td>
+<td>1.2.0</td>
 <td>board, benchmarks, campaigns</td>
-<td><code>simulator: hfim-sim-gem5@23.1.0</code>, <code>sdk: "hfim-sdk&gt;=1.5,&lt;2"</code></td>
+<td><code>simulator: hfim-sim-gem5@23.2.0</code>, <code>sdk: "hfim-sdk&gt;=1.5,&lt;2"</code></td>
 </tr>
 </tbody>
 </table>
 <p><code>hfim init nezha-c906</code> selects <code>hfim-template-nezha-c906-qemu</code>. To use your own template, pass its Git URL or local checkout to <code>hfim init</code>.</p>
 <h3 id="simulator-manifests">Simulator manifests<a class="headerlink" href="#simulator-manifests" title="Permanent link">&para;</a></h3>
-<p>A campaign names its simulator as <code>simulator: &lt;name&gt;@&lt;version&gt;</code>, for example <code>hfim-sim-gem5@23.1.0</code>. HFIM resolves the reference to the package's <code>manifest.yaml</code> and checks the manifest's <code>core:</code> range against its own version.</p>
+<p>A campaign names its simulator as <code>simulator: &lt;name&gt;@&lt;version&gt;</code>, for example <code>hfim-sim-gem5@23.2.0</code>. HFIM resolves the reference to the package's <code>manifest.yaml</code> and checks the manifest's <code>core:</code> range against its own version.</p>
 <p>Lookup order:</p>
 <ol>
 <li><code>simulator_manifest: &lt;path&gt;</code> in the campaign file.</li>

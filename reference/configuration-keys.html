@@ -3208,6 +3208,14 @@
 <td><a href="../backends/gem5.html#parameters">gem5 backend</a></td>
 </tr>
 <tr>
+<td><code>cache_lines</code></td>
+<td><code>valid</code>, <code>all</code></td>
+<td><code>valid</code></td>
+<td>gem5</td>
+<td>pick the line among those holding data at the injection, or draw set and way over the whole array</td>
+<td><a href="../manual/fault-targets/cache-data.html">Cache data</a></td>
+</tr>
+<tr>
 <td><code>cache_level_sweep</code></td>
 <td>list of <code>l1d</code>, <code>l1i</code>, <code>l2</code></td>
 <td>none</td>
@@ -3784,6 +3792,22 @@
 <td>from the package</td>
 <td>gem5</td>
 <td>gem5 configuration script of an injection run (<code>fim_inject.py</code>); a Ruby run uses <code>fim_inject_ruby.py</code> beside it</td>
+<td><a href="../backends/gem5.html">gem5 backend</a></td>
+</tr>
+<tr>
+<td><code>gem5_platform</code></td>
+<td><code>se</code>, or a platform the package ships scripts for (<code>d1</code>)</td>
+<td><code>se</code></td>
+<td>gem5</td>
+<td>the board the image runs on: <code>d1</code> boots an Allwinner D1 bare-metal image in full system with the package scripts <code>golden_d1</code> and <code>inject_d1</code></td>
+<td><a href="../backends/gem5.html">gem5 backend</a></td>
+</tr>
+<tr>
+<td><code>gem5_args</code></td>
+<td>list of strings</td>
+<td><code>[]</code></td>
+<td>gem5</td>
+<td>appended last to every gem5 golden and injection command; the D1 run controls go here</td>
 <td><a href="../backends/gem5.html">gem5 backend</a></td>
 </tr>
 <tr>

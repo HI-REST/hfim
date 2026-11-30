@@ -1730,6 +1730,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#full-system-d1-platform" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Full-system D1 platform
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#parameters" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2658,6 +2669,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#full-system-d1-platform" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Full-system D1 platform
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#parameters" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2810,7 +2832,7 @@
 
 
 <h1 id="gem5-backend">gem5 backend<a class="headerlink" href="#gem5-backend" title="Permanent link">&para;</a></h1>
-<p>Injects into microarchitectural state: caches, ECC check bits, DRAM, non-volatile memory, pipeline structures and coherence, in addition to registers and memory. RISC-V, syscall-emulation mode. 10 to 60 seconds per injection.</p>
+<p>Injects into microarchitectural state: caches, ECC check bits, DRAM, non-volatile memory, pipeline structures and coherence, in addition to registers and memory. RISC-V, in syscall-emulation mode or, for the Allwinner D1, in full system (<a href="#full-system-d1-platform">below</a>). 10 to 60 seconds per injection.</p>
 <p>The SimObject tree of each configuration (classic, DRAMsim3, NVMain, Ruby) is drawn in <a href="gem5-diagrams/index.html">gem5 diagrams</a>.</p>
 <h2 id="how-a-fault-is-injected">How a fault is injected<a class="headerlink" href="#how-a-fault-is-injected" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code>flowchart LR
@@ -2834,9 +2856,9 @@
 </code></pre></div>
 <p>The FIM controller counts committed instructions and fires at the drawn count. Each arrow into a structure is labelled with the <code>fault</code> values that reach it. At <code>fim_exit</code> the controller writes the observable variables to <code>state_dump.json</code>, each one whole, at the size its symbol has in the ELF's symbol table; the classifier compares them with the golden run.</p>
 <h2 id="setup">Setup<a class="headerlink" href="#setup" title="Permanent link">&para;</a></h2>
-<p>The <a href="../boards/nezha-c906-gem5.html">Nezha C906 template</a> pins <code>hfim-sim-gem5@23.1.0</code>.</p>
+<p>The <a href="../boards/nezha-c906-gem5.html">Nezha C906 template</a> pins <code>hfim-sim-gem5@23.2.0</code>.</p>
 <div class="highlight"><pre><span></span><code>hfim<span class="w"> </span>init<span class="w"> </span>nezha-c906-gem5<span class="w"> </span>my-campaigns
-<span class="nb">cd</span><span class="w"> </span>my-campaigns<span class="w">                     </span><span class="c1"># hfim init built the Docker image hfim-sim-gem5:23.1.0, once per machine</span>
+<span class="nb">cd</span><span class="w"> </span>my-campaigns<span class="w">                     </span><span class="c1"># hfim init built the Docker image hfim-sim-gem5:23.2.0, once per machine</span>
 hfim<span class="w"> </span>run<span class="w"> </span>campaigns/fibonacci/register.yaml
 </code></pre></div>
 <p>A campaign of a QEMU template cannot switch to gem5: its boot code is built for QEMU (<a href="../manual/another-simulator.html#another-backend">Another backend</a>). Outside a template, <code>hfim sim install gem5</code> installs the newest release of the package (<code>hfim-sim-gem5</code>, by its full name) and <code>hfim doctor</code> checks it.</p>
@@ -2866,7 +2888,7 @@ hfim<span class="w"> </span>run<span class="w"> </span>campaigns/fibonacci/regis
 </table>
 <p>A campaign names the backend and the package:</p>
 <div class="highlight"><pre><span></span><code><span class="nt">simulator_backend</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">gem5</span>
-<span class="nt">simulator</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">hfim-sim-gem5@23.1.0</span>
+<span class="nt">simulator</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">hfim-sim-gem5@23.2.0</span>
 </code></pre></div>
 <p>A <code>fault</code> value starting with <code>ruby_</code> selects the Ruby binary also when <code>simulator_backend</code> is <code>gem5</code>. The SDK builds a separate gem5 ELF of the benchmark (<code>&lt;benchmark&gt;_&lt;arch&gt;_gem5.elf</code>), and a gem5 campaign runs that ELF even when a bare-metal one lies beside it.</p>
 <details>
@@ -2938,6 +2960,56 @@ The package manifest sets `LD_LIBRARY_PATH` to the DRAMsim3 library and `FIM_GEM
 </code></pre></div>
 <p>The Provenance of the campaign records the same values and who set each. The board's <code>emulation:</code> section is QEMU's; gem5 reads none of it.</p>
 <p>A board-driven run needs hfim-sim-gem5 23.0.3 or later. Version 23.0.2 rejects <code>--cpu-clock</code>, <code>--cacheline-size</code> and <code>--no-l2</code> and the run stops; before 23.0.3 every timing CPU had a 256 kB L2, whatever the board said.</p>
+<h2 id="full-system-d1-platform">Full-system D1 platform<a class="headerlink" href="#full-system-d1-platform" title="Permanent link">&para;</a></h2>
+<p>By default gem5 runs a benchmark in syscall-emulation mode: a static Linux ELF built for gem5, in user mode. <code>gem5_platform: d1</code> runs a bare-metal image built for the Allwinner D1 board (the XuanTie C906 of the Nezha) instead, unmodified, in full system, with the T-Head instructions the C906 adds. The package's <code>golden_d1</code> and <code>inject_d1</code> scripts replace the SE ones; hfim-sim-gem5 23.1.0 and later ship them.</p>
+<p>The golden boots the image and takes a checkpoint at the first instruction of a symbol you name. The golden and every injection start from that checkpoint, so a run does not repeat the boot, and the injection instant counts from there. A campaign whose golden left no checkpoint stops before the first injection and asks you to measure the golden again.</p>
+<p>A board image usually has no <code>fim_init</code> and <code>fim_exit</code> and loops over its work. <code>gem5_args</code> passes the run controls the D1 scripts take, each one string:</p>
+<table>
+<thead>
+<tr>
+<th>Argument</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--checkpoint-symbol=SYM</code></td>
+<td>the golden checkpoints at the first commit of <code>SYM</code>; every run starts there</td>
+</tr>
+<tr>
+<td><code>--window-start=SYM</code>, <code>--window-end=SYM</code></td>
+<td>the first commit of each symbol after the checkpoint opens and closes the injection window</td>
+</tr>
+<tr>
+<td><code>--poke=VAR=VALUE@PC[:SIZE]</code></td>
+<td>every commit of <code>PC</code> writes <code>VALUE</code> to <code>VAR</code> (symbols or numbers), for example to end the image's loop early</td>
+</tr>
+<tr>
+<td><code>--stop-after-lines=N</code></td>
+<td>the run stops after <code>N</code> UART lines, counted from the checkpoint</td>
+</tr>
+<tr>
+<td><code>--uart-drop-column=N</code></td>
+<td>leaves the 0-based tab-separated column <code>N</code> out of the compared output, for example a cycle count</td>
+</tr>
+</tbody>
+</table>
+<div class="highlight"><pre><span></span><code><span class="nt">benchmark</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">mmult_TMR</span>
+<span class="nt">elf_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">benchmarks/mmult_TMR/build/mmult_TMR_riscv64.elf</span><span class="w">   </span><span class="c1"># the board image, as built for the board</span>
+<span class="nt">simulator_backend</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">gem5</span>
+<span class="nt">gem5_platform</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">d1</span>
+<span class="nt">gem5_args</span><span class="p">:</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">--checkpoint-symbol=bench_run</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">--window-start=start_timer</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">--window-end=stop_timer</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">--poke=run_counter=10000@start_timer</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">--stop-after-lines=3</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">--uart-drop-column=2</span>
+<span class="nt">fault</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cache_l1i</span>
+<span class="nt">fault_model</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">single_bit_flip</span>
+<span class="nt">num_injections</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">2000</span>
+</code></pre></div>
+<p>The output the classifier compares is the UART text of the image, without the dropped columns. The machine is the board's, as for SE: the Nezha C906 board gives MinorCPU at 1 GHz, a 32 kB 2-way L1I, a 32 kB 4-way L1D and no L2.</p>
 <h2 id="parameters">Parameters<a class="headerlink" href="#parameters" title="Permanent link">&para;</a></h2>
 <p>The keys below are read only by the gem5 backend. Keys common to every backend: <a href="../manual/campaign-configuration.html">Campaign configuration</a>. All keys: <a href="../reference/configuration-keys.html">Configuration keys</a>.</p>
 <h3 id="simulator-and-cpu">Simulator and CPU<a class="headerlink" href="#simulator-and-cpu" title="Permanent link">&para;</a></h3>
@@ -2994,6 +3066,16 @@ The package manifest sets `LD_LIBRARY_PATH` to the DRAMsim3 library and `FIM_GEM
 <td><code>fault_persistence</code></td>
 <td><code>transient</code>: written once; <code>permanent</code>: re-applied every cycle</td>
 <td><code>transient</code></td>
+</tr>
+<tr>
+<td><code>gem5_platform</code></td>
+<td><code>se</code>, or a platform the package ships scripts for: <code>d1</code></td>
+<td><code>se</code></td>
+</tr>
+<tr>
+<td><code>gem5_args</code></td>
+<td>list of strings appended last to every golden and injection command</td>
+<td>none</td>
 </tr>
 <tr>
 <td><code>timeout</code></td>
@@ -3056,14 +3138,19 @@ The package manifest sets `LD_LIBRARY_PATH` to the DRAMsim3 library and `FIM_GEM
 <td>the board's <code>cache</code> section, else <code>32kB</code>/2, <code>32kB</code>/2, <code>256kB</code>/8, 64-byte lines</td>
 </tr>
 <tr>
+<td><code>cache_lines</code></td>
+<td><code>valid</code>: the line is drawn among those holding data at the injection; <code>all</code>: set, way and byte are drawn over the whole array (<a href="../manual/fault-targets/cache-data.html#valid-lines-or-the-whole-array">Cache data</a>)</td>
+<td><code>valid</code></td>
+</tr>
+<tr>
 <td><code>cache_set</code></td>
 <td>set index; checked against the hierarchy gem5 is given</td>
-<td>random</td>
+<td>drawn as <code>cache_lines</code> says</td>
 </tr>
 <tr>
 <td><code>cache_way</code></td>
 <td>way index; checked the same way</td>
-<td>random</td>
+<td>drawn as <code>cache_lines</code> says</td>
 </tr>
 <tr>
 <td><code>cache_level_sweep</code></td>
@@ -3256,7 +3343,7 @@ The package manifest sets `LD_LIBRARY_PATH` to the DRAMsim3 library and `FIM_GEM
 </tbody>
 </table>
 <div class="highlight"><pre><span></span><code><span class="nt">simulator_backend</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">gem5-ruby</span>
-<span class="nt">simulator</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">hfim-sim-gem5@23.1.0</span>
+<span class="nt">simulator</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">hfim-sim-gem5@23.2.0</span>
 <span class="nt">fault</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">ruby_tbe</span>
 <span class="nt">cpu_model</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">TimingSimpleCPU</span>
 <span class="nt">num_cores</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">2</span>
@@ -3459,7 +3546,7 @@ The package manifest sets `LD_LIBRARY_PATH` to the DRAMsim3 library and `FIM_GEM
 <h2 id="limitations">Limitations<a class="headerlink" href="#limitations" title="Permanent link">&para;</a></h2>
 <ul>
 <li>RISC-V only.</li>
-<li>Syscall-emulation mode: the program runs in user mode, with no CSRs and no <code>mhartid</code>. The TLB is not filled, so a <code>tlb</code> fault injects nothing.</li>
+<li>In syscall-emulation mode the program runs in user mode, with no CSRs and no <code>mhartid</code>. The TLB is not filled, so a <code>tlb</code> fault injects nothing. The one full-system platform is the single-core Allwinner D1.</li>
 <li>The classic backend is single-core. Multicore needs <code>gem5-ruby</code>, with the MESI_Two_Level protocol only.</li>
 <li>Cache ECC is single-core. There is no DRAM check-bit target: <code>ecc_parity_dram</code> is refused at load.</li>
 <li>A <code>register</code> fault on <code>DerivO3CPU</code> aborts gem5; use <code>phys_reg</code>.</li>

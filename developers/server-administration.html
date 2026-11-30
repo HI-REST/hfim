@@ -3340,11 +3340,13 @@
 </table>
 <p>HFIM installs and operates all of them with two commands: <code>hfim server install</code> and <code>hfim server update</code>. The <code>server/</code> directory of this repository holds the code, the systemd units (<code>deploy/systemd/</code>) and <code>manifest.yaml</code>, which tells HFIM what to run.</p>
 <h2 id="install">Install<a class="headerlink" href="#install" title="Permanent link">&para;</a></h2>
-<p>Run this command on the server using a Linux administrator account:</p>
-<div class="highlight"><pre><span></span><code>hfim<span class="w"> </span>server<span class="w"> </span>install
+<p>On the server, from a Linux administrator account, install hfim and then the Server:</p>
+<div class="highlight"><pre><span></span><code>pipx<span class="w"> </span>install<span class="w"> </span>hfim-cli<span class="w">    </span><span class="c1"># the PyPI package; it installs the hfim command</span>
+hfim<span class="w"> </span>server<span class="w"> </span>install
 </code></pre></div>
+<p><code>hfim server install</code> is part of <code>hfim</code>, so hfim must be installed on the server itself, not only on the laptops. Without pipx, use a virtual environment: <code>python3 -m venv ~/hfim &amp;&amp; ~/hfim/bin/pip install hfim-cli</code>, then run <code>~/hfim/bin/hfim server install</code>.</p>
 <h3 id="requirements">Requirements<a class="headerlink" href="#requirements" title="Permanent link">&para;</a></h3>
-<p>Install the HFIM administration CLI in a system-managed Python environment. The host needs Linux, Git, Docker Engine with Compose, and network access to the release feed and image registry. The default member connection uses OpenSSH. The command requests sudo when run from an administrator's login. A campaign account or access token grants no server administration privileges.</p>
+<p>The host needs Linux, Git, Docker Engine with Compose, and network access to the release feed and image registry. The default member connection uses OpenSSH. The command requests sudo when run from an administrator's login. A campaign account or access token grants no server administration privileges.</p>
 <h3 id="steps">Steps<a class="headerlink" href="#steps" title="Permanent link">&para;</a></h3>
 <p>On a fresh host, the command installs the Docker release, creates the queue and an account named after the administrator's login, and starts its gateway and workers. It verifies the release manifest, package checksums and Docker image digest. Preview with <code>hfim server install --dry-run</code>. Run <code>sudo hfim doctor</code> on the server to check its health.</p>
 <p>The default plan lives at <code>/etc/hfim/server.yaml</code>. Edit it to change accounts, worker counts or access, then run <code>hfim server install</code> to apply it. Existing installations keep their deployment form. On a fresh systemd host, <code>hfim server install --native</code> selects system services and builds the simulator locally. Native builds also need the compiler, Python headers and simulator build tools listed by preflight.</p>
@@ -3547,7 +3549,7 @@ scons<span class="w"> </span>--version
 <div class="highlight"><pre><span></span><code><span class="nt">simulators</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">hfim-sim-qemu</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">hfim-sim-gem5</span><span class="p p-Indicator">]</span>
 </code></pre></div>
 <ol>
-<li><strong>Preview, then install.</strong> The step <code>simulator:hfim-sim-gem5@23.1.0</code> clones the release tag and runs the package's <code>install.sh</code>: it clones and builds DRAMsim3, then builds both gem5 binaries with 8 parallel jobs. The other steps report nothing to do.</li>
+<li><strong>Preview, then install.</strong> The step <code>simulator:hfim-sim-gem5@23.2.0</code> clones the release tag and runs the package's <code>install.sh</code>: it clones and builds DRAMsim3, then builds both gem5 binaries with 8 parallel jobs. The other steps report nothing to do.</li>
 </ol>
 <div class="highlight"><pre><span></span><code>sudo<span class="w"> </span>--preserve-env<span class="o">=</span>SSH_AUTH_SOCK<span class="w"> </span>venv/bin/hfim<span class="w"> </span>server<span class="w"> </span>install<span class="w"> </span>hfim-server<span class="w"> </span>--no-update<span class="w"> </span>--dry-run
 sudo<span class="w"> </span>--preserve-env<span class="o">=</span>SSH_AUTH_SOCK<span class="w"> </span>venv/bin/hfim<span class="w"> </span>server<span class="w"> </span>install<span class="w"> </span>hfim-server<span class="w"> </span>--no-update
@@ -3555,9 +3557,9 @@ sudo<span class="w"> </span>--preserve-env<span class="o">=</span>SSH_AUTH_SOCK<
 <ol>
 <li><strong>Check.</strong></li>
 </ol>
-<div class="highlight"><pre><span></span><code><span class="nb">cd</span><span class="w"> </span>/opt/hfim/home<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>ls<span class="w"> </span>simulators/hfim-sim-gem5<span class="w">    </span><span class="c1"># prints 23.1.0</span>
+<div class="highlight"><pre><span></span><code><span class="nb">cd</span><span class="w"> </span>/opt/hfim/home<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>ls<span class="w"> </span>simulators/hfim-sim-gem5<span class="w">    </span><span class="c1"># prints 23.2.0</span>
 </code></pre></div>
-<p>The prerequisite check of the install covers the QEMU build tools and the compiler of each package, not the gem5 build packages. A missing gem5 package fails the <code>simulator:hfim-sim-gem5@23.1.0</code> step, for example with <code>scons not found</code>, and the install stops there; the running Server keeps its state. hfim-sim-gem5 is built and tested in the environment of its image, Ubuntu 22.04 with GCC 11 and Python 3.10. A native build on another distribution uses that distribution's compiler and Python.</p>
+<p>The prerequisite check of the install covers the QEMU build tools and the compiler of each package, not the gem5 build packages. A missing gem5 package fails the <code>simulator:hfim-sim-gem5@23.2.0</code> step, for example with <code>scons not found</code>, and the install stops there; the running Server keeps its state. hfim-sim-gem5 is built and tested in the environment of its image, Ubuntu 22.04 with GCC 11 and Python 3.10. A native build on another distribution uses that distribution's compiler and Python.</p>
 <h3 id="run-a-gem5-campaign-on-the-server">Run a gem5 campaign on the Server<a class="headerlink" href="#run-a-gem5-campaign-on-the-server" title="Permanent link">&para;</a></h3>
 <p>On a Member's computer, a repository made with <code>hfim init nezha-c906-gem5</code> holds gem5 campaigns (<a href="../boards/nezha-c906-gem5.html">Nezha C906 on gem5</a>). <code>hfim run --on &lt;server&gt;</code> sends one as any other campaign. The Server runs it as one Campaign Job on one worker; its injections are not spread over the fleet. Fault targets, CPU models and caches: <a href="../backends/gem5.html">gem5 backend</a>.</p>
 <p>These server install and submission steps have not been verified end to end for gem5. A native gem5 build on Debian 13 with GCC 14 and Python 3.13 is also unverified.</p>
