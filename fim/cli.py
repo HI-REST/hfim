@@ -51,6 +51,11 @@ def _cmd_update(args: argparse.Namespace) -> int:
     HFIM_PACKAGE_ORG set, releases are that mirror's v* tags. The install
     runs with what installed this hfim: pipx (`pipx install --force`), or
     the pip of the virtual environment it runs in.
+
+    pipx with its uv backend cannot `install --force` over an existing
+    environment ("A virtual environment already exists"). When that fails,
+    the same requirement goes through `pipx runpip`, the pip of the
+    environment hfim runs in, which every pipx backend supports.
     """
     from fim.core.simulator_manifest import _vtuple
     from fim.install.remote import InstallError, core_releases, core_requirement
@@ -70,8 +75,12 @@ def _cmd_update(args: argparse.Namespace) -> int:
         print(f"the latest hfim release is {target}")
     spec = core_requirement(target)
 
+    fallback = None
     if (Path(sys.prefix) / "pipx_metadata.json").is_file():
         cmd = ["pipx", "install", "--force", spec]
+        fallback = ["pipx", "runpip", Path(sys.prefix).name, "install", "--upgrade", spec]
+        if spec.startswith("git+"):
+            fallback.insert(-1, "--force-reinstall")
         missing = "pipx is not on PATH. Install it, then run this again."
     elif sys.prefix != sys.base_prefix:
         cmd = [sys.executable, "-m", "pip", "install", "--upgrade", spec]
@@ -94,6 +103,11 @@ def _cmd_update(args: argparse.Namespace) -> int:
         return 0
     try:
         rc = subprocess.run(cmd).returncode
+        if rc != 0 and fallback:
+            print("pipx could not reinstall over the existing environment; "
+                  "installing into it instead:")
+            print("  " + " ".join(fallback))
+            rc = subprocess.run(fallback).returncode
     except FileNotFoundError:
         print(missing)
         return 1

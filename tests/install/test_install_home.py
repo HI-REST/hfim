@@ -158,6 +158,27 @@ def test_update_installs_the_latest_pypi_release_and_main_from_git(
         "pipx install --force git+https://github.com/HI-REST/hfim.git@main"]
 
 
+def test_update_falls_back_to_runpip_when_pipx_cannot_reinstall(
+        machine, capsys, monkeypatch):
+    """pipx with the uv backend refuses `install --force` over an existing
+    environment; the update then installs into it with `pipx runpip`."""
+    monkeypatch.delenv("HFIM_PACKAGE_ORG")
+    _pipx_install(machine, monkeypatch)
+    pipx = machine.bin / "pipx"
+    pipx.write_text('#!/bin/sh\necho "pipx $*" >> "$FAKE_PIPX_LOG"\n'
+                    '[ "$1" = install ] && exit 1\nexit 0\n')
+    rc, out, _ = run(capsys, "update", "v1.16.0")
+    assert rc == 0 and "installing into it instead" in out
+    rc, _, _ = run(capsys, "update", "main")
+    assert rc == 0
+    main = "git+https://github.com/HI-REST/hfim.git@main"
+    assert machine.pipx_log.read_text().splitlines() == [
+        "pipx install --force hfim-cli==1.16.0",
+        "pipx runpip hfim install --upgrade hfim-cli==1.16.0",
+        f"pipx install --force {main}",
+        f"pipx runpip hfim install --upgrade --force-reinstall {main}"]
+
+
 def test_update_in_a_virtual_environment_uses_its_pip(machine, capsys, monkeypatch):
     monkeypatch.delenv("HFIM_PACKAGE_ORG")
     monkeypatch.setattr(sys, "prefix", str(machine.tmp / "venv"))

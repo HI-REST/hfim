@@ -17,7 +17,7 @@ hfim update main         # the development branch, from git
 hfim doctor              # confirms the version it reports
 ```
 
-`hfim update` installs with what installed hfim: `pipx install --force hfim-cli==<version>` for a pipx installation, or the pip of the virtual environment hfim runs in. With `HFIM_PACKAGE_ORG` set to a mirror, the releases are the `v<x.y.z>` tags of that mirror's `hfim` repository.
+`hfim update` installs with what installed hfim: `pipx install --force hfim-cli==<version>` for a pipx installation, or the pip of the virtual environment hfim runs in. Some pipx installations create environments with uv, which cannot reinstall over an existing one; `hfim update` then installs into the existing environment with `pipx runpip`. HFIM 1.16.0 and older do not have that fallback, so on such a pipx they stop with "A virtual environment already exists". Run `pipx upgrade hfim-cli` once instead. With `HFIM_PACKAGE_ORG` set to a mirror, the releases are the `v<x.y.z>` tags of that mirror's `hfim` repository.
 
 A template names the HFIM versions it works with (`core: ">=1.14,<2"` in `hfim.yaml`). Outside that range `hfim run`, `hfim golden`, `hfim build`, `hfim doctor` and `hfim setup` stop and print the `hfim update` that installs the highest release inside it.
 
