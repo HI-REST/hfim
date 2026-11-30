@@ -24,10 +24,25 @@ HFIM (Fault-Injection Manager) is an automated framework for early reliability a
 
 ## Quick start
 
-You need Linux or macOS, Python 3.9 or newer, git, pipx and a running Docker. The PyPI package is `hfim-cli`; the command it installs is `hfim`.
+You need Linux or macOS, Python 3.9 or newer, git and a running Docker. The PyPI package is `hfim-cli`; the command it installs is `hfim`.
+
+With [pipx](https://pipx.pypa.io/) (`sudo apt install pipx` or `brew install pipx`, then `pipx ensurepath`):
 
 ```sh
-pipx install hfim-cli                    # or: python3 -m pip install hfim-cli
+pipx install hfim-cli
+```
+
+Without pipx, in a virtual environment of its own (on Debian and Ubuntu this needs `sudo apt install python3-venv`). Current Debian, Ubuntu and Homebrew Pythons refuse a plain `pip install` outside one:
+
+```sh
+python3 -m venv ~/.hfim
+~/.hfim/bin/pip install hfim-cli
+echo 'export PATH="$HOME/.hfim/bin:$PATH"' >> ~/.bashrc    # ~/.zshrc on macOS; then open a new terminal
+```
+
+Then:
+
+```sh
 hfim init                                # pick a board template; installs its simulator and SDK
 cd nezha-c906-qemu
 hfim run campaigns/fibonacci/register.yaml

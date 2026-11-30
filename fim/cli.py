@@ -49,8 +49,9 @@ def _cmd_update(args: argparse.Namespace) -> int:
     installs that release. `hfim update main` installs the main branch from
     git, and any other branch or tag is taken from git as given. With
     HFIM_PACKAGE_ORG set, releases are that mirror's v* tags. The install
-    runs with what installed this hfim: pipx (`pipx install --force`), or
-    the pip of the virtual environment it runs in.
+    runs with what installed this hfim: pipx (`pipx install --force`), the
+    pip of the virtual environment it runs in, or `pip install --user` for
+    a user install.
 
     pipx with its uv backend cannot `install --force` over an existing
     environment ("A virtual environment already exists"). When that fails,
@@ -75,23 +76,27 @@ def _cmd_update(args: argparse.Namespace) -> int:
         print(f"the latest hfim release is {target}")
     spec = core_requirement(target)
 
+    from fim.install import self_install
+    how = self_install.current()
     fallback = None
-    if (Path(sys.prefix) / "pipx_metadata.json").is_file():
+    if how.method == self_install.PIPX:
         cmd = ["pipx", "install", "--force", spec]
         fallback = ["pipx", "runpip", Path(sys.prefix).name, "install", "--upgrade", spec]
         if spec.startswith("git+"):
             fallback.insert(-1, "--force-reinstall")
         missing = "pipx is not on PATH. Install it, then run this again."
-    elif sys.prefix != sys.base_prefix:
+    elif how.method in (self_install.VENV, self_install.USER):
         cmd = [sys.executable, "-m", "pip", "install", "--upgrade", spec]
+        if how.method == self_install.USER:
+            cmd.insert(4, "--user")
         if spec.startswith("git+"):
             cmd.insert(-1, "--force-reinstall")   # a branch may keep its version number
         missing = f"{sys.executable} cannot run pip."
     else:
-        print(f"hfim {__version__} runs from {sys.prefix}, which is neither a pipx "
-              f"install nor a virtual environment.")
-        print("Update it the way you installed it, or reinstall with:")
-        print(f"  pipx install --force {spec}")
+        print(f"hfim {__version__} runs from {sys.prefix}, which is not a pipx "
+              f"install, a virtual environment or a user install.")
+        print("Update it the way you installed it, or install it in a virtual environment:")
+        print("  python3 -m venv ~/.hfim && ~/.hfim/bin/pip install hfim-cli")
         return 1
 
     # "-> main" names a branch, not a version, and the installer then reports
@@ -731,6 +736,14 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         return 0 if server_ok in (None, True) else 1
     ok = True
     print(f"hfim {__version__}   (python {sys.version.split()[0]})")
+    # `pip install --user` puts the command where the shell often does not
+    # look; hfim then works only by its full path.
+    from fim.install import self_install
+    how = self_install.current()
+    if how.method == self_install.USER and how.scripts and not self_install.on_path(how.scripts):
+        print(f"command: {how.scripts / 'hfim'} is not on PATH; add it with")
+        print(f"         {self_install.path_hint(how.scripts)}")
+        print("         then open a new terminal")
 
     # What a campaign will actually do, not which variables exist. The
     # rule is resolve_simulator's own (simulator_form): HFIM_RUNTIME, then a

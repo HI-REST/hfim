@@ -653,6 +653,12 @@ class ReadException:
 
 
 READ_EXCEPTIONS: Tuple[ReadException, ...] = (
+    ReadException("fim/install/self_install.py", "env", "PATH", 1,
+                  "whether the folder pip put the hfim command in is on the shell's "
+                  "PATH, for hfim doctor's hint. Describes the shell, changes no result."),
+    ReadException("fim/install/self_install.py", "env", "SHELL", 1,
+                  "which startup file (~/.zshrc or ~/.bashrc) hfim doctor's PATH hint "
+                  "names. Describes the shell, changes no result."),
     ReadException("fim/utils/logger.py", "env", "FIM_LOG_DIR", 1,
                   "where the log goes (default_log_dir); logging starts before any "
                   "configuration is resolved. Process wiring, changes no result."),
