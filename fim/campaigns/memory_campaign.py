@@ -519,12 +519,20 @@ class MemoryCampaign(BaseCampaign):
 
         sp_min = trace_data.get('stack_sp_min')
         sp_initial = trace_data.get('stack_sp_initial')
+        # OVP steps every instruction, so its minimum is exact without probes.
+        if (sp_min is not None and self.fault_plan.simulator_backend != 'ovp'
+                and trace_data.get('stack_sp_method') != 'sp-write-probes'):
+            raise CampaignSetupError(
+                f"stack_sp_min in {trace_path} was not captured by exact sp "
+                "probes (a trace-sampled minimum covers only a few frames). "
+                "Re-run the golden run with --sp-envelope."
+            )
         if sp_min is None or sp_initial is None:
             raise CampaignSetupError(
                 f"section: {STACK_LIVE_SECTION} needs stack_sp_min/"
                 f"stack_sp_initial in {trace_path}, but they are absent or null. "
-                "Re-run the golden run with a build that captures the SP "
-                "envelope, or use breakpoint mode (live SP read)."
+                "Re-run the golden run with --sp-envelope, or use breakpoint "
+                "mode (live SP read)."
             )
         if sp_initial - sp_min < self._memory_access_size:
             raise CampaignSetupError(

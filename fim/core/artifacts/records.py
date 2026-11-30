@@ -36,7 +36,11 @@ RECORD_VERSION = 2
 #    symbol (st_size), where version 2 took DWARF's size, the element of an
 #    array (fibonacci's result[64] was 8 bytes); and it records its wall
 #    time, from which timeout: auto scales.
-MEASUREMENT_VERSION = 3
+# 4: a QEMU Golden records the stack envelope (stack_sp_min/stack_sp_initial)
+#    only from exact sp probes (run_golden --sp-envelope), tagged
+#    stack_sp_method "sp-write-probes"; version 3 stored the minimum of the
+#    few sp values in its trace, which missed almost every frame.
+MEASUREMENT_VERSION = 4
 
 # The same decision for what an OVP Golden records (fim/core/ovp_simulator.py
 # run_golden), kept apart so an OVP-only change supersedes OVP Goldens and

@@ -1690,6 +1690,23 @@ class GDBController:
         if not self._is_success(response):
             raise GDBError("Failed to execute step instruction")
 
+    def disassemble_range(self, start: int, end: int) -> List[Tuple[int, str]]:
+        """Disassemble [start, end) from the loaded ELF; returns (address, text)."""
+        self._check_connected()
+        response = self._execute_command(
+            f"-data-disassemble -s {start:#x} -e {end:#x} -- 0",
+            timeout=max(self.timeout, 120),
+        )
+        if not self._is_success(response):
+            raise GDBError(f"Failed to disassemble [{start:#x}, {end:#x})")
+        for msg in response:
+            if msg.get("type") == "result" and msg.get("message") == "done":
+                insns = (msg.get("payload") or {}).get("asm_insns")
+                if insns is None:
+                    break
+                return [(int(i["address"], 16), i["inst"]) for i in insns]
+        raise GDBError(f"No disassembly returned for [{start:#x}, {end:#x})")
+
     def get_pc(self) -> int:
         """
         Get current program counter value.

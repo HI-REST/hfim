@@ -34,6 +34,7 @@ from fim.utils import board as _board
 from fim.core.gdb_controller import GDBError
 from fim.utils import get_logger, initialize_logging, ELFParser
 from fim.utils.config import load_config, ConfigError
+from fim.utils.sp_probes import sp_probe_addresses
 from fim.analysis import ObservableState, StateCaptureError
 
 
@@ -43,6 +44,7 @@ DEFAULT_GDB = "gdb-multiarch"
 DEFAULT_GDB_PORT = 1234
 DEFAULT_QMP_PORT = 4444
 DEFAULT_TIMEOUT = 60  # seconds; a gem5 Golden takes its campaign's (_run_gem5_golden)
+DEFAULT_SP_PROBE_MAX_HITS = 2_000_000
 TRACE_SAMPLE_INTERVAL = 100  # Sample trace every N instructions
 
 
@@ -88,6 +90,8 @@ class GoldenRunner:
         checkpoint_locations: Optional[List[str]] = None,
         config_path: Optional[str] = None,
         force_checkpoints: bool = False,
+        sp_envelope: bool = False,
+        sp_probe_max_hits: int = DEFAULT_SP_PROBE_MAX_HITS,
     ):
         """
         Initialize golden runner.
@@ -104,6 +108,11 @@ class GoldenRunner:
             checkpoint_locations: List of function names for checkpoint creation.
             config_path: Optional path to campaign config for checkpoint locations.
             force_checkpoints: If True, overwrite existing checkpoints.
+            sp_envelope: If True, capture the exact deepest stack pointer by
+                probing every sp-lowering instruction (needed for .stack-live
+                in icount/timer mode).
+            sp_probe_max_hits: Abort if sp probes stop the target more often
+                than this (the run would be impractically slow).
 
         Raises:
             FileNotFoundError: If ELF file doesn't exist.
@@ -122,6 +131,14 @@ class GoldenRunner:
         self.config = None  # Loaded lazily from config_path; _initialize_controllers reads it.
         self.force_checkpoints = force_checkpoints
         self.fim_exit_addr = None  # Set during _initialize_controllers
+        self.sp_envelope = sp_envelope
+        self.sp_probe_max_hits = sp_probe_max_hits
+        self._sp_probes: set = set()
+        self._sp_probe_hits = 0
+        self._sp_probe_min: Optional[int] = None
+        # Addresses whose stop has another purpose (state capture); a probe
+        # landing there must not swallow the stop.
+        self._extra_stop_addrs: set = set()
         # fim_exit's argument when the run ended there without QEMU exiting.
         self._fim_exit_code: Optional[int] = None
 
@@ -675,6 +692,47 @@ class GoldenRunner:
         except Exception as e:
             self.logger.debug(f"Failed to capture trace entry: {e}")
 
+    def _install_sp_probes(self) -> None:
+        """Breakpoint the instruction after every sp-lowering write (exact sp minimum)."""
+        sections = self.elf_parser.get_executable_sections()
+        if not sections:
+            raise GoldenRunError("sp envelope: ELF has no executable section")
+        insns = []
+        for name, (addr, size) in sections.items():
+            insns.extend(self.gdb.disassemble_range(addr, addr + size))
+        insns.sort()
+        reserved = (set(self._checkpoint_address_map) | self._extra_stop_addrs
+                    | ({self.fim_exit_addr} if self.fim_exit_addr is not None else set()))
+        for addr in sp_probe_addresses(insns):
+            if addr in reserved:
+                continue  # a normal stop here already records sp in the trace
+            self.gdb.set_breakpoint(addr)
+            self._sp_probes.add(addr)
+        if not self._sp_probes:
+            raise GoldenRunError("sp envelope: no sp-lowering instruction found")
+        self.logger.info(f"sp envelope: {len(self._sp_probes)} probes over {len(insns)} instructions")
+
+    def _is_pure_sp_probe_stop(self, result: str) -> bool:
+        """Record sp at a probe stop; True if the stop was only a probe."""
+        if not self._sp_probes or result not in ("breakpoint-hit", "breakpoint-modified", "stopped"):
+            return False
+        if not self.gdb.is_connected():
+            return False
+        pc = self.gdb.get_pc()
+        if pc not in self._sp_probes:
+            return False
+        sp = self.gdb.read_register("sp")
+        self._sp_probe_hits += 1
+        if self._sp_probe_min is None or sp < self._sp_probe_min:
+            if sp != 0:  # sp is still unset before the startup code runs
+                self._sp_probe_min = sp
+        if self._sp_probe_hits > self.sp_probe_max_hits:
+            raise GoldenRunError(
+                f"sp envelope: more than {self.sp_probe_max_hits} probe stops; "
+                "an sp-lowering instruction is on a hot path"
+            )
+        return True
+
     def _execute_until_checkpoint_or_completion(self, uart_patterns: Optional[List[str]] = None) -> str:
         """
         Execute until next checkpoint or program completion.
@@ -726,6 +784,8 @@ class GoldenRunner:
                 )
 
             result = self.gdb.continue_execution(timeout=self.timeout, uart_patterns=uart_patterns)
+            while self._is_pure_sp_probe_stop(result):
+                result = self.gdb.continue_execution(timeout=self.timeout, uart_patterns=uart_patterns)
 
             # Record first stop time for execution timing calibration
             if timing_this_continue and self._first_stop_after_checkpoint_time is None:
@@ -961,38 +1021,48 @@ class GoldenRunner:
 
         # Stack SP envelope for SOFIA-style .stack-live injection on non-feeder
         # (icount/timer) benchmarks: the live stack lives in [sp_min, __stack_top].
-        # sp_min is the deepest sp seen across the sampled trace; __stack_top is
-        # the static top from the ELF. CAVEAT: trace is sampled every
-        # TRACE_SAMPLE_INTERVAL instructions, so sp_min is a SAMPLED minimum and
-        # may sit slightly above the true deepest frame (SOFIA tracks sp per
-        # instruction and is exact). This is conservative -- the window is at
-        # worst a little narrow at the deepest point, never missing the bulk of
-        # the live region. None when no sp samples or no stack symbols.
+        # The trace only has a stop at each breakpoint (a handful of entries),
+        # so its sp values miss almost every frame. Only the sp-probe capture
+        # (--sp-envelope) observes every sp-lowering instruction and is exact;
+        # without it the envelope is left null rather than reporting a
+        # misleading minimum.
         stack_sp_min = None
         stack_sp_initial = None
-        sp_samples = [
-            e["registers"]["sp"]
-            for e in self.trace
-            if isinstance(e.get("registers"), dict) and "sp" in e["registers"]
-        ]
-        if sp_samples and self.elf_parser is not None:
-            try:
-                stack_low, stack_size = self.elf_parser.get_stack_region()
-                stack_top = stack_low + stack_size
-                # Keep only samples inside the reservation (guards against
-                # pre-stack-setup sp=0 or garbage early reads).
-                live = [sp for sp in sp_samples if stack_low < sp <= stack_top]
-                if live:
-                    stack_sp_min = min(live)
-                    stack_sp_initial = stack_top
-                    self.logger.info(
-                        f"Stack SP envelope: sp_min=0x{stack_sp_min:x} "
-                        f"sp_initial(__stack_top)=0x{stack_sp_initial:x} "
-                        f"({stack_sp_initial - stack_sp_min} live bytes, "
-                        f"sampled from {len(live)} entries)"
-                    )
-            except Exception as e:
-                self.logger.debug(f"Stack SP envelope not computed: {e}")
+        stack_sp_method = None
+        if self.sp_envelope and self.elf_parser is not None:
+            stack_low, stack_size = self.elf_parser.get_stack_region()
+            stack_top = stack_low + stack_size
+            samples = [
+                e["registers"]["sp"]
+                for e in self.trace
+                if isinstance(e.get("registers"), dict) and "sp" in e["registers"]
+            ]
+            if self._sp_probe_min is not None:
+                samples.append(self._sp_probe_min)
+            live = [sp for sp in samples if stack_low < sp <= stack_top]
+            if not live:
+                raise GoldenRunError("sp envelope: no sp observed inside the stack region")
+            stack_sp_min = min(live)
+            if stack_sp_min % 4:
+                # The RISC-V ABIs keep sp at least 4-byte aligned; an odd
+                # value means a probe saw a register that was not yet sp.
+                raise GoldenRunError(
+                    f"sp envelope: unaligned sp_min 0x{stack_sp_min:x}; "
+                    "an sp probe observed a partial value"
+                )
+            stack_sp_initial = stack_top
+            stack_sp_method = "sp-write-probes"
+            self.logger.info(
+                f"Stack SP envelope: sp_min=0x{stack_sp_min:x} "
+                f"sp_initial(__stack_top)=0x{stack_sp_initial:x} "
+                f"({stack_sp_initial - stack_sp_min} live bytes, "
+                f"{len(self._sp_probes)} probes, {self._sp_probe_hits} probe stops)"
+            )
+        else:
+            self.logger.warning(
+                "Stack SP envelope not captured (stack_sp_min=null); pass "
+                "--sp-envelope for .stack-live in icount/timer mode"
+            )
 
         # QEMU has no probe-fired distinction; emit
         # fim_exit_icount = total_instructions (when known) so the
@@ -1005,6 +1075,7 @@ class GoldenRunner:
             "fim_exit_icount": total_instructions if total_instructions > 0 else None,
             "stack_sp_min": stack_sp_min,
             "stack_sp_initial": stack_sp_initial,
+            "stack_sp_method": stack_sp_method,
             "window_hits": window_hits,
             # fim_cpu_hart[i]: the hart the program's CPU i ran on, when the
             # benchmark publishes it (see BaseCampaign memory_per_core).
@@ -1267,6 +1338,8 @@ class GoldenRunner:
                                     state_capture_address = self.elf_parser.get_symbol_address(
                                         state_capture_function
                                     )
+                        if state_capture_address is not None:
+                            self._extra_stop_addrs.add(state_capture_address)
                         self.logger.info(
                             f"Set state capture breakpoint at: {state_capture_function}"
                             + (f" (0x{state_capture_address:x})" if state_capture_address else "")
@@ -1295,6 +1368,9 @@ class GoldenRunner:
             # floor with no scaling for the workload's actual size. This
             # is the fallback that fires for every golden run.
             _exec_loop_start_time = time.time()
+
+            if self.sp_envelope:
+                self._install_sp_probes()
 
             while True:
                 # Execute until next stop point
@@ -1634,6 +1710,22 @@ Examples:
         action="store_true",
         default=False,
         help="Force overwrite existing checkpoints (default: skip existing)",
+    )
+
+    parser.add_argument(
+        "--sp-envelope",
+        action="store_true",
+        default=False,
+        help="Capture the exact deepest stack pointer by probing every sp-lowering "
+             "instruction (required for section .stack-live in icount/timer mode; QEMU only)",
+    )
+
+    parser.add_argument(
+        "--sp-probe-max-hits",
+        type=int,
+        default=DEFAULT_SP_PROBE_MAX_HITS,
+        help=f"Abort if sp probes stop the target more than this many times "
+             f"(default: {DEFAULT_SP_PROBE_MAX_HITS})",
     )
 
     parser.add_argument(
@@ -2082,6 +2174,8 @@ def _measure(args, elf_path: str, logger) -> int:
             checkpoint_locations=args.checkpoints,
             config_path=args.config_path,
             force_checkpoints=args.force,
+            sp_envelope=args.sp_envelope,
+            sp_probe_max_hits=args.sp_probe_max_hits,
         )
 
         # Execute golden run
