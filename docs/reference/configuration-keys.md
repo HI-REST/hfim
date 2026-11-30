@@ -66,6 +66,7 @@ Backends column: **all** = QEMU, gem5 and hardware; **QEMU**, **gem5** = that ba
 |---|---|---|---|---|---|
 | `cache_set` | integer >= 0 | random | gem5 | restrict a cache fault to one set | [gem5 backend](../backends/gem5.md#parameters) |
 | `cache_way` | integer >= 0 | random | gem5 | restrict a cache fault to one way | [gem5 backend](../backends/gem5.md#parameters) |
+| `cache_lines` | `valid`, `all` | `valid` | gem5 | pick the line among those holding data at the injection, or draw set and way over the whole array | [Cache data](../manual/fault-targets/cache-data.md) |
 | `cache_level_sweep` | list of `l1d`, `l1i`, `l2` | none | gem5 | inject across these cache levels | [gem5 backend](../backends/gem5.md#parameters) |
 | `cache_ecc_enabled` | boolean | `false` | gem5 | model ECC on the caches; single-core only | [gem5 backend](../backends/gem5.md#parameters) |
 | `cache_ecc_scope` | `data`, `tag`, `both` | `data` | gem5 | what the cache ECC covers; only data is modeled, so `tag` and `both` act as `data` | [gem5 backend](../backends/gem5.md#parameters) |
@@ -154,6 +155,8 @@ Backends column: **all** = QEMU, gem5 and hardware; **QEMU**, **gem5** = that ba
 | `checkpoint_dir` | path | none | gem5 | gem5 checkpoint to restore <!-- VERIFY: checkpoint_dir semantics on gem5 --> | |
 | `gem5_binary` | path | `FIM_GEM5_BINARY`, else `build/RISCV/gem5.opt` | gem5 | gem5 binary, instead of a package; not with `simulator` | [gem5 backend](../backends/gem5.md) |
 | `inject_config` | path | from the package | gem5 | gem5 configuration script of an injection run (`fim_inject.py`); a Ruby run uses `fim_inject_ruby.py` beside it | [gem5 backend](../backends/gem5.md) |
+| `gem5_platform` | `se`, or a platform the package ships scripts for (`d1`) | `se` | gem5 | the board the image runs on: `d1` boots an Allwinner D1 bare-metal image in full system with the package scripts `golden_d1` and `inject_d1` | [gem5 backend](../backends/gem5.md) |
+| `gem5_args` | list of strings | `[]` | gem5 | appended last to every gem5 golden and injection command; the D1 run controls go here | [gem5 backend](../backends/gem5.md) |
 | `golden_config` | path | from the package | gem5 | gem5 configuration script of the golden run (`fim_golden.py`) | [gem5 backend](../backends/gem5.md) |
 | `memory_size` | size, for example `256MB` | the board's `memory.size`, else `256MB` | gem5 | simulated memory size | [gem5 backend](../backends/gem5.md#parameters) |
 | `max_ticks` | integer >= 0 | `0` | gem5 | stop the simulation after this many ticks; `0` means no limit | [gem5 backend](../backends/gem5.md#parameters) |

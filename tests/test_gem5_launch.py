@@ -141,10 +141,10 @@ def test_a_platform_takes_its_own_package_scripts(tmp_path, no_gem5_env):
     manifest = tmp_path / "pkg" / "manifest.yaml"
     manifest.parent.mkdir()
     manifest.write_text(MANIFEST.replace(
-        "      inject_ruby: integration/configs/fim_inject_ruby.py\n",
-        "      inject_ruby: integration/configs/fim_inject_ruby.py\n"
-        "      golden_d1: integration/configs/fim_golden_d1.py\n"
-        "      inject_d1: integration/configs/fim_inject_d1.py\n"))
+        "  inject_ruby: integration/configs/fim_inject_ruby.py\n",
+        "  inject_ruby: integration/configs/fim_inject_ruby.py\n"
+        "  golden_d1: integration/configs/fim_golden_d1.py\n"
+        "  inject_d1: integration/configs/fim_inject_d1.py\n"))
     cfg = dict(simulator="hfim-sim-gem5@23.0.2", simulator_manifest=str(manifest),
                runtime="docker", simulator_backend="gem5", fault_target="cache_l1i",
                gem5_platform="d1")
