@@ -26,7 +26,7 @@ flowchart LR
 
 | Package | Version | Role | Depends on |
 |---|---|---|---|
-| hfim | 1.16.1 | CLI, campaign engine, fault models, classifier, Server provisioning | nothing in this list |
+| hfim | 1.16.2 | CLI, campaign engine, fault models, classifier, Server provisioning | nothing in this list |
 | hfim-sim-qemu | 9.2.4 | QEMU binaries per architecture, `gdb-multiarch`, `libicount_breakpoint.so` | hfim `>=1.1,<2` |
 | hfim-sim-qemu-xuantie | 9.0.2 | the XuanTie fork of QEMU, its plugin and XuanTie's compiler, in a `linux/amd64` image | hfim `>=1.1,<2` |
 | hfim-sim-gem5 | 23.2.0 | `gem5.opt` (classic and Ruby), DRAMsim3, config scripts | hfim `>=1.1,<2` |

@@ -190,6 +190,41 @@ def test_update_in_a_virtual_environment_uses_its_pip(machine, capsys, monkeypat
     assert "--force-reinstall git+https://github.com/HI-REST/hfim.git@main" in out
 
 
+def test_update_of_a_user_install_uses_pip_user(machine, capsys, monkeypatch):
+    """`pip install --user` (Apple's python3 does it by itself) is updated
+    the same way, not refused."""
+    from fim.install import self_install
+    monkeypatch.delenv("HFIM_PACKAGE_ORG")
+    monkeypatch.setattr(self_install, "current",
+                        lambda: self_install.SelfInstall(self_install.USER, machine.tmp / "bin"))
+    rc, out, _ = run(capsys, "update", "v1.16.1", "--dry-run")
+    assert rc == 0
+    assert f"  {sys.executable} -m pip install --user --upgrade hfim-cli==1.16.1" in out.splitlines()
+
+
+def test_update_refuses_a_system_install_and_names_a_virtual_environment(
+        machine, capsys, monkeypatch):
+    from fim.install import self_install
+    monkeypatch.delenv("HFIM_PACKAGE_ORG")
+    monkeypatch.setattr(self_install, "current",
+                        lambda: self_install.SelfInstall(self_install.SYSTEM))
+    rc, out, _ = run(capsys, "update", "v1.16.1", "--dry-run")
+    assert rc == 1 and "python3 -m venv ~/.hfim" in out
+
+
+def test_doctor_warns_when_a_user_install_is_not_on_path(machine, capsys, monkeypatch):
+    from fim.install import self_install
+    scripts = machine.tmp / "user-bin"
+    monkeypatch.setattr(self_install, "current",
+                        lambda: self_install.SelfInstall(self_install.USER, scripts))
+    _, out, _ = run(capsys, "doctor")
+    assert f"command: {scripts / 'hfim'} is not on PATH" in out
+    monkeypatch.setenv("PATH", f"{scripts}{os.pathsep}{os.environ['PATH']}")
+    scripts.mkdir()
+    _, out, _ = run(capsys, "doctor")
+    assert "is not on PATH" not in out
+
+
 def test_a_release_comes_from_pypi_unless_a_mirror_is_stated(monkeypatch):
     from fim.install.remote import core_requirement
     monkeypatch.delenv("HFIM_PACKAGE_ORG", raising=False)

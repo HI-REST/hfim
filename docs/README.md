@@ -91,14 +91,28 @@ Docker is not running. Run `sudo systemctl start docker` (Linux) or open Docker 
 
 **1. Install HFIM.**
 
+The package is called `hfim-cli` on PyPI; the command it installs is `hfim`. Install it with pipx, or with pip in a virtual environment.
+
+With pipx (install pipx first with `sudo apt install pipx` on Debian and Ubuntu, or `brew install pipx` on macOS):
+
 ```sh
 pipx install hfim-cli
 pipx ensurepath
 ```
 
-In a Python virtual environment, use `python3 -m pip install hfim-cli` instead. The package is called `hfim-cli` on PyPI; the command it installs is `hfim`. To install an unreleased revision, use `pipx install git+https://github.com/HI-REST/hfim.git@<commit>`.
+Without pipx:
 
-Open a new terminal if `pipx ensurepath` changed your PATH.
+```sh
+python3 -m venv ~/.hfim
+~/.hfim/bin/pip install hfim-cli
+echo 'export PATH="$HOME/.hfim/bin:$PATH"' >> ~/.bashrc    # ~/.zshrc on macOS
+```
+
+On Debian and Ubuntu, `python3 -m venv` needs the `python3-venv` package (`sudo apt install python3-venv`); without it, it stops with "ensurepip is not available".
+
+A plain `pip install hfim-cli` outside a virtual environment fails on current Debian, Ubuntu and Homebrew Pythons (`externally-managed-environment`). On Apple's own `python3` it installs into `~/Library/Python/3.9/bin`, which is not on PATH; `hfim doctor` then prints the line that adds it. `hfim update` updates hfim whichever of these ways installed it.
+
+Open a new terminal after changing your PATH. To install an unreleased revision, use `pipx install git+https://github.com/HI-REST/hfim.git@<commit>`.
 
 **2. Create the campaign directory.**
 
