@@ -1092,10 +1092,9 @@ class GoldenRunner:
                 f"{len(self._sp_probes)} probes, {self._sp_probe_hits} probe stops)"
             )
         else:
-            self.logger.warning(
-                "Stack SP envelope not captured (stack_sp_min=null); pass "
-                "--sp-envelope for .stack-live in icount/timer mode"
-            )
+            # Only a .stack-live campaign in icount/timer mode reads it, and
+            # its Golden turns the probes on (needs_stack_envelope).
+            self.logger.debug("Stack SP envelope not measured (no sp probes)")
 
         # QEMU has no probe-fired distinction; emit
         # fim_exit_icount = total_instructions (when known) so the

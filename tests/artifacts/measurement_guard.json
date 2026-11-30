@@ -3,7 +3,7 @@
     "fim/analysis/comparator.py": "sha256:f4f63016ed9ad002ed1d2907dfdb00d4b4f321d442448a7a23f639006b80d37b",
     "fim/analysis/observable_state.py": "sha256:4f29f66d96a6264f16211955265d98808a84ce7880ff718a622e6d5f0f08b0eb",
     "fim/core/gem5_observable.py": "sha256:9d45e106e808bf9ec270010daff707c03cb08a96acd4bf1b580bfb3cabc31b12",
-    "fim/scripts/run_golden.py": "sha256:ecea7946e6ca18772c5643ea3443d5b14ee2b456dc4c6eefe4cd2bb1cda2373f",
+    "fim/scripts/run_golden.py": "sha256:2cc54732e996a2eb0dc936a97c67b04b21104e77e0401fa5874adf95feb91fca",
     "fim/utils/elf_parser.py": "sha256:8887d502d6938bf50e43954cf9759bc87a55f62cfb5bdc055b41369d069dd7c0"
   },
   "measurement_version": 4,
