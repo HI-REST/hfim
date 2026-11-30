@@ -31,11 +31,11 @@ The FIM controller counts committed instructions and fires at the drawn count. E
 
 ## Setup
 
-The [Nezha C906 template](../boards/nezha-c906-gem5.md) pins `hfim-sim-gem5@23.1.0`.
+The [Nezha C906 template](../boards/nezha-c906-gem5.md) pins `hfim-sim-gem5@23.2.0`.
 
 ```sh
 hfim init nezha-c906-gem5 my-campaigns
-cd my-campaigns                     # hfim init built the Docker image hfim-sim-gem5:23.1.0, once per machine
+cd my-campaigns                     # hfim init built the Docker image hfim-sim-gem5:23.2.0, once per machine
 hfim run campaigns/fibonacci/register.yaml
 ```
 
@@ -56,7 +56,7 @@ A campaign names the backend and the package:
 
 ```yaml
 simulator_backend: gem5
-simulator: hfim-sim-gem5@23.1.0
+simulator: hfim-sim-gem5@23.2.0
 ```
 
 A `fault` value starting with `ruby_` selects the Ruby binary also when `simulator_backend` is `gem5`. The SDK builds a separate gem5 ELF of the benchmark (`<benchmark>_<arch>_gem5.elf`), and a gem5 campaign runs that ELF even when a bare-metal one lies beside it.
@@ -246,7 +246,7 @@ A configuration without an endurance model counts no wear. Both binaries load an
 
 ```yaml
 simulator_backend: gem5-ruby
-simulator: hfim-sim-gem5@23.1.0
+simulator: hfim-sim-gem5@23.2.0
 fault: ruby_tbe
 cpu_model: TimingSimpleCPU
 num_cores: 2

@@ -66,7 +66,7 @@ A simulator package with a Docker form can name an image that a maintainer built
 ```yaml
 runtime:
   docker:
-    image: hfim-sim-gem5:23.1.0
+    image: hfim-sim-gem5:23.2.0
     prebuilt:
       ref: ghcr.io/hi-rest/hfim-sim-gem5@sha256:<64 hex digits>
       platforms: [linux/amd64, linux/arm64]
