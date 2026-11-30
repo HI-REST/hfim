@@ -24,6 +24,8 @@ SECTIONS = (
             'seed of the campaign PRNG', '[Seed](../manual/campaign-configuration.md#seed-and-number-of-injections)'),
         Row(('num_injections',), 'integer > 0', 'required', 'all',
             'number of faults, one run each', '[Seed](../manual/campaign-configuration.md#seed-and-number-of-injections)'),
+        Row(('sampling_with_replacement',), 'boolean', '`true`', 'all',
+            '`false` redraws a fault that repeats an earlier complete fault', '[Seed](../manual/campaign-configuration.md#seed-and-number-of-injections)'),
         Row(('fault',), 'see [Target](#target)', 'required', 'all',
             'target family', '[What to inject](../manual/campaign-configuration.md#what-to-inject)'),
         Row(('fault_model',), '`single_bit_flip`, `stuck_at_0`, `stuck_at_1`', 'required', 'all',

@@ -525,6 +525,7 @@ class CampaignProvenance:
         parameters = {
             'seed': self._campaign.seed,
             'num_injections': self._campaign.num_injections,
+            'sampling_with_replacement': self._plan.sampling_with_replacement,
             'fault_model': self._campaign.fault_model,
             'injection_mode': self._clock.injection_mode,
             'target_types': self._campaign.target_types,

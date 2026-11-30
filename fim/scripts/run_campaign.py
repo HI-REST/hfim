@@ -57,6 +57,7 @@ class CampaignRunnerError(Exception):
 class CampaignRunner:
     # The campaign View, built from self.config.
     campaign_spec = BaseCampaign.campaign_spec
+    fault_plan = BaseCampaign.fault_plan
 
     """
     Orchestrates fault injection campaign execution and result analysis.
@@ -887,6 +888,7 @@ class CampaignRunner:
             'benchmark': self.campaign_spec.benchmark,
             'seed': self.campaign_spec.seed,
             'num_injections': self.campaign_spec.num_injections,
+            'sampling_with_replacement': self.fault_plan.sampling_with_replacement,
             # Record the worker count so downstream tests can
             # distinguish workers=1 from workers=4 campaigns on disk (byte-identity check).
             'num_workers': self.campaign_spec.num_workers,

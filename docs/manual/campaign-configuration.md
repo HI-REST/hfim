@@ -90,8 +90,11 @@ The faultlist is generated before the first injection and is a pure function of 
 |---|---|
 | `seed` | seeds the campaign PRNG; change it to draw a different set of faults |
 | `num_injections` | number of faults; each is one run of the benchmark |
+| `sampling_with_replacement` | `true` (default) draws every fault independently; `false` never repeats a complete fault |
 
 Each injection is an independent draw: a target from the pool, a bit, and an instant. Coverage across the pool is uneven but reproducible. It is not one injection per register.
+
+With `sampling_with_replacement: false`, HFIM redraws any fault that repeats an earlier one in the same campaign. A complete fault is the target, the set of bits, the instant, the breakpoint hit and, where they apply, the hart or cache cell. The same bit can still appear at another instant. After 1000 duplicate candidates in a row for one entry, the campaign stops with `sampling_with_replacement=false could not draw a new complete fault`. That limit does not prove the choices are used up; widen the target, the time window or the bits, or leave the default. With `faultlist_csv`, a duplicate row is an error and no row is dropped. The setting cannot be combined with `memory_random_fallback: true`, or with `section: .stack-live` in `breakpoint` mode, because the simulator picks the address after the list is drawn. The default keeps the faultlist of an existing seed unchanged. `metadata.json`, `faultlist.json` and `provenance.json` record the value.
 
 The number of injections sets the error margin of every rate the campaign reports (Leveugle et al., DATE 2009), with `p = 0.5` as the worst case:
 

@@ -20,6 +20,7 @@ from typing import Any, Mapping, Optional
 @dataclass(frozen=True)
 class FaultPlan:
     benchmark: str
+    arch: Optional[str]
     seed: Any
     num_injections: Any
     fault_target: Optional[str]
@@ -30,6 +31,7 @@ class FaultPlan:
     multi_bit_count: int
     memory_per_core: Any
     memory_random_fallback: bool
+    sampling_with_replacement: bool
     memory_access_size: int
     memory_start: Any
     memory_end: Any
@@ -66,6 +68,7 @@ def fault_plan(config: Mapping[str, Any]) -> FaultPlan:
     g = config.get
     return FaultPlan(
         benchmark=g("benchmark"),
+        arch=g("arch"),
         seed=g("seed"),
         num_injections=g("num_injections"),
         fault_target=g("fault_target"),
@@ -76,6 +79,7 @@ def fault_plan(config: Mapping[str, Any]) -> FaultPlan:
         multi_bit_count=int(g("multi_bit_count", 1) or 1),
         memory_per_core=g("memory_per_core"),
         memory_random_fallback=bool(g("memory_random_fallback", False)),
+        sampling_with_replacement=g("sampling_with_replacement", True) is not False,
         memory_access_size=int(g("memory_access_size", DEFAULT_MEMORY_ACCESS_SIZE)),
         memory_start=g("memory_start"),
         memory_end=g("memory_end"),

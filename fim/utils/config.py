@@ -1551,6 +1551,31 @@ def validate_config(config: Dict[str, Any]) -> None:
                 f"got {memory_random_fallback!r}"
             )
 
+    sampling_with_replacement = config.get("sampling_with_replacement", True)
+    if not isinstance(sampling_with_replacement, bool):
+        raise ConfigValidationError(
+            "sampling_with_replacement must be a boolean, "
+            f"got {sampling_with_replacement!r}"
+        )
+    if not sampling_with_replacement:
+        if memory_random_fallback:
+            raise ConfigValidationError(
+                "sampling_with_replacement=false cannot be combined with "
+                "memory_random_fallback=true because the simulator chooses a "
+                "new address after faultlist generation."
+            )
+        live_stack = (
+            config.get("section") == ".stack-live"
+            or config.get("memory_start") == ".stack-live"
+        )
+        if (live_stack and "memory" in (config.get("target_types") or [])
+                and config.get("injection_mode", INJECTION_MODE_DEFAULT) == "breakpoint"):
+            raise ConfigValidationError(
+                "sampling_with_replacement=false cannot be combined with "
+                "section: .stack-live and injection_mode: breakpoint because "
+                "the live stack address is retargeted after faultlist generation."
+            )
+
     # Validate bit_width
     bit_width = derived_bit_width(config)
     if bit_width not in VALID_BIT_WIDTHS:

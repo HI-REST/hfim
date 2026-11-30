@@ -47,6 +47,18 @@ seed: 42
 # Typical values: 100-10000 depending on campaign goals
 num_injections: 100
 
+# sampling_with_replacement: Sample complete faults with or without replacement.
+# Defaults to true and keeps the seeded faultlist stream exactly as it was.
+# false redraws a repeated complete fault, defined by target type + canonical
+# resource + sorted bit set + instruction_count + hit_instance (+ hart or cache
+# cell). The same bit may still be sampled again at another instruction/hit.
+# Redrawing stops with CampaignSetupError after 1000 duplicate candidates for
+# one entry, which does not prove the support is exhausted.
+# With false, faultlist_csv is validated as-is and duplicate faults are errors
+# (rows are never dropped or changed). It cannot be combined with
+# memory_random_fallback or, in breakpoint mode, section: .stack-live.
+sampling_with_replacement: true
+
 # faultlist_csv: Path to a pre-generated faultlist CSV (optional)
 # When set, the campaign runs these EXACT faults instead of drawing them
 # from seed + PRNG. seed/num_injections become advisory (logged, not used
