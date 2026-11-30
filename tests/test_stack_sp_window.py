@@ -126,6 +126,7 @@ class TestStackLiveResolution:
             "total_instructions": 1000,
             "stack_sp_min": sp_min,
             "stack_sp_initial": STACK_TOP,
+            "stack_sp_method": "sp-write-probes",
         }))
 
         camp = _campaign(tmp_path, "icount")
@@ -156,3 +157,39 @@ class TestStackLiveResolution:
 
         with pytest.raises(CampaignSetupError, match="stack_sp_min"):
             camp._load_golden_sp_envelope()
+
+    def test_golden_envelope_sampled_min_rejected(self, tmp_path):
+        """A minimum not captured by exact sp probes (the old 2-stop trace
+        sample) is refused instead of silently under-covering the stack."""
+        from fim.campaigns.base_campaign import CampaignSetupError
+
+        golden_dir = tmp_path / "golden" / "test_benchmark"
+        golden_dir.mkdir(parents=True)
+        (golden_dir / "trace.json").write_text(json.dumps({
+            "stack_sp_min": STACK_TOP - 16,
+            "stack_sp_initial": STACK_TOP,
+        }))
+
+        camp = _campaign(tmp_path, "icount")
+        camp.config = with_changes(camp.config, golden_dir=str(golden_dir))
+        camp.logger = Mock()
+
+        with pytest.raises(CampaignSetupError, match="--sp-envelope"):
+            camp._load_golden_sp_envelope()
+
+    def test_ovp_envelope_needs_no_probe_method(self, tmp_path):
+        """OVP steps every instruction, so its exact minimum is accepted
+        without the QEMU probe tag."""
+        golden_dir = tmp_path / "golden" / "test_benchmark"
+        golden_dir.mkdir(parents=True)
+        (golden_dir / "trace.json").write_text(json.dumps({
+            "stack_sp_min": STACK_TOP - 16,
+            "stack_sp_initial": STACK_TOP,
+        }))
+
+        camp = _campaign(tmp_path, "icount")
+        camp.config = with_changes(camp.config, golden_dir=str(golden_dir),
+                                   simulator_backend="ovp")
+        camp.logger = Mock()
+
+        assert camp._load_golden_sp_envelope() == (STACK_TOP - 16, STACK_TOP)

@@ -257,6 +257,12 @@ class StalenessService:
         c.fps.append(self.simulator.fingerprint(lc))
         self._env(c, Group.EXECUTION_SETUP)
         c.add("measurement", "measurement_version", str(self.measurement_version))
+        # A campaign that draws from the Golden's sp envelope needs a Golden
+        # that measured it (run_golden turns the sp probes on for it); the
+        # other campaigns keep sharing the Golden without probes.
+        from fim.campaigns.fault_plan import needs_stack_envelope
+        if needs_stack_envelope(lc.config):
+            c.add("measurement", "stack_envelope", "sp-write-probes")
         return InputRecord("golden", tuple(c.fps), build_key), c
 
     def _checkpoint(self, lc: LoadedCampaign, golden_key: str) -> Optional[InputRecord]:

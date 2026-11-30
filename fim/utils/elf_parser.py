@@ -551,6 +551,16 @@ class ELFParser:
         """
         return self.get_section_info('.text')
 
+    def get_executable_sections(self) -> Dict[str, Tuple[int, int]]:
+        """Allocated sections holding code (SHF_ALLOC | SHF_EXECINSTR)."""
+        out = {}
+        with open(self.elf_path, 'rb') as f:
+            for sec in ELFFile(f).iter_sections():
+                flags = sec['sh_flags']
+                if flags & 0x2 and flags & 0x4 and sec['sh_size'] > 0:
+                    out[sec.name] = (sec['sh_addr'], sec['sh_size'])
+        return out
+
     def get_data_section(self) -> Tuple[int, int]:
         """
         Get .data section information (initialized data section).

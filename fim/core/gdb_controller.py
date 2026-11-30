@@ -1027,6 +1027,21 @@ class GDBController:
             raise GDBError(f"monitor {command!r} failed: {text.strip() or response}")
         return text
 
+    def console(self, command: str, timeout: Optional[float] = None) -> str:
+        """Run a GDB console (CLI) command, return its console text.
+
+        Raises GDBError when GDB answers with an error.
+        """
+        self._check_connected()
+        escaped = command.replace("\\", "\\\\").replace('"', '\\"')
+        response = self._read_until_result(
+            self._send_only(f'-interpreter-exec console "{escaped}"'), timeout=timeout)
+        text = "".join(str(m.get("payload") or "") for m in response
+                       if m.get("type") in ("console", "target", "log"))
+        if not self._is_success(response):
+            raise GDBError(f"{command[:60]!r} failed: {text.strip() or response}")
+        return text
+
     def load_program(self, timeout: float = 120.0) -> None:
         """Write the loadable sections of the connected ELF to the target."""
         self._check_connected()
@@ -1689,6 +1704,23 @@ class GDBController:
         response = self._execute_command("-exec-step-instruction")
         if not self._is_success(response):
             raise GDBError("Failed to execute step instruction")
+
+    def disassemble_range(self, start: int, end: int) -> List[Tuple[int, str]]:
+        """Disassemble [start, end) from the loaded ELF; returns (address, text)."""
+        self._check_connected()
+        response = self._execute_command(
+            f"-data-disassemble -s {start:#x} -e {end:#x} -- 0",
+            timeout=max(self.timeout, 120),
+        )
+        if not self._is_success(response):
+            raise GDBError(f"Failed to disassemble [{start:#x}, {end:#x})")
+        for msg in response:
+            if msg.get("type") == "result" and msg.get("message") == "done":
+                insns = (msg.get("payload") or {}).get("asm_insns")
+                if insns is None:
+                    break
+                return [(int(i["address"], 16), i["inst"]) for i in insns]
+        raise GDBError(f"No disassembly returned for [{start:#x}, {end:#x})")
 
     def get_pc(self) -> int:
         """
