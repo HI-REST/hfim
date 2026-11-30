@@ -2988,9 +2988,14 @@ seed = 7    [campaign file campaigns/fibonacci/register.yaml]
 <td><code>num_injections</code></td>
 <td>number of faults; each is one run of the benchmark</td>
 </tr>
+<tr>
+<td><code>sampling_with_replacement</code></td>
+<td><code>true</code> (default) draws every fault independently; <code>false</code> never repeats a complete fault</td>
+</tr>
 </tbody>
 </table>
 <p>Each injection is an independent draw: a target from the pool, a bit, and an instant. Coverage across the pool is uneven but reproducible. It is not one injection per register.</p>
+<p>With <code>sampling_with_replacement: false</code>, HFIM redraws any fault that repeats an earlier one in the same campaign. A complete fault is the target, the set of bits, the instant, the breakpoint hit and, where they apply, the hart or cache cell. The same bit can still appear at another instant. After 1000 duplicate candidates in a row for one entry, the campaign stops with <code>sampling_with_replacement=false could not draw a new complete fault</code>. That limit does not prove the choices are used up; widen the target, the time window or the bits, or leave the default. With <code>faultlist_csv</code>, a duplicate row is an error and no row is dropped. The setting cannot be combined with <code>memory_random_fallback: true</code>, or with <code>section: .stack-live</code> in <code>breakpoint</code> mode, because the simulator picks the address after the list is drawn. The default keeps the faultlist of an existing seed unchanged. <code>metadata.json</code>, <code>faultlist.json</code> and <code>provenance.json</code> record the value.</p>
 <p>The number of injections sets the error margin of every rate the campaign reports (Leveugle et al., DATE 2009), with <code>p = 0.5</code> as the worst case:</p>
 <div class="highlight"><pre><span></span><code>N = z^2 * p * (1 - p) / e^2
 </code></pre></div>
