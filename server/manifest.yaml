@@ -2,8 +2,8 @@
 # `hfim server update`. The hfim core names no unit, script or compose
 # service of server/ in its code: it reads them here.
 name: hfim-server
-version: 1.7.3
-core: ">=1.16.0,<1.17"      # the hfim versions this release runs with
+version: 1.7.4
+core: ">=1.17.0,<1.18"      # the hfim versions this release runs with
 python: ">=3.11"
 components:
   gateway:  {per: account, health: /healthz}
