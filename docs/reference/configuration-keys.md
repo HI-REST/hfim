@@ -13,6 +13,7 @@ Backends column: **all** = QEMU, gem5 and hardware; **QEMU**, **gem5** = that ba
 | `benchmark` | string | required | all | directory name under `benchmarks/` | [Required keys](../manual/campaign-configuration.md#required-keys) |
 | `seed` | integer >= 0 | required | all | seed of the campaign PRNG | [Seed](../manual/campaign-configuration.md#seed-and-number-of-injections) |
 | `num_injections` | integer > 0 | required | all | number of faults, one run each | [Seed](../manual/campaign-configuration.md#seed-and-number-of-injections) |
+| `sampling_with_replacement` | boolean | `true` | all | `false` redraws a fault that repeats an earlier complete fault | [Seed](../manual/campaign-configuration.md#seed-and-number-of-injections) |
 | `fault` | see [Target](#target) | required | all | target family | [What to inject](../manual/campaign-configuration.md#what-to-inject) |
 | `fault_model` | `single_bit_flip`, `stuck_at_0`, `stuck_at_1` | required | all | bit operation | [Fault models](../manual/fault-models/README.md#bit-level-operations) |
 | `timeout` | number > 0, or `auto` | required | all | wall-clock limit per injection, seconds | [Time limits](../manual/campaign-configuration.md#time-limits) |

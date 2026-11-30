@@ -253,7 +253,7 @@ RESULTS_FIELDS = frozenset({"save_per_injection", "save_uart_output", "save_regi
 
 SETTINGS: Tuple[Setting, ...] = (
     # -- Program: a change rebuilds -----------------------------------------
-    _s("arch", P, "build campaign_view", probe=("build", "riscv64", "aarch64", "aarch64")),
+    _s("arch", P, "build campaign_view fault_plan", probe=("build", "riscv64", "aarch64", "aarch64")),
     # The register width GDB and the hardware session use. No
     # build takes it (build.sh compiles rv64 whatever it says), so it is
     # Execution Setup; unstated, the width comes from the ELF's arch.
@@ -415,6 +415,7 @@ SETTINGS: Tuple[Setting, ...] = (
     _s("num_injections", IP, "campaign_view", required=True, batch_aliases=("injections",)),
     _s("ruby_target_addr", IP, "gem5_launch", backends=GEM5),
     _s("ruby_target_symbol", IP, "gem5_launch", backends=GEM5),
+    _s("sampling_with_replacement", IP, "fault_plan", type="bool", default=True),
     _s("section", IP, "fault_plan", family="memory"),
     _s("seed", IP, "campaign_view", required=True),
     _s("target_cluster", IP, "campaign_view"),

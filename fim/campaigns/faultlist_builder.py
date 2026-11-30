@@ -25,6 +25,37 @@ from typing import Callable, List, Optional, Tuple
 from fim.campaigns.base_campaign import CampaignSetupError, FaultSpec
 from fim.utils.config import INJECTION_MODE_DEFAULT, memory_word_bytes
 
+# Duplicate candidates tolerated for one entry when sampling without
+# replacement. Hitting it does not prove the fault support is exhausted.
+MAX_DUPLICATE_REJECTIONS = 1000
+
+
+def fault_identity(fault: FaultSpec, arch: Optional[str]) -> Tuple:
+    """The canonical identity of one complete fault: target, bit set,
+    instruction count, hit and the hart or cache cell it lands on."""
+    target_type = str(fault.target_type).strip().lower()
+    name = str(fault.target_name).strip()
+    if target_type == 'register':
+        from fim.campaigns.register_campaign import canonical_register
+        try:
+            name = canonical_register(name, arch or 'riscv64')
+        except ValueError:
+            name = name.lower()
+    elif target_type == 'memory':
+        try:
+            name = int(name, 0)
+        except ValueError:
+            name = name.lower()
+    else:
+        name = name.lower()
+    bits = fault.bit_positions or [fault.bit_position]
+    return (
+        target_type, name, tuple(sorted({int(b) for b in bits})),
+        fault.instruction_count, fault.hit_instance, fault.target_core,
+        fault.cache_set, fault.cache_way, fault.cache_byte,
+        fault.cache_valid_pick,
+    )
+
 
 class FaultlistBuilder:
     """Builds, loads, and persists a campaign's FaultSpec list.
@@ -220,7 +251,12 @@ class FaultlistBuilder:
                    if callable(hart_windows) and multicore else None)
 
         faultlist = []
-        for i in range(num_injections):
+        sampled = set()
+        rejected = 0
+        # A repeated complete fault is redrawn when sampling without
+        # replacement, so the loop counts accepted entries, not draws.
+        while len(faultlist) < num_injections:
+            i = len(faultlist)
             # Select injection point (instruction count or address)
             instruction_count = self._select_point() if windows is None else None
 
@@ -340,6 +376,22 @@ class FaultlistBuilder:
                 target_core=target_core,
                 **(cache_cell or {}),
             )
+            if not self._plan.sampling_with_replacement:
+                identity = fault_identity(fault_spec, self._plan.arch)
+                if identity in sampled:
+                    rejected += 1
+                    if rejected >= MAX_DUPLICATE_REJECTIONS:
+                        raise CampaignSetupError(
+                            "sampling_with_replacement=false could not draw a "
+                            f"new complete fault for injection {i + 1} after "
+                            f"{MAX_DUPLICATE_REJECTIONS} duplicate candidates. "
+                            "This bounded rejection limit does not prove the "
+                            "fault support is exhausted; widen the target, "
+                            "timing or bit support, or enable "
+                            "sampling_with_replacement.")
+                    continue
+                sampled.add(identity)
+            rejected = 0
             faultlist.append(fault_spec)
 
         self._logger.info(f"Faultlist generated: {len(faultlist)} entries")
@@ -451,6 +503,17 @@ class FaultlistBuilder:
 
         # Authoritative order is injection_id; the file may be unsorted.
         faultlist.sort(key=lambda fs: fs.index)
+        if not self._plan.sampling_with_replacement:
+            seen = {}
+            for fault in faultlist:
+                identity = fault_identity(fault, self._plan.arch)
+                if identity in seen:
+                    raise CampaignSetupError(
+                        f"faultlist_csv {csv_path} contains duplicate complete "
+                        f"faults at injection_id {seen[identity] + 1} and "
+                        f"{fault.index + 1}; sampling_with_replacement=false "
+                        "requires unique faults. The CSV was not modified.")
+                seen[identity] = fault.index
 
         configured = self._plan.num_injections
         if isinstance(configured, int) and configured != len(faultlist):
@@ -489,6 +552,7 @@ class FaultlistBuilder:
                 'benchmark': self._plan.benchmark,
                 'seed': self._plan.seed,
                 'num_injections': len(faultlist),
+                'sampling_with_replacement': self._plan.sampling_with_replacement,
                 'generated_at': datetime.now().isoformat(),
                 'faults': [fault.to_dict() for fault in faultlist]
             }
