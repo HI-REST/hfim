@@ -217,6 +217,45 @@ def test_valid_lines_refuse_a_stated_slot(tmp_path):
         _cache_campaign(tmp_path, "cache_l1d", cache_lines="valid", cache_set=3)
 
 
+def _package(tmp_path, version):
+    """The hfim-sim-gem5 package of `version`, resolved from its manifest."""
+    from fim import __version__
+    from fim.core.simulator_manifest import resolve_simulator
+    manifest = tmp_path / f"pkg-{version}" / "manifest.yaml"
+    manifest.parent.mkdir()
+    manifest.write_text(yaml.safe_dump({
+        "name": "hfim-sim-gem5", "version": version, "core": ">=1.1,<2",
+        "backends": ["gem5"],
+        "configs": {"golden": "fim_golden.py", "inject": "fim_inject.py"},
+        "runtime": {"docker": {"image": f"hfim-sim-gem5:{version}",
+                               "binary": {"gem5": "/opt/gem5.opt"}}},
+    }))
+    return resolve_simulator({"simulator": f"hfim-sim-gem5@{version}",
+                              "simulator_manifest": str(manifest), "runtime": "docker"},
+                             __version__)
+
+
+def test_valid_lines_refuse_a_package_without_the_pick(tmp_path):
+    from fim.campaigns.base_campaign import CampaignExecutionError
+    campaign = _cache_campaign(tmp_path, "cache_l1d")
+    with pytest.raises(CampaignExecutionError,
+                       match=r"needs hfim-sim-gem5 23\.2\.0 or newer \(installed: 23\.1\.0\)"):
+        campaign._check_simulator(_package(tmp_path, "23.1.0"))
+
+
+@pytest.mark.parametrize("extra", [{"cache_lines": "all"}, {"cache_set": 3, "cache_way": 1}])
+def test_all_lines_and_a_slot_run_on_a_package_without_the_pick(tmp_path, extra):
+    campaign = _cache_campaign(tmp_path, "cache_l1d", **extra)
+    campaign._check_simulator(_package(tmp_path, "23.1.0"))
+    assert all(f.cache_valid_pick is None for f in _faultlist(campaign))
+
+
+def test_valid_lines_run_on_a_package_with_the_pick(tmp_path):
+    campaign = _cache_campaign(tmp_path, "cache_l1d")
+    campaign._check_simulator(_package(tmp_path, "23.2.0"))
+    campaign._check_simulator(None)   # explicit gem5 paths name no version
+
+
 def test_the_valid_pick_reaches_gem5(tmp_path, stub_gem5_binary):
     sim = _sim({"fault_target": "cache_l1i", "simulator_backend": "gem5"})
     sim.inject_cache_fault("l1i", {"fault_model": "bit_flip", "fault_mask": 8,

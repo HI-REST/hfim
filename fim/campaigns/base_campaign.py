@@ -887,6 +887,7 @@ class BaseCampaign(ABC):
                                       golden_dir=self._golden_dir(),
                                       elf_path=self.elf_path)
             self._sim_controller.setup(sim_config)
+            self._check_simulator(getattr(self._sim_controller, "simulator", None))
             # What runs, for provenance: the package, and the machine gem5
             # builds with who chose each part of it, as the
             # QEMU path records its machine and CPU.
@@ -1806,6 +1807,11 @@ class BaseCampaign(ABC):
         if rc is None:
             rc = self.__dict__["_run_context"] = RunContext()
         return rc
+
+    def _check_simulator(self, simulator) -> None:
+        """Refuse a campaign the resolved simulator package cannot run,
+        before any injection. `simulator` is a ResolvedSimulator, or None
+        for explicit paths. Every package can run a plain campaign."""
 
     def _golden_dir(self) -> str:
         """The Golden directory this run uses: its binding (a Run Fact),

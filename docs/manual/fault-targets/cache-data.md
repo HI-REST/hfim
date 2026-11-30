@@ -43,6 +43,8 @@ To aim at one slot instead of a drawn line, set both `cache_set` and `cache_way`
 
 The two values answer different questions. `all` measures what an upset anywhere in the array does. On a small program most lines of an instruction cache are empty: a 32 kB L1I has 512 lines, and a benchmark whose code fits in 2 kB keeps about 32 of them valid, so about 94 % of the faults land on empty lines and few runs tell you anything about the code. `valid` measures what an upset does once it has hit a line that holds data. It is a conditional rate: to compare it with an `all` campaign, multiply it by the fraction of valid lines at the injection, which every report states.
 
+`valid` needs hfim-sim-gem5 23.2.0 or newer, the first release whose injection script takes the campaign's pick. With an older package, a campaign that draws the pick stops before its first injection and names the installed version. Run `hfim sim install gem5` to update the package, or set `cache_lines: all`. A stated `cache_set` and `cache_way`, an ultra target and a Ruby run draw no pick and run on any release.
+
 ## A campaign
 
 This campaign comes from the `nezha-c906-gem5` template, `campaigns/fibonacci/cache_l1d.yaml`. It flips one bit of the L1D in each of 10 runs of the Fibonacci benchmark. The included `fibonacci.yaml` names the benchmark and its observable, the `result` array.

@@ -34,6 +34,7 @@ from fim.campaigns.base_campaign import (
     CampaignExecutionError,
 )
 from fim.core.fault_models import FaultModel
+from fim.core.simulator_manifest import core_in_range
 
 
 VALID_CACHE_LEVELS = {"cache_l1d", "cache_l1i", "cache_l2"}
@@ -44,6 +45,8 @@ CACHE_LINES = {"valid", "all"}
 # modulo the valid count (at most a few thousand lines), so the line it
 # names is uniform over the valid ones to within 1e-6.
 VALID_PICK_RANGE = 1 << 30
+# The first hfim-sim-gem5 whose injection script takes --cache-valid-pick.
+VALID_PICK_SINCE = "23.2.0"
 # ECC check-bit (parity) targets route through this same
 # campaign. fim_inject.py rewrites the target back to cache_<level>
 # at the gem5 cmdline boundary; we just need the Python layer to
@@ -151,6 +154,29 @@ class CacheCampaign(BaseCampaign):
                     raise CampaignExecutionError(
                         f"cache_lines: all draws the set and the way over the "
                         f"geometry of {level}, and gem5 is given none for it.")
+
+    def _draws_valid_pick(self) -> bool:
+        """Whether each fault carries a cache_valid_pick for gem5: the rule
+        of _select_cache_cell for its last case."""
+        return (not self._is_ultra
+                and str(self.fault_plan.simulator_backend) != "gem5-ruby"
+                and self._cache_lines == "valid"
+                and self._cache_set is None and self._cache_way is None)
+
+    def _check_simulator(self, simulator) -> None:
+        """Refuse cache_lines: valid on a gem5 package whose injection
+        script does not take --cache-valid-pick; every injection would
+        fail on the unknown argument. Explicit gem5 paths name no version
+        and are not checked."""
+        if simulator is None or simulator.name != "hfim-sim-gem5":
+            return
+        if not self._draws_valid_pick():
+            return
+        if not core_in_range(f">={VALID_PICK_SINCE}", simulator.version):
+            raise CampaignExecutionError(
+                f"cache_lines: valid needs hfim-sim-gem5 {VALID_PICK_SINCE} "
+                f"or newer (installed: {simulator.version}); run "
+                f"`hfim sim install gem5` or set cache_lines: all")
 
     def _levels(self):
         """The cache levels this campaign faults."""
