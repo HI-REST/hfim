@@ -10,6 +10,7 @@ only running the server itself.
 
 ## Run it
 
+On the server, install hfim first (`pipx install hfim-cli`). Then
 `hfim server install --native` (or `--docker`) installs a Server from
 this directory, and `hfim server update` updates it. The requirements and
 every step are in

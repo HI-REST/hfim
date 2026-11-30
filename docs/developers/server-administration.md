@@ -15,15 +15,18 @@ HFIM installs and operates all of them with two commands: `hfim server install` 
 
 ## Install
 
-Run this command on the server using a Linux administrator account:
+On the server, from a Linux administrator account, install hfim and then the Server:
 
 ```sh
+pipx install hfim-cli    # the PyPI package; it installs the hfim command
 hfim server install
 ```
 
+`hfim server install` is part of `hfim`, so hfim must be installed on the server itself, not only on the laptops. Without pipx, use a virtual environment: `python3 -m venv ~/hfim && ~/hfim/bin/pip install hfim-cli`, then run `~/hfim/bin/hfim server install`.
+
 ### Requirements
 
-Install the HFIM administration CLI in a system-managed Python environment. The host needs Linux, Git, Docker Engine with Compose, and network access to the release feed and image registry. The default member connection uses OpenSSH. The command requests sudo when run from an administrator's login. A campaign account or access token grants no server administration privileges.
+The host needs Linux, Git, Docker Engine with Compose, and network access to the release feed and image registry. The default member connection uses OpenSSH. The command requests sudo when run from an administrator's login. A campaign account or access token grants no server administration privileges.
 
 ### Steps
 
