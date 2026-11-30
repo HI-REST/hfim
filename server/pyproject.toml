@@ -7,12 +7,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hfim-server"
-version = "1.7.2"
+version = "1.7.3"
 description = "HFIM server: API gateway, redis job queue, worker fleet, batch golden pre-pass and completion notifier"
 requires-python = ">=3.10"
 dependencies = [
     # HFIM 1.15.6 is the first release published on PyPI, as hfim-cli.
-    "hfim-cli>=1.15.6,<1.16",
+    "hfim-cli>=1.16.0,<1.17",
     "fastapi>=0.110",
     "uvicorn>=0.27",
     "redis>=5.0",

@@ -26,12 +26,12 @@ flowchart LR
 
 | Package | Version | Role | Depends on |
 |---|---|---|---|
-| hfim | 1.15.6 | CLI, campaign engine, fault models, classifier, Server provisioning | nothing in this list |
+| hfim | 1.16.0 | CLI, campaign engine, fault models, classifier, Server provisioning | nothing in this list |
 | hfim-sim-qemu | 9.2.4 | QEMU binaries per architecture, `gdb-multiarch`, `libicount_breakpoint.so` | hfim `>=1.1,<2` |
 | hfim-sim-qemu-xuantie | 9.0.2 | the XuanTie fork of QEMU, its plugin and XuanTie's compiler, in a `linux/amd64` image | hfim `>=1.1,<2` |
 | hfim-sim-gem5 | 23.1.0 | `gem5.opt` (classic and Ruby), DRAMsim3, config scripts | hfim `>=1.1,<2` |
 | hfim-sdk | 1.5.0 | build script and the `fim_init`/`fim_exit` contract | hfim `>=1.1,<2` |
-| hfim-server | 1.7.2 | Gateway, workers, Redis ACL, systemd units | hfim `>=1.15.0,<1.16` |
+| hfim-server | 1.7.3 | Gateway, workers, Redis ACL, systemd units | hfim `>=1.16.0,<1.17` |
 | hfim-template-nezha-c906-qemu | 1.1.2 | board, startup code, benchmarks, campaigns | `simulator: hfim-sim-qemu-xuantie@9.0.2`, `sdk: "hfim-sdk>=1.3,<2"` |
 | hfim-template-nezha-c906-gem5 | 1.1.0 | board, benchmarks, campaigns | `simulator: hfim-sim-gem5@23.1.0`, `sdk: "hfim-sdk>=1.5,<2"` |
 
