@@ -1576,6 +1576,11 @@ def validate_config(config: Dict[str, Any]) -> None:
                 "the live stack address is retargeted after faultlist generation."
             )
 
+    # Statistical fault injection: the `sampling:` block and every setting
+    # it is combined with (refused, warned or supported; see sampling_view).
+    from fim.campaigns.sampling_view import check_sampling
+    check_sampling(config)
+
     # Validate bit_width
     bit_width = derived_bit_width(config)
     if bit_width not in VALID_BIT_WIDTHS:

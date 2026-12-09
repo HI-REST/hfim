@@ -80,6 +80,11 @@ NOT_CONFIGURATION = {
     ("fim/analysis/burst_sdc.py", "m"), ("fim/analysis/burst_sdc.py", "metadata"),
     ("fim/analysis/ecc_quartet.py", "meta"), ("fim/analysis/reporter.py", "self.metadata"),
     ("fim/core/fim.py", "metadata"), ("fim/utils/elf_provenance.py", "info"),
+    # a sampled campaign's metadata.json and provenance inputs, read to
+    # combine campaigns, and the metadata it writes
+    ("fim/analysis/sampling_report.py", "meta"),
+    ("fim/analysis/sampling_report.py", "provenance_inputs or {}"),
+    ("fim/scripts/run_campaign.py", "metadata"),
     ("fim/analysis/consolidate.py", "inputs"), ("fim/utils/provenance.py", "inputs"),
     ("fim/utils/provenance.py", "manifest.get('inputs', {})"),
     ("fim/utils/provenance.py", "benchmark"), ("fim/utils/provenance.py", "parameters"),

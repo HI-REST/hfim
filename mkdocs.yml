@@ -127,6 +127,7 @@ nav:
           - Combined fault models: manual/fault-models/combined.md
           - DRAM error models: manual/fault-models/dram-error-models.md
       - Fault classification: manual/fault-classification.md
+      - Statistical sampling: manual/statistical-sampling.md
       - Running campaigns: manual/running-campaigns.md
       - Writing a benchmark: manual/writing-a-benchmark.md
       - Multicore: manual/multicore.md

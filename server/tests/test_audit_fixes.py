@@ -503,3 +503,22 @@ def test_unsigned_job_is_dropped_not_run(tmp_path, monkeypatch):
     w.run_once(block_ms=10)
     assert ran == []
     assert client.xpending(agent_mod.JOBS_STREAM, agent_mod.GROUP)["pending"] == 0
+
+
+def test_gateway_runs_a_sampled_campaign_as_one_job(client, tmp_path, monkeypatch):
+    """A campaign with `sampling:` stops on a contiguous prefix of its own
+    outcomes, which only one runner sees: the gateway must not fan its cap
+    out into one job per injection (decision matrix row M11)."""
+    from fastapi.testclient import TestClient
+
+    import hfim_server.api.server as server
+
+    _prime(server, client, tmp_path, monkeypatch)
+    app = TestClient(server.app)
+    plain = app.post("/v1/campaigns", json={"config_path": str(_cfg(tmp_path))})
+    assert plain.json()["expanded"] == 20
+    sampled = app.post("/v1/campaigns", json={"config_path": str(_cfg(
+        tmp_path, "sampling: {margin: 0.05, min_injections: 10, batch: 5}\n"))})
+    assert sampled.status_code == 200, sampled.text
+    body = sampled.json()
+    assert "expanded" not in body and not body.get("parallel")

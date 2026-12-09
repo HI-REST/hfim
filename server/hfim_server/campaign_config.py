@@ -33,3 +33,9 @@ def output_root(cfg: Mapping[str, Any]) -> str:
 
 def is_gem5(cfg: Mapping[str, Any]) -> bool:
     return str(cfg.get("simulator_backend") or "qemu").startswith("gem5")
+
+
+def is_sampled(cfg: Mapping[str, Any]) -> bool:
+    """A campaign with `sampling:` stops on its own outcomes, so it runs as
+    one job and is never fanned out per injection."""
+    return cfg.get("sampling") is not None

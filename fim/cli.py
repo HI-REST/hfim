@@ -561,6 +561,62 @@ def _cmd_uninstall(args: argparse.Namespace) -> int:
     return uninstall(args.yes)
 
 
+def _cmd_sampling_plan(args: argparse.Namespace) -> int:
+    """Size a fixed campaign up front (Leveugle et al., DATE 2009)."""
+    from fim.analysis.sampling import leveugle_sample_size
+    try:
+        n = leveugle_sample_size(args.margin, args.confidence, args.p,
+                                 population=args.population,
+                                 with_replacement=args.with_replacement)
+    except ValueError as e:
+        print(f"hfim: {e}", file=sys.stderr)
+        return 2
+    form = ("infinite population" if args.population is None or args.with_replacement
+            else f"finite population N={args.population}")
+    print(f"n = {n}  (margin {args.margin}, confidence {args.confidence:.0%}, "
+          f"p = {args.p}, {form})")
+    return 0
+
+
+def _cmd_sampling_combine(args: argparse.Namespace) -> int:
+    """Weighted total over separate per-zone campaigns."""
+    import json as _json
+    from fim.analysis.sampling_report import CombineRefused, combine
+    groups = {}
+    for g in args.group:
+        zone, _, name = g.partition("=")
+        if not name:
+            print(f"hfim: --group takes ZONE=NAME, got {g!r}", file=sys.stderr)
+            return 2
+        groups[zone] = name
+    try:
+        out = combine(args.runs, args.outcome, args.confidence, args.interval, groups,
+                      args.allocate, args.margin)
+    except CombineRefused as e:
+        print(f"hfim: {e}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(_json.dumps(out, indent=2, default=str))
+        return 0
+    w = out["weighted"]
+    ci = w["interval"]
+    print(f"{args.outcome} weighted by zone size: {w['estimate']:.5f} "
+          f"[{ci['lower']:.5f}, {ci['upper']:.5f}] (+/-{ci['half_width']:.5f}, "
+          f"{ci['method']}, n_eff {w['effective_n']:.0f})")
+    iw = out["injection_weighted"]
+    print(f"{args.outcome} weighted by injections (not a population estimate): "
+          f"{iw['estimate']:.5f}")
+    for z in out["zones"]:
+        print(f"  {z['zone']}: {z['successes']}/{z['n']}, size {z['space']} "
+              f"(weight {w['weights'][z['zone']]:.4f})")
+    if "allocation" in out:
+        a = out["allocation"]
+        print(f"{a['method']} allocation for +/-{a['margin']}: {a['total']} injections")
+        for zone, n in a["per_zone"].items():
+            print(f"  {zone}: {n}")
+    return 0
+
+
 def _cmd_report(args: argparse.Namespace) -> int:
     """Render a campaign's HTML report.
 
@@ -2450,6 +2506,35 @@ def main(argv=None) -> int:
                    help="where campaigns live (default: $HFIM_RESULTS_DIR or results)")
     p.add_argument("--output", help="where to write the report")
     p.set_defaults(func=_cmd_report)
+
+    p = sub.add_parser("sampling", help="statistical fault injection: size a campaign, "
+                                         "or combine per-zone campaigns")
+    ssub = p.add_subparsers(dest="sampling_command", required=True)
+    q = ssub.add_parser("plan", help="the Leveugle number of injections for a margin")
+    q.add_argument("--margin", type=float, required=True, help="half-width, e.g. 0.01")
+    q.add_argument("--confidence", type=float, default=0.95)
+    q.add_argument("--p", type=float, default=0.5,
+                   help="expected rate; 0.5 (the default) is the most conservative")
+    q.add_argument("--population", type=int, default=None,
+                   help="fault population N (sites in bits x instants); omit for a large N")
+    q.add_argument("--with-replacement", action="store_true",
+                   help="faults drawn with replacement (the default campaign draw): N "
+                        "does not shrink n")
+    q.set_defaults(func=_cmd_sampling_plan)
+    q = ssub.add_parser("combine", help="one total weighted by zone size from campaigns "
+                                        "of one zone each")
+    q.add_argument("runs", nargs="+", help="campaign result directories")
+    q.add_argument("--outcome", default="sdc")
+    q.add_argument("--confidence", type=float, default=0.95)
+    q.add_argument("--interval", default="wilson", choices=("wilson", "clopper_pearson"))
+    q.add_argument("--group", action="append", default=[], metavar="ZONE=NAME",
+                   help="report ZONE under NAME (e.g. .bss=data); groups, never sizes")
+    q.add_argument("--allocate", choices=("proportional", "neyman"),
+                   help="print the injections per zone a follow-up needs for --margin; "
+                        "neyman uses these campaigns as the pilot")
+    q.add_argument("--margin", type=float)
+    q.add_argument("--json", action="store_true", help="print the result as JSON")
+    q.set_defaults(func=_cmd_sampling_combine)
 
     p = sub.add_parser("config", help="the configuration keys hfim accepts")
     csub = p.add_subparsers(dest="config_command", required=True)
