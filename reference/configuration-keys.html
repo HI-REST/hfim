@@ -3835,7 +3835,7 @@
 <td>1 to 65535</td>
 <td><code>1234</code></td>
 <td>QEMU</td>
-<td>GDB stub port; differs from <code>qmp_port</code></td>
+<td>GDB stub port of a campaign with one worker; differs from <code>qmp_port</code>. Workers (<code>num_workers</code> above 1, Server workers) take free ports from the system for every QEMU launch instead</td>
 <td></td>
 </tr>
 <tr>
@@ -3843,7 +3843,7 @@
 <td>1 to 65535</td>
 <td><code>4444</code></td>
 <td>QEMU</td>
-<td>QMP port</td>
+<td>QMP port of a campaign with one worker; workers take free ports from the system for every QEMU launch instead</td>
 <td></td>
 </tr>
 <tr>
