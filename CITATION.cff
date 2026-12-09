@@ -19,7 +19,7 @@ authors:
 message: "If you use HFIM in a publication, please cite it and include the release or commit you used."
 repository-code: "https://github.com/HI-REST/hfim"
 license: MIT
-version: 1.18.1
+version: 1.18.2
 keywords:
   - fault injection
   - reliability
