@@ -3076,7 +3076,7 @@ Note: one zone: strata has nothing to weight; the estimate is the simple random 
 <td>M15</td>
 <td>register target</td>
 <td>supported</td>
-<td>zone = registers x width</td>
+<td>zone = registers x width; with <code>auto_registers</code> the registers found in the ELF (and with <code>include_floats</code> its FP registers)</td>
 </tr>
 <tr>
 <td>M16</td>
@@ -3088,7 +3088,7 @@ Note: one zone: strata has nothing to weight; the estimate is the simple random 
 <td>M17</td>
 <td><code>.stack-live</code></td>
 <td>supported; warned in breakpoint mode</td>
-<td>the size is the deepest stack the golden saw</td>
+<td>the size is the deepest stack the golden run's envelope saw; it shares the golden run of the other zones, so it combines with them</td>
 </tr>
 <tr>
 <td>M18</td>

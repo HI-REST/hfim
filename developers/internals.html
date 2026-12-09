@@ -3008,7 +3008,7 @@
 <tbody>
 <tr>
 <td>hfim</td>
-<td>1.18.0</td>
+<td>1.18.1</td>
 <td>CLI, campaign engine, fault models, classifier, Server provisioning</td>
 <td>nothing in this list</td>
 </tr>
@@ -3038,9 +3038,9 @@
 </tr>
 <tr>
 <td>hfim-server</td>
-<td>1.7.5</td>
+<td>1.7.6</td>
 <td>Gateway, workers, Redis ACL, systemd units</td>
-<td>hfim <code>&gt;=1.18.0,&lt;1.19</code></td>
+<td>hfim <code>&gt;=1.18.1,&lt;1.19</code></td>
 </tr>
 <tr>
 <td>hfim-template-nezha-c906-qemu</td>
@@ -3209,6 +3209,10 @@
 <tr>
 <td><code>checkpoints/&lt;key&gt;/</code></td>
 <td>checkpoints taken from this golden run</td>
+</tr>
+<tr>
+<td><code>envelopes/&lt;key&gt;/envelope.json</code></td>
+<td>the stack envelope (<code>stack_sp_min</code>, <code>stack_sp_initial</code>) of a <code>.stack-live</code> campaign in <code>icount</code> or <code>timer</code> mode, from an sp probe run of its own</td>
 </tr>
 </tbody>
 </table>
@@ -3547,7 +3551,7 @@
 </ol>
 <p>Board specifics live in the <code>hardware:</code> section of <code>board.yaml</code> (<code>fim/core/hardware_spec.py</code>) and in the probe package manifest. The backend names no board or probe. See <a href="../backends/hardware.html">Hardware backend</a>.</p>
 <h2 id="golden-staleness">Golden staleness<a class="headerlink" href="#golden-staleness" title="Permanent link">&para;</a></h2>
-<p>The staleness service (<code>fim/core/artifacts/staleness.py</code>) decides whether a Build, a Golden or a Checkpoint still matches its inputs. Every entry point that injects calls it before the first injection (<code>fim/campaigns/golden_gate.py</code>).</p>
+<p>The staleness service (<code>fim/core/artifacts/staleness.py</code>) decides whether a Build, a Golden, a Checkpoint or an Envelope still matches its inputs. Every entry point that injects calls it before the first injection (<code>fim/campaigns/golden_gate.py</code>).</p>
 <p>Each artifact has an Input Record: a list of fingerprints (category, name, value). The Record Key is the hash of that list, and names the artifact directory.</p>
 <table>
 <thead>
@@ -3571,6 +3575,11 @@
 <tr>
 <td>Checkpoint</td>
 <td><code>checkpoint</code> settings</td>
+<td>Golden key</td>
+</tr>
+<tr>
+<td>Envelope</td>
+<td>the stack envelope method and <code>ENVELOPE_VERSION</code></td>
 <td>Golden key</td>
 </tr>
 </tbody>
@@ -3618,7 +3627,7 @@
 </tbody>
 </table>
 <p>A key outside the table counts as <code>execution_setup</code>, so an unclassified key measures the golden run again. <code>tests/artifacts/test_classification.py</code> fails on any accepted key without an entry.</p>
-<p>A golden directory is <code>golden/&lt;benchmark&gt;/&lt;record key&gt;/</code>. It is written into a temporary directory, its <code>input-record.json</code> is written last, and the directory is renamed into place. A published golden is never rewritten. A checkpoint lives in <code>golden/&lt;benchmark&gt;/&lt;golden key&gt;/checkpoints/&lt;key&gt;/</code>.</p>
+<p>A golden directory is <code>golden/&lt;benchmark&gt;/&lt;record key&gt;/</code>. It is written into a temporary directory, its <code>input-record.json</code> is written last, and the directory is renamed into place. A published golden is never rewritten. A checkpoint lives in <code>golden/&lt;benchmark&gt;/&lt;golden key&gt;/checkpoints/&lt;key&gt;/</code> and a stack envelope in <code>golden/&lt;benchmark&gt;/&lt;golden key&gt;/envelopes/&lt;key&gt;/</code>. The envelope is a child of the Golden, not part of its key: every campaign of one binary and execution setup, <code>.stack-live</code> or not, binds the same Golden, which <code>hfim sampling combine</code> requires.</p>
 <table>
 <thead>
 <tr>
