@@ -155,7 +155,15 @@ def test_M10_the_cap_comes_only_from_num_injections(tmp_path):
 
 
 def test_M11_server_does_not_fan_out_a_sampled_campaign():
-    from hfim_server.campaign_config import is_sampled
+    # Core is installed without the server package, so load the module
+    # (standard library only) from its file.
+    import importlib.util
+    path = os.path.join(os.path.dirname(__file__), "..", "server", "hfim_server",
+                        "campaign_config.py")
+    spec = importlib.util.spec_from_file_location("_campaign_config", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    is_sampled = mod.is_sampled
     assert is_sampled({"sampling": {}}) and not is_sampled({"num_injections": 5})
     # The gateway test is server/tests/test_audit_fixes.py::
     # test_gateway_runs_a_sampled_campaign_as_one_job.
