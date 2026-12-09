@@ -162,6 +162,8 @@ output_dir: results
             return_value=["a0", "a1", "t0"],
         ):
             campaign = RegisterCampaign(str(config_path))
+            # auto waits for the ELF (setup); resolve it here
+            _ = campaign._target_registers
         # autodetected pool plus the explicit pc extra
         assert 'x10' in campaign._target_registers   # a0
         assert 'x11' in campaign._target_registers   # a1
@@ -193,7 +195,7 @@ output_dir: results
             return_value=["a0", "t0"],
         ):
             campaign = RegisterCampaign(str(config_path))
-        assert set(campaign._target_registers) == {"x10", "x5"}
+            assert set(campaign._target_registers) == {"x10", "x5"}
 
     def test_init_legacy_auto_string_still_works(self, tmp_path):
         """The string form target_registers: auto still autodetects."""
@@ -652,3 +654,63 @@ class TestRegisterCampaignIntegration:
 
 if __name__ == '__main__':
     pytest.main([__file__, '-v'])
+
+
+class TestAutoRegistersWaitForTheElf:
+    """auto_registers is resolved from the Build output, after setup().
+
+    `hfim run` gives the campaign no elf_path: setup() finds the ELF. The
+    constructor used to autodetect for `auto_registers: true` anyway and
+    failed with "'RegisterCampaign' object has no attribute 'elf_path'".
+    These go through the runner's own constructor call with the config
+    `hfim run` writes, and only the objdump subprocess is replaced.
+    """
+
+    CONFIG = """
+benchmark: test_benchmark
+seed: 42
+num_injections: 5
+target_types: [register]
+auto_registers: true
+include_floats: true
+fault_model: single_bit_flip
+timeout: 30
+output_dir: results
+"""
+
+    def _campaign(self, tmp_path):
+        config_path = tmp_path / "registers.yaml"
+        config_path.write_text(self.CONFIG)
+        build = tmp_path / "benchmarks" / "test_benchmark" / "build"
+        build.mkdir(parents=True)
+        elf = build / "test_benchmark_riscv64.elf"
+        elf.write_bytes(b"\x7fELF")
+        from fim.scripts.run_campaign import CampaignRunner
+        runner = CampaignRunner(str(config_path))
+        return runner._create_campaign(), str(elf)
+
+    def test_constructor_does_not_resolve_auto(self, tmp_path):
+        campaign, _ = self._campaign(tmp_path)
+        assert campaign._target_registers_cache is None
+
+    def test_before_setup_the_error_says_why(self, tmp_path):
+        campaign, _ = self._campaign(tmp_path)
+        with pytest.raises(CampaignSetupError, match="auto_registers needs the campaign's ELF"):
+            _ = campaign._target_registers
+
+    def test_after_setup_resolves_from_the_resolved_elf(self, tmp_path):
+        campaign, elf = self._campaign(tmp_path)
+        campaign.elf_path = elf   # what setup() assigns
+        seen = {}
+
+        def fake_run(argv, **kw):
+            seen["argv"] = argv
+            return Mock(stdout="  addi a0,a0,1\n  fld fa5,0(sp)\n  mv t0,ra\n", returncode=0)
+
+        with patch("fim.utils.elf_parser.detect_elf_arch", return_value={"name": "riscv64"}), \
+             patch("fim.campaigns.register_campaign._objdump_path_from_profile",
+                   return_value="objdump"), \
+             patch("fim.campaigns.register_campaign.subprocess.run", side_effect=fake_run):
+            regs = campaign._target_registers
+        assert seen["argv"][-1] == elf
+        assert set(regs) == {"x10", "x2", "x5", "x1", "f15"}
