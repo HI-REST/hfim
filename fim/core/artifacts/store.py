@@ -36,6 +36,10 @@ class ArtifactStore(Protocol):
     def find_checkpoint(self, benchmark: str, golden_key: str, key: str) -> Optional[InputRecord]: ...
     def publish_checkpoint(self, benchmark: str, golden_key: str, record: InputRecord,
                            populate: Populate) -> Path: ...
+    def envelope_dir(self, benchmark: str, golden_key: str, key: str) -> Path: ...
+    def find_envelope(self, benchmark: str, golden_key: str, key: str) -> Optional[InputRecord]: ...
+    def publish_envelope(self, benchmark: str, golden_key: str, record: InputRecord,
+                         populate: Populate) -> Path: ...
     def build_record(self, build_dir: Path, target: str) -> Optional[InputRecord]: ...
     def publish_build_record(self, build_dir: Path, target: str, record: InputRecord) -> Path: ...
 
@@ -156,6 +160,29 @@ class LocalArtifactStore:
         if self.find_golden(benchmark, golden_key) is None:
             raise FileNotFoundError(f"no published Golden {benchmark}/{golden_key}")
         return self._publish(self.checkpoint_dir(benchmark, golden_key, record.key),
+                             record, populate)
+
+    # -- Envelope ------------------------------------------------------------
+    # The stack envelope a .stack-live campaign draws from: a measurement of
+    # the Golden's program, published under the Golden like a Checkpoint,
+    # so every campaign of one binary shares one Golden.
+
+    def envelope_dir(self, benchmark: str, golden_key: str, key: str) -> Path:
+        return self.golden_dir(benchmark, golden_key) / "envelopes" / key
+
+    def find_envelope(self, benchmark: str, golden_key: str, key: str) -> Optional[InputRecord]:
+        record = read_record(self.envelope_dir(benchmark, golden_key, key) / RECORD_FILE)
+        if record is None or record.artifact_kind != "envelope" or record.key != key:
+            return None
+        return record
+
+    def publish_envelope(self, benchmark: str, golden_key: str, record: InputRecord,
+                         populate: Populate) -> Path:
+        if record.artifact_kind != "envelope" or record.parent_key != golden_key:
+            raise ValueError("an Envelope Record must name its Golden as parent")
+        if self.find_golden(benchmark, golden_key) is None:
+            raise FileNotFoundError(f"no published Golden {benchmark}/{golden_key}")
+        return self._publish(self.envelope_dir(benchmark, golden_key, record.key),
                              record, populate)
 
     # -- Build ---------------------------------------------------------------

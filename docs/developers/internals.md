@@ -116,6 +116,7 @@ On a Server the same steps run as Jobs: one Preparation Job runs `hfim prepare`,
 | `observable_state.json` | values of the observable variables at `fim_exit` |
 | `initial_registers.json`, `final_registers.json` | register dumps |
 | `checkpoints/<key>/` | checkpoints taken from this golden run |
+| `envelopes/<key>/envelope.json` | the stack envelope (`stack_sp_min`, `stack_sp_initial`) of a `.stack-live` campaign in `icount` or `timer` mode, from an sp probe run of its own |
 
 ## QEMU injection
 
@@ -259,7 +260,7 @@ Board specifics live in the `hardware:` section of `board.yaml` (`fim/core/hardw
 
 ## Golden staleness
 
-The staleness service (`fim/core/artifacts/staleness.py`) decides whether a Build, a Golden or a Checkpoint still matches its inputs. Every entry point that injects calls it before the first injection (`fim/campaigns/golden_gate.py`).
+The staleness service (`fim/core/artifacts/staleness.py`) decides whether a Build, a Golden, a Checkpoint or an Envelope still matches its inputs. Every entry point that injects calls it before the first injection (`fim/campaigns/golden_gate.py`).
 
 Each artifact has an Input Record: a list of fingerprints (category, name, value). The Record Key is the hash of that list, and names the artifact directory.
 
@@ -268,6 +269,7 @@ Each artifact has an Input Record: a list of fingerprints (category, name, value
 | Build | benchmark sources, shared sources, toolchain identity, build command, build target, `program` settings, `OPTFLAG` | none |
 | Golden | ELF and firmware content, `execution_setup` settings, board properties, simulator install, measurement version (`MEASUREMENT_VERSION` in `fim/core/artifacts/records.py`, 3 from HFIM 1.15) | Build key |
 | Checkpoint | `checkpoint` settings | Golden key |
+| Envelope | the stack envelope method and `ENVELOPE_VERSION` | Golden key |
 
 Every campaign key belongs to one group (`fim/core/artifacts/classification.py`):
 
@@ -282,7 +284,7 @@ Every campaign key belongs to one group (`fim/core/artifacts/classification.py`)
 
 A key outside the table counts as `execution_setup`, so an unclassified key measures the golden run again. `tests/artifacts/test_classification.py` fails on any accepted key without an entry.
 
-A golden directory is `golden/<benchmark>/<record key>/`. It is written into a temporary directory, its `input-record.json` is written last, and the directory is renamed into place. A published golden is never rewritten. A checkpoint lives in `golden/<benchmark>/<golden key>/checkpoints/<key>/`.
+A golden directory is `golden/<benchmark>/<record key>/`. It is written into a temporary directory, its `input-record.json` is written last, and the directory is renamed into place. A published golden is never rewritten. A checkpoint lives in `golden/<benchmark>/<golden key>/checkpoints/<key>/` and a stack envelope in `golden/<benchmark>/<golden key>/envelopes/<key>/`. The envelope is a child of the Golden, not part of its key: every campaign of one binary and execution setup, `.stack-live` or not, binds the same Golden, which `hfim sampling combine` requires.
 
 | Verdict | Meaning | Action |
 |---|---|---|

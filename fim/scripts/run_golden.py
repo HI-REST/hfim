@@ -20,7 +20,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Dict, List, Any, Optional
+from typing import Dict, List, Any, Optional, Tuple
 
 # Add FIM package to path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
@@ -94,6 +94,7 @@ class GoldenRunner:
         force_checkpoints: bool = False,
         sp_envelope: bool = False,
         sp_probe_budget: float = DEFAULT_SP_PROBE_BUDGET,
+        auto_envelope: bool = True,
     ):
         """
         Initialize golden runner.
@@ -115,6 +116,10 @@ class GoldenRunner:
                 in icount/timer mode).
             sp_probe_budget: Seconds the sp probe pass may take before it
                 stops with an error (the probes are slow on a call-heavy program).
+            auto_envelope: If True (an unkeyed Golden), a .stack-live campaign
+                config turns sp_envelope on by itself and the envelope goes into
+                trace.json. A keyed Golden passes False: its envelope is an
+                Envelope Artifact of its own (measure_envelope_only).
 
         Raises:
             FileNotFoundError: If ELF file doesn't exist.
@@ -135,6 +140,7 @@ class GoldenRunner:
         self.fim_exit_addr = None  # Set during _initialize_controllers
         self.sp_envelope = sp_envelope
         self.sp_probe_budget = sp_probe_budget
+        self.auto_envelope = auto_envelope
         self._sp_probe_deadline: Optional[float] = None
         self._sp_probe_count = 0
         self._sp_probes: set = set()
@@ -760,6 +766,64 @@ class GoldenRunner:
             raise self._over_budget(self._sp_probe_hits)
         return True
 
+    def _stack_envelope(self) -> Tuple[Optional[int], Optional[int], Optional[str]]:
+        """(stack_sp_min, stack_sp_initial, stack_sp_method) from the sp
+        probe pass; three None when it did not run.
+
+        The live stack lives in [sp_min, __stack_top]. The trace only has a
+        stop at each breakpoint (a handful of entries), so its sp values miss
+        almost every frame. Only the sp-probe capture observes every
+        sp-lowering instruction and is exact; without it the envelope is left
+        null rather than reporting a misleading minimum.
+        """
+        if not (self.sp_envelope and self.elf_parser is not None):
+            # Only a .stack-live campaign in icount/timer mode reads it.
+            self.logger.debug("Stack SP envelope not measured (no sp probes)")
+            return None, None, None
+        stack_low, stack_size = self.elf_parser.get_stack_region()
+        stack_top = stack_low + stack_size
+        samples = [
+            e["registers"]["sp"]
+            for e in self.trace
+            if isinstance(e.get("registers"), dict) and "sp" in e["registers"]
+        ]
+        if self._sp_probe_min is not None:
+            samples.append(self._sp_probe_min)
+        live = [sp for sp in samples if stack_low < sp <= stack_top]
+        if not live:
+            raise GoldenRunError("sp envelope: no sp observed inside the stack region")
+        stack_sp_min = min(live)
+        if stack_sp_min % 4:
+            # The RISC-V ABIs keep sp at least 4-byte aligned; an odd
+            # value means a probe saw a register that was not yet sp.
+            raise GoldenRunError(
+                f"sp envelope: unaligned sp_min 0x{stack_sp_min:x}; "
+                "an sp probe observed a partial value"
+            )
+        self.logger.info(
+            f"Stack SP envelope: sp_min=0x{stack_sp_min:x} "
+            f"sp_initial(__stack_top)=0x{stack_top:x} "
+            f"({stack_top - stack_sp_min} live bytes, "
+            f"{self._sp_probe_count} probes, {self._sp_probe_hits} probe stops)"
+        )
+        return stack_sp_min, stack_top, "sp-write-probes"
+
+    def measure_envelope_only(self) -> Dict[str, Any]:
+        """The sp probe pass alone, for the Envelope of a published Golden:
+        the deepest sp of the program from reset to fim_exit and
+        __stack_top. Nothing of the Golden is measured or written."""
+        config = self._load_config_if_available()
+        self.config = config or {}
+        spec = golden_spec(config)
+        self.sp_envelope = True
+        self.trace = []
+        self._setup_directories()
+        self._measure_sp_envelope(spec)
+        sp_min, sp_initial, method = self._stack_envelope()
+        return {"benchmark": self.benchmark, "stack_sp_min": sp_min,
+                "stack_sp_initial": sp_initial, "stack_sp_method": method,
+                "sp_probes": self._sp_probe_count, "sp_probe_stops": self._sp_probe_hits}
+
     def _measure_sp_envelope(self, spec) -> None:
         """Run the program once with the sp probes, before the timed Golden.
 
@@ -770,7 +834,7 @@ class GoldenRunner:
         itself when it has Python; otherwise hfim handles each stop. Either
         way the pass stops at sp_probe_budget seconds.
         """
-        self.logger.info("sp envelope: probe pass (not timed, before the Golden)")
+        self.logger.info("sp envelope: probe pass (a run of its own, not timed)")
         started = time.time()
         self._sp_probe_deadline = started + self.sp_probe_budget
         in_gdb = False
@@ -1117,42 +1181,7 @@ class GoldenRunner:
         # (--sp-envelope) observes every sp-lowering instruction and is exact;
         # without it the envelope is left null rather than reporting a
         # misleading minimum.
-        stack_sp_min = None
-        stack_sp_initial = None
-        stack_sp_method = None
-        if self.sp_envelope and self.elf_parser is not None:
-            stack_low, stack_size = self.elf_parser.get_stack_region()
-            stack_top = stack_low + stack_size
-            samples = [
-                e["registers"]["sp"]
-                for e in self.trace
-                if isinstance(e.get("registers"), dict) and "sp" in e["registers"]
-            ]
-            if self._sp_probe_min is not None:
-                samples.append(self._sp_probe_min)
-            live = [sp for sp in samples if stack_low < sp <= stack_top]
-            if not live:
-                raise GoldenRunError("sp envelope: no sp observed inside the stack region")
-            stack_sp_min = min(live)
-            if stack_sp_min % 4:
-                # The RISC-V ABIs keep sp at least 4-byte aligned; an odd
-                # value means a probe saw a register that was not yet sp.
-                raise GoldenRunError(
-                    f"sp envelope: unaligned sp_min 0x{stack_sp_min:x}; "
-                    "an sp probe observed a partial value"
-                )
-            stack_sp_initial = stack_top
-            stack_sp_method = "sp-write-probes"
-            self.logger.info(
-                f"Stack SP envelope: sp_min=0x{stack_sp_min:x} "
-                f"sp_initial(__stack_top)=0x{stack_sp_initial:x} "
-                f"({stack_sp_initial - stack_sp_min} live bytes, "
-                f"{self._sp_probe_count} probes, {self._sp_probe_hits} probe stops)"
-            )
-        else:
-            # Only a .stack-live campaign in icount/timer mode reads it, and
-            # its Golden turns the probes on (needs_stack_envelope).
-            self.logger.debug("Stack SP envelope not measured (no sp probes)")
+        stack_sp_min, stack_sp_initial, stack_sp_method = self._stack_envelope()
 
         # QEMU has no probe-fired distinction; emit
         # fim_exit_icount = total_instructions (when known) so the
@@ -1362,7 +1391,8 @@ class GoldenRunner:
 
             # A campaign that draws from the sp envelope gets it without a
             # flag: its Golden Input Record already says the probes ran.
-            if not self.sp_envelope and config and needs_stack_envelope(config):
+            if (self.auto_envelope and not self.sp_envelope and config
+                    and needs_stack_envelope(config)):
                 self.logger.info("sp envelope: this campaign needs it (.stack-live, "
                                  "icount/timer), turning the sp probes on")
                 self.sp_envelope = True
@@ -1811,9 +1841,10 @@ Examples:
         "--sp-envelope",
         action="store_true",
         default=False,
-        help="Capture the exact deepest stack pointer in a probe run of its own, "
-             "before the timed Golden. On by itself for a --config campaign that "
-             "needs it (.stack-live in icount/timer mode); QEMU only",
+        help="Capture the exact deepest stack pointer in a probe run of its own. "
+             "With --config it is published as the Golden's Envelope "
+             "(envelopes/<key>/envelope.json), measured by itself for a campaign "
+             "that needs it (.stack-live in icount/timer mode); QEMU only",
     )
 
     parser.add_argument(
@@ -2272,6 +2303,7 @@ def _measure(args, elf_path: str, logger) -> int:
             force_checkpoints=args.force,
             sp_envelope=args.sp_envelope,
             sp_probe_budget=args.sp_probe_budget,
+            auto_envelope=getattr(args, "auto_envelope", True),
         )
 
         # Execute golden run
@@ -2320,6 +2352,29 @@ def _measure_into(args, elf_path: str, logger, target: pathlib.Path) -> None:
         target.mkdir(parents=True, exist_ok=True)
         for item in produced.iterdir():
             shutil.move(str(item), str(target / item.name))
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
+def _measure_envelope_into(args, elf_path: str, logger, target: pathlib.Path) -> None:
+    """The sp probe pass of a published Golden's program, written as
+    target/envelope.json. The run's own files stay in a private staging
+    directory beside it and are dropped."""
+    import json
+    import shutil
+    import uuid
+    staging = target.parent / f".envelope-run-{uuid.uuid4().hex[:8]}"
+    staging.mkdir(parents=True)
+    try:
+        runner = GoldenRunner(
+            benchmark=args.benchmark, elf_path=elf_path, output_dir=str(staging),
+            qemu_binary=args.qemu_binary, gdb_binary=args.gdb_binary,
+            gdb_port=args.gdb_port, qmp_port=args.qmp_port, timeout=args.timeout,
+            checkpoint_locations=args.checkpoints, config_path=args.config_path,
+            sp_probe_budget=args.sp_probe_budget, auto_envelope=False)
+        envelope = runner.measure_envelope_only()
+        target.mkdir(parents=True, exist_ok=True)
+        (target / "envelope.json").write_text(json.dumps(envelope, indent=2) + "\n")
     finally:
         shutil.rmtree(staging, ignore_errors=True)
 
@@ -2390,6 +2445,17 @@ def _measure_keyed(args, elf_path: str, logger) -> int:
         checkpoint = svc.record("checkpoint", req)
     except ValueError:
         checkpoint = None
+    # The stack Envelope is a child of the Golden, measured by a probe pass
+    # of its own: the Golden is measured without probes for every campaign
+    # of the binary, so they all share it.
+    try:
+        envelope = svc.record("envelope!" if args.sp_envelope else "envelope", req)
+    except ValueError:
+        envelope = None
+    import copy
+    golden_args = copy.copy(args)
+    golden_args.sp_envelope = False
+    golden_args.auto_envelope = False
     store = svc.store
     benchmark = args.benchmark
     gdir = store.golden_dir(benchmark, golden.key)
@@ -2399,7 +2465,7 @@ def _measure_keyed(args, elf_path: str, logger) -> int:
             missing_checkpoint = []
 
             def populate(tmp: pathlib.Path) -> None:
-                _measure_into(args, elf_path, logger, tmp)
+                _measure_into(golden_args, elf_path, logger, tmp)
                 if checkpoint is not None:
                     try:
                         _move_checkpoint(tmp, tmp / "checkpoints" / checkpoint.key, checkpoint)
@@ -2421,7 +2487,7 @@ def _measure_keyed(args, elf_path: str, logger) -> int:
                 with tempfile.TemporaryDirectory(dir=str(gdir.parent),
                                                  prefix=".ckpt-run-") as scratch:
                     run_dir = pathlib.Path(scratch) / "run"
-                    _measure_into(args, elf_path, logger, run_dir)
+                    _measure_into(golden_args, elf_path, logger, run_dir)
                     _move_checkpoint(run_dir, tmp)
             try:
                 store.publish_checkpoint(benchmark, golden.key, checkpoint, populate_checkpoint)
@@ -2430,6 +2496,18 @@ def _measure_keyed(args, elf_path: str, logger) -> int:
                 pass
         else:
             logger.info("Golden %s already measured: %s", golden.key, gdir)
+        if envelope is not None:
+            if store.find_envelope(benchmark, golden.key, envelope.key) is None:
+                try:
+                    store.publish_envelope(
+                        benchmark, golden.key, envelope,
+                        lambda tmp: _measure_envelope_into(args, elf_path, logger, tmp))
+                    logger.info("Envelope %s published for Golden %s", envelope.key, golden.key)
+                except ArtifactExists:
+                    pass
+            else:
+                logger.info("Envelope %s of Golden %s already measured", envelope.key,
+                            golden.key)
     except CheckpointNotTaken as e:
         logger.error("Checkpoint not published: %s. Nothing restores from an empty "
                      "snapshot; run this campaign without its checkpoint setting, or fix "

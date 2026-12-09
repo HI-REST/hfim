@@ -18,8 +18,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from fim.core.artifacts import (CheckpointRefused, GoldenRefused, InputRecord, PlanRequest)
+from fim.core.artifacts import (CheckpointRefused, EnvelopeRefused, GoldenRefused, InputRecord,
+                                PlanRequest)
 from fim.core.artifacts.staleness import campaign_machine
+from fim.core.artifacts.store import RECORD_FILE, read_record
 
 
 class GoldenGateError(Exception):
@@ -34,6 +36,8 @@ class GoldenBinding:
     golden: Optional[InputRecord]
     checkpoint: Optional[InputRecord] = None
     checkpoint_dir: Optional[Path] = None
+    envelope: Optional[InputRecord] = None
+    envelope_dir: Optional[Path] = None
     campaign: Optional[InputRecord] = None
     allowed_stale: Optional[str] = None          # the verdict, under --allow-stale
     faultlist: Dict[str, Any] = field(default_factory=dict)
@@ -42,7 +46,7 @@ class GoldenBinding:
         """What the Provenance keeps: the Records of every Artifact the
         result was made from."""
         out: Dict[str, Any] = {"records": {}}
-        for kind in ("build", "golden", "checkpoint", "campaign"):
+        for kind in ("build", "golden", "checkpoint", "envelope", "campaign"):
             rec = getattr(self, kind)
             if rec is not None:
                 out["records"][kind] = rec.to_dict()
@@ -129,6 +133,20 @@ def bind_golden(config_path: str, config: Dict[str, Any], logger=None,
             raise GoldenGateError(f"Checkpoint refused: {e}. `hfim run {config_path}` "
                                   f"takes a new one") from None
         binding.checkpoint, binding.checkpoint_dir = checkpoint, cdir
+
+    # Stack Envelope: a .stack-live campaign draws from the one measured
+    # under this Golden. Under --allow-stale the closest Golden may have
+    # none; the campaign then reads an envelope its trace.json still
+    # carries (a Golden of core 1.18.0 or older), or refuses.
+    try:
+        edir = service.verify_envelope(req, key)
+    except EnvelopeRefused as e:
+        if stale_note is None:
+            raise GoldenGateError(f"{e}. `hfim run {config_path}` measures it") from None
+        edir = None
+    if edir is not None:
+        binding.envelope = read_record(Path(edir) / RECORD_FILE)
+        binding.envelope_dir = Path(edir)
 
     # Faultlist replay against another Build.
     from fim.campaigns.fault_plan import fault_plan

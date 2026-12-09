@@ -382,6 +382,7 @@ A [golden run](../manual/running-campaigns.md#the-golden-run) is stored under `g
 | `initial_registers.json`, `final_registers.json` | registers at the start and end |
 | `icount.json` | instruction counts from the icount plugin |
 | `checkpoints/<key>/snapshot.qcow2` | the QEMU checkpoint image, for campaigns with `checkpoint:` |
+| `envelopes/<key>/envelope.json` | the stack envelope (`stack_sp_min`, `stack_sp_initial`, `stack_sp_method`, probe counts), for a `.stack-live` campaign in `icount` or `timer` mode on QEMU |
 
 ## Files kept in git
 

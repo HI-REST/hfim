@@ -203,9 +203,9 @@ Every option that can meet `sampling:` has one of three decisions:
 | M12 | `--inject-index` (one injection) | warned | runs that one injection; there is no stop |
 | M13 | batch entry with `sampling:` | supported | the entry's block replaces the defaults' block as a whole |
 | M14 | `hfim sampling combine` | supported | refused when the binary, golden, fault model, backend, `multi_bit_count` or window differ |
-| M15 | register target | supported | zone = registers x width |
+| M15 | register target | supported | zone = registers x width; with `auto_registers` the registers found in the ELF (and with `include_floats` its FP registers) |
 | M16 | memory target (section, range, `target_variable`) | supported | zone = aligned words x width |
-| M17 | `.stack-live` | supported; warned in breakpoint mode | the size is the deepest stack the golden saw |
+| M17 | `.stack-live` | supported; warned in breakpoint mode | the size is the deepest stack the golden run's envelope saw; it shares the golden run of the other zones, so it combines with them |
 | M18 | `memory_random_fallback` | warned | gem5 draws the address; the zone has no size |
 | M19 | cache data, `cache_lines: all` | supported | zone = sets x ways x line bytes |
 | M20 | cache data, `cache_lines: valid` (the default) | warned | a conditioned population: faults that hit a line holding data |

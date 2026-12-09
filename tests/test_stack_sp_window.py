@@ -139,6 +139,30 @@ class TestStackLiveResolution:
         assert (hi - lo) < RESERVATION_SIZE
         assert (hi - lo) == 928
 
+    def test_envelope_artifact_is_read_before_the_trace(self, tmp_path):
+        """The Golden's Envelope (envelopes/<key>/envelope.json, bound in
+        run_context.envelope_dir) is what a keyed .stack-live campaign reads;
+        the Golden's own trace.json carries no envelope any more."""
+        sp_min = STACK_TOP - 48
+        golden_dir = tmp_path / "golden" / "test_benchmark" / "k"
+        envelope_dir = golden_dir / "envelopes" / "e"
+        envelope_dir.mkdir(parents=True)
+        (golden_dir / "trace.json").write_text(json.dumps({
+            "total_instructions": 1000, "stack_sp_min": None,
+            "stack_sp_initial": None, "stack_sp_method": None,
+        }))
+        (envelope_dir / "envelope.json").write_text(json.dumps({
+            "stack_sp_min": sp_min, "stack_sp_initial": STACK_TOP,
+            "stack_sp_method": "sp-write-probes",
+        }))
+
+        camp = _campaign(tmp_path, "icount")
+        camp.config = with_changes(camp.config, golden_dir=str(golden_dir))
+        camp.run_context.envelope_dir = str(envelope_dir)
+        camp.logger = Mock()
+
+        assert camp._load_golden_sp_envelope() == (sp_min, STACK_TOP)
+
     def test_golden_envelope_missing_fields_rejected(self, tmp_path):
         """A golden trace that predates the SP-envelope fields is rejected with
         a clear message, not a silent fall-through to the full reservation."""

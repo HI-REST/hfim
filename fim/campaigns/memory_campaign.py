@@ -487,20 +487,24 @@ class MemoryCampaign(BaseCampaign):
 
     def _load_golden_sp_envelope(self) -> Tuple[int, int]:
         """
-        Read [stack_sp_min, stack_sp_initial] from the golden run's trace.json.
+        Read [stack_sp_min, stack_sp_initial] of the Golden's program.
 
         This is the non-feeder (icount/timer) path for .stack-live: SOFIA's
-        method, where the live stack window is captured once during the golden
-        run rather than read live at a breakpoint. run_golden.py writes
-        stack_sp_min (deepest sampled sp) and stack_sp_initial (__stack_top).
+        method, where the live stack window is captured once for the Golden
+        rather than read live at a breakpoint. The sp probe pass publishes
+        it as the Golden's Envelope (envelopes/<key>/envelope.json, bound in
+        run_context.envelope_dir); a Golden of core 1.18.0 or older, or an
+        OVP Golden, carries it in its trace.json instead.
 
-        Raises CampaignSetupError if the trace is missing or the envelope was
-        not captured (e.g. golden predates this field, or no sp samples / no
-        stack symbols).
+        Raises CampaignSetupError if neither has it (e.g. golden predates
+        this field, or no sp samples / no stack symbols).
         """
         benchmark = self.fault_plan.benchmark
         golden_dir = self._golden_dir()
         trace_path = os.path.join(golden_dir, "trace.json")
+        envelope_dir = self.run_context.envelope_dir
+        if envelope_dir and os.path.isfile(os.path.join(envelope_dir, "envelope.json")):
+            trace_path = os.path.join(envelope_dir, "envelope.json")
 
         if not os.path.isfile(trace_path):
             raise CampaignSetupError(
@@ -514,7 +518,7 @@ class MemoryCampaign(BaseCampaign):
                 trace_data = json.load(f)
         except (OSError, ValueError) as e:
             raise CampaignSetupError(
-                f"Failed to read golden trace.json at {trace_path}: {e}"
+                f"Failed to read the golden SP envelope at {trace_path}: {e}"
             )
 
         sp_min = trace_data.get('stack_sp_min')
@@ -525,16 +529,16 @@ class MemoryCampaign(BaseCampaign):
             raise CampaignSetupError(
                 f"stack_sp_min in {trace_path} was not captured by exact sp "
                 "probes (a trace-sampled minimum covers only a few frames). "
-                "`hfim run` measures a new Golden with the probes for this "
-                "campaign; by hand, `hfim golden <benchmark> --config "
+                "`hfim run` measures the Golden's Envelope with the probes for "
+                "this campaign; by hand, `hfim golden <benchmark> --config "
                 "<campaign> --sp-envelope`."
             )
         if sp_min is None or sp_initial is None:
             raise CampaignSetupError(
                 f"section: {STACK_LIVE_SECTION} needs stack_sp_min/"
                 f"stack_sp_initial in {trace_path}, but they are absent or null. "
-                "`hfim run` measures a Golden with the sp probes for this "
-                "campaign; by hand, pass --sp-envelope to `hfim golden`, or "
+                "`hfim run` measures the Golden's Envelope with the sp probes for "
+                "this campaign; by hand, pass --sp-envelope to `hfim golden`, or "
                 "use breakpoint mode (live SP read)."
             )
         if sp_initial - sp_min < self._memory_access_size:

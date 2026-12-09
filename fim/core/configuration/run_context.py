@@ -38,6 +38,9 @@ class RunContext:
     golden_dir: Optional[str] = None
     golden_key: Optional[str] = None
     checkpoint_dir: Optional[str] = None
+    # The stack Envelope a .stack-live campaign draws from (a child of the
+    # Golden, like a Checkpoint).
+    envelope_dir: Optional[str] = None
     # A worker's private qcow2, and the snapshot a checkpoint restores.
     worker_qcow2: Optional[str] = None
     ckpt_restore_name: Optional[str] = None

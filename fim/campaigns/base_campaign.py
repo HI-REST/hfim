@@ -1723,6 +1723,8 @@ class BaseCampaign(ABC):
         self.run_context.golden_key = self.golden_binding.golden_key
         if self.golden_binding.checkpoint_dir is not None:
             self.run_context.checkpoint_dir = str(self.golden_binding.checkpoint_dir)
+        if self.golden_binding.envelope_dir is not None:
+            self.run_context.envelope_dir = str(self.golden_binding.envelope_dir)
         self.logger.info("Golden %s: %s", self.golden_binding.golden_key,
                          self.golden_binding.golden_dir)
 
