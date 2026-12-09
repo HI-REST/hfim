@@ -2225,11 +2225,13 @@ class BaseCampaign(ABC):
         Raises:
             CampaignExecutionError: If GDB connection fails.
         """
-        # Disconnect existing GDB session if connected
+        # Drop any existing GDB session. Its QEMU is gone or about to be;
+        # never `detach` there, which resumes whatever machine the session
+        # reached.
         if self.gdb.is_connected():
             self.logger.debug("Disconnecting existing GDB session")
             try:
-                self.gdb.disconnect()
+                self.gdb.disconnect_without_detach()
             except Exception as e:
                 self.logger.warning(f"Failed to disconnect GDB: {e}")
 
@@ -2997,10 +2999,16 @@ class BaseCampaign(ABC):
         # Stop serial feeder before QEMU (feeder needs the PTY to be alive)
         self._stop_serial_feeder()
 
-        # Disconnect GDB (may already be disconnected if QEMU exited)
+        # Disconnect GDB (may already be disconnected if QEMU exited). The
+        # QEMU is stopped right below, so the session ends without `detach`:
+        # a detach resumes the target, and on a port that answered for
+        # another run's QEMU it would start that machine.
         if self.gdb:
             try:
-                self.gdb.disconnect()
+                if self.qemu:
+                    self.gdb.disconnect_without_detach()
+                else:
+                    self.gdb.disconnect()
             except Exception as e:
                 self.logger.debug(f"GDB disconnect during cleanup: {e}")
 
@@ -5231,7 +5239,11 @@ class BaseCampaign(ABC):
 
         if self.gdb:
             try:
-                self.gdb.disconnect()
+                # The QEMU is stopped next: end the session without resuming.
+                if self.qemu:
+                    self.gdb.disconnect_without_detach()
+                else:
+                    self.gdb.disconnect()
             except Exception as e:
                 self.logger.warning(f"GDB disconnect failed: {e}")
 
