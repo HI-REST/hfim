@@ -12,6 +12,7 @@ results/fibonacci_20260916_124622_491942/
 ├── provenance.json         inputs, tool versions and hashes
 ├── report.tsv              tab-separated summary, one line per injection
 ├── results.txt             human-readable summary
+├── sampling.json           only with a sampling: block
 ├── report.html             written by `hfim report`
 ├── marker_readback.csv     only with record_at_injection
 ├── infra_diagnostics/      only when a run never reached its injection point
@@ -32,6 +33,7 @@ results/fibonacci_20260916_124622_491942/
 | `provenance.json` | always | hashes of every input, tool versions, parameters. See [provenance.json](#provenancejson) |
 | `report.tsv` | always | the main columns of `injections.csv`, tab-separated. See [report.tsv](#reporttsv) |
 | `results.txt` | always | outcome table, per-register and per-hart breakdown, error margin. See [results.txt](#resultstxt) |
+| `sampling.json` | campaigns with a `sampling:` block | the stop rule, where and why the campaign stopped, each outcome's rate with its interval, the size of each zone, the campaign identity. See [sampling.json](#samplingjson) |
 | `report.html` | by `hfim report [campaign_id]` | HTML report with charts |
 | `marker_readback.csv` | when an observable sets `record_at_injection: true` | the value of each observable at the injection point, before the fault. See [marker_readback.csv](#marker_readbackcsv) |
 | `infra_diagnostics/injection_NNNN.txt` | when a run timed out waiting for its injection point | whether it reached `fim_init`, the PC and registers of every hart, the end of the consoles |
@@ -175,6 +177,8 @@ Written before the first injection. It is a pure function of the seed, the ELF a
 | `bit_positions` | multi-bit faults only |
 | `target_core` | multicore only: the drawn hart |
 
+With a `sampling:` block the campaign draws the whole cap and, when it stops, rewrites this file with the entries that ran: `faults` holds indices 0 to k - 1 and `num_injections` is k, the stop index. The entries after them are the ones the same seed draws, so they are not stored.
+
 ## metadata.json
 
 | Field | Meaning |
@@ -188,6 +192,7 @@ Written before the first injection. It is a pure function of the seed, the ELF a
 | `completed_at` | end time |
 | `target` | memory campaigns: the resolved address range and its size in bytes |
 | `expected_injections`, `partial` | parallel and server campaigns: the planned count, and whether rows are missing |
+| `sampling` | campaigns with a `sampling:` block: the same object as [sampling.json](#samplingjson). `num_injections` stays the cap; `statistics` counts the rows that ran |
 
 ## provenance.json
 
@@ -243,6 +248,75 @@ Sections, in order:
 | `PER-HART BREAKDOWN (target_core)` | multicore: outcome counts per hart, named as in `board.yaml` |
 | `STATISTICAL CONFIDENCE` | sample size, error margin at 95 % and 99 %, injections needed for ±1 % |
 | `PROVENANCE` | campaign ID, date, benchmark, ELF, seed, fault model, targets; what ran: the simulator package with its form and image, the QEMU binary with its machine and CPU (on the hardware backend, the probe), and the GDB; injection mode and timeout |
+| `STATISTICAL SAMPLING` | campaigns with a `sampling:` block: the rule, the stop index and reason, the [valid rows](glossary.md) and the excluded ones, each outcome's rate and interval, the zones and their sizes, notes. See [sampling.json](#samplingjson) |
+
+## sampling.json
+
+Written by a campaign with a `sampling:` block, in the campaign directory and as the `sampling` field of `metadata.json`. How the stop works is in [Statistical sampling](../manual/statistical-sampling.md). Trimmed from a real QEMU campaign that stopped at 400 of a cap of 2000:
+
+```json
+{
+  "rule": {"margin": 0.05, "confidence": 0.95, "outcome": "masked", "min_injections": 100,
+           "batch": 50, "strata": "by_size", "interval": "wilson"},
+  "cap": 2000,
+  "checkpoints": [100, 150, 200, 250, "...", 2000],
+  "stop_index": 400,
+  "stop_reason": "margin_reached",
+  "binding_outcome": "masked",
+  "discarded_past_stop": 22,
+  "history": [
+    {"checkpoint": 350, "binding": "masked", "half_width": 0.051115291876740465, "valid": 350},
+    {"checkpoint": 400, "binding": "masked", "half_width": 0.047931807984955443, "valid": 400}
+  ],
+  "n": 400, "valid": 400, "excluded_framework_rows": 0,
+  "counts": {"masked": 237, "sdc": 0, "detected": 0, "crash": 0, "timeout": 163, "...": 0},
+  "estimates": {
+    "masked": {"estimate": 0.5925, "lower": 0.5436883047891221, "upper": 0.639551920759033,
+               "half_width": 0.047931807984955443, "method": "wilson", "n": 400, "successes": 237},
+    "sdc": {"estimate": 0.0, "lower": 0.0, "upper": 0.009512294334296505,
+            "half_width": 0.004756147167148252, "method": "wilson", "n": 400, "successes": 0,
+            "rule_of_three_upper": 0.007489330683884975}
+  },
+  "population": {
+    "zones": {"registers": {"sites": 6, "bits_per_site": 64, "what": "x10, x11, x12, x13, x14, x15",
+                            "faults_per_site": 64, "space": 384, "population": 340608}},
+    "instants": {"count": 887, "how": "icount: instruction count uniform in [275, 1161]"},
+    "notes": [], "with_replacement": true
+  },
+  "leveugle_n_p05": 385,
+  "notes": ["one zone: strata has nothing to weight; the estimate is the simple random sample's"],
+  "identity": {
+    "binary": "elf-image-v1:7062fe6f28a69c95f656b4daedcc3d544f64d5b1a7698ff2ffb1c01e0f4611fd",
+    "golden": "sha256:466bea43350622f502cfcd052ea313285dab55ac30ec0022f18e0d49f10812f8",
+    "fault_model": "single_bit_flip", "backend": "qemu", "multi_bit_count": 1,
+    "injection_window": "icount: instruction count uniform in [275, 1161]"
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `rule` | the `sampling:` block with its defaults filled in |
+| `cap` | `num_injections` |
+| `checkpoints` | the injection counts where the stop is checked: `min_injections`, every `batch`, the cap |
+| `stop_index` | k: the campaign's results are injections 1 to k |
+| `stop_reason` | `margin_reached`, `cap_reached`, `interrupted` (Ctrl-C), or `continue` when the run ended for another reason before the rule stopped it |
+| `binding_outcome` | the monitored outcome with the widest interval at the last checkpoint |
+| `discarded_past_stop` | injections that finished after index k; they are not in the results |
+| `history` | one entry per checkpoint reached: the widest half-width and the valid rows it was computed on |
+| `n`, `valid`, `excluded_framework_rows` | rows in the results, [valid rows](glossary.md), and the `unknown`, `infrastructure_failure` and error rows left out of the rates |
+| `counts` | rows per outcome, over the valid rows |
+| `estimates` | per outcome (`masked`, `sdc`, `detected`, `crash`, `timeout`, `failure`, and every other outcome the campaign produced): `estimate`, `lower`, `upper`, `half_width`, `method`, `n`, `successes`; `rule_of_three_upper` when `successes` is 0 |
+| `population.zones` | per zone: `sites`, `bits_per_site`, `faults_per_site` (C(bits, k) for a k-bit fault), `space` (sites x faults per site), `population` (space x instants), and `what` it measured. `sites` and `population` are `null` when HFIM cannot size the zone |
+| `population.instants` | how many injection instants the window holds, and the window |
+| `population.with_replacement` | `sampling_with_replacement` |
+| `leveugle_n_p05` | the Leveugle sample size for this margin and confidence at p = 0.5 |
+| `leveugle_n_p05_finite` | without replacement, one zone of known size: the same with the finite-population correction |
+| `stratified` | several zones of known size with `strata: by_size`: per outcome, the size-weighted estimate, its variance, effective n and interval |
+| `notes` | what the estimate refers to, for example a `cache_lines: valid` conditioned population |
+| `identity` | what two campaigns must share for [`hfim sampling combine`](../manual/statistical-sampling.md#combining-campaigns-into-one-total): ELF image hash, golden record key, fault model, backend, `multi_bit_count`, injection window |
+
+The campaign file, whose SHA-256 `provenance.json` records under `inputs.config`, holds the `sampling:` block; `provenance.json` has no field of its own for it.
 
 ## marker_readback.csv
 

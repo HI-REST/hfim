@@ -16,6 +16,8 @@
 | campaign repository | The directory `hfim init` creates from a template. Holds the board, benchmarks, campaigns and results; versioned with git. |
 | checkpoint | A QEMU snapshot taken once at an anchor symbol, usually `fim_init`, and restored before each injection instead of booting again. |
 | cluster | A group of harts that GDB sees as one inferior. A board with more than one (`cpu.clusters`) has each attached separately. PolarFire has two: the E51, and the four U54s. |
+| confidence | `sampling.confidence`: the probability that the interval HFIM reports holds the true rate, 0.95 by default. A higher confidence widens the interval for the same number of injections. See [Statistical sampling](../manual/statistical-sampling.md). |
+| contiguous prefix | The injections 1 to j that have all finished, with no gap. A sampled campaign decides whether to stop on this prefix only, so the decision does not depend on the number of workers or on how long each injection takes. |
 | crash | Outcome. The program did not finish: exit code above 1, CPU exception, or a `crash_patterns` string on the console. |
 | crash pattern | A console string in `crash_patterns` that ends a run as `crash`, for example `ZEPHYR FATAL ERROR`. |
 | detected | Outcome. The benchmark's own check caught the fault and called `fim_exit(1)`, or the console printed `detection_string`. |
@@ -46,6 +48,7 @@
 | `injections.csv` | The result file of a campaign, one row per injection. See [Output files](output-files.md#injectionscsv). |
 | instruction limit | `hang_icount_factor` times the golden run's instruction count. A run that exceeds it ends as `timeout`. QEMU only. |
 | manifest hash | `integrity.manifest_hash` in `provenance.json`: one hash over every input, tool and parameter of the campaign. |
+| margin | `sampling.margin`: the largest half-width of the interval a sampled campaign accepts for its monitored outcome. 0.01 is plus or minus 1 percentage point. See [Statistical sampling](../manual/statistical-sampling.md). |
 | masked | Outcome. The program finished and its observables equal the golden run. |
 | MTTCG | QEMU's multi-threaded mode: each hart runs on its own host thread. Runs under MTTCG are not bit-exact reproducible. |
 | multi-bit fault | A fault that changes several bits of one target, `multi_bit_count` above 1. Column `bit_positions`. |
@@ -62,6 +65,8 @@
 | short name | A package's name without the prefix of its kind: `ovp` for `hfim-sim-ovp`, `openocd` for `hfim-probe-openocd`. `hfim sim install`, `hfim probe install`, `simulator:` and `probe:` take it, because the command or the key already says the kind. The full name names the same package. See [Extending HFIM](../developers/extensions.md#package-names). |
 | simulator package | An installed, versioned simulator, named `<package>@<version>`, for example `hfim-sim-qemu@9.2.3` (short name `qemu@9.2.3`) or `hfim-sim-gem5`. `hfim init` and `hfim run` (or `hfim setup` and `hfim sim install`) build it from its release tag and registers it in `~/.hfim/simulators/`; its `manifest.yaml` says what it is and lists the QEMU fixes it carries. |
 | station | The Linux machine a physical board is plugged into. `board.yaml` lists what it needs under `hardware.host`; `hfim doctor` checks it and prints the command for each missing item. See [Hardware backend](../backends/hardware.md#the-station). |
+| stop index | k, the injection count where a sampled campaign stops: the first of its checkpoints (`min_injections`, then every `batch`, then the cap) where the contiguous prefix gives a half-width of at most `margin`. The results hold injections 1 to k. Written as `stop_index` in `sampling.json`. |
+| stratum | A zone of the fault space with a known size, estimated separately and weighted by its size in bits when `strata: by_size`. A campaign has one zone, except a `cache_level_sweep`, which has one per cache level; [`hfim sampling combine`](../manual/statistical-sampling.md#combining-campaigns-into-one-total) joins campaigns of different zones into one total. |
 | stuck-at | Fault model that forces bits to 0 (`stuck_at_0`) or 1 (`stuck_at_1`). |
 | submission | One campaign sent to a server, identified in `provenance.json` by `submission_id`. |
 | template | A repository with one board's description, boot code, benchmarks and campaigns. `hfim init <template> <dir>` copies it. See [Boards](../boards/README.md). |
@@ -69,3 +74,4 @@
 | `unknown` | Outcome value for a run that could not be classified. Excluded from rates. |
 | valid rows | All rows of a campaign except `infrastructure_failure` and `unknown`. Percentages are taken over them. |
 | worker | Runs an injection in a parallel campaign. On local QEMU and gem5 runs, `num_workers` or `--workers` sets the number of workers. |
+| zone | See stratum. |

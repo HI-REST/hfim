@@ -28,14 +28,19 @@ sampling:
 | `strata` | `none`, `by_size` | `by_size` |
 | `interval` | `wilson`, `clopper_pearson` | `wilson` |
 
+The terms [margin](../reference/glossary.md), [confidence](../reference/glossary.md), [stratum](../reference/glossary.md), [contiguous prefix](../reference/glossary.md) and [stop index](../reference/glossary.md) are defined in the glossary.
+
 Zone sizes are never written in the campaign file. HFIM measures them: register zones from the register list and width, memory zones from the ELF section or symbol, cache zones from the cache geometry. The sizes are written in the report.
 
 ## How a campaign stops
 
 1. The fault list is drawn up front from the seed, `num_injections` entries long, exactly as a fixed campaign draws it.
-2. The injections run in index order. With several workers they run concurrently, but the decision only ever looks at the longest run of completed injections that starts at index 0 (the contiguous prefix).
-3. At fixed checkpoints, `min_injections`, then every `batch` injections, then the cap, the campaign computes the interval of the monitored outcome over the prefix. The first checkpoint where the half-width is at most `margin` is the stop index `k`.
+2. The injections run in index order. With several workers they run concurrently, but the decision only ever looks at the longest run of completed injections that starts at index 0 (the [contiguous prefix](../reference/glossary.md)).
+3. At fixed checkpoints, `min_injections`, then every `batch` injections, then the cap, the campaign computes the interval of the monitored outcome over the prefix. The first checkpoint where the half-width is at most [`margin`](../reference/glossary.md) is the [stop index](../reference/glossary.md) `k`.
 4. Injections past `k` that workers had already started are discarded. The results hold exactly the first `k` entries of the fault list.
+
+![Sixteen injections run by several workers. Injections 1 to 9, 11, 12 and 14 have finished; 10 is still running. The contiguous prefix is 1 to 9, so the checkpoint at 10 is not evaluated yet.](../assets/figures/sampling-prefix-light.svg#only-light)
+![Sixteen injections run by several workers. Injections 1 to 9, 11, 12 and 14 have finished; 10 is still running. The contiguous prefix is 1 to 9, so the checkpoint at 10 is not evaluated yet.](../assets/figures/sampling-prefix-dark.svg#only-dark)
 
 Because the checkpoints are fixed in advance and the decision reads only the prefix, the stop index does not depend on the number of workers or on how long each injection takes. A stopped campaign is the fixed campaign of `k` injections with the same seed: its fault list is the first `k` entries of that campaign's list, and its results are the same.
 
@@ -49,7 +54,7 @@ Rows the framework could not classify (`unknown`, `infrastructure_failure`, `err
 
 For `masked`, `sdc`, `detected`, `crash`, `timeout`, `failure`, and every target-specific outcome the campaign produced, the report gives the count, the rate p, its interval and n. When an outcome was never seen, it also gives the rule-of-three upper bound. It gives the Leveugle sample size at p = 0.5 for the margin and, when the campaign samples without replacement, the finite-population size.
 
-A `cache_level_sweep` campaign spreads its injections over several cache levels. Each level is a zone. With `strata: by_size` the report adds a total that weights each zone by its size in bits (Cochran's stratified estimator). The plain pooled rate weights each zone by the injections it received instead, which is a different number when the zones differ in size.
+A `cache_level_sweep` campaign spreads its injections over several cache levels. Each level is a zone (a [stratum](../reference/glossary.md)). With `strata: by_size` the report adds a total that weights each zone by its size in bits (Cochran's stratified estimator). The plain pooled rate weights each zone by the injections it received instead, which is a different number when the zones differ in size.
 
 `results.txt` ends with a STATISTICAL SAMPLING section with the same figures.
 
@@ -73,6 +78,106 @@ $ hfim sampling combine results/* --allocate neyman --margin 0.005
 ```
 
 The combination is refused unless every campaign has the same binary hash, the same golden run, the same fault model, the same backend, the same `multi_bit_count` and the same injection window. Each campaign must be a single zone of known size. `--group` merges zones for the report only. `--allocate neyman` uses the combined campaigns as a pilot and prints how many injections each zone needs for the margin (Neyman allocation); `--allocate proportional` allocates by size alone.
+
+## Example output
+
+All output below is copied from campaigns run on the fibonacci benchmark under QEMU, seed 20261209, 8 workers.
+
+### Planning
+
+```console
+$ hfim sampling plan --margin 0.01
+n = 9604  (margin 0.01, confidence 95%, p = 0.5, infinite population)
+$ hfim sampling plan --margin 0.01 --confidence 0.99 --population 1000000
+n = 16317  (margin 0.01, confidence 99%, p = 0.5, finite population N=1000000)
+```
+
+### A campaign that stopped on the margin
+
+A register campaign (`x10` to `x15`, 64 bits) with this block:
+
+```yaml
+num_injections: 2000
+sampling:
+  margin: 0.05
+  outcome: masked
+  min_injections: 100
+  batch: 50
+```
+
+The half-width of `masked` fell below 0.05 at the checkpoint of 400. The workers had started 22 injections past 400; they were discarded. The STATISTICAL SAMPLING section of its `results.txt`:
+
+```text
+STATISTICAL SAMPLING
+============================================================
+Rule: masked within +/-0.05 at 95% (wilson), checkpoints from 100 every 50, cap 2000
+Stopped at 400: margin_reached (binding outcome masked, 22 runs past the stop discarded)
+Valid injections: 400 (+0 framework rows excluded)
+Leveugle n for this margin at p=0.5: 385
+
+outcome       p-hat    lower    upper      +/-
+sdc         0.00000  0.00000  0.00951  0.00476  (rule of three: <= 0.00749)
+crash       0.00000  0.00000  0.00951  0.00476  (rule of three: <= 0.00749)
+timeout     0.40750  0.36045  0.45631  0.04793
+detected    0.00000  0.00000  0.00951  0.00476  (rule of three: <= 0.00749)
+masked      0.59250  0.54369  0.63955  0.04793
+failure     0.40750  0.36045  0.45631  0.04793
+
+Zones:
+  registers: x10, x11, x12, x13, x14, x15; sites=6, faults/site=64, population=340608
+  instants: icount: instruction count uniform in [275, 1161]
+Note: one zone: strata has nothing to weight; the estimate is the simple random sample's
+```
+
+The same campaign without `sampling:` and with `num_injections: 400` produced the same 400 faults and the same 400 outcomes.
+
+Its `sampling.json`, trimmed (the full file has every checkpoint and every outcome; every field is described in [Output files](../reference/output-files.md#samplingjson)):
+
+```json
+{
+  "rule": {"margin": 0.05, "confidence": 0.95, "outcome": "masked", "min_injections": 100,
+           "batch": 50, "strata": "by_size", "interval": "wilson"},
+  "cap": 2000,
+  "stop_index": 400,
+  "stop_reason": "margin_reached",
+  "binding_outcome": "masked",
+  "discarded_past_stop": 22,
+  "history": [
+    {"checkpoint": 100, "binding": "masked", "half_width": 0.09587165683803833, "valid": 100},
+    {"checkpoint": 350, "binding": "masked", "half_width": 0.051115291876740465, "valid": 350},
+    {"checkpoint": 400, "binding": "masked", "half_width": 0.047931807984955443, "valid": 400}
+  ],
+  "valid": 400,
+  "counts": {"masked": 237, "timeout": 163, "sdc": 0, "crash": 0, "detected": 0},
+  "estimates": {
+    "masked": {"estimate": 0.5925, "lower": 0.5436883047891221, "upper": 0.639551920759033,
+               "half_width": 0.047931807984955443, "method": "wilson", "n": 400, "successes": 237}
+  },
+  "population": {
+    "zones": {"registers": {"sites": 6, "bits_per_site": 64, "faults_per_site": 64,
+                            "space": 384, "population": 340608}},
+    "instants": {"count": 887, "how": "icount: instruction count uniform in [275, 1161]"}
+  }
+}
+```
+
+### Combining two zones
+
+A second campaign on the same binary, golden run and window targeted 512 bytes of `.bss` and stopped at its first checkpoint, 100, with every injection `masked`. Combined with the register campaign:
+
+```console
+$ hfim sampling combine results/sfi-sampled-masked-20261209 results/sfi-bss-20261209 \
+      --outcome masked --allocate neyman --margin 0.03
+masked weighted by zone size: 0.96507 [0.94511, 0.97794] (+/-0.01642, wilson, n_eff 500)
+masked weighted by injections (not a population estimate): 0.67400
+  registers: 237/400, size 384 (weight 0.0857)
+  memory: 100/100, size 4096 (weight 0.9143)
+neyman allocation for +/-0.03: 8 injections
+  registers: 8
+  memory: 0
+```
+
+The `.bss` zone is about eleven times larger in bits than the registers, so the size-weighted rate, 0.965, is close to the `.bss` rate. Pooling the 500 rows as one sample would give 0.674, because the registers received four times as many injections as `.bss`. The Neyman allocation gives 0 to `.bss` because its pilot has no variance: 100 of 100 masked. A pilot with no failure in a zone says little about that zone's rate, so give each zone at least `min_injections` before trusting the allocation.
 
 ## Decision matrix
 
