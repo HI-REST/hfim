@@ -42,7 +42,20 @@ RECORD_VERSION = 2
 #    needs it (needs_stack_envelope) or with --sp-envelope; version 3 stored
 #    the minimum of the few sp values in its trace, which missed almost
 #    every frame.
+#    Kept at 4 when the envelope moved out of the Golden (core 1.18.1): a
+#    Golden's Record no longer names the envelope, the probe pass publishes
+#    an Envelope of its own under the Golden (ENVELOPE_VERSION below), and
+#    what a Golden of a given key records is unchanged (the probes never
+#    ran inside the timed Golden, and a Golden keyed without the envelope
+#    never carried one).
 MEASUREMENT_VERSION = 4
+
+# Rises when the stack Envelope (golden/<benchmark>/<golden key>/envelopes/
+# <key>/envelope.json, a child of the Golden like a Checkpoint) is measured
+# another way. It enters the Envelope's Record, never the Golden's.
+# 1: the deepest sp from probes after every sp-lowering instruction, in a
+#    run of its own (run_golden._measure_sp_envelope), and __stack_top.
+ENVELOPE_VERSION = 1
 
 # The same decision for what an OVP Golden records (fim/core/ovp_simulator.py
 # run_golden), kept apart so an OVP-only change supersedes OVP Goldens and
@@ -73,7 +86,7 @@ OVP_MEASUREMENT_VERSION = 6
 ABSENT = "absent"
 KEY_LENGTH = 16
 
-ARTIFACT_KINDS = ("build", "golden", "checkpoint", "campaign")
+ARTIFACT_KINDS = ("build", "golden", "checkpoint", "envelope", "campaign")
 
 RECORD_FILE = "input-record.json"
 

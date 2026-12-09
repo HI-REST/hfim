@@ -1600,6 +1600,11 @@ def _included_by(campaign: str) -> Optional[str]:
             f"not a campaign of its own: run one of those.")
 
 
+# The plan actions `hfim golden --config` carries out: the Golden and the
+# children measured with it (Checkpoint, stack Envelope).
+GOLDEN_ACTIONS = ("measure_golden", "take_checkpoint", "measure_envelope")
+
+
 def _prepare_campaign(campaign: str, build: bool, golden: bool,
                       allow_stale: bool = False, explain: bool = False,
                       build_only: bool = False, resolved_path: Optional[str] = None) -> int:
@@ -1652,8 +1657,9 @@ def _prepare_campaign(campaign: str, build: bool, golden: bool,
 
     # Each round acts on the first action that makes something, then plans
     # again: a new Build changes the Golden key, a new Golden the
-    # Checkpoint key. Three rounds cover build, golden, checkpoint.
-    for _ in range(4):
+    # Checkpoint and Envelope keys. Five rounds cover build, golden,
+    # checkpoint, envelope.
+    for _ in range(5):
         _print_plan(benchmark, plan)
         if plan.refused:
             print(f"{benchmark}: nothing was run. `hfim run {campaign} --explain` "
@@ -1661,7 +1667,7 @@ def _prepare_campaign(campaign: str, build: bool, golden: bool,
             return 1
         acted = False
         for action in plan.actions:
-            if build_only and action.kind in ("measure_golden", "take_checkpoint"):
+            if build_only and action.kind in GOLDEN_ACTIONS:
                 continue
             if action.adopt:
                 _publish_build_record(svc, request)
@@ -1679,7 +1685,7 @@ def _prepare_campaign(campaign: str, build: bool, golden: bool,
                 _publish_build_record(svc, request)
                 acted = True
                 break
-            if action.kind in ("measure_golden", "take_checkpoint"):
+            if action.kind in GOLDEN_ACTIONS:
                 rest = ["--config", campaign]
                 if resolved_path:
                     rest += ["--resolved", resolved_path]

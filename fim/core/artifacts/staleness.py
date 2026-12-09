@@ -21,7 +21,7 @@ from .hashing import ContentHasher
 from .inputs import (ENVIRONMENT_INPUTS, BoardDescription, BuildOutputs, BuildRefused,
                      ConfigLoader, Environment, LoadedCampaign, ProgramInputs,
                      SimulatorInstall, SimulatorRefused, ToolchainIdentity)
-from .records import (ABSENT, MEASUREMENT_VERSION, Difference, InputFingerprint,
+from .records import (ABSENT, ENVELOPE_VERSION, MEASUREMENT_VERSION, Difference, InputFingerprint,
                       InputRecord, differences, setting_value, stamp)
 from .store import RECORD_FILE, ArtifactStore, read_record
 
@@ -73,6 +73,10 @@ class CheckpointRefused(Exception):
     pass
 
 
+class EnvelopeRefused(Exception):
+    pass
+
+
 @dataclass
 class PlanRequest:
     campaign: Path
@@ -121,7 +125,8 @@ class StalenessVerdict:
 
 @dataclass
 class Action:
-    kind: str                         # build, measure_golden, take_checkpoint, reuse, refuse
+    kind: str                         # build, measure_golden, take_checkpoint,
+                                      # measure_envelope, reuse, refuse
     artifact_kind: str
     verdict: StalenessVerdict
     adopt: bool = False               # a Legacy Build judged fresh: write its Record
@@ -129,7 +134,8 @@ class Action:
 
     def line(self) -> str:
         what = {"build": "build", "measure_golden": "measure a new Golden",
-                "take_checkpoint": "take a new Checkpoint", "reuse": "reuse",
+                "take_checkpoint": "take a new Checkpoint",
+                "measure_envelope": "measure the stack Envelope", "reuse": "reuse",
                 "refuse": "refuse"}[self.kind]
         extra = " (allowed stale)" if self.allowed_stale else ""
         return f"{what}{extra}: {self.verdict.sentence()}"
@@ -257,13 +263,23 @@ class StalenessService:
         c.fps.append(self.simulator.fingerprint(lc))
         self._env(c, Group.EXECUTION_SETUP)
         c.add("measurement", "measurement_version", str(self.measurement_version))
-        # A campaign that draws from the Golden's sp envelope needs a Golden
-        # that measured it (run_golden turns the sp probes on for it); the
-        # other campaigns keep sharing the Golden without probes.
-        from fim.campaigns.fault_plan import needs_stack_envelope
-        if needs_stack_envelope(lc.config):
-            c.add("measurement", "stack_envelope", "sp-write-probes")
+        # The stack envelope is not part of the Golden: every campaign of one
+        # binary shares one Golden, and a .stack-live campaign adds an
+        # Envelope under it (_envelope).
         return InputRecord("golden", tuple(c.fps), build_key), c
+
+    def _envelope(self, lc: LoadedCampaign, golden_key: str,
+                  force: bool = False) -> Optional[InputRecord]:
+        """The Envelope a .stack-live campaign in icount or timer mode draws
+        from: the deepest sp of the Golden's program, measured by sp probes
+        in a run of its own. None when the campaign needs none (unless
+        forced, as `hfim golden --sp-envelope` does)."""
+        from fim.campaigns.fault_plan import needs_stack_envelope
+        if not force and not needs_stack_envelope(lc.config):
+            return None
+        fps = (InputFingerprint("measurement", "stack_envelope", "sp-write-probes"),
+               InputFingerprint("measurement", "envelope_version", str(ENVELOPE_VERSION)))
+        return InputRecord("envelope", fps, golden_key)
 
     def _checkpoint(self, lc: LoadedCampaign, golden_key: str) -> Optional[InputRecord]:
         # An empty checkpoint_locations (the loader's default) asks for no
@@ -310,6 +326,11 @@ class StalenessService:
         golden, _ = self._golden(lc, build.key)
         if kind == "golden":
             return self._created(golden)
+        if kind in ("envelope", "envelope!"):
+            envelope = self._envelope(lc, golden.key, force=kind == "envelope!")
+            if envelope is None:
+                raise ValueError("this campaign draws from no stack envelope")
+            return self._created(envelope)
         checkpoint = self._checkpoint(lc, golden.key)
         if kind == "checkpoint":
             if checkpoint is None:
@@ -407,6 +428,9 @@ class StalenessService:
             if self._checkpoint(lc, "pending") is not None and request.allow_golden:
                 plan.actions.append(Action("take_checkpoint", "checkpoint", StalenessVerdict(
                     "checkpoint", "missing", note="it follows the new Golden")))
+            if self._envelope(lc, "pending") is not None and request.allow_golden:
+                plan.actions.append(Action("measure_envelope", "envelope", StalenessVerdict(
+                    "envelope", "missing", note="it follows the new Golden")))
             return plan
         golden, _ = self._golden(lc, build.key)
         plan.records["golden"] = golden
@@ -446,6 +470,20 @@ class StalenessService:
             else:
                 plan.actions.append(Action("take_checkpoint", "checkpoint",
                                            StalenessVerdict("checkpoint", "missing", checkpoint.key)))
+
+        # Envelope
+        envelope = self._envelope(lc, golden.key)
+        if envelope is not None:
+            plan.records["envelope"] = envelope
+            if found is not None and self.store.find_envelope(lc.benchmark, golden.key, envelope.key):
+                plan.actions.append(Action("reuse", "envelope",
+                                           StalenessVerdict("envelope", "fresh", envelope.key)))
+            elif request.allow_golden:
+                plan.actions.append(Action("measure_envelope", "envelope",
+                                           StalenessVerdict("envelope", "missing", envelope.key)))
+            else:
+                plan.actions.append(Action("refuse", "envelope",
+                                           StalenessVerdict("envelope", "missing", envelope.key)))
         return plan
 
     # -- Convenience calls ---------------------------------------------------
@@ -469,6 +507,20 @@ class StalenessService:
                 "golden", "stale" if closest else "missing", golden.key, diffs,
                 stale_key=closest[0] if closest else None))
         return self.store.golden_dir(lc.benchmark, golden.key)
+
+    def verify_envelope(self, request: PlanRequest, golden_key: str) -> Optional[Path]:
+        """The Envelope directory of a campaign that draws from the stack
+        envelope of Golden `golden_key`; None when it draws from none.
+        Raises EnvelopeRefused when it was not measured."""
+        lc = self.loader.load(Path(request.campaign))
+        envelope = self._envelope(lc, golden_key)
+        if envelope is None:
+            return None
+        if self.store.find_envelope(lc.benchmark, golden_key, envelope.key) is None:
+            raise EnvelopeRefused(
+                f"Golden {golden_key} has no stack Envelope {envelope.key} (the sp "
+                f"probe pass of a .stack-live campaign)")
+        return self.store.envelope_dir(lc.benchmark, golden_key, envelope.key)
 
     def verify_checkpoint(self, request: PlanRequest, checkpoint_dir: Path) -> InputRecord:
         """A Checkpoint is restored only into a campaign whose Golden and

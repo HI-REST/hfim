@@ -263,18 +263,31 @@ class RegisterCampaign(BaseCampaign):
         """
         super().__init__(config_path, options)
 
-        # Automatic register selection disassembles the resolved ELF, which
-        # may only become available during setup. Explicit lists can be
-        # validated immediately.
+        # Automatic register selection disassembles the ELF, a Build output
+        # that setup() resolves (`hfim run` passes no elf_path in the
+        # config). Both auto forms wait for it; an explicit list is checked
+        # here.
         self._target_registers_cache: Optional[list[str]] = None
-        if str(self.fault_plan.target_registers or '').strip().lower() != "auto":
+        if not self._auto_registers_requested():
             _ = self._target_registers   # validate an explicit list eagerly
+
+    def _auto_registers_requested(self) -> bool:
+        """True for `auto_registers: true` and for `target_registers: auto`."""
+        if self.fault_plan.auto_registers:
+            return True
+        return str(self.fault_plan.target_registers or '').strip().lower() == "auto"
+
+    def _resolved_elf_path(self) -> Optional[str]:
+        """The ELF of this campaign: the config's elf_path, else the one setup() resolved."""
+        return self.fault_plan.elf_path or getattr(self, "elf_path", None)
 
     def _detect_arch(self) -> str:
         """Detect ELF architecture to select correct register set."""
         try:
             from fim.utils.elf_parser import detect_elf_arch
-            elf_path = self.fault_plan.elf_path or self.elf_path
+            elf_path = self._resolved_elf_path()
+            if not elf_path:
+                return 'riscv64'
             arch = detect_elf_arch(elf_path)
             return arch.get('name', 'riscv64')
         except Exception:
@@ -285,10 +298,11 @@ class RegisterCampaign(BaseCampaign):
         from fim.campaigns.base_campaign import CampaignSetupError
         from fim.utils.elf_parser import detect_elf_arch
 
-        elf_path = self.fault_plan.elf_path or self.elf_path
+        elf_path = self._resolved_elf_path()
         if not elf_path:
             raise CampaignSetupError(
-                "target_registers: auto needs an ELF path to disassemble"
+                "auto_registers needs the campaign's ELF to disassemble; it is "
+                "known once the campaign is set up (setup() resolves it)"
             )
 
         # A resolved simulator package ships the cross-target objdump and
