@@ -799,7 +799,7 @@ class CampaignRunner:
         report["identity"] = campaign_identity(
             getattr(prov, "_input_hashes", None) or {}, self.campaign_spec.fault_model,
             self.campaign_spec.backend, self.campaign_spec.multi_bit_count,
-            population.get("instants") or {})
+            population.get("instants") or {}, getattr(prov, "_artifacts", None) or {})
         write_sampling_json(self.output_dir, report)
         # faultlist.json lists what ran; the rest of the cap is the seed's.
         try:

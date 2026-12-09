@@ -305,14 +305,20 @@ def _load(run_dir: str) -> Dict[str, Any]:
 
 def campaign_identity(provenance_inputs: Mapping[str, Any], fault_model: Any,
                       backend: Any, multi_bit_count: Any,
-                      instants: Mapping[str, Any]) -> Dict[str, Any]:
+                      instants: Mapping[str, Any],
+                      artifacts: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
     """What must agree for separate campaigns to be strata of one
     population. Recorded in sampling.json when a campaign writes it."""
     bench = (provenance_inputs or {}).get("benchmark") or {}
-    golden = (provenance_inputs or {}).get("golden_run") or {}
+    # The golden is the artifact record the campaign ran against
+    # (provenance.json artifacts): its full key, else its short key.
+    arts = artifacts or {}
+    record = ((arts.get("records") or {}).get("golden") or {})
+    golden = (record.get("record_key_full") or arts.get("golden_key")
+              or ((provenance_inputs or {}).get("golden_run") or {}).get("trace_json"))
     return {
         "binary": bench.get("elf_image_sha256") or bench.get("elf_sha256"),
-        "golden": golden.get("trace_json"),
+        "golden": golden,
         "fault_model": fault_model,
         "backend": backend,
         "multi_bit_count": multi_bit_count,

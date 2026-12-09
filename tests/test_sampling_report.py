@@ -133,3 +133,13 @@ def test_target_specific_outcomes_are_reported_when_seen():
     assert rep["valid"] == 10
     assert rep["estimates"]["latent_clean"]["estimate"] == 0.3
     assert "tag_false_hit" not in rep["estimates"]
+
+
+def test_identity_reads_the_golden_artifact_record():
+    # provenance.json keeps the golden under artifacts, not inputs.
+    arts = {"golden_key": "466bea43350622f5",
+            "records": {"golden": {"record_key_full": "sha256:466bea"}}}
+    ident = campaign_identity({"benchmark": {"elf_image_sha256": "e"}}, "single_bit_flip",
+                              "qemu", 1, {"how": "icount"}, arts)
+    assert ident["golden"] == "sha256:466bea"
+    assert campaign_identity({}, "m", "qemu", 1, {}, {"golden_key": "k"})["golden"] == "k"
