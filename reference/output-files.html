@@ -455,6 +455,8 @@
       
         
       
+        
+      
     
     
     
@@ -1332,6 +1334,34 @@
     
   
     Fault classification
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/statistical-sampling.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Statistical sampling
   
 
     
@@ -2298,6 +2328,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#samplingjson" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        sampling.json
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#marker_readbackcsv" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2791,6 +2832,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#samplingjson" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        sampling.json
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#marker_readbackcsv" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2897,6 +2949,7 @@
 ├── provenance.json         inputs, tool versions and hashes
 ├── report.tsv              tab-separated summary, one line per injection
 ├── results.txt             human-readable summary
+├── sampling.json           only with a sampling: block
 ├── report.html             written by `hfim report`
 ├── marker_readback.csv     only with record_at_injection
 ├── infra_diagnostics/      only when a run never reached its injection point
@@ -2946,6 +2999,11 @@
 <td><code>results.txt</code></td>
 <td>always</td>
 <td>outcome table, per-register and per-hart breakdown, error margin. See <a href="#resultstxt">results.txt</a></td>
+</tr>
+<tr>
+<td><code>sampling.json</code></td>
+<td>campaigns with a <code>sampling:</code> block</td>
+<td>the stop rule, where and why the campaign stopped, each outcome's rate with its interval, the size of each zone, the campaign identity. See <a href="#samplingjson">sampling.json</a></td>
 </tr>
 <tr>
 <td><code>report.html</code></td>
@@ -3395,6 +3453,7 @@
 </tr>
 </tbody>
 </table>
+<p>With a <code>sampling:</code> block the campaign draws the whole cap and, when it stops, rewrites this file with the entries that ran: <code>faults</code> holds indices 0 to k - 1 and <code>num_injections</code> is k, the stop index. The entries after them are the ones the same seed draws, so they are not stored.</p>
 <h2 id="metadatajson">metadata.json<a class="headerlink" href="#metadatajson" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -3439,6 +3498,10 @@
 <tr>
 <td><code>expected_injections</code>, <code>partial</code></td>
 <td>parallel and server campaigns: the planned count, and whether rows are missing</td>
+</tr>
+<tr>
+<td><code>sampling</code></td>
+<td>campaigns with a <code>sampling:</code> block: the same object as <a href="#samplingjson">sampling.json</a>. <code>num_injections</code> stays the cap; <code>statistics</code> counts the rows that ran</td>
 </tr>
 </tbody>
 </table>
@@ -3579,8 +3642,139 @@
 <td><code>PROVENANCE</code></td>
 <td>campaign ID, date, benchmark, ELF, seed, fault model, targets; what ran: the simulator package with its form and image, the QEMU binary with its machine and CPU (on the hardware backend, the probe), and the GDB; injection mode and timeout</td>
 </tr>
+<tr>
+<td><code>STATISTICAL SAMPLING</code></td>
+<td>campaigns with a <code>sampling:</code> block: the rule, the stop index and reason, the <a href="glossary.html">valid rows</a> and the excluded ones, each outcome's rate and interval, the zones and their sizes, notes. See <a href="#samplingjson">sampling.json</a></td>
+</tr>
 </tbody>
 </table>
+<h2 id="samplingjson">sampling.json<a class="headerlink" href="#samplingjson" title="Permanent link">&para;</a></h2>
+<p>Written by a campaign with a <code>sampling:</code> block, in the campaign directory and as the <code>sampling</code> field of <code>metadata.json</code>. How the stop works is in <a href="../manual/statistical-sampling.html">Statistical sampling</a>. Trimmed from a real QEMU campaign that stopped at 400 of a cap of 2000:</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span>
+<span class="w">  </span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"margin"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.05</span><span class="p">,</span><span class="w"> </span><span class="nt">"confidence"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.95</span><span class="p">,</span><span class="w"> </span><span class="nt">"outcome"</span><span class="p">:</span><span class="w"> </span><span class="s2">"masked"</span><span class="p">,</span><span class="w"> </span><span class="nt">"min_injections"</span><span class="p">:</span><span class="w"> </span><span class="mi">100</span><span class="p">,</span>
+<span class="w">           </span><span class="nt">"batch"</span><span class="p">:</span><span class="w"> </span><span class="mi">50</span><span class="p">,</span><span class="w"> </span><span class="nt">"strata"</span><span class="p">:</span><span class="w"> </span><span class="s2">"by_size"</span><span class="p">,</span><span class="w"> </span><span class="nt">"interval"</span><span class="p">:</span><span class="w"> </span><span class="s2">"wilson"</span><span class="p">},</span>
+<span class="w">  </span><span class="nt">"cap"</span><span class="p">:</span><span class="w"> </span><span class="mi">2000</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"checkpoints"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="mi">100</span><span class="p">,</span><span class="w"> </span><span class="mi">150</span><span class="p">,</span><span class="w"> </span><span class="mi">200</span><span class="p">,</span><span class="w"> </span><span class="mi">250</span><span class="p">,</span><span class="w"> </span><span class="s2">"..."</span><span class="p">,</span><span class="w"> </span><span class="mi">2000</span><span class="p">],</span>
+<span class="w">  </span><span class="nt">"stop_index"</span><span class="p">:</span><span class="w"> </span><span class="mi">400</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"stop_reason"</span><span class="p">:</span><span class="w"> </span><span class="s2">"margin_reached"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"binding_outcome"</span><span class="p">:</span><span class="w"> </span><span class="s2">"masked"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"discarded_past_stop"</span><span class="p">:</span><span class="w"> </span><span class="mi">22</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"history"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+<span class="w">    </span><span class="p">{</span><span class="nt">"checkpoint"</span><span class="p">:</span><span class="w"> </span><span class="mi">350</span><span class="p">,</span><span class="w"> </span><span class="nt">"binding"</span><span class="p">:</span><span class="w"> </span><span class="s2">"masked"</span><span class="p">,</span><span class="w"> </span><span class="nt">"half_width"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.051115291876740465</span><span class="p">,</span><span class="w"> </span><span class="nt">"valid"</span><span class="p">:</span><span class="w"> </span><span class="mi">350</span><span class="p">},</span>
+<span class="w">    </span><span class="p">{</span><span class="nt">"checkpoint"</span><span class="p">:</span><span class="w"> </span><span class="mi">400</span><span class="p">,</span><span class="w"> </span><span class="nt">"binding"</span><span class="p">:</span><span class="w"> </span><span class="s2">"masked"</span><span class="p">,</span><span class="w"> </span><span class="nt">"half_width"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.047931807984955443</span><span class="p">,</span><span class="w"> </span><span class="nt">"valid"</span><span class="p">:</span><span class="w"> </span><span class="mi">400</span><span class="p">}</span>
+<span class="w">  </span><span class="p">],</span>
+<span class="w">  </span><span class="nt">"n"</span><span class="p">:</span><span class="w"> </span><span class="mi">400</span><span class="p">,</span><span class="w"> </span><span class="nt">"valid"</span><span class="p">:</span><span class="w"> </span><span class="mi">400</span><span class="p">,</span><span class="w"> </span><span class="nt">"excluded_framework_rows"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"counts"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"masked"</span><span class="p">:</span><span class="w"> </span><span class="mi">237</span><span class="p">,</span><span class="w"> </span><span class="nt">"sdc"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nt">"detected"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nt">"crash"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nt">"timeout"</span><span class="p">:</span><span class="w"> </span><span class="mi">163</span><span class="p">,</span><span class="w"> </span><span class="nt">"..."</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">},</span>
+<span class="w">  </span><span class="nt">"estimates"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="nt">"masked"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"estimate"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.5925</span><span class="p">,</span><span class="w"> </span><span class="nt">"lower"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.5436883047891221</span><span class="p">,</span><span class="w"> </span><span class="nt">"upper"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.639551920759033</span><span class="p">,</span>
+<span class="w">               </span><span class="nt">"half_width"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.047931807984955443</span><span class="p">,</span><span class="w"> </span><span class="nt">"method"</span><span class="p">:</span><span class="w"> </span><span class="s2">"wilson"</span><span class="p">,</span><span class="w"> </span><span class="nt">"n"</span><span class="p">:</span><span class="w"> </span><span class="mi">400</span><span class="p">,</span><span class="w"> </span><span class="nt">"successes"</span><span class="p">:</span><span class="w"> </span><span class="mi">237</span><span class="p">},</span>
+<span class="w">    </span><span class="nt">"sdc"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"estimate"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.0</span><span class="p">,</span><span class="w"> </span><span class="nt">"lower"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.0</span><span class="p">,</span><span class="w"> </span><span class="nt">"upper"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.009512294334296505</span><span class="p">,</span>
+<span class="w">            </span><span class="nt">"half_width"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.004756147167148252</span><span class="p">,</span><span class="w"> </span><span class="nt">"method"</span><span class="p">:</span><span class="w"> </span><span class="s2">"wilson"</span><span class="p">,</span><span class="w"> </span><span class="nt">"n"</span><span class="p">:</span><span class="w"> </span><span class="mi">400</span><span class="p">,</span><span class="w"> </span><span class="nt">"successes"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span>
+<span class="w">            </span><span class="nt">"rule_of_three_upper"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.007489330683884975</span><span class="p">}</span>
+<span class="w">  </span><span class="p">},</span>
+<span class="w">  </span><span class="nt">"population"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="nt">"zones"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"registers"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"sites"</span><span class="p">:</span><span class="w"> </span><span class="mi">6</span><span class="p">,</span><span class="w"> </span><span class="nt">"bits_per_site"</span><span class="p">:</span><span class="w"> </span><span class="mi">64</span><span class="p">,</span><span class="w"> </span><span class="nt">"what"</span><span class="p">:</span><span class="w"> </span><span class="s2">"x10, x11, x12, x13, x14, x15"</span><span class="p">,</span>
+<span class="w">                            </span><span class="nt">"faults_per_site"</span><span class="p">:</span><span class="w"> </span><span class="mi">64</span><span class="p">,</span><span class="w"> </span><span class="nt">"space"</span><span class="p">:</span><span class="w"> </span><span class="mi">384</span><span class="p">,</span><span class="w"> </span><span class="nt">"population"</span><span class="p">:</span><span class="w"> </span><span class="mi">340608</span><span class="p">}},</span>
+<span class="w">    </span><span class="nt">"instants"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"count"</span><span class="p">:</span><span class="w"> </span><span class="mi">887</span><span class="p">,</span><span class="w"> </span><span class="nt">"how"</span><span class="p">:</span><span class="w"> </span><span class="s2">"icount: instruction count uniform in [275, 1161]"</span><span class="p">},</span>
+<span class="w">    </span><span class="nt">"notes"</span><span class="p">:</span><span class="w"> </span><span class="p">[],</span><span class="w"> </span><span class="nt">"with_replacement"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span>
+<span class="w">  </span><span class="p">},</span>
+<span class="w">  </span><span class="nt">"leveugle_n_p05"</span><span class="p">:</span><span class="w"> </span><span class="mi">385</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"notes"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"one zone: strata has nothing to weight; the estimate is the simple random sample's"</span><span class="p">],</span>
+<span class="w">  </span><span class="nt">"identity"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="nt">"binary"</span><span class="p">:</span><span class="w"> </span><span class="s2">"elf-image-v1:7062fe6f28a69c95f656b4daedcc3d544f64d5b1a7698ff2ffb1c01e0f4611fd"</span><span class="p">,</span>
+<span class="w">    </span><span class="nt">"golden"</span><span class="p">:</span><span class="w"> </span><span class="s2">"sha256:466bea43350622f502cfcd052ea313285dab55ac30ec0022f18e0d49f10812f8"</span><span class="p">,</span>
+<span class="w">    </span><span class="nt">"fault_model"</span><span class="p">:</span><span class="w"> </span><span class="s2">"single_bit_flip"</span><span class="p">,</span><span class="w"> </span><span class="nt">"backend"</span><span class="p">:</span><span class="w"> </span><span class="s2">"qemu"</span><span class="p">,</span><span class="w"> </span><span class="nt">"multi_bit_count"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span>
+<span class="w">    </span><span class="nt">"injection_window"</span><span class="p">:</span><span class="w"> </span><span class="s2">"icount: instruction count uniform in [275, 1161]"</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">}</span>
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>rule</code></td>
+<td>the <code>sampling:</code> block with its defaults filled in</td>
+</tr>
+<tr>
+<td><code>cap</code></td>
+<td><code>num_injections</code></td>
+</tr>
+<tr>
+<td><code>checkpoints</code></td>
+<td>the injection counts where the stop is checked: <code>min_injections</code>, every <code>batch</code>, the cap</td>
+</tr>
+<tr>
+<td><code>stop_index</code></td>
+<td>k: the campaign's results are injections 1 to k</td>
+</tr>
+<tr>
+<td><code>stop_reason</code></td>
+<td><code>margin_reached</code>, <code>cap_reached</code>, <code>interrupted</code> (Ctrl-C), or <code>continue</code> when the run ended for another reason before the rule stopped it</td>
+</tr>
+<tr>
+<td><code>binding_outcome</code></td>
+<td>the monitored outcome with the widest interval at the last checkpoint</td>
+</tr>
+<tr>
+<td><code>discarded_past_stop</code></td>
+<td>injections that finished after index k; they are not in the results</td>
+</tr>
+<tr>
+<td><code>history</code></td>
+<td>one entry per checkpoint reached: the widest half-width and the valid rows it was computed on</td>
+</tr>
+<tr>
+<td><code>n</code>, <code>valid</code>, <code>excluded_framework_rows</code></td>
+<td>rows in the results, <a href="glossary.html">valid rows</a>, and the <code>unknown</code>, <code>infrastructure_failure</code> and error rows left out of the rates</td>
+</tr>
+<tr>
+<td><code>counts</code></td>
+<td>rows per outcome, over the valid rows</td>
+</tr>
+<tr>
+<td><code>estimates</code></td>
+<td>per outcome (<code>masked</code>, <code>sdc</code>, <code>detected</code>, <code>crash</code>, <code>timeout</code>, <code>failure</code>, and every other outcome the campaign produced): <code>estimate</code>, <code>lower</code>, <code>upper</code>, <code>half_width</code>, <code>method</code>, <code>n</code>, <code>successes</code>; <code>rule_of_three_upper</code> when <code>successes</code> is 0</td>
+</tr>
+<tr>
+<td><code>population.zones</code></td>
+<td>per zone: <code>sites</code>, <code>bits_per_site</code>, <code>faults_per_site</code> (C(bits, k) for a k-bit fault), <code>space</code> (sites x faults per site), <code>population</code> (space x instants), and <code>what</code> it measured. <code>sites</code> and <code>population</code> are <code>null</code> when HFIM cannot size the zone</td>
+</tr>
+<tr>
+<td><code>population.instants</code></td>
+<td>how many injection instants the window holds, and the window</td>
+</tr>
+<tr>
+<td><code>population.with_replacement</code></td>
+<td><code>sampling_with_replacement</code></td>
+</tr>
+<tr>
+<td><code>leveugle_n_p05</code></td>
+<td>the Leveugle sample size for this margin and confidence at p = 0.5</td>
+</tr>
+<tr>
+<td><code>leveugle_n_p05_finite</code></td>
+<td>without replacement, one zone of known size: the same with the finite-population correction</td>
+</tr>
+<tr>
+<td><code>stratified</code></td>
+<td>several zones of known size with <code>strata: by_size</code>: per outcome, the size-weighted estimate, its variance, effective n and interval</td>
+</tr>
+<tr>
+<td><code>notes</code></td>
+<td>what the estimate refers to, for example a <code>cache_lines: valid</code> conditioned population</td>
+</tr>
+<tr>
+<td><code>identity</code></td>
+<td>what two campaigns must share for <a href="../manual/statistical-sampling.html#combining-campaigns-into-one-total"><code>hfim sampling combine</code></a>: ELF image hash, golden record key, fault model, backend, <code>multi_bit_count</code>, injection window</td>
+</tr>
+</tbody>
+</table>
+<p>The campaign file, whose SHA-256 <code>provenance.json</code> records under <code>inputs.config</code>, holds the <code>sampling:</code> block; <code>provenance.json</code> has no field of its own for it.</p>
 <h2 id="marker_readbackcsv">marker_readback.csv<a class="headerlink" href="#marker_readbackcsv" title="Permanent link">&para;</a></h2>
 <p>One row per observable with <code>record_at_injection: true</code>, per injection. The value is read with the machine halted at the injection point, before the fault is applied.</p>
 <table>

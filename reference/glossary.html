@@ -455,6 +455,8 @@
       
         
       
+        
+      
     
     
     
@@ -1332,6 +1334,34 @@
     
   
     Fault classification
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/statistical-sampling.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Statistical sampling
   
 
     
@@ -2510,6 +2540,14 @@
 <td>A group of harts that GDB sees as one inferior. A board with more than one (<code>cpu.clusters</code>) has each attached separately. PolarFire has two: the E51, and the four U54s.</td>
 </tr>
 <tr>
+<td>confidence</td>
+<td><code>sampling.confidence</code>: the probability that the interval HFIM reports holds the true rate, 0.95 by default. A higher confidence widens the interval for the same number of injections. See <a href="../manual/statistical-sampling.html">Statistical sampling</a>.</td>
+</tr>
+<tr>
+<td>contiguous prefix</td>
+<td>The injections 1 to j that have all finished, with no gap. A sampled campaign decides whether to stop on this prefix only, so the decision does not depend on the number of workers or on how long each injection takes.</td>
+</tr>
+<tr>
 <td>crash</td>
 <td>Outcome. The program did not finish: exit code above 1, CPU exception, or a <code>crash_patterns</code> string on the console.</td>
 </tr>
@@ -2630,6 +2668,10 @@
 <td><code>integrity.manifest_hash</code> in <code>provenance.json</code>: one hash over every input, tool and parameter of the campaign.</td>
 </tr>
 <tr>
+<td>margin</td>
+<td><code>sampling.margin</code>: the largest half-width of the interval a sampled campaign accepts for its monitored outcome. 0.01 is plus or minus 1 percentage point. See <a href="../manual/statistical-sampling.html">Statistical sampling</a>.</td>
+</tr>
+<tr>
 <td>masked</td>
 <td>Outcome. The program finished and its observables equal the golden run.</td>
 </tr>
@@ -2694,6 +2736,14 @@
 <td>The Linux machine a physical board is plugged into. <code>board.yaml</code> lists what it needs under <code>hardware.host</code>; <code>hfim doctor</code> checks it and prints the command for each missing item. See <a href="../backends/hardware.html#the-station">Hardware backend</a>.</td>
 </tr>
 <tr>
+<td>stop index</td>
+<td>k, the injection count where a sampled campaign stops: the first of its checkpoints (<code>min_injections</code>, then every <code>batch</code>, then the cap) where the contiguous prefix gives a half-width of at most <code>margin</code>. The results hold injections 1 to k. Written as <code>stop_index</code> in <code>sampling.json</code>.</td>
+</tr>
+<tr>
+<td>stratum</td>
+<td>A zone of the fault space with a known size, estimated separately and weighted by its size in bits when <code>strata: by_size</code>. A campaign has one zone, except a <code>cache_level_sweep</code>, which has one per cache level; <a href="../manual/statistical-sampling.html#combining-campaigns-into-one-total"><code>hfim sampling combine</code></a> joins campaigns of different zones into one total.</td>
+</tr>
+<tr>
 <td>stuck-at</td>
 <td>Fault model that forces bits to 0 (<code>stuck_at_0</code>) or 1 (<code>stuck_at_1</code>).</td>
 </tr>
@@ -2720,6 +2770,10 @@
 <tr>
 <td>worker</td>
 <td>Runs an injection in a parallel campaign. On local QEMU and gem5 runs, <code>num_workers</code> or <code>--workers</code> sets the number of workers.</td>
+</tr>
+<tr>
+<td>zone</td>
+<td>See stratum.</td>
 </tr>
 </tbody>
 </table>

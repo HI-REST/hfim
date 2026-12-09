@@ -455,6 +455,8 @@
       
         
       
+        
+      
     
     
     
@@ -1332,6 +1334,34 @@
     
   
     Fault classification
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/statistical-sampling.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Statistical sampling
   
 
     
@@ -2242,6 +2272,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#statistical-sampling" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Statistical sampling
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#simulator" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2733,6 +2774,17 @@
     <span class="md-ellipsis">
       
         Execution
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#statistical-sampling" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Statistical sampling
       
     </span>
   </a>
@@ -3642,6 +3694,78 @@
 <td>all</td>
 <td>campaign log verbosity</td>
 <td></td>
+</tr>
+</tbody>
+</table>
+<h2 id="statistical-sampling">Statistical sampling<a class="headerlink" href="#statistical-sampling" title="Permanent link">&para;</a></h2>
+<p>With <code>sampling:</code>, <code>num_injections</code> is the cap: the campaign runs its faults in index order and stops at the first checkpoint where the interval of the monitored outcome is within the margin. Which other keys it combines with is in the decision matrix of <a href="../manual/statistical-sampling.html">Statistical sampling</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type / values</th>
+<th>Default</th>
+<th>Backends</th>
+<th>Meaning</th>
+<th>Manual</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>sampling.margin</code></td>
+<td>number in (0, 0.5)</td>
+<td><code>0.01</code></td>
+<td>QEMU, gem5, hardware</td>
+<td>stop when the interval half-width is at most this</td>
+<td><a href="../manual/statistical-sampling.html">Statistical sampling</a></td>
+</tr>
+<tr>
+<td><code>sampling.confidence</code></td>
+<td>number in (0, 1)</td>
+<td><code>0.95</code></td>
+<td>QEMU, gem5, hardware</td>
+<td>confidence of the interval</td>
+<td><a href="../manual/statistical-sampling.html">Statistical sampling</a></td>
+</tr>
+<tr>
+<td><code>sampling.outcome</code></td>
+<td><code>sdc</code>, <code>masked</code>, <code>detected</code>, <code>crash</code>, <code>timeout</code>, a target-specific outcome, <code>failure</code>, <code>all</code></td>
+<td><code>sdc</code></td>
+<td>QEMU, gem5, hardware</td>
+<td>the outcome whose rate decides the stop; <code>all</code> waits for every outcome</td>
+<td><a href="../manual/statistical-sampling.html">Statistical sampling</a></td>
+</tr>
+<tr>
+<td><code>sampling.min_injections</code></td>
+<td>integer &gt;= 1</td>
+<td><code>300</code></td>
+<td>QEMU, gem5, hardware</td>
+<td>first checkpoint</td>
+<td><a href="../manual/statistical-sampling.html">Statistical sampling</a></td>
+</tr>
+<tr>
+<td><code>sampling.batch</code></td>
+<td>integer &gt;= 1</td>
+<td><code>200</code></td>
+<td>QEMU, gem5, hardware</td>
+<td>injections between checkpoints</td>
+<td><a href="../manual/statistical-sampling.html">Statistical sampling</a></td>
+</tr>
+<tr>
+<td><code>sampling.strata</code></td>
+<td><code>none</code>, <code>by_size</code></td>
+<td><code>by_size</code></td>
+<td>QEMU, gem5, hardware</td>
+<td>weight zones by their size in bits; <code>neyman</code> is refused (needs a pilot, see <code>hfim sampling combine</code>)</td>
+<td><a href="../manual/statistical-sampling.html">Statistical sampling</a></td>
+</tr>
+<tr>
+<td><code>sampling.interval</code></td>
+<td><code>wilson</code>, <code>clopper_pearson</code></td>
+<td><code>wilson</code></td>
+<td>QEMU, gem5, hardware</td>
+<td>interval method</td>
+<td><a href="../manual/statistical-sampling.html">Statistical sampling</a></td>
 </tr>
 </tbody>
 </table>

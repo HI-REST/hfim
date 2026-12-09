@@ -2,226 +2,230 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
     <url>
          <loc>https://hi-rest.github.io/hfim/index.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/backends/index.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/backends/gem5.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/backends/hardware.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/backends/ovp.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/backends/qemu.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/backends/gem5-diagrams/index.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/boards/index.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/boards/nezha-c906-gem5.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/boards/nezha-c906.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/boards/polarfire-zephyr-hardware.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/boards/polarfire-zephyr.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/boards/diagrams/index.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/contributing/index.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/contributing/core-contracts.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/developers/index.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/developers/extensions.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/developers/internals.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/developers/server-administration.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/manual/index.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/manual/another-simulator.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/manual/campaign-configuration.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/manual/fault-classification.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/manual/multicore.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/manual/running-campaigns.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
+    </url>
+    <url>
+         <loc>https://hi-rest.github.io/hfim/manual/statistical-sampling.html</loc>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/manual/uninstalling.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/manual/updating.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/manual/writing-a-benchmark.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/manual/fault-models/index.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/manual/fault-models/combined.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/manual/fault-models/dram-error-models.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/manual/fault-models/multi-bit.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/manual/fault-models/single-bit-flip.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/manual/fault-models/stuck-at.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/manual/fault-targets/index.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/manual/fault-targets/branch-predictor.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/manual/fault-targets/cache-data.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/manual/fault-targets/cache-ecc.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/manual/fault-targets/cache-tags.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/manual/fault-targets/coherence.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/manual/fault-targets/csr.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/manual/fault-targets/dram.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/manual/fault-targets/load-store-queue.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/manual/fault-targets/memory.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/manual/fault-targets/nvm-tags.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/manual/fault-targets/physical-registers.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/manual/fault-targets/registers.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/manual/fault-targets/rename-map.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/manual/fault-targets/reorder-buffer.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/manual/fault-targets/ruby-controllers.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/manual/fault-targets/tlb.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/reference/index.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/reference/commands.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/reference/configuration-keys.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/reference/glossary.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
     <url>
          <loc>https://hi-rest.github.io/hfim/reference/output-files.html</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-09</lastmod>
     </url>
 </urlset>
