@@ -158,8 +158,8 @@ With `sampling:`, `num_injections` is the cap: the campaign runs its faults in i
 | `runtime` | `native`, `docker` | from the manifest | QEMU, gem5 | how the simulator package is run <!-- VERIFY: runtime as a campaign key; source reads config runtime in simulator_manifest.py --> | |
 | `qemu_path` | path | none | QEMU | QEMU binary, instead of a package; not with `simulator`. Without either, the toolchain profile for the ELF's architecture, then the machine default | [Which simulator](../manual/campaign-configuration.md#which-simulator) |
 | `gdb_path` | path | none | QEMU, hardware | GDB binary, instead of a package | [Which simulator](../manual/campaign-configuration.md#which-simulator) |
-| `gdb_port` | 1 to 65535 | `1234` | QEMU | GDB stub port; differs from `qmp_port` | |
-| `qmp_port` | 1 to 65535 | `4444` | QEMU | QMP port | |
+| `gdb_port` | 1 to 65535 | `1234` | QEMU | GDB stub port of a campaign with one worker; differs from `qmp_port`. Workers (`num_workers` above 1, Server workers) take free ports from the system for every QEMU launch instead | |
+| `qmp_port` | 1 to 65535 | `4444` | QEMU | QMP port of a campaign with one worker; workers take free ports from the system for every QEMU launch instead | |
 | `qemu_args` | list of strings | `[]` | QEMU | appended last to every QEMU command line, golden run included | [Firmware](../manual/campaign-configuration.md#a-board-that-boots-firmware) |
 | `arch` | `riscv64`, `riscv32`, ... | `riscv64` | all | architecture of the benchmark ELF | |
 | `elf_path` | path | `benchmarks/<benchmark>/build/<benchmark>_<arch>.elf` | all | benchmark ELF; with firmware, read for symbols only | [Firmware](../manual/campaign-configuration.md#a-board-that-boots-firmware) |

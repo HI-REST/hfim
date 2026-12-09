@@ -82,6 +82,15 @@ def alloc_free_tcp_port() -> int:
         s.close()
 
 
+
+def alloc_free_port_pair() -> Tuple[int, int]:
+    """Two distinct kernel-allocated free ports: (gdb, qmp)."""
+    gdb = alloc_free_tcp_port()
+    qmp = alloc_free_tcp_port()
+    while qmp == gdb:
+        qmp = alloc_free_tcp_port()
+    return gdb, qmp
+
 class QEMUController:
     """
     Manages a QEMU C906 instance with QMP and GDB server support.
@@ -294,6 +303,8 @@ class QEMUController:
         self._container_name = (
             f"hfim-qemu-{os.getpid()}-{self.qmp_port}-{uuid.uuid4().hex[:8]}")
         self._qmp_socket: Optional[socket.socket] = None
+        # The -name of the QEMU this controller launched last (start()).
+        self.launch_name: Optional[str] = None
         self._qmp_buffer = b""
         self._uart_output: List[str] = []
         self._reader_thread: Optional[threading.Thread] = None
@@ -607,9 +618,20 @@ class QEMUController:
         if self._process is not None:
             raise RuntimeError("QEMU is already running")
 
-        # Build QEMU command line
+        # Build QEMU command line. Every launch carries a name of its own,
+        # last so nothing in extra_args overrides it: _connect_qmp reads it
+        # back (query-name) before sending any command, so a QMP client that
+        # reached some other QEMU on this port (a concurrent campaign, a
+        # stale container) fails the start instead of driving that machine.
         cmd = self._build_qemu_command()
+        self.launch_name = f"hfim-{uuid.uuid4().hex[:16]}"
+        cmd += ["-name", self.launch_name]
         if self.docker_image:
+            # A container name per launch too: `--rm` removes the previous
+            # one asynchronously, and reusing its name while it is still
+            # being removed makes `docker run` exit 125.
+            self._container_name = (
+                f"hfim-qemu-{os.getpid()}-{self.launch_name[5:]}")
             cmd = self._build_docker_cmd(cmd)
 
         # Start QEMU process
@@ -743,6 +765,34 @@ class QEMUController:
                 raise QMPError(f"qmp_capabilities failed: {result}")
         except Exception as e:
             raise QMPError(f"Failed to negotiate QMP capabilities: {e}") from e
+        self._check_launch_identity()
+
+    def _check_launch_identity(self) -> None:
+        """The QMP peer must be the QEMU this controller launched.
+
+        A published port can answer for another machine: a concurrent
+        campaign's QEMU, or a container left from an earlier run, while
+        ours died binding the port (docker exits 125 with "port is already
+        allocated"). Commands sent there would quit or resume someone
+        else's run. The name given at launch is the proof; our own process
+        must also still be alive. Either failing is a start failure, which
+        the caller retries on fresh ports.
+        """
+        expected = getattr(self, "launch_name", None)
+        if not expected:
+            return
+        try:
+            got = (self._qmp_command("query-name").get("return") or {}).get("name")
+        except Exception as e:
+            raise QMPError(f"query-name failed: {e}") from e
+        if got != expected:
+            raise QMPError(
+                f"port {self.qmp_port} answers for another QEMU "
+                f"(name {got!r}, launched {expected!r})")
+        if self._process is not None and self._process.poll() is not None:
+            raise QMPError(
+                f"QEMU exited with code {self._process.returncode} while "
+                f"starting (QMP port {self.qmp_port})")
 
     def _qmp_receive(self, timeout: float = 10.0) -> Dict[str, Any]:
         """

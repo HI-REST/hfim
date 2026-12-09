@@ -30,6 +30,10 @@ class RunContext:
     # the kernel allocated (a stated 0, or any worker).
     gdb_port: Optional[int] = None
     qmp_port: Optional[int] = None
+    # True for a worker (threaded or distributed) and for a stated port 0:
+    # each QEMU launch takes new kernel-allocated ports, so no two runs on
+    # a host ever share one.
+    fresh_ports_per_launch: bool = False
     # The per-injection cap in seconds when the Setting says `timeout: auto`
     # (derived from the Golden's execution time).
     timeout_s: Optional[float] = None

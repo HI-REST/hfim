@@ -309,7 +309,8 @@ def test_teardown_cleans_up_resources(
     campaign.teardown()
 
     # Verify cleanup calls
-    mock_gdb_instance.disconnect.assert_called_once()
+    mock_gdb_instance.disconnect_without_detach.assert_called_once()
+    mock_gdb_instance.disconnect.assert_not_called()
     mock_qemu_instance.stop.assert_called_once()
 
 
@@ -976,6 +977,24 @@ output_dir: "results"
 # Test Hybrid Execution Model
 # ============================================================================
 
+def _exit_status_after_a_paused_start(mock_qemu, final=(True, 0)):
+    """A launched QEMU is paused (-S) and alive right after start(); it
+    reports `final` once the injection has run."""
+    state = {"just_started": False}
+
+    def start():
+        state["just_started"] = True
+
+    def exit_status():
+        if state["just_started"]:
+            state["just_started"] = False
+            return (False, None)
+        return final
+
+    mock_qemu.start.side_effect = start
+    mock_qemu.get_exit_status.side_effect = exit_status
+
+
 @patch('fim.campaigns.base_campaign.QEMUController')
 @patch('fim.campaigns.base_campaign.GDBController')
 @patch('fim.campaigns.base_campaign.CheckpointManager')
@@ -993,7 +1012,7 @@ def test_hybrid_model_starts_fresh_qemu_per_injection(
     # Mock components
     mock_qemu = Mock()
     mock_qemu.is_running.return_value = False
-    mock_qemu.get_exit_status.return_value = (True, 0)
+    _exit_status_after_a_paused_start(mock_qemu)
     mock_qemu.get_uart_output.return_value = "test output"
 
     mock_gdb = Mock()
@@ -1038,7 +1057,7 @@ def test_hybrid_model_cleanup_after_each_injection(
     # Mock components
     mock_qemu = Mock()
     mock_qemu.is_running.side_effect = [False, True, False, True, False, True, False]
-    mock_qemu.get_exit_status.return_value = (True, 0)
+    _exit_status_after_a_paused_start(mock_qemu)
     mock_qemu.get_uart_output.return_value = "test output"
 
     mock_gdb = Mock()
@@ -1054,9 +1073,10 @@ def test_hybrid_model_cleanup_after_each_injection(
     # Run campaign
     campaign.run()
 
-    # Verify GDB disconnect was called during cleanup
-    # (disconnect is called when is_connected returns True)
-    assert mock_gdb.disconnect.call_count >= 3
+    # Verify the GDB session ended during each cleanup, without a detach
+    # (a detach resumes the target)
+    assert mock_gdb.disconnect_without_detach.call_count >= 3
+    mock_gdb.disconnect.assert_not_called()
 
 
 @patch('fim.campaigns.base_campaign.QEMUController')
@@ -2904,6 +2924,7 @@ def test_qemu_start_retries_and_rerolls_ports_on_launch_failure(
         seen_ports.append((campaign.qemu.gdb_port, campaign.qemu.qmp_port))
         flaky_start()
     campaign.qemu.start.side_effect = start_side_effect
+    campaign.qemu.get_exit_status.return_value = (False, None)
     campaign._prepare_serial_feeder = Mock()
 
     # Non-icount path so we skip plugin/trigger setup; just exercise the loop.

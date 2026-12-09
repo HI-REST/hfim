@@ -295,7 +295,12 @@ class QEMUSimulatorController(SimulatorController):
     def cleanup(self) -> None:
         if self._gdb is not None:
             try:
-                self._gdb.disconnect()
+                # The QEMU is stopped below: end the session without the
+                # `detach` that would resume it first.
+                if self._qemu is not None:
+                    self._gdb.disconnect_without_detach()
+                else:
+                    self._gdb.disconnect()
             except Exception:
                 pass
             self._gdb = None
