@@ -52,7 +52,7 @@ OWNERS = ("fim/core/configuration/", "fim/utils/config.py",
           "fim/core/golden_view.py", "fim/core/classifier_view.py",
           "fim/core/results_view.py", "fim/core/machine_binding.py",
           "fim/campaigns/campaign_view.py", "fim/utils/board_view.py",
-          "fim/core/ovp_view.py")
+          "fim/core/ovp_view.py", "fim/campaigns/sampling_view.py")
 
 CONFIG_RECEIVER = re.compile(r"config|cfg|\bconf\b|lc\.config|loaded|merged", re.I)
 ENV_CALLS = {"os.environ.get", "os.getenv", "os.environ.setdefault", "_os.environ.get",

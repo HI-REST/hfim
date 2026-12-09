@@ -134,6 +134,20 @@ Backends column: **all** = QEMU, gem5 and hardware; **QEMU**, **gem5** = that ba
 | `continue_on_error` | boolean | `true` | all | continue the campaign after an injection that fails to run <!-- VERIFY: continue_on_error meaning inferred from run_campaign.py --> | |
 | `log_level` | `DEBUG`, `INFO`, `WARNING`, `ERROR` | `INFO` | all | campaign log verbosity | |
 
+## Statistical sampling
+
+With `sampling:`, `num_injections` is the cap: the campaign runs its faults in index order and stops at the first checkpoint where the interval of the monitored outcome is within the margin. Which other keys it combines with is in the decision matrix of [Statistical sampling](../manual/statistical-sampling.md).
+
+| Key | Type / values | Default | Backends | Meaning | Manual |
+|---|---|---|---|---|---|
+| `sampling.margin` | number in (0, 0.5) | `0.01` | QEMU, gem5, hardware | stop when the interval half-width is at most this | [Statistical sampling](../manual/statistical-sampling.md) |
+| `sampling.confidence` | number in (0, 1) | `0.95` | QEMU, gem5, hardware | confidence of the interval | [Statistical sampling](../manual/statistical-sampling.md) |
+| `sampling.outcome` | `sdc`, `masked`, `detected`, `crash`, `timeout`, a target-specific outcome, `failure`, `all` | `sdc` | QEMU, gem5, hardware | the outcome whose rate decides the stop; `all` waits for every outcome | [Statistical sampling](../manual/statistical-sampling.md) |
+| `sampling.min_injections` | integer >= 1 | `300` | QEMU, gem5, hardware | first checkpoint | [Statistical sampling](../manual/statistical-sampling.md) |
+| `sampling.batch` | integer >= 1 | `200` | QEMU, gem5, hardware | injections between checkpoints | [Statistical sampling](../manual/statistical-sampling.md) |
+| `sampling.strata` | `none`, `by_size` | `by_size` | QEMU, gem5, hardware | weight zones by their size in bits; `neyman` is refused (needs a pilot, see `hfim sampling combine`) | [Statistical sampling](../manual/statistical-sampling.md) |
+| `sampling.interval` | `wilson`, `clopper_pearson` | `wilson` | QEMU, gem5, hardware | interval method | [Statistical sampling](../manual/statistical-sampling.md) |
+
 ## Simulator
 
 | Key | Type / values | Default | Backends | Meaning | Manual |

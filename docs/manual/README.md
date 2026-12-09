@@ -10,6 +10,7 @@ If you are new to HFIM, read it in this order: [Campaign configuration](campaign
 | [Fault targets](fault-targets/README.md) | one page per target: registers, CSRs, memory, caches, DRAM, NVM, pipeline structures, coherence |
 | [Fault models](fault-models/README.md) | one page per model: single-bit flip, multi-bit, stuck-at, combinations, DRAM error models |
 | [Fault classification](fault-classification.md) | outcomes and the method that decides each |
+| [Statistical sampling](statistical-sampling.md) | stopping a campaign at a margin, zone weights, combining campaigns |
 | [Running campaigns](running-campaigns.md) | local, parallel workers, batches, checkpoints, server, replaying exact faults |
 | [Writing a benchmark](writing-a-benchmark.md) | `fim_init`, `fim_exit`, what a correct run produces, building |
 | [Multicore](multicore.md) | choosing the hart, memory per core, clusters |

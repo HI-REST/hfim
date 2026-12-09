@@ -374,6 +374,16 @@ async def submit(req: SubmitRequest):
             log.info("queue path unavailable (%s); running inline", reason)
     want_parallel = fleet_up and _use_parallel()
 
+    # A sampled campaign (`sampling:`) decides when to stop from the outcomes
+    # of a contiguous prefix of its faultlist, which one runner process
+    # sees and the per-injection fan-out does not. It runs as one job (its
+    # own workers in parallel), never fanned out: fanning out the cap would
+    # run every injection and defeat the stop.
+    from hfim_server.campaign_config import is_sampled  # noqa: PLC0415
+    if want_parallel and is_sampled(cfg):
+        log.info("campaign has sampling:; running it as one job, not fanned out")
+        want_parallel = False
+
     if want_parallel:
         from hfim_server.campaign_config import injection_count  # noqa: PLC0415
 

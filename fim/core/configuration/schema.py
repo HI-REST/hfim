@@ -231,6 +231,7 @@ _MODULES = {
     "results_view": "fim/core/results_view.py",
     "machine_binding": "fim/core/machine_binding.py",
     "campaign_view": "fim/campaigns/campaign_view.py",
+    "sampling_view": "fim/campaigns/sampling_view.py",
     "board_view": "fim/utils/board_view.py",
     "ovp_view": "fim/core/ovp_view.py",
 }
@@ -247,6 +248,9 @@ def _s(key, group, uses="", records="", **kw) -> Setting:
 # one).
 GEM5_CACHE_FIELDS = frozenset({"line_size", "l1i_size", "l1i_assoc", "l1d_size", "l1d_assoc",
                                "l2_enabled", "l2_size", "l2_assoc"})
+# The keys of a `sampling:` block (fim/campaigns/sampling_view.py).
+SAMPLING_FIELDS = frozenset({"margin", "confidence", "outcome", "min_injections",
+                             "batch", "strata", "interval"})
 RESULTS_FIELDS = frozenset({"save_per_injection", "save_uart_output", "save_register_dump",
                             "save_observable_state", "cleanup_injections"})
 
@@ -415,6 +419,7 @@ SETTINGS: Tuple[Setting, ...] = (
     _s("num_injections", IP, "campaign_view", required=True, batch_aliases=("injections",)),
     _s("ruby_target_addr", IP, "gem5_launch", backends=GEM5),
     _s("ruby_target_symbol", IP, "gem5_launch", backends=GEM5),
+    _s("sampling", IP, "sampling_view", type="map", fields=SAMPLING_FIELDS),
     _s("sampling_with_replacement", IP, "fault_plan", type="bool", default=True),
     _s("section", IP, "fault_plan", family="memory"),
     _s("seed", IP, "campaign_view", required=True),

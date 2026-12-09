@@ -21,7 +21,7 @@ import json
 from abc import ABC, abstractmethod
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Any, Optional, Tuple, List
+from typing import Dict, Any, Iterator, Optional, Tuple, List
 
 from fim.core.qemu_controller import QEMUController, qemu_kwargs_from_config, QMPError  # noqa: F401
 from fim.core import lifecycle as _lifecycle
@@ -2328,14 +2328,17 @@ class BaseCampaign(ABC):
         # identical to the serial path.
         num_workers = self.campaign_spec.num_workers
         prerun_cache: dict = {}
+        prerun = None
         if num_workers > 1 and num > 1:
-            prerun_cache = self._gem5_parallel_prerun(
-                fault_target=fault_target,
-                num_workers=num_workers,
-                timeout=timeout,
-            )
+            def prerun(specs):
+                return self._gem5_parallel_prerun(
+                    fault_target=fault_target,
+                    num_workers=num_workers,
+                    timeout=timeout,
+                    specs=specs,
+                )
 
-        for fault_spec in self.faultlist:
+        for fault_spec in self._gem5_specs(prerun_cache, prerun):
             injection_id = fault_spec.index + 1
 
             try:
@@ -2750,12 +2753,43 @@ class BaseCampaign(ABC):
         self.logger.info(f"{backend} replay complete: {len(self.results)} injections")
         return self.results
 
+    def _gem5_specs(self, prerun_cache: dict, prerun) -> Iterator["FaultSpec"]:
+        """The faultlist entries the gem5 loop runs, in index order.
+
+        Without `sampling:` it is the whole faultlist, prerun at once when
+        there are workers (as before). With it, the entries come one
+        checkpoint window at a time: the window is prerun, run, handed to
+        the SamplingController, and the next window starts only if the
+        controller did not stop. Every window ends on a checkpoint, so the
+        controller always decides on a complete prefix.
+        """
+        sampler = getattr(self, "_sampling_controller", None)
+        num = len(self.faultlist)
+        pos = 0
+        while pos < num:
+            if sampler is None:
+                end = num
+            else:
+                if sampler.stopped:
+                    return
+                end = min(num, max(sampler.next_checkpoint(), pos + 1))
+            chunk = self.faultlist[pos:end]
+            if prerun is not None:
+                prerun_cache.update(prerun(chunk))
+            for spec in chunk:
+                before = len(self.results)
+                yield spec
+                if sampler is not None and len(self.results) > before:
+                    sampler.record(spec.index, self.results[-1])
+            pos = end
+
     def _gem5_parallel_prerun(
         self,
         *,
         fault_target: str,
         num_workers: int,
         timeout: float,
+        specs: Optional[List["FaultSpec"]] = None,
     ) -> Dict[int, "InjectionRun"]:
         """Run all gem5 injections in parallel before the
         sequential consumer loop. Returns {injection_id: InjectionRun}.
@@ -2794,8 +2828,9 @@ class BaseCampaign(ABC):
         settings = sim.injection_settings()
         view = sim.view
 
+        faults = self.faultlist if specs is None else specs
         specs = []
-        for fs in self.faultlist:
+        for fs in faults:
             injection_id = fs.index + 1
             # fault_mask carries multi-bit OR-mask when
             # bit_positions is set, falls back to (1 << bit_position)

@@ -329,9 +329,17 @@ class ParallelExecutor:
         self,
         campaign: "BaseCampaign",
         faultlist: List["FaultSpec"],
+        sampler=None,
     ) -> List["InjectionResult"]:
         """
         Execute faultlist in parallel.
+
+        With `sampler` (a SamplingController, the campaign has `sampling:`)
+        the faultlist is the cap and workers pull indices from one queue in
+        index order instead of owning a fixed slice; the main thread hands
+        every result to the controller, which decides on the contiguous
+        prefix only and stops the queue. Without it the static partition
+        below is unchanged.
 
         Args:
             campaign:   Already-setup campaign instance.  Used for its config,
@@ -353,6 +361,9 @@ class ParallelExecutor:
         self.logger.info(f"Worker work dir: {work_dir}")
 
         try:
+            if sampler is not None:
+                return self._execute_sampled(campaign, faultlist, n, golden_qcow2,
+                                             work_dir, sampler)
             return self._execute(campaign, faultlist, n, golden_qcow2, work_dir)
         finally:
             # work_dir holds worker qcow2s - each worker deletes its own,
@@ -448,6 +459,94 @@ class ParallelExecutor:
         )
         return results
 
+    def _worker_qcow2s(self, campaign, n, golden_qcow2, work_dir) -> List[Optional[str]]:
+        if golden_qcow2:
+            self.logger.info(f"Copying qcow2 for {n} workers...")
+            return _setup_worker_qcow2s(golden_qcow2, n, work_dir)
+        return [None] * n
+
+    def _execute_sampled(
+        self,
+        campaign: "BaseCampaign",
+        faultlist: List["FaultSpec"],
+        n: int,
+        golden_qcow2: Optional[str],
+        work_dir: str,
+        sampler,
+    ) -> List["InjectionResult"]:
+        """Queue dispatch with the central stop check (sampling)."""
+        from fim.campaigns.sampling_runner import WORKERS_FAILED
+        qcow2_paths = self._worker_qcow2s(campaign, n, golden_qcow2, work_dir)
+        dispatch = SampledDispatch(faultlist, sampler)
+        collector = ResultCollector(total=len(faultlist))
+        results = {}
+        futures = []
+        with ThreadPoolExecutor(max_workers=n, thread_name_prefix="fim-worker") as pool:
+            for worker_id in range(n):
+                gdb_port, qmp_port = worker_ports(worker_id)
+                worker = _SampledWorker(
+                    worker_id=worker_id,
+                    campaign_class=type(campaign),
+                    config_path=campaign.config_path,
+                    fault_specs=[],
+                    collector=collector,
+                    gdb_port=gdb_port,
+                    qmp_port=qmp_port,
+                    qcow2_path=qcow2_paths[worker_id],
+                    shared_output_dir=campaign.output_dir,
+                    total_instructions=campaign.total_instructions,
+                    fim_init_icount=campaign.fim_init_icount,
+                    golden_key=campaign.run_context.golden_key,
+                    allow_stale=bool(campaign.run_context.allow_stale),
+                    dispatch=dispatch,
+                )
+                futures.append(pool.submit(worker.run))
+
+            # save_partial() reads campaign.results on Ctrl-C.
+            campaign.results = []
+            done = 0
+            try:
+                while True:
+                    try:
+                        item = collector._q.get(timeout=0.5)
+                    except queue.Empty:
+                        if all(f.done() for f in futures) and collector._q.empty():
+                            break
+                        continue
+                    if isinstance(item, tuple) and item[0] == "error":
+                        _, injection_id, error = item
+                        self.logger.warning(
+                            f"Worker error for injection {injection_id}: {error}")
+                        item = campaign._create_error_result(
+                            injection_id, str(error), outcome="infrastructure_failure")
+                    index = item.injection_id - 1
+                    results[index] = item
+                    campaign.results.append(item)
+                    sampler.record(index, item)
+                    done += 1
+                    if done % 50 == 0:
+                        self.logger.info(f"Progress: {done} done, next checkpoint "
+                                         f"{sampler.next_checkpoint()} of cap {len(faultlist)}")
+                    if sampler.stopped:
+                        dispatch.close()
+                    dispatch.wake()
+            except BaseException:
+                # Ctrl-C or a failure here: hand out nothing more, so leaving
+                # the pool waits only for the injections already running
+                # instead of the rest of the cap.
+                dispatch.close()
+                raise
+
+        for f in futures:
+            exc = f.exception()
+            if exc:
+                self.logger.error(f"Worker raised: {exc}")
+        if not sampler.stopped:
+            sampler.finish(WORKERS_FAILED)
+            self.logger.error("sampling: every worker exited before the stop; the "
+                              "estimate covers the contiguous prefix %d", sampler.stop_index)
+        return list(results.values())
+
     @staticmethod
     def _partition(lst: list, n: int) -> List[list]:
         """Split lst into n roughly-equal slices."""
@@ -508,3 +607,56 @@ class _WorkerWithSharedState(InjectionWorker):
         # Each worker reads the same trace.json the main campaign read.
 
         return campaign
+
+
+# ---------------------------------------------------------------------------
+# Queue dispatch for sampled campaigns
+# ---------------------------------------------------------------------------
+
+class SampledDispatch:
+    """Hands out faultlist entries in index order, at most one batch past
+    the controller's next checkpoint, and none once it has stopped."""
+
+    def __init__(self, faultlist: List["FaultSpec"], sampler):
+        self._faultlist = faultlist
+        self._sampler = sampler
+        self._next = 0
+        self._closed = False
+        self._cv = threading.Condition()
+
+    def take(self) -> Optional["FaultSpec"]:
+        with self._cv:
+            while True:
+                if (self._closed or self._sampler.stopped
+                        or self._next >= len(self._faultlist)):
+                    return None
+                if self._next < self._sampler.allowed_upto():
+                    spec = self._faultlist[self._next]
+                    self._next += 1
+                    return spec
+                self._cv.wait(timeout=0.5)
+
+    def wake(self) -> None:
+        with self._cv:
+            self._cv.notify_all()
+
+    def close(self) -> None:
+        with self._cv:
+            self._closed = True
+            self._cv.notify_all()
+
+
+class _SampledWorker(_WorkerWithSharedState):
+    """A worker that pulls its next entry from a SampledDispatch."""
+
+    def __init__(self, *args, dispatch: SampledDispatch, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.dispatch = dispatch
+
+    def _run_faults(self, campaign: "BaseCampaign") -> None:
+        while True:
+            spec = self.dispatch.take()
+            if spec is None:
+                return
+            self.fault_specs = [spec]
+            super()._run_faults(campaign)

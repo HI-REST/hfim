@@ -158,6 +158,11 @@ class CampaignRunner:
             self.campaign.faultlist = self.campaign.build_faultlist()
             self.campaign._save_faultlist(self.campaign.faultlist)
 
+            # Statistical fault injection: the faultlist above is the cap,
+            # drawn whole; the controller stops on a contiguous prefix.
+            sampler = self._make_sampler()
+            self.campaign._sampling_controller = sampler
+
             # campaign_start hook (failure
             # aborts before injection 1) + campaign coprocess spawn.
             _lc = getattr(self.campaign, 'lifecycle', None)
@@ -207,7 +212,8 @@ class CampaignRunner:
                     self.campaign.lifecycle = None
                     _lc = None
                 executor = ParallelExecutor(num_workers=num_workers)
-                results = executor.run(self.campaign, self.campaign.faultlist)
+                results = executor.run(self.campaign, self.campaign.faultlist,
+                                       sampler=sampler)
             else:
                 self.logger.info(
                     f"Starting sequential execution: {len(self.campaign.faultlist)} injections"
@@ -220,9 +226,13 @@ class CampaignRunner:
                 num_injections = len(self.campaign.faultlist)
                 for fault_spec in self.campaign.faultlist:
                     injection_id = fault_spec.index + 1
+                    if sampler is not None and sampler.stopped:
+                        break
                     try:
                         result = self.campaign._run_single_injection_from_spec(fault_spec)
                         results.append(result)
+                        if sampler is not None:
+                            sampler.record(fault_spec.index, result)
                         if _lc is not None:
                             _lc.injection_completed(injection_id)
                         if injection_id % 10 == 0 or injection_id == num_injections:
@@ -242,8 +252,13 @@ class CampaignRunner:
                             self.logger.warning(f"Injection {injection_id} failed: {e}")
                             results.append(self.campaign._create_error_result(injection_id, str(e)))
                             self.campaign._cleanup_injection()
+                            if sampler is not None:
+                                sampler.record(fault_spec.index, results[-1])
                         else:
                             raise
+
+            if sampler is not None:
+                results = self._sampled_results(sampler, results)
 
             execution_time = time.time() - start_time
 
@@ -385,6 +400,11 @@ class CampaignRunner:
         from fim.core.lifecycle import strip_for_fleet
         lifecycle_off = strip_for_fleet(self.config, self.logger)
         self.logger.info("Single-injection run: index=%d", index)
+        from fim.campaigns.sampling_view import sampling_rule
+        if sampling_rule(self.config) is not None:
+            self.logger.warning(
+                "sampling: a single index runs entry %d of the cap's faultlist; no stop "
+                "check applies to one injection", index)
         self.campaign = self._create_campaign()
         self._pass_run_flags()
         self.campaign.run_context.lifecycle_off = lifecycle_off
@@ -674,6 +694,22 @@ class CampaignRunner:
         Args:
             results: List of InjectionResult objects.
         """
+        self._apply_classification(results)
+
+        # Count classifications
+        outcome_counts = {}
+        for result in results:
+            outcome = result.outcome or "unknown"
+            outcome_counts[outcome] = outcome_counts.get(outcome, 0) + 1
+
+        self.logger.info("Outcome classification complete:")
+        for outcome, count in sorted(outcome_counts.items()):
+            percentage = (count / len(results)) * 100
+            self.logger.info(f"  {outcome.upper()}: {count} ({percentage:.1f}%)")
+
+    def _apply_classification(self, results: List) -> None:
+        """The classifier and the outcome overrides, with no logging: the
+        sampled campaign's stop check calls it once per injection."""
         # Use batch classification for efficiency
         self.classifier.classify_batch(results)
 
@@ -695,16 +731,82 @@ class CampaignRunner:
             # Tag-array parity verdict.
             override_outcome_for_tag_parity(r)
 
-        # Count classifications
-        outcome_counts = {}
-        for result in results:
-            outcome = result.outcome or "unknown"
-            outcome_counts[outcome] = outcome_counts.get(outcome, 0) + 1
+    # -- statistical fault injection ----------------------------------------
 
-        self.logger.info("Outcome classification complete:")
-        for outcome, count in sorted(outcome_counts.items()):
-            percentage = (count / len(results)) * 100
-            self.logger.info(f"  {outcome.upper()}: {count} ({percentage:.1f}%)")
+    def _make_sampler(self):
+        """The SamplingController of a campaign with `sampling:`, else None.
+        Without the block nothing below runs and the campaign is unchanged."""
+        from fim.campaigns.sampling_view import describe, sampling_rule
+        rule = sampling_rule(self.config)
+        if rule is None:
+            return None
+        from fim.analysis.sampling_report import campaign_population
+        from fim.campaigns.sampling_runner import SamplingController, classify_copy
+        population = campaign_population(self.campaign, self.config)
+        self._sampling_population = population
+        from fim.analysis.sampling_report import zone_name
+        zones = population.get("zones") or {}
+        faultlist = self.campaign.faultlist
+        zone_of = None
+        sizes = {k: v.get("space") for k, v in zones.items()}
+        if len(zones) > 1 and rule.strata == "by_size":
+            if all(sizes.values()):
+                names = list(zones)
+
+                def zone_of(i, _fl=faultlist, _names=names):
+                    return zone_name(_fl[i].target_name, _names)
+            else:
+                self.logger.warning(
+                    "sampling: the size of a zone is not known (%s); the stop check "
+                    "pools the zones", {k: v for k, v in sizes.items() if not v})
+        finite = (self.fault_plan.sampling_with_replacement is False
+                  and all(z.get("population") for z in zones.values()))
+        self.logger.info(describe(rule))
+        return SamplingController(
+            rule, classify_copy(self._apply_classification), zone_of,
+            sizes if zone_of else None, finite_population=finite)
+
+    def _sampled_results(self, sampler, results: List) -> List:
+        """Close the sampled campaign and keep the rows of its prefix
+        0..k-1 only. Rows that ran past the stop index are discarded."""
+        if not sampler.stopped:
+            sampler.finish()
+        k = sampler.stop_index
+        kept = [r for r in results if r.injection_id - 1 < k]
+        kept.sort(key=lambda r: r.injection_id)
+        self.campaign.faultlist = self.campaign.faultlist[:k]
+        d = sampler.decision
+        self.logger.info("sampling: %s at %d of the cap %d (%d discarded past it)",
+                         d.reason, k, sampler.rule.cap, sampler.discarded)
+        return kept
+
+    def _write_sampling(self, results: List, reason: Optional[str] = None) -> Optional[dict]:
+        """sampling.json, and the block metadata.json carries: the rule, the
+        stop index and reason, the population of every zone and each
+        outcome's estimate with its interval."""
+        sampler = getattr(getattr(self, "campaign", None), "_sampling_controller", None)
+        if sampler is None:
+            return None
+        from fim.analysis.sampling_report import sampling_report, write_sampling_json
+        if reason is not None and not sampler.stopped:
+            sampler.finish(reason)
+        population = getattr(self, "_sampling_population", None) or {}
+        report = sampling_report(
+            sampler.record_dict(), [r.outcome for r in results], population,
+            [str(r.target_name) for r in results], self.config)
+        from fim.analysis.sampling_report import campaign_identity
+        prov = getattr(self, "provenance", None)
+        report["identity"] = campaign_identity(
+            getattr(prov, "_input_hashes", None) or {}, self.campaign_spec.fault_model,
+            self.campaign_spec.backend, self.campaign_spec.multi_bit_count,
+            population.get("instants") or {}, getattr(prov, "_artifacts", None) or {})
+        write_sampling_json(self.output_dir, report)
+        # faultlist.json lists what ran; the rest of the cap is the seed's.
+        try:
+            self.campaign._save_faultlist(self.campaign.faultlist)
+        except Exception as e:  # the estimate is written; the list is a convenience
+            self.logger.warning("sampling: faultlist.json not rewritten: %s", e)
+        return report
 
     def _save_fleet_faultlist(self, shared_campaign_id: Optional[str]) -> None:
         """faultlist.json for a fleet campaign, which has no setup of its own
@@ -813,6 +915,16 @@ class CampaignRunner:
             self.classifier.classify_batch(results)
         except Exception:
             pass  # outcomes already on the rows are what get written
+        sampler = getattr(campaign, "_sampling_controller", None)
+        if sampler is not None:
+            # Only the contiguous prefix is a sample; an interrupted run is
+            # not stopped by the rule and says so.
+            from fim.analysis.sampling import contiguous_prefix
+            k = contiguous_prefix({r.injection_id - 1: r for r in results})
+            results = sorted((r for r in results if r.injection_id - 1 < k),
+                             key=lambda r: r.injection_id)
+            if not sampler.stopped:
+                sampler.finish("interrupted")
         self._save_results(results)
         try:
             self._save_tsv_report(results)
@@ -910,6 +1022,10 @@ class CampaignRunner:
         target = self._build_target_block(results)
         if target is not None:
             metadata['target'] = target
+
+        sampling = self._write_sampling(results)
+        if sampling is not None:
+            metadata['sampling'] = sampling
 
         with open(metadata_path, 'w') as f:
             json.dump(metadata, f, indent=2)
@@ -1230,6 +1346,14 @@ class CampaignRunner:
         ran = getattr(getattr(self, "campaign", None), "resolved_simulator", None)
         txt_path = write_results_txt(self.output_dir, self.campaign_id, self.config, results,
                                      self.classifier.get_statistics(results), ran)
+        sampling_path = os.path.join(self.output_dir, "sampling.json")
+        if getattr(getattr(self, "campaign", None), "_sampling_controller", None) is not None \
+                and os.path.isfile(sampling_path):
+            from fim.analysis.sampling_report import format_text
+            with open(sampling_path) as f:
+                section = format_text(json.load(f))
+            with open(txt_path, "a") as f:
+                f.write(section)
         self.logger.info(f"Results summary saved to: {txt_path}")
 
 
