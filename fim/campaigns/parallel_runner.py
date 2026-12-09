@@ -502,29 +502,40 @@ class ParallelExecutor:
                 )
                 futures.append(pool.submit(worker.run))
 
+            # save_partial() reads campaign.results on Ctrl-C.
+            campaign.results = []
             done = 0
-            while True:
-                try:
-                    item = collector._q.get(timeout=0.5)
-                except queue.Empty:
-                    if all(f.done() for f in futures) and collector._q.empty():
-                        break
-                    continue
-                if isinstance(item, tuple) and item[0] == "error":
-                    _, injection_id, error = item
-                    self.logger.warning(f"Worker error for injection {injection_id}: {error}")
-                    item = campaign._create_error_result(
-                        injection_id, str(error), outcome="infrastructure_failure")
-                index = item.injection_id - 1
-                results[index] = item
-                sampler.record(index, item)
-                done += 1
-                if done % 50 == 0:
-                    self.logger.info(f"Progress: {done} done, next checkpoint "
-                                     f"{sampler.next_checkpoint()} of cap {len(faultlist)}")
-                if sampler.stopped:
-                    dispatch.close()
-                dispatch.wake()
+            try:
+                while True:
+                    try:
+                        item = collector._q.get(timeout=0.5)
+                    except queue.Empty:
+                        if all(f.done() for f in futures) and collector._q.empty():
+                            break
+                        continue
+                    if isinstance(item, tuple) and item[0] == "error":
+                        _, injection_id, error = item
+                        self.logger.warning(
+                            f"Worker error for injection {injection_id}: {error}")
+                        item = campaign._create_error_result(
+                            injection_id, str(error), outcome="infrastructure_failure")
+                    index = item.injection_id - 1
+                    results[index] = item
+                    campaign.results.append(item)
+                    sampler.record(index, item)
+                    done += 1
+                    if done % 50 == 0:
+                        self.logger.info(f"Progress: {done} done, next checkpoint "
+                                         f"{sampler.next_checkpoint()} of cap {len(faultlist)}")
+                    if sampler.stopped:
+                        dispatch.close()
+                    dispatch.wake()
+            except BaseException:
+                # Ctrl-C or a failure here: hand out nothing more, so leaving
+                # the pool waits only for the injections already running
+                # instead of the rest of the cap.
+                dispatch.close()
+                raise
 
         for f in futures:
             exc = f.exception()

@@ -224,3 +224,30 @@ def test_gem5_loop_without_sampling_is_one_window():
     windows = []
     out = list(BaseCampaign._gem5_specs(fake, {}, lambda c: windows.append(len(c)) or {}))
     assert windows == [7] and [s.index for s in out] == list(range(7))
+
+
+def test_interrupt_stops_handing_out_work(monkeypatch):
+    """Ctrl-C in the collect loop closes the queue: the pool drains the
+    injections already running, not the rest of the cap, and the results
+    so far are on campaign.results for save_partial()."""
+    rule = SamplingRule(margin=0.001, outcome="crash", min_injections=200, batch=100,
+                        cap=len(OUTCOMES))
+    _FakeCampaign.started = []
+    main = _FakeCampaign("cfg.yaml")
+    sampler = _controller(rule)
+    real_record = sampler.record
+    seen = []
+
+    def record(index, result, outcome=None):
+        seen.append(index)
+        if len(seen) == 30:
+            raise KeyboardInterrupt
+        return real_record(index, result, outcome)
+
+    monkeypatch.setattr(sampler, "record", record)
+    fl = [SimpleNamespace(index=i) for i in range(len(OUTCOMES))]
+    with pytest.raises(KeyboardInterrupt):
+        ParallelExecutor(4).run(main, fl, sampler=sampler)
+    # Without the close the workers ran up to the allowed window (300 here).
+    assert len(_FakeCampaign.started) < 30 + 2 * 4
+    assert len(main.results) == 30
