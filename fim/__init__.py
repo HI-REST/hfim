@@ -11,7 +11,7 @@ A comprehensive fault injection framework for RISC-V C906 QEMU simulation.
 # subpackage (one that runs as a different OS user) does not drag in the whole core chain -- that chain opens the
 # shared logs/fim.log at import time and dies with PermissionError when
 # the importing user does not own the FIM tree.
-__version__ = "1.18.0"
+__version__ = "1.18.1"
 
 DOCS_URL = f"https://github.com/HI-REST/hfim/blob/v{__version__}/docs"
 
