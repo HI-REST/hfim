@@ -31,7 +31,8 @@ Architecture
 Each InjectionWorker:
   - Receives a BaseCampaign *class* + config_path + port offsets
   - Instantiates its own campaign (own QEMU/GDB/state)
-  - Overrides gdb_port / qmp_port / snapshot_file in its config copy
+  - Takes fresh kernel-allocated gdb/qmp ports for every QEMU it launches,
+    and its private snapshot file
   - Calls _run_single_injection_from_spec() for each assigned fault
   - Pushes results to the shared queue
   - Cleans up its qcow2 on exit
@@ -67,20 +68,14 @@ logger = logging.getLogger("fim.parallel")
 
 
 # ---------------------------------------------------------------------------
-# Port allocation
+# Ports
 # ---------------------------------------------------------------------------
-
-# Base port offsets per worker.  Worker i gets:
-#   gdb_port  = base_gdb  + i
-#   qmp_port  = base_qmp  + i
-# We leave gaps of 200 so a 32-worker run occupies 1234-1266 and 4444-4476.
-_BASE_GDB_PORT = 1234
-_BASE_QMP_PORT = 4444
-
-
-def worker_ports(worker_id: int, base_gdb: int = _BASE_GDB_PORT,
-                 base_qmp: int = _BASE_QMP_PORT):
-    return base_gdb + worker_id, base_qmp + worker_id
+# A worker has no ports of its own. Its campaign asks the kernel for a free
+# gdb and qmp port right before each QEMU launch (RunContext.
+# fresh_ports_per_launch), so workers of campaigns running at the same time
+# on one host, or of other users, never share a port. Fixed base-plus-index
+# ports did: worker k of every concurrent campaign got the same pair, and one
+# campaign's controller then quit or resumed another campaign's QEMU.
 
 
 # ---------------------------------------------------------------------------
@@ -215,8 +210,6 @@ class InjectionWorker:
         config_path: str,
         fault_specs: List["FaultSpec"],
         collector: ResultCollector,
-        gdb_port: int,
-        qmp_port: int,
         qcow2_path: Optional[str],
     ):
         self.worker_id = worker_id
@@ -224,8 +217,6 @@ class InjectionWorker:
         self.config_path = config_path
         self.fault_specs = fault_specs
         self.collector = collector
-        self.gdb_port = gdb_port
-        self.qmp_port = qmp_port
         self.qcow2_path = qcow2_path
         self.logger = logging.getLogger(f"fim.parallel.worker.{worker_id}")
 
@@ -259,15 +250,13 @@ class InjectionWorker:
 
     def _build_campaign(self) -> "BaseCampaign":
         """
-        Instantiate campaign with patched ports and private qcow2.
+        Instantiate campaign with per-launch ports and private qcow2.
 
-        The ports and the qcow2 are Run Facts of this worker: they go into
-        the campaign's RunContext before setup(), never into its
-        configuration.
+        Both are Run Facts of this worker: they go into the campaign's
+        RunContext before setup(), never into its configuration.
         """
         campaign = self.campaign_class(self.config_path)
-        campaign.run_context.gdb_port = self.gdb_port
-        campaign.run_context.qmp_port = self.qmp_port
+        campaign.run_context.fresh_ports_per_launch = True
 
         # Point campaign to worker's private qcow2 so it doesn't copy the
         # golden again (setup() would overwrite our path otherwise).
@@ -427,15 +416,12 @@ class ParallelExecutor:
         futures = []
         with ThreadPoolExecutor(max_workers=n, thread_name_prefix="fim-worker") as pool:
             for worker_id in range(n):
-                gdb_port, qmp_port = worker_ports(worker_id)
                 worker = _WorkerWithSharedState(
                     worker_id=worker_id,
                     campaign_class=campaign_class,
                     config_path=config_path,
                     fault_specs=slices[worker_id],
                     collector=collector,
-                    gdb_port=gdb_port,
-                    qmp_port=qmp_port,
                     qcow2_path=qcow2_paths[worker_id],
                     shared_output_dir=shared_output_dir,
                     total_instructions=total_instructions,
@@ -483,15 +469,12 @@ class ParallelExecutor:
         futures = []
         with ThreadPoolExecutor(max_workers=n, thread_name_prefix="fim-worker") as pool:
             for worker_id in range(n):
-                gdb_port, qmp_port = worker_ports(worker_id)
                 worker = _SampledWorker(
                     worker_id=worker_id,
                     campaign_class=type(campaign),
                     config_path=campaign.config_path,
                     fault_specs=[],
                     collector=collector,
-                    gdb_port=gdb_port,
-                    qmp_port=qmp_port,
                     qcow2_path=qcow2_paths[worker_id],
                     shared_output_dir=campaign.output_dir,
                     total_instructions=campaign.total_instructions,

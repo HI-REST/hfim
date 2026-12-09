@@ -82,6 +82,15 @@ def alloc_free_tcp_port() -> int:
         s.close()
 
 
+
+def alloc_free_port_pair() -> Tuple[int, int]:
+    """Two distinct kernel-allocated free ports: (gdb, qmp)."""
+    gdb = alloc_free_tcp_port()
+    qmp = alloc_free_tcp_port()
+    while qmp == gdb:
+        qmp = alloc_free_tcp_port()
+    return gdb, qmp
+
 class QEMUController:
     """
     Manages a QEMU C906 instance with QMP and GDB server support.

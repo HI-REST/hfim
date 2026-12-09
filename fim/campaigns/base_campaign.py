@@ -1229,7 +1229,7 @@ class BaseCampaign(ABC):
             # collide, and a stale QEMU holding 1234 cannot wedge a new run.
             # The single-process student path (gdb_port: 1234, no
             # worker env) keeps its fixed ports unchanged.
-            from fim.core.qemu_controller import alloc_free_tcp_port
+            from fim.core.qemu_controller import alloc_free_port_pair
             # The ports are Run Facts: the stated ones, those a parallel
             # worker was handed (run.gdb_port), or ones the kernel allocated.
             from fim.core.configuration.run_context import in_parallel_worker
@@ -1238,15 +1238,12 @@ class BaseCampaign(ABC):
                 self.run_context.gdb_port = self.campaign_spec.gdb_port
             if self.run_context.qmp_port is None:
                 self.run_context.qmp_port = self.campaign_spec.qmp_port
-            if _parallel_ctx or self.run_context.gdb_port == 0:
-                self.run_context.gdb_port = alloc_free_tcp_port()
-            if _parallel_ctx or self.run_context.qmp_port == 0:
-                _qmp = alloc_free_tcp_port()
-                # QEMUController rejects gdb_port == qmp_port; reroll on the
-                # vanishingly rare clash.
-                while _qmp == self.run_context.gdb_port:
-                    _qmp = alloc_free_tcp_port()
-                self.run_context.qmp_port = _qmp
+            if (_parallel_ctx or self.run_context.gdb_port == 0
+                    or self.run_context.qmp_port == 0):
+                self.run_context.fresh_ports_per_launch = True
+            if self.run_context.fresh_ports_per_launch:
+                (self.run_context.gdb_port,
+                 self.run_context.qmp_port) = alloc_free_port_pair()
 
             # Initialize QEMU controller
             self.logger.info(
@@ -2160,22 +2157,28 @@ class BaseCampaign(ABC):
         # tally. Retry a bounded number of times, tearing down the half-dead
         # process between attempts. Only a failure that survives every attempt
         # is a real infrastructure failure.
-        # The dominant start failure is a port-allocation TOCTOU race: the gdb
-        # and qmp ports are picked via bind(0)->close(), and under many parallel
-        # workers a second QEMU (or worker) can grab the same port in the window
-        # before this QEMU binds it, so QEMU exits immediately with code 1. The
-        # ports are chosen once at controller init, so a plain restart would
-        # retry the SAME collided port -- we must reroll fresh ports on each
-        # attempt. Only a failure that survives every attempt is a real infra
-        # failure.
-        from fim.core.qemu_controller import alloc_free_tcp_port
+        # A start that fails for a port reason is a start failure, never a
+        # data point: QEMU exits 1 when it cannot bind natively, docker exits
+        # 125 when the port is already published, and a QMP peer that is not
+        # the QEMU we launched (QEMUController._check_launch_identity) means
+        # the port answered for someone else's machine. Each attempt takes
+        # fresh kernel-allocated ports: a run whose ports are its own (a
+        # worker, or a stated port 0) takes them before every launch, so a
+        # long campaign never keeps a port another run may have taken since.
         self.logger.debug("Starting fresh QEMU instance")
         start_attempts = 3
         last_err = None
         for attempt in range(1, start_attempts + 1):
+            if attempt > 1 or self.run_context.fresh_ports_per_launch:
+                self._take_fresh_ports()
             try:
                 self.qemu.start()
                 time.sleep(0.5)  # Allow QEMU to initialize
+                exited, code = self.qemu.get_exit_status()
+                if exited:
+                    raise RuntimeError(
+                        f"QEMU exited with code {code} right after starting "
+                        f"(gdb port {self.qemu.gdb_port}, qmp port {self.qemu.qmp_port})")
                 last_err = None
                 break
             except Exception as e:
@@ -2189,20 +2192,6 @@ class BaseCampaign(ABC):
                 except Exception:
                     pass
                 if attempt < start_attempts:
-                    # Reroll ports so the next attempt can't reuse a collided one.
-                    new_gdb = alloc_free_tcp_port()
-                    new_qmp = alloc_free_tcp_port()
-                    while new_qmp == new_gdb:
-                        new_qmp = alloc_free_tcp_port()
-                    self.qemu.gdb_port = new_gdb
-                    self.qemu.qmp_port = new_qmp
-                    self.run_context.gdb_port = new_gdb
-                    self.run_context.qmp_port = new_qmp
-                    # The GDB controller was built with the original port; it
-                    # connects AFTER this method returns, so point it at the
-                    # rerolled gdb port or it would dial the stale one.
-                    if self.gdb is not None:
-                        self.gdb.port = new_gdb
                     time.sleep(0.5 * attempt)
         if last_err is not None:
             raise CampaignExecutionError(
@@ -2212,6 +2201,19 @@ class BaseCampaign(ABC):
 
         # Prepare serial feeder command (launched later, right before execution)
         self._prepare_serial_feeder(injection_id=injection_id)
+
+    def _take_fresh_ports(self) -> None:
+        """Give the next QEMU launch new kernel-allocated gdb and qmp ports,
+        on the QEMU controller, the GDB controller (which connects after the
+        launch) and the RunContext alike."""
+        from fim.core.qemu_controller import alloc_free_port_pair
+        gdb_port, qmp_port = alloc_free_port_pair()
+        self.qemu.gdb_port = gdb_port
+        self.qemu.qmp_port = qmp_port
+        self.run_context.gdb_port = gdb_port
+        self.run_context.qmp_port = qmp_port
+        if self.gdb is not None:
+            self.gdb.port = gdb_port
 
     def _connect_gdb_for_injection(self) -> None:
         """
