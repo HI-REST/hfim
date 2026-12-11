@@ -17,6 +17,7 @@ import uuid
 from typing import Optional, Dict, Any, List, Tuple, Union
 from pygdbmi.gdbcontroller import GdbController
 
+from fim.core.startup import startup_timeout as _startup_timeout
 from fim.utils.coredump import disable_core_dumps
 from fim.utils.logger import get_logger
 from fim.utils.register_width import expected_readback
@@ -143,6 +144,7 @@ class GDBController:
         docker_image: Optional[str] = None,
         mi_async: bool = False,
         docker_mounts: Optional[List[str]] = None,
+        startup_timeout: Optional[float] = None,
     ):
         """
         Initialize GDB controller.
@@ -161,6 +163,10 @@ class GDBController:
                        GDB container -- the ELF, whose symbols GDB reads.
             port: GDB server port (default: 1234).
             timeout: Command timeout in seconds (default: 5.0).
+            startup_timeout: seconds connect() may wait for GDB to come up
+                  and attach (default: HFIM_STARTUP_TIMEOUT, else 180). A
+                  slow start is waited for; only a start that never comes
+                  fails. See fim/core/startup.py.
             arch: Target architecture for register validation
                   ("riscv64", "riscv32", "aarch64", "arm"). Default: "riscv64".
             xlen: Explicit effective RISC-V GPR width override (32 or 64).
@@ -204,6 +210,8 @@ class GDBController:
         self.host = host
         self.port = port
         self.timeout = timeout
+        self.startup_timeout = (startup_timeout if startup_timeout is not None
+                                else _startup_timeout())
         self.arch = arch
         self.xlen = xlen
         self.firmware_boot = firmware_boot
@@ -442,11 +450,15 @@ class GDBController:
             disable_core_dumps()
             self._gdbmi = GdbController(command=self._gdb_command())
 
-            # Wait for GDB to be ready. Starting a container costs more
-            # than exec'ing a local binary, and pygdbmi's first command
-            # against a not-yet-listening process fails without raising,
-            # which surfaces much later as "Not connected to GDB server".
-            time.sleep(3.0 if self.docker_image else 0.5)
+            # One budget for the whole start-up: GDB coming up, loading
+            # the ELF and attaching. Each step waits for its real answer
+            # within what is left of it, so a slow start is waited for and
+            # a failing one (the process exits, GDB answers ^error) still
+            # reports at once. A fixed sleep plus the 5 s command timeout
+            # lost the injection whenever `docker run` took longer than
+            # 8 s, which a loaded Docker daemon does (measured 7 to 22 s).
+            deadline = time.monotonic() + self.startup_timeout
+            self._wait_until_gdb_speaks(deadline)
 
             # mi-async must be enabled BEFORE the target is
             # connected (gdb rejects "set mi-async on" while an inferior
@@ -455,7 +467,8 @@ class GDBController:
             # command, which on a multi-cluster firmware boot looks like a
             # dead connection.
             if self.firmware_boot or self.mi_async:
-                response = self._execute_command("-gdb-set mi-async on")
+                response = self._execute_command(
+                    "-gdb-set mi-async on", timeout=self._left(deadline))
                 if not self._is_success(response):
                     raise GDBError("Failed to enable mi-async")
 
@@ -466,23 +479,25 @@ class GDBController:
             if elf_path:
                 if self.docker_image:
                     elf_path = os.path.abspath(elf_path)
-                response = self._execute_command(f"-file-exec-and-symbols {elf_path}")
+                response = self._execute_command(
+                    f"-file-exec-and-symbols {elf_path}", timeout=self._left(deadline))
                 if not self._is_success(response):
-                    raise GDBError(f"Failed to load symbols from {elf_path}")
+                    raise GDBError(
+                        f"Failed to load symbols from {elf_path}"
+                        + self._no_answer_note(response))
                 # Store ELF path for reconnection
                 self._elf_path = elf_path
 
             # Connect to remote target - must use -interpreter-exec to stay in GDB/MI mode
             target_cmd = f'-interpreter-exec console "target extended-remote {self.host}:{self.port}"'
-            response = self._execute_command(target_cmd)
-            # pygdbmi returns with the first output it reads. A GDB server
-            # that answers the attach in parts (a board's probe server) can
-            # leave the result record for a later read; wait for it.
-            response = self._read_until_result(response)
+            # _execute_command reads until the result record: a GDB server
+            # that answers the attach in parts (a board's probe server)
+            # leaves it for a later read.
+            response = self._execute_command(target_cmd, timeout=self._left(deadline))
             if not self._is_success(response):
                 raise GDBError(
                     f"Failed to connect to GDB server at {self.host}:{self.port}"
-                )
+                    + self._no_answer_note(response))
 
             self._connected = True
             # A fresh connection has only inferior 1 attached.
@@ -504,6 +519,64 @@ class GDBController:
         except Exception as e:
             self._stop_gdb()
             raise GDBError(f"GDB connection failed: {e}") from e
+
+    def _left(self, deadline: float) -> float:
+        """What is left of the start-up budget, never less than the
+        ordinary command timeout."""
+        return max(self.timeout, deadline - time.monotonic())
+
+    def _no_answer_note(self, response: List[Dict[str, Any]]) -> str:
+        """Why a start-up command failed, when GDB never answered it."""
+        if any(m.get("type") == "result" for m in response):
+            return ""
+        return (f" (no answer from gdb within the start-up budget of "
+                f"{self.startup_timeout:.0f}s, HFIM_STARTUP_TIMEOUT)")
+
+    def _wait_until_gdb_speaks(self, deadline: float) -> None:
+        """Block until GDB writes its first MI record, the process exits,
+        or the deadline passes.
+
+        GDB/MI announces itself at start (`=thread-group-added`, then the
+        `(gdb)` prompt), so its first record is the readiness signal: under
+        the docker form it comes only once the daemon has started the
+        container, which on a loaded host takes many seconds. Commands
+        written before that are not lost (docker buffers stdin), but their
+        answers come late, past any per-command timeout; waiting here puts
+        the whole wait where it belongs.
+        """
+        while True:
+            remaining = deadline - time.monotonic()
+            got = self._gdbmi.get_gdb_response(
+                timeout_sec=max(0.0, min(0.2, remaining)),
+                raise_error_on_timeout=False)
+            if not isinstance(got, list):  # pygdbmi returns a list; a stub may not
+                return
+            if got:
+                self._keep_stop_events(got)
+                return
+            proc = getattr(self._gdbmi, "gdb_process", None)
+            code = proc.poll() if proc is not None else None
+            if isinstance(code, int):
+                raise GDBError(f"gdb exited with code {code} before it started"
+                               + self._stderr_note(proc))
+            if remaining <= 0:
+                raise GDBError(
+                    f"gdb did not start within {self.startup_timeout:.0f}s "
+                    f"(HFIM_STARTUP_TIMEOUT)" + self._stderr_note(proc))
+
+    @staticmethod
+    def _stderr_note(proc) -> str:
+        """What the process wrote to stderr so far (docker's own errors
+        land there; pygdbmi reads only stdout), as an error suffix."""
+        try:
+            data = proc.stderr.read() if proc is not None and proc.stderr else None
+        except (OSError, ValueError):
+            data = None
+        if not data:
+            return ""
+        text = " | ".join(l.strip() for l in data.decode(errors="replace").splitlines()
+                          if l.strip())
+        return f": {text[-400:]}"
 
     def _stop_gdb(self) -> None:
         """End the gdb process, never waiting on it for long.

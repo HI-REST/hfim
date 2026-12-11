@@ -573,7 +573,10 @@ VARIABLES: Tuple[Variable, ...] = (
     Variable("FIM_ROOT", N, records=False, kind="machine"),
     # Process wiring.
     Variable("FIM_WORKER_INDEX", N, records=False, kind="plumbing"),
-    Variable("HFIM_QMP_RETRIES", N, records=False, kind="plumbing"),
+    Variable("HFIM_QMP_RETRIES", N, records=False, kind="plumbing",
+             doc="optional cap on QMP connection attempts; the wait is bounded by HFIM_STARTUP_TIMEOUT"),
+    Variable("HFIM_STARTUP_TIMEOUT", N, records=False, kind="plumbing",
+             doc="seconds a GDB or QEMU start may take before it fails; default 180"),
     Variable("FIM_LOG_DIR", N, records=False, kind="plumbing"),
     Variable("HFIM_RESULTS_DIR", N, records=False, kind="plumbing"),
     Variable("HFIM_TEMPLATE_ORG", N, records=False, kind="plumbing"),

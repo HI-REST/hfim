@@ -91,11 +91,15 @@ def qemu_session(params: Mapping[str, Any]) -> QemuSession:
         checkpoint_base_dir=g("checkpoint_base_dir", "golden"))
 
 
-def qmp_retries() -> int:
-    """HFIM_QMP_RETRIES, else 150: how many times to try the QMP socket of a
-    QEMU that is still starting (process wiring, changes no result)."""
+def qmp_retries() -> Optional[int]:
+    """HFIM_QMP_RETRIES, else None: an optional cap on how many times to try
+    the QMP socket of a QEMU that is still starting (process wiring, changes
+    no result). Without it the wait is bounded by time instead
+    (HFIM_STARTUP_TIMEOUT, fim/core/startup.py): a count of 0.2 s attempts
+    is a fixed time in disguise, and a loaded Docker daemon outlasts it."""
     import os
-    return int(os.environ.get("HFIM_QMP_RETRIES", "150"))
+    raw = os.environ.get("HFIM_QMP_RETRIES")
+    return int(raw) if raw else None
 
 
 def precise_stops_on(environ: Optional[Mapping[str, str]] = None) -> bool:

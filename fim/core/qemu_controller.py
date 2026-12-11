@@ -727,10 +727,20 @@ class QEMUController:
         # succeeds and the socket closes with nothing on it. Treating that
         # as a failed attempt rather than a fatal error is what makes the
         # retry cover the case it exists for.
+        #
+        # The wait is bounded by time (HFIM_STARTUP_TIMEOUT), not by a
+        # count of attempts, and ends at once when QEMU exits: a start that
+        # failed (docker exit 125, a bad argument) reports immediately,
+        # and a slow one is waited for.
         greeting = None
         from fim.core.qemu_launch import qmp_retries
+        from fim.core.startup import startup_timeout
         max_retries = qmp_retries()
-        for attempt in range(max_retries):
+        budget = startup_timeout()
+        deadline = time.monotonic() + budget
+        attempt = 0
+        while True:
+            attempt += 1
             try:
                 self._qmp_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                 self._qmp_socket.settimeout(self.QMP_CONNECT_TIMEOUT)
@@ -744,18 +754,27 @@ class QEMUController:
                     self._qmp_socket.close()
                 except OSError:
                     pass
-                if attempt == max_retries - 1:
+                exited = self._process is not None and self._process.poll() is not None
+                out_of_time = time.monotonic() >= deadline
+                out_of_tries = max_retries is not None and attempt >= max_retries
+                if exited or out_of_time or out_of_tries:
                     _diag = ""
                     try:
-                        if self._process and self._process.poll() is not None:
+                        if exited:
                             _o, _e2 = self._process.communicate(timeout=2)
                             _diag = (" | qemu exited rc=%s stderr=%r" %
                                      (self._process.returncode,
                                       (_e2 or b"")[-400:].decode(errors="replace")))
                     except Exception:
                         pass
-                    raise QMPError(
-                        f"QMP did not answer after {max_retries} attempts{_diag}") from e
+                    if exited:
+                        why = f"QEMU exited while starting ({attempt} attempts)"
+                    elif out_of_tries:
+                        why = f"QMP did not answer after {attempt} attempts (HFIM_QMP_RETRIES)"
+                    else:
+                        why = (f"QMP did not answer within {budget:.0f}s "
+                               f"({attempt} attempts, HFIM_STARTUP_TIMEOUT)")
+                    raise QMPError(f"{why}{_diag}") from e
                 time.sleep(0.2)
 
         # Execute qmp_capabilities command
