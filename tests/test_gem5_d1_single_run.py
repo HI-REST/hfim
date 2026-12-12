@@ -392,7 +392,7 @@ def test_the_launch_hands_the_platform_to_every_controller(tmp_path):
     assert GEM5Controller(**se.controller_kwargs()).gem5_platform == ""
 
 
-def _golden(tmp_path, stdout, dump, returncode=0, single_run=True):
+def _golden(tmp_path, stdout, dump, returncode=0, single_run=True, uart="done\n"):
     controller = GEM5Controller(gem5_binary=str(tmp_path / "gem5.opt"),
                                 golden_config="/x/fim_golden_d1.py", gem5_platform="d1",
                                 extra_args=["--stop-at-fim-exit"] if single_run else [])
@@ -402,6 +402,8 @@ def _golden(tmp_path, stdout, dump, returncode=0, single_run=True):
         out.mkdir(parents=True, exist_ok=True)
         (out / "stats.txt").write_text("simInsts 100\n")
         (out / "state_dump.json").write_text(json.dumps(dump))
+        if uart is not None:  # the D1 script publishes the UART in simout
+            (out / "simout").write_text(uart)
         return (SimpleNamespace(returncode=returncode, stdout=stdout,
                                 stderr="fim_golden_d1: never reached fim_exit"), False, 0.1)
 
@@ -474,7 +476,8 @@ def _campaign(tmp_path, monkeypatch, workers, extra=None, gem5_args=("--stop-at-
             (out / "injection_report.json").write_text(json.dumps(
                 {"fault_mask": args["--fault-mask"], "mask_source": "explicit",
                  "instruction_count": int(args["--inject-at-instr"])}))
-        (out / "simout").write_text(uart)
+        if uart is not None:  # None: the script never published the UART
+            (out / "simout").write_text(uart)
         (out / "stats.txt").write_text("simInsts 10\n")
         if "--state-dump" in args:
             Path(args["--state-dump"]).write_text(json.dumps(
@@ -657,40 +660,6 @@ def test_a_crashed_gem5_without_stats_is_not_complete(tmp_path):
     assert outcome == Outcome.CRASH
 
 
-def test_the_se_route_compares_the_same_stream_in_golden_and_run(tmp_path):
-    """Without a simout, neither run has a guest output of its own: the
-    golden and the injection are compared alike, never the injection's
-    gem5 console against an empty golden."""
-    controller = GEM5Controller(gem5_binary=str(tmp_path / "gem5.opt"),
-                                inject_config="/tmp/fim_inject.py",
-                                golden_config="/tmp/fim_golden.py",
-                                memory_size="256MB", timeout_seconds=60)
-
-    def fake(self, config_script, outdir, extra_args, timeout, volume_mounts=None):
-        from pathlib import Path
-        Path(outdir).mkdir(parents=True, exist_ok=True)
-        (Path(outdir) / "stats.txt").write_text("simInsts 20\n")
-        if any(a.startswith("--fault-mask") for a in extra_args):
-            (Path(outdir) / "injection_report.json").write_text(json.dumps(
-                {"fault_mask": "0x1", "mask_source": "explicit", "instruction_count": 10}))
-        return SimpleNamespace(returncode=0, stdout="answer=42\n", stderr=""), False, 0.1
-
-    spec = FaultSpec(target_type="register", target_name="a0", fault_mask=1,
-                     fault_model="bit_flip", instruction_count=10)
-    with patch.object(GEM5Controller, "_run_subprocess", fake):
-        golden = controller.run_golden("/tmp/elf", 0, str(tmp_path / "golden"),
-                                       checkpoint_at_end=False)
-        run = controller.run_injection(benchmark_elf="/tmp/elf", checkpoint_dir="",
-                                       fault_spec=spec,
-                                       output_dir=str(tmp_path / "injection_0001"))
-    assert run.output == golden.output
-    from fim.analysis.classifier import OutcomeClassifier
-    outcome = OutcomeClassifier(golden_output=golden.output).classify(
-        run.timed_out, run.crashed, run.output, run.error_message, run.exit_code,
-        completed=run.completed)
-    assert outcome == Outcome.MASKED
-
-
 def test_a_budget_that_rounds_to_no_instruction_is_refused(tmp_path, monkeypatch):
     import pytest
     from fim.campaigns.base_campaign import CampaignSetupError
@@ -735,3 +704,160 @@ def test_a_pin_is_read_by_its_package_name_in_any_spelling():
     for ref in ("gem5@23.5.0", "Gem5@23.5.0", "gem5"):
         assert C.enforces_instruction_budget_for(
             {"gem5_platform": "d1", "simulator": ref}), ref
+
+
+# --- round 4 ---
+
+def _se_campaign(tmp_path, monkeypatch, workers, golden_guest, guest, extra=None,
+                 stderr=""):
+    """A two-injection campaign on gem5 SE, as real gem5 runs it: the guest's
+    output goes to gem5's console between gem5's banner and its exit line,
+    and nothing writes simout. Returns (rows, the golden run)."""
+    import subprocess
+    import time
+    from pathlib import Path
+    import yaml
+    from fim.campaigns import gem5_parallel_runner
+    from fim.scripts.run_campaign import CampaignRunner
+    from tests.hardware.fakes import write_elf
+
+    elf = write_elf(str(tmp_path / "bench.elf"))
+    for name in ("gem5.opt", "fim_inject.py", "fim_golden.py"):
+        (tmp_path / name).touch()
+    (tmp_path / "trace.json").write_text(json.dumps(
+        {"total_instructions": 1000, "fim_init_icount": 5, "fim_exit_icount": 1000}))
+    config = {
+        "benchmark": "bench", "seed": 3, "simulator_backend": "gem5", "fault": "register",
+        "target_registers": ["x5"], "fault_model": "single_bit_flip", "num_injections": 2,
+        "num_workers": workers, "timeout": 10, "elf_path": elf, "injection_mode": "timer",
+        "output_dir": str(tmp_path / "out"), "golden_dir": str(tmp_path),
+        "gem5_binary": str(tmp_path / "gem5.opt"),
+        "inject_config": str(tmp_path / "fim_inject.py"),
+        "golden_config": str(tmp_path / "fim_golden.py"), **(extra or {}),
+    }
+    (tmp_path / "campaign.yaml").write_text(yaml.safe_dump(config))
+    monkeypatch.setenv("HFIM_INDEX_URL", "off")
+    monkeypatch.setenv("HFIM_HOME", str(tmp_path / "home"))
+    campaign = CampaignRunner(str(tmp_path / "campaign.yaml"))._create_campaign()
+
+    def fake(_, *, config_script, outdir, extra_args, timeout, volume_mounts):
+        out = Path(outdir)
+        out.mkdir(parents=True, exist_ok=True)
+        args = dict(a.split("=", 1) for a in extra_args if "=" in a)
+        injecting = "--injection-report" in args
+        if injecting:
+            Path(args["--injection-report"]).write_text(json.dumps(
+                {"fault_mask": args["--fault-mask"], "mask_source": "explicit",
+                 "instruction_count": int(args["--inject-at-instr"])}))
+        (out / "stats.txt").write_text("simInsts 20\n")
+        stdout = ("gem5 started %f\ncommand line: gem5.opt %s %s\n\n%s"
+                  "Exiting @ tick 77 because exiting with last active thread context\n"
+                  % (time.time(), config_script, " ".join(extra_args),
+                     guest if injecting else golden_guest))
+        return subprocess.CompletedProcess([], 0, stdout, stderr), False, 0.1
+
+    monkeypatch.setattr(gem5_parallel_runner.GEM5ParallelExecutor, "run",
+                        lambda _, specs: [gem5_parallel_runner._run_one(s) for s in specs])
+    monkeypatch.setattr(GEM5Controller, "_run_subprocess", fake)
+    with patch.object(campaign, "_bind_golden"), \
+            patch.object(campaign, "_golden_dir", return_value=str(tmp_path)):
+        try:
+            campaign.setup()
+            golden = campaign._sim_controller.gem5.run_golden(
+                elf, 0, str(tmp_path / "control"), checkpoint_at_end=False)
+            campaign.faultlist = campaign.build_faultlist()
+            rows = campaign.run()
+        finally:
+            campaign.teardown()
+    return rows, golden
+
+
+def test_se_guest_markers_are_read_from_gem5s_console(tmp_path, monkeypatch):
+    """gem5 SE writes the guest's output to its own console (Process.output
+    is cout) and writes no simout: the guest's detection and crash markers
+    are read there, as before."""
+    cases = [({"detection_string": "DMR MISMATCH"}, "answer=43\nDMR MISMATCH\n", "detected"),
+             ({"crash_patterns": ["GUEST FATAL ERROR"]}, "GUEST FATAL ERROR\n", "crash")]
+    for extra, guest, expected in cases:
+        for workers in (1, 2):
+            run_dir = tmp_path / f"{expected}{workers}"
+            run_dir.mkdir()
+            rows, golden = _se_campaign(run_dir, monkeypatch, workers, "answer=42\n", guest,
+                                        extra=extra)
+            assert _classify(run_dir, rows, golden.output) == [expected] * 2, (extra, workers)
+
+
+def test_an_se_run_has_no_guest_output_to_compare(tmp_path, monkeypatch):
+    """gem5's SE console mixes the guest's output with gem5's banner and the
+    config script's lines, which differ run to run: neither an equal nor a
+    changed guest output can be told from it, so a campaign that only
+    compares the output with the golden's judges no SE row."""
+    for golden_guest, guest in (("answer=42\n", "answer=43\n"), ("answer=42\n", "answer=42\n")):
+        for workers in (1, 2):
+            run_dir = tmp_path / f"{guest.strip()[-2:]}w{workers}"
+            run_dir.mkdir()
+            rows, golden = _se_campaign(run_dir, monkeypatch, workers, golden_guest, guest)
+            assert golden.output_comparable is False
+            assert _classify(run_dir, rows, golden.output) == ["infrastructure_failure"] * 2
+            assert all("no guest output of its own" in r.error_message for r in rows), \
+                [r.error_message for r in rows]
+
+
+def test_a_simulator_abort_on_se_is_read_from_the_console(tmp_path):
+    """An SE run with observable outputs whose gem5 aborted after the fault
+    (no state dump): the abort is in gem5's console, and it is a crash."""
+    controller = GEM5Controller(gem5_binary=str(tmp_path / "gem5.opt"),
+                                inject_config="/tmp/fim_inject.py",
+                                memory_size="256MB", timeout_seconds=60)
+    out = tmp_path / "injection_0001"
+
+    def fake(self, config_script, outdir, extra_args, timeout, volume_mounts=None):
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "stats.txt").write_text("simInsts 20\n")
+        (out / "injection_report.json").write_text(json.dumps(
+            {"fault_mask": "0x1", "mask_source": "explicit", "instruction_count": 10}))
+        return SimpleNamespace(returncode=-6, stdout="answer=42\n", stderr=(
+            "gem5.opt: src/cpu/o3/commit.cc:1100: Assertion `x' failed.\n"
+            "Program aborted at tick 1000\n")), False, 0.1
+
+    spec = FaultSpec(target_type="register", target_name="x5", fault_mask=1,
+                     fault_model="bit_flip", instruction_count=10)
+    with patch.object(GEM5Controller, "_run_subprocess", fake):
+        run = controller.run_injection(benchmark_elf="/tmp/elf", checkpoint_dir="",
+                                       fault_spec=spec, output_dir=str(out), state_dump=True)
+    from fim.analysis.classifier import OutcomeClassifier
+    outcome = OutcomeClassifier(golden_output="", state_comparator=object()).classify(
+        run.timed_out, run.crashed, run.output, run.error_message, run.exit_code,
+        observed_state=None, completed=run.completed)
+    assert outcome == Outcome.CRASH
+
+
+def test_a_d1_run_whose_uart_was_not_published_is_not_compared(tmp_path, monkeypatch):
+    """The D1 script failed after the exit dump, before it published the
+    UART in simout: the dump still says how the run ended, but there is no
+    output to compare, so the row is not compared (never an empty output)."""
+    dump = {"fim_exit_icount": 1000, "fim_exit_a0": 0, "total_committed_insts": 1000}
+    for golden in ("done\n", ""):
+        for workers in (1, 2):
+            run_dir = tmp_path / f"g{len(golden)}w{workers}"
+            run_dir.mkdir()
+            rows, _ = _campaign(run_dir, monkeypatch, workers, cause=None, rc=1, dump=dump,
+                                uart=None)
+            assert _classify(run_dir, rows, golden_output=golden) == \
+                ["infrastructure_failure"] * 2, (golden, workers)
+    # An exit code the dump proves needs no output: fim_exit(1) is detected.
+    proven = tmp_path / "proven"
+    proven.mkdir()
+    rows, _ = _campaign(proven, monkeypatch, 1, cause=None, rc=1, uart=None,
+                        dump={**dump, "fim_exit_a0": 1})
+    assert _classify(proven, rows) == ["detected"] * 2
+
+
+def test_a_d1_golden_that_published_no_uart_is_refused(tmp_path):
+    import pytest
+    with pytest.raises(RuntimeError, match="simout"):
+        _golden(tmp_path, "FIM_EXIT_CAUSE: fim_exit\n",
+                {"fim_init_icount": 1, "fim_exit_icount": 90, "fim_exit_a0": 0}, uart=None)
+    silent = _golden(tmp_path, "FIM_EXIT_CAUSE: fim_exit\n",
+                     {"fim_init_icount": 1, "fim_exit_icount": 90, "fim_exit_a0": 0}, uart="")
+    assert silent.output == "" and silent.output_comparable

@@ -40,6 +40,10 @@ class GoldenResult:
     # measure it. trace.json's golden_execution_time: `timeout: auto`
     # scales the per-injection cap from it (fim.core.clock_view).
     execution_time: Optional[float] = None
+    # Whether `output` is the guest's own output stream, which the runs'
+    # outputs are compared with. False: the backend has no such stream
+    # (gem5 SE), and `output` is empty. None: the backend does not say.
+    output_comparable: Optional[bool] = None
 
 
 @dataclass
@@ -66,6 +70,13 @@ class InjectionRun:
     # None. Set, the run measured another fault and its row is an
     # infrastructure failure whatever else the run shows.
     rejected: Optional[str] = None
+    # Evidence, not a verdict. True when `output` is the guest's own
+    # output stream, comparable with the golden's; False when the run has
+    # none (gem5 SE, whose guest output is mixed into gem5's console, or a
+    # full-system script that failed before publishing it), and `output`
+    # is the simulator's console, where the guest's markers are still
+    # read; None when the backend does not say (compared as before).
+    output_comparable: Optional[bool] = None
 
 
 class SimulatorController(ABC):
