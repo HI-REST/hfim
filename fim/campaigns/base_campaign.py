@@ -4905,18 +4905,18 @@ class BaseCampaign(ABC):
         # The window can close between the plugin's pause and this stop
         # (a guest whose timing the hold changed runs into fim_exit): the
         # plugin records it, on a counted stop and on the on-K trigger alike
-        # (a firmware boot). A stop after it is outside the window.
+        # (a firmware boot). A stop after it is outside the window. The
+        # witness is read again in full here: one that cannot be read, a
+        # record missing or a record the plugin could not write is no
+        # evidence that the window is still open, and the stop is refused.
         try:
+            if self._pc_trigger_path and getattr(self, '_stop_witness_path', None):
+                self._check_stop_witness(
+                    self._pc_trigger_path, f"hit {drawn_hit} of 0x{target_address:x}")
             if counted:
                 self._certify_pc_hit_count(
                     target_address, actual_pc,
                     f"hit {counted[1]} of 0x{target_address:x}")
-            elif self._pc_trigger_path and self._witness_pc_hits()[2]:
-                raise CampaignExecutionError(
-                    f"infrastructure failure: stop off target at hit "
-                    f"{drawn_hit} of "
-                    f"0x{target_address:x}: the window closed (fim_exit) "
-                    f"before the stop, so it is outside it; not injecting")
         except CampaignExecutionError:
             try:
                 self.gdb.delete_breakpoint(bp_num)
@@ -5567,8 +5567,8 @@ class BaseCampaign(ABC):
         if "closed" in tags:
             raise CampaignExecutionError(
                 f"infrastructure failure: stop off target at {what}: the "
-                f"window closed (fim_exit) before the pause, so the stop is "
-                f"outside it")
+                f"window closed (fim_exit) before this stop, so it is "
+                f"outside it; not injecting")
         overshot = next((r for r in records if r[0] == "overshot"), None)
         if overshot is None:
             return
