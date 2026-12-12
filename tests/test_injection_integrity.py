@@ -35,7 +35,9 @@ def _fake_gem5(tmp_path: Path, *, icount_skew: int = 0, mask=None,
     --injection-report. Like FIMController, the fault lands at the first
     committed instruction at or after the requested one, never before the
     first instruction (1) or the warmup; icount_skew moves it further. The
-    report echoes the requested mask (or `mask` when given)."""
+    report echoes the requested mask (or `mask` when given). A memory fault's
+    report is the one hfim-sim-gem5 23.4.0 writes: mem[<address>] and the
+    fault_size it was given."""
     script = tmp_path / "gem5.opt"
     script.write_text(f"""#!{sys.executable}
 import json, os, sys
@@ -49,8 +51,14 @@ if report:
     mask = {mask!r}
     if mask is None:
         mask = int(args['fault-mask'])
+    target = args['fault-target']
+    extra = {{}}
+    if args['fault-type'] == 'memory':
+        target = 'mem[0x%016x]' % int(target or '0', 0)
+        if 'fault-size' in args:
+            extra['fault_size'] = int(args['fault-size'])
     with open(report, 'w') as fh:
-        json.dump(dict(fault_type=args['fault-type'], target=args['fault-target'],
+        json.dump(dict(fault_type=args['fault-type'], target=target, **extra,
                        fault_mask=hex(mask), mask_source='explicit',
                        instruction_count=max(int(args['inject-at-instr']), 1,
                                              int(args.get('warmup-instr', 0))) + {icount_skew},
