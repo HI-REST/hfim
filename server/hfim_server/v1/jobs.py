@@ -210,17 +210,17 @@ def run_streamed(argv: List[str], env: Dict[str, str], cwd: Path,
 
 def process(agent, msg_id, job: Dict, redelivered: bool = False) -> None:
     from hfim_server.worker.agent import GROUP, JOBS_STREAM  # noqa: PLC0415
-    # Opened before the acknowledging block: a worker that cannot open the
-    # Ledger has recorded nothing, so the delivery stays pending.
-    ledger, store = V1Ledger.from_env(), Store()
-    try:
-        # The delivery is renewed for the whole handler: Preparation, the
-        # run and the fan-in, so no other worker reclaims a Job that is
-        # still alive and runs it a second time.
-        with agent.heartbeat(msg_id):
+    # The delivery is renewed for the whole handler, from the Ledger open
+    # through Preparation, the run and the fan-in, so no other worker
+    # reclaims a Job that is still alive and runs it a second time.
+    with agent.heartbeat(msg_id):
+        # Opened before the acknowledging block: a worker that cannot open
+        # the Ledger has recorded nothing, so the delivery stays pending.
+        ledger, store = V1Ledger.from_env(), Store()
+        try:
             _process(agent, ledger, store, job, redelivered)
-    finally:
-        agent.r.xack(JOBS_STREAM, GROUP, msg_id)
+        finally:
+            agent.r.xack(JOBS_STREAM, GROUP, msg_id)
 
 
 def _process(agent, ledger: V1Ledger, store: Store, job: Dict, redelivered: bool) -> None:

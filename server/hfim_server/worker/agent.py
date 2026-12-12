@@ -563,21 +563,27 @@ class WorkerAgent:
     def reclaim_abandoned(self, limit: int = 100) -> int:
         """XAUTOCLAIM entries idle longer than reclaim_idle_ms, one at a time,
         and run them here. Claiming one at a time means we never sit on a
-        claimed-but-not-started backlog that could itself go idle."""
+        claimed-but-not-started backlog that could itself go idle.
+
+        One pass walks the whole pending list: each XAUTOCLAIM examines at
+        most COUNT x 10 entries and returns the cursor to continue from, so
+        an empty page is not the end. The pass stops when the cursor wraps
+        to 0-0 or after `limit` reclaimed entries. Restarting at 0-0 would
+        never get past ten live, renewed entries."""
         n = 0
-        for _ in range(limit):
+        cursor = "0-0"
+        while n < limit:
             try:
                 res = self.r.xautoclaim(
                     JOBS_STREAM, GROUP, self.consumer,
-                    min_idle_time=self.reclaim_idle_ms, start_id="0-0",
+                    min_idle_time=self.reclaim_idle_ms, start_id=cursor,
                     count=1,
                 )
             except Exception:  # noqa: BLE001
                 log.exception("XAUTOCLAIM failed")
                 return n
+            cursor = _b(res[0]) if res else "0-0"
             entries = res[1] if res and len(res) > 1 else []
-            if not entries:
-                return n
             for msg_id, fields in entries:
                 if not fields:
                     self.r.xack(JOBS_STREAM, GROUP, msg_id)
@@ -585,6 +591,8 @@ class WorkerAgent:
                 log.warning("reclaimed abandoned job %s", _b(msg_id))
                 self._process(msg_id, fields, redelivered=True)
                 n += 1
+            if cursor == "0-0":
+                return n
         return n
 
     @contextlib.contextmanager
@@ -593,7 +601,9 @@ class WorkerAgent:
         as long as the block runs, so a long but healthy job is never
         XAUTOCLAIMed as abandoned. The renewal stops with the block, and with
         the process if the worker dies, so a stopped owner's entry goes idle
-        and is reclaimed."""
+        and is reclaimed. When the OS refuses the thread, the block runs
+        without renewal, as a worker without a heartbeat did: the Job is
+        never acknowledged unrun."""
         stop = threading.Event()
 
         def beat() -> None:
@@ -606,13 +616,19 @@ class WorkerAgent:
                                   justid=True)
                 except Exception:  # noqa: BLE001
                     pass
-        t = threading.Thread(target=beat, daemon=True)
-        t.start()
+        t: Optional[threading.Thread] = threading.Thread(target=beat, daemon=True)
+        try:
+            t.start()
+        except RuntimeError as exc:
+            log.warning("no heartbeat for %s (%s); it runs without renewing "
+                        "its delivery", _b(msg_id), exc)
+            t = None
         try:
             yield
         finally:
             stop.set()
-            t.join(timeout=5)
+            if t is not None:
+                t.join(timeout=5)
 
     def _times_delivered(self, msg_id) -> Optional[int]:
         try:
