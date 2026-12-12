@@ -277,6 +277,8 @@ def apply_outcome_overrides(result: Any) -> None:
     override_outcome_for_cache_ecc(result)
     # Tag-array parity verdict.
     override_outcome_for_tag_parity(result)
+    # A full-system cache flip still in the array at fim_exit.
+    override_outcome_for_resident_cache_fault(result)
 
 
 @_never_on_final
@@ -293,6 +295,28 @@ def override_outcome_for_endurance(result: Any) -> None:
     """
     if getattr(result, "endurance_failed", None) is True:
         result.outcome = Outcome.STUCK_AFTER_WEAR.value
+
+
+@_never_on_final
+def override_outcome_for_resident_cache_fault(result: Any) -> None:
+    """A masked row whose cache flip is still in the array at the end of
+    the run (gem5 full-system single-run images: the run stops at
+    fim_exit) is a latent fault: latent_dirty when its line is dirty
+    there (a writeback would carry it to memory), latent_clean when it
+    is clean (an eviction drops it). The output was right, so the row is
+    not an SDC: the SDC count and its denominator (every silicon outcome)
+    are unchanged; only masked splits into masked + latent_*.
+
+    cache_fault_resident / cache_fault_dirty come from
+    gem5_producers.parse_resident_cache_fault. Pure function, idempotent.
+    """
+    if getattr(result, "cache_fault_resident", None) is not True:
+        return
+    if result.outcome != Outcome.MASKED.value:
+        return
+    result.outcome = (Outcome.LATENT_DIRTY.value
+                      if getattr(result, "cache_fault_dirty", None) is True
+                      else Outcome.LATENT_CLEAN.value)
 
 
 @_never_on_final

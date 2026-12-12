@@ -66,6 +66,10 @@ EXIT_CAUSE_NORMAL = "normal_exit"
 EXIT_CAUSE_TIMEOUT = "timeout"
 EXIT_CAUSE_MAX_INSTS = "max_insts"
 EXIT_CAUSE_UNKNOWN = "unknown"
+# A full-system single-run image stopped at the first commit of fim_exit
+# (hfim-sim-gem5 >= 23.0.7, --stop-at-fim-exit); a0 there, in the state
+# dump's fim_exit_a0, is the image's exit code.
+EXIT_CAUSE_FIM_EXIT = "fim_exit"
 
 # Pattern for FIM_EXIT_CAUSE printed by FIMController SimObject
 FIM_EXIT_CAUSE_PATTERN = re.compile(r"FIM_EXIT_CAUSE:\s*(.+)")
@@ -973,6 +977,13 @@ class GEM5Controller:
         if not simout and result is not None:
             simout = (result.stdout or "") + (result.stderr or "")
         exit_cause = self.get_exit_cause(simout)
+        # A full-system script writes the image's UART to simout and its
+        # own FIM_EXIT_CAUSE line to stdout: read the cause there when the
+        # UART text names none.
+        if exit_cause == EXIT_CAUSE_UNKNOWN and result is not None:
+            stdout_cause = self.get_exit_cause(result.stdout or "")
+            if stdout_cause != EXIT_CAUSE_UNKNOWN:
+                exit_cause = stdout_cause
 
         # Merge injection report into stats if available
         report = self._read_injection_report(injection_report)
@@ -980,6 +991,21 @@ class GEM5Controller:
             stats["injection_report"] = report
 
         exit_code = result.returncode if result else None
+        # hang_icount_factor: the run reached the instruction budget (or,
+        # on a full-system platform, stopped committing: a trap with no
+        # handler). That is the hang QEMU's icount cutoff reports, so the
+        # run is a timeout, not a completed run to compare.
+        if hang_max_insts > 0 and exit_cause == EXIT_CAUSE_MAX_INSTS:
+            timed_out = True
+        # A single-run image stopped at fim_exit: its exit code is a0
+        # there (1 = the benchmark detected an error), as QEMU reads it at
+        # the fim_exit breakpoint, not gem5's process status.
+        fim_exit_a0 = None
+        if exit_cause == EXIT_CAUSE_FIM_EXIT and state_dump:
+            fim_exit_a0 = self._read_fim_exit_a0(
+                os.path.join(output_dir, "state_dump.json"))
+            if fim_exit_a0 is not None:
+                exit_code = fim_exit_a0
         # A run is "completed" when gem5's natural stats-dump fired AND the
         # FIMController wrote its injection report. Both artifacts are
         # written BEFORE the Py_FinalizeEx teardown segfault that gem5 v23
@@ -988,6 +1014,11 @@ class GEM5Controller:
         # before the print() reaches stdout.
         completed = bool(stats) and bool(report)
         crashed = self._is_crash(exit_cause, exit_code, completed=completed)
+        # fim_exit(code > 1) is the image's own crash code; QEMU counts it a
+        # crash (classifier: exit_code > 1), and a completed gem5 run
+        # would otherwise hide it.
+        if fim_exit_a0 is not None and fim_exit_a0 not in (0, 1):
+            crashed = True
 
         error_message = None
         # Every injection path writes injection_report.json
@@ -1001,7 +1032,8 @@ class GEM5Controller:
         if not timed_out and not report:
             error_message = self._no_report_message(
                 crashed, (result.stderr or "")[:500] if result else "")
-        elif result and result.returncode != 0 and not timed_out:
+        elif (result and result.returncode != 0 and not timed_out
+              and fim_exit_a0 is None):
             stderr_excerpt = (result.stderr or "")[:500]
             if completed:
                 # gem5 v23 SE-mode atexit segfault - simulation finished and
@@ -1030,6 +1062,17 @@ class GEM5Controller:
             completed=completed,
             rejected=rejected,
         )
+
+    @staticmethod
+    def _read_fim_exit_a0(state_dump_path: str) -> Optional[int]:
+        """fim_exit_a0 of a state dump (a0 at the first commit of
+        fim_exit), or None when the dump or the value is missing."""
+        try:
+            with open(state_dump_path) as fh:
+                value = json.load(fh).get("fim_exit_a0")
+        except (OSError, ValueError):
+            return None
+        return int(value) if isinstance(value, int) else None
 
     def parse_stats(self, stats_file: str) -> Dict[str, str]:
         """Parse gem5 stats.txt into a dictionary.

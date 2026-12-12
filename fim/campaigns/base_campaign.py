@@ -2381,6 +2381,13 @@ class BaseCampaign(ABC):
             sim.restore_checkpoint(ckpt)
             self.logger.info("gem5 %s: injections restore %s", platform, ckpt)
 
+        # hang_icount_factor: gem5 stops an injection at the instruction
+        # budget (--max-insts) and the run is a hang, a timeout, as the
+        # QEMU icount cutoff makes it.
+        if self._hang_icount and hasattr(sim, "set_instruction_budget"):
+            sim.set_instruction_budget(self._hang_icount)
+            self.logger.info("gem5 hang cutoff: %d instructions", self._hang_icount)
+
         # Parallel gem5 dispatch when num_workers > 1.
         # Pre-runs the gem5 subprocesses in a ProcessPoolExecutor and
         # caches each InjectionRun under its injection_id. The
@@ -2676,6 +2683,13 @@ class BaseCampaign(ABC):
                         translator=mcpat_translator,
                         nvmain_config=nvmain_config,
                     )
+                    # A full-system platform's cache flip: whether the bit
+                    # is still in the array at fim_exit (a latent fault
+                    # when the output is right).
+                    if platform and fault_target.startswith("cache_"):
+                        from fim.core.gem5_producers import parse_resident_cache_fault
+                        for k, v in parse_resident_cache_fault(m5out_dir).items():
+                            setattr(result, k, v)
 
                 # Classifier hook for endurance failures
                 override_outcome_for_endurance(result)

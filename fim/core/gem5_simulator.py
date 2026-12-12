@@ -134,6 +134,8 @@ class Gem5SimulatorController(SimulatorController):
         # the binary path / backend / fault_target signal lets us decide.
         self._is_ruby: bool = False
         self._ruby_target_addr: int = 0
+        # The hang cutoff (set_instruction_budget); 0 = none.
+        self._instruction_budget: int = 0
 
     def setup(self, config: Dict) -> None:
         """Initialize GEM5Controller from config.
@@ -549,7 +551,17 @@ class Gem5SimulatorController(SimulatorController):
             # Ruby coherence target address. 0 disables (only
             # used when fim_inject_ruby.py is the active config script).
             ruby_target_addr=self._ruby_target_addr,
+            # hang_icount_factor x the golden's instructions (0 = none).
+            hang_max_insts=self._instruction_budget,
         )
+
+    def set_instruction_budget(self, budget: Optional[int]) -> None:
+        """The hang cutoff (hang_icount_factor x the golden's instruction
+        count): an injection that commits this many instructions without
+        ending is a hang, a timeout. gem5 counts from where the run starts,
+        as the golden's total_instructions does (process start on SE, the
+        golden checkpoint on a full-system platform)."""
+        self._instruction_budget = int(budget or 0)
 
     def continue_and_wait(self, timeout: float) -> InjectionRun:
         """Launch gem5 subprocess with the stored FaultSpec and wait.
