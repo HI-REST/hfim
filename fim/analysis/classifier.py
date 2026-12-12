@@ -604,11 +604,10 @@ class OutcomeClassifier:
         """
         Classify a fault injection outcome.
 
-        output_comparable False: `output` is not the guest's own stream
-        (InjectionRun.output_comparable), so it is read for markers but
-        never compared with the golden's; a run that only that comparison
-        could judge is not judged (INFRASTRUCTURE_FAILURE, the reason in
-        last_refusal).
+        output_comparable False: the run has no guest output of its own
+        (InjectionRun.output_comparable), so nothing is compared with the
+        golden's; a run that only that comparison could judge is not judged
+        (INFRASTRUCTURE_FAILURE, the reason in last_refusal).
 
         simulator_abort: the backend's reading of its own console for a
         simulator abort (InjectionRun.simulator_abort); None: `output` is

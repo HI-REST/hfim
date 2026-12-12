@@ -1324,8 +1324,11 @@ class GEM5Controller:
         output among gem5's banner, the config script's lines and gem5's
         diagnostics (None: compared as text, as before).
 
-        Without a guest stream the console is returned, so the run's
-        markers are still read there."""
+        Without the guest stream a platform or a declaring package writes,
+        the output is empty: gem5's console is host text, and the guest's
+        markers (detection_string, crash_patterns) are never read there.
+        Only the controller's own evidence (a0, a limit, a crash, the
+        observables) can then decide the run."""
         console = ((result.stdout or "") + (result.stderr or "")) if result else ""
         if self.gem5_platform:
             simout_path = os.path.join(output_dir, "simout")
@@ -1334,7 +1337,7 @@ class GEM5Controller:
                     return fh.read(), True
             except OSError as exc:
                 logger.warning("No guest output published at %s: %s", simout_path, exc)
-            return console, False
+            return "", False
         if not self.reads_guest_files:
             simout = self.get_uart_output(output_dir)
             return (simout if simout else console), None
@@ -1347,7 +1350,7 @@ class GEM5Controller:
             return "".join(parts), True
         except OSError:
             logger.warning("No guest output (%s) in %s", ", ".join(names), output_dir)
-            return console, False
+            return "", False
 
     def get_uart_output(self, output_dir: str) -> str:
         """Read simulated program output from gem5 simout file.
