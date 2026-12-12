@@ -68,6 +68,8 @@ class OVPSimulatorController(SimulatorController):
     # Capabilities the campaign layer reads instead of the backend's name.
     injection_loop = "replay"
     job_granularity = "campaign"
+    # The driver stops every replay at the instruction budget.
+    enforces_instruction_budget = True
 
     def __init__(self) -> None:
         self._config: Dict[str, Any] = {}
