@@ -31,7 +31,9 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from fim.core.fault_models import apply_fault_mask
+from fim.core.fault_models import (
+    FaultWidthError, apply_fault_mask, check_fault_mask, memory_fault_width,
+)
 from fim.core.gdb_controller import GDBError
 from fim.core.hardware_spec import HardwareSpec, hardware_spec
 from fim.core.hardware_window import Probe, RunMeasure, RunWindow, run_window, summarize
@@ -646,10 +648,18 @@ class HardwareSimulatorController(SimulatorController):
             self.session.write_register(pending.target, faulty)
             readback = self.session.read_register(pending.target)
         else:
+            # The fault is the memory_access_size bytes at the address. A
+            # mask outside them is refused before anything is written: a
+            # truncated mask would write the word unchanged and the run
+            # would look masked.
+            try:
+                check_fault_mask(pending.mask, 8 * pending.size,
+                                 memory_fault_width(pending.size))
+            except FaultWidthError as e:
+                raise HardwareRunError(f"memory fault not written: {e}")
             raw = self.session.read_memory(pending.target, pending.size)
             original = int.from_bytes(raw, "little")
-            width = (1 << (8 * pending.size)) - 1
-            faulty = apply_fault_mask(model, original, pending.mask) & width
+            faulty = apply_fault_mask(model, original, pending.mask)
             self.session.write_memory(pending.target, faulty, pending.size)
             readback = int.from_bytes(self.session.read_memory(pending.target, pending.size), "little")
         if readback != faulty:

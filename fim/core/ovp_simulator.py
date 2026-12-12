@@ -796,6 +796,11 @@ class OVPSimulatorController(SimulatorController):
         value are taken at the stop from the bytes the driver reads."""
         if int(size) not in ovp_plan.WORD_SIZES:
             raise OVPSetupError(f"memory word size {size} must be 1, 2, 4 or 8")
+        from fim.core.fault_models import FaultWidthError, check_fault_mask, memory_fault_width
+        try:
+            check_fault_mask(faulty_value, 8 * int(size), memory_fault_width(size))
+        except FaultWidthError as e:
+            raise OVPSetupError(f"memory fault not staged: {e}")
         lo, rsize = self._ram
         if int(address) < lo or int(address) + int(size) > lo + rsize:
             raise OVPSetupError(f"0x{int(address):x}+{size} is outside the board's RAM")

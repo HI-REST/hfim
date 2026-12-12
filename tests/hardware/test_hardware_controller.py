@@ -244,3 +244,27 @@ def test_golden_window_excludes_the_stop_report_latency(make_controller):
     assert g.trace["hardware_reported_seconds"] == pytest.approx(2.4, abs=0.05)
     assert g.trace["hardware_stop_latency_seconds"] == pytest.approx(0.4, abs=0.05)
     ctrl.cleanup()
+
+
+# A63-42: a memory fault is the bits of its memory_access_size bytes. A mask
+# outside them is refused before anything is written, and the run is an
+# infrastructure failure, not a masked run with original == faulty.
+def test_a_memory_mask_outside_the_access_is_never_written(make_controller):
+    ctrl, board, _ = make_controller(fault_target="memory")
+    ctrl.inject_memory_fault(RESULT, 1 << 50, size=1, instruction_count=6000)
+    run = ctrl.continue_and_wait(timeout=10)
+    assert (run.error_message or "").startswith("infrastructure failure"), run.error_message
+    assert "outside the 1-byte access" in run.error_message
+    assert not [w for w in board.writes if w[0] == "memory"]
+    assert run.stats["injection_report"].get("faulty_value") is None
+    ctrl.cleanup()
+
+
+def test_a_memory_mask_inside_the_access_changes_exactly_its_bits(make_controller):
+    ctrl, board, _ = make_controller(fault_target="memory")
+    ctrl.inject_memory_fault(RESULT, 1 << 6, size=1, instruction_count=6000)
+    run = ctrl.continue_and_wait(timeout=10)
+    assert run.error_message is None
+    rep = run.stats["injection_report"]
+    assert int(rep["original_value"], 16) ^ int(rep["faulty_value"], 16) == 1 << 6
+    ctrl.cleanup()
