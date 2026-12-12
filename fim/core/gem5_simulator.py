@@ -397,7 +397,14 @@ class Gem5SimulatorController(SimulatorController):
         injection. Wire it through by emitting an empty target_name
         so FIMController.cc:521 sees targetName.empty() and falls
         through to the random-DRAM branch.
+
+        `size` is the fault's width, memory_access_size bytes: gem5 reads
+        and writes exactly those bytes (--fault-size), and the mask must
+        lie inside them. The run's report is checked against that width
+        (fim.core.injection_integrity.report_rejection).
         """
+        from fim.core.fault_models import check_fault_mask, memory_fault_width
+        check_fault_mask(faulty_value, 8 * int(size), memory_fault_width(size))
         py_model = self.view.fault_model
         cpp_model = "bit_flip" if py_model == "single_bit_flip" else py_model
         target_name = "" if random_fallback else f"0x{address:x}"
@@ -408,6 +415,7 @@ class Gem5SimulatorController(SimulatorController):
             fault_mask=faulty_value,
             instruction_count=self._instant(instruction_count),
             warmup_instructions=self.view.warmup_instructions,
+            fault_size=int(size),
         )
         logger.debug(
             "Memory fault spec stored: addr=0x%x val=0x%x at insn=%d",

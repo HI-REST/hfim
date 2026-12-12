@@ -74,6 +74,13 @@ def fold_into_live_stack(sp: int, stack_top: int, asize: int, placeholder,
     return aligned_start + slot * asize
 
 
+# The hfim-sim-gem5 release whose injection scripts take --fault-size, the
+# bytes a memory fault reads and writes. An older package writes 8 bytes
+# at the address (1 with the random-DRAM fallback) whatever
+# memory_access_size says.
+FAULT_SIZE_SINCE = "23.4.0"
+
+
 class MemoryCampaign(BaseCampaign):
     """
     Fault injection campaign targeting memory locations.
@@ -191,6 +198,21 @@ class MemoryCampaign(BaseCampaign):
             f"Target memory range: 0x{self._memory_start:x} - 0x{self._memory_end:x} "
             f"({memory_range_size} bytes, access size: {self._memory_access_size})"
         )
+
+    def _check_simulator(self, simulator) -> None:
+        """Refuse a gem5 memory campaign on a package whose injection
+        scripts do not take --fault-size: gem5 would not write the
+        memory_access_size bytes the fault list drew. Explicit gem5 paths
+        name no version and are not checked."""
+        super()._check_simulator(simulator)
+        if simulator is None or simulator.name != "hfim-sim-gem5":
+            return
+        if not core_in_range(f">={FAULT_SIZE_SINCE}", simulator.version):
+            raise CampaignExecutionError(
+                f"a gem5 memory campaign needs hfim-sim-gem5 {FAULT_SIZE_SINCE} "
+                f"or newer (installed: {simulator.version}), which writes "
+                f"exactly the memory_access_size bytes of a fault; run "
+                f"`hfim sim install gem5`")
 
     def _resolve_addr(self, value, field_name: str) -> int:
         """
