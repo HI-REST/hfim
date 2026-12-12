@@ -2831,7 +2831,9 @@ class BaseCampaign(ABC):
             if empty_target:
                 address = 0
             else:
-                address = int(target_name, 16) if isinstance(target_name, str) else int(target_name)
+                # Base 0, as the faultlist builder and gem5's own parser
+                # read it: 0x1008 is hex, a bare 4096 is decimal.
+                address = int(target_name, 0) if isinstance(target_name, str) else int(target_name)
             # Same explicit mask as the register
             # path below. Without it, mask=0 falls through to the
             # C++ random-bit fallback and the CSV's bit_position
