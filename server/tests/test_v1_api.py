@@ -499,3 +499,52 @@ def test_a_stopped_owner_stops_renewing(gw, monkeypatch):
     res = gw.r.xautoclaim(agent_mod.JOBS_STREAM, agent_mod.GROUP, "worker-9",
                           min_idle_time=300, start_id="0-0", count=10)
     assert [m for m, _ in res[1]] == [msg_id]
+
+
+def test_a_restarted_worker_takes_its_pending_entries_one_at_a_time(gw, monkeypatch):
+    """A worker that died holding two deliveries restarts and prepares the
+    first. Its peer reclaims the idle second one meanwhile. The restarted
+    worker must not run its stale copy of the second as well: each Job has
+    one live owner. (Reported by the PR 13 review.)"""
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from hfim_server.v1 import jobs
+    from hfim_server.worker import agent as agent_mod
+    mh = _snapshot(gw, FILES)
+    sids = ["repo-20261212T000000-aaaaaa", "repo-20261212T000001-bbbbbb"]
+    for i, sid in enumerate(sids):
+        body = _body(mh, sid=sid, cids=(f"c_{i}",), command="build")
+        assert gw.client.post("/v1/submissions", json=body,
+                              headers={"Idempotency-Key": sid}).status_code == 201
+    dead = gw.worker(0)
+    # The first life of worker-0 read both deliveries and died.
+    gw.r.xreadgroup(agent_mod.GROUP, dead.consumer, {agent_mod.JOBS_STREAM: ">"}, count=2)
+    assert gw.r.xpending(agent_mod.JOBS_STREAM, agent_mod.GROUP)["pending"] == 2
+    monkeypatch.setattr(agent_mod, "_HEARTBEAT_S", 0.03)
+    first_started, second_started = threading.Event(), threading.Event()
+    seen = []
+
+    def prepare(argv, env, cwd, on_line, cancelled):
+        sid = Path(cwd).name
+        seen.append(sid)
+        if sid == sids[0]:
+            first_started.set()
+            second_started.wait(3)
+            time.sleep(0.2)
+        elif not second_started.is_set():
+            second_started.set()
+            time.sleep(1.0)     # the peer is still preparing it
+        return 0, json.dumps({"ok": True, "injections": 0, "harts": 1,
+                              "keys": {"build": "b1"}})
+    monkeypatch.setattr(jobs, "run_streamed", prepare)
+    restarted, peer = gw.worker(0), gw.worker(1)
+    peer.reclaim_idle_ms = 300
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        a = pool.submit(restarted.run_once, block_ms=10)
+        assert first_started.wait(3)
+        time.sleep(0.5)
+        b = pool.submit(peer.reclaim_abandoned, limit=1)
+        a.result(timeout=10)
+        b.result(timeout=10)
+    assert sorted(seen) == sorted(sids), seen
