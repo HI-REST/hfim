@@ -274,8 +274,14 @@ def _golden_dir_to_verify(manifest: Dict[str, Any]) -> Optional[str]:
         return recorded
     benchmark = (inputs.get('benchmark') or {}).get('name', '')
     key = (manifest.get('artifacts') or {}).get('golden_key')
-    if key and os.path.isdir(os.path.join('golden', benchmark, key)):
-        return os.path.join('golden', benchmark, key)
+    if key:
+        # The keyed directory in the store: the Workspace's when one is
+        # selected (HFIM_WORKSPACE, also after it moved), else golden/ here.
+        from fim.core.artifacts.workspace import workspace_root
+        roots = [r / 'golden' for r in (workspace_root(),) if r is not None]
+        for root in roots + [Path('golden')]:
+            if (root / benchmark / key).is_dir():
+                return str(root / benchmark / key)
     if recorded or key:
         return None
     return os.path.join('golden', benchmark)

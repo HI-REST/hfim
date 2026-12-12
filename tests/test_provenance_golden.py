@@ -19,6 +19,9 @@ from fim.utils.provenance import CampaignProvenance
 from tests.test_run_campaign import mock_config_path, temp_dir  # noqa: F401
 import shutil
 from fim.scripts import run_campaign
+import inspect
+import fim
+from tests.artifacts.realrepo import RealRepo
 
 KEY = "g-0123456789ab"
 
@@ -124,3 +127,41 @@ def test_keyed_manifest_never_verifies_an_unrelated_legacy_golden(
     checks=[c for c in report["checks"] if c["name"]=="golden_trace_json"]
     print("keyed directory unavailable, unrelated legacy trace present:", checks)
     assert not checks
+
+
+def test_verification_finds_corrupt_keyed_golden_in_relocated_workspace(tmp_path, monkeypatch):
+    repo = RealRepo(tmp_path, monkeypatch)
+    current = tmp_path / "old-workspace"
+    moved = tmp_path / "current-workspace"
+    monkeypatch.setenv("HFIM_WORKSPACE", str(current))
+    monkeypatch.setenv("HFIM_RUNTIME", "native")
+    repo.build()
+    elf = repo.root / repo.elf
+    fixture = Path(fim.__file__).resolve().parents[1] / "tests/rb/fixtures/checksum_riscv64_a.elf"
+    shutil.copyfile(fixture, elf)
+    original = repo.measure()
+    config = dict(repo.svc().loader.load(repo.path()).config)
+    if "golden_dir" in inspect.signature(CampaignProvenance).parameters:
+        kwargs = {"golden_dir": str(original)}
+    else:
+        config["golden_dir"] = str(original)
+        kwargs = {}
+    prov = CampaignProvenance("portable", config, str(repo.path()), str(elf), **kwargs)
+    prov.record_artifacts({"golden_key": original.name})
+    results = repo.root / "injections.csv"
+    results.write_text("injection_id,outcome\n1,masked\n")
+    prov.finalize(results_csv_path=str(results), num_completed=1, num_failed=0)
+    manifest = repo.root / "provenance.json"
+    prov.save(str(manifest))
+    assert json.loads(manifest.read_text())["inputs"]["golden_run"]["trace_json"]
+    current.rename(moved)
+    monkeypatch.setenv("HFIM_WORKSPACE", str(moved))
+    reachable = repo.svc().verify_golden(repo.request())
+    assert reachable == moved / "golden" / "app" / original.name
+    (reachable / "trace.json").write_text('{"total_instructions": 999}\n')
+    report = CampaignProvenance.verify(str(manifest))
+    checks = {c["name"]: c["passed"] for c in report["checks"]}
+    print("bound key:", reachable.name, "Golden trace check:", checks.get("golden_trace_json"),
+          "overall:", report["passed"], "Golden warnings:", [w for w in report["warnings"] if "golden" in w.lower()])
+    assert checks.get("golden_trace_json") is False
+    assert report["passed"] is False
