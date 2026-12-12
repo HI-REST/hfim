@@ -281,3 +281,98 @@ def test_a_dribbled_greeting_notices_a_child_that_already_exited(tmp_path):
     srv.close()
     assert not th.is_alive(), "still receiving the greeting of a peer that is not ours"
     assert "exited" in box["done"]
+
+
+# -- the resume ---------------------------------------------------------------
+
+def test_a_rejected_resume_after_a_state_capture_is_an_infrastructure_failure(campaign, monkeypatch):
+    """The first resume stops at a state-capture breakpoint (not fim_exit);
+    the second is rejected while QEMU is alive. That row has no outcome."""
+    from fim.core.configuration.frozen import with_changes
+    campaign.config = with_changes(
+        campaign.config, state_capture_function="capture_here",
+        observable_outputs={"comparison": "exact", "variables": [{"name": "value"}]})
+    campaign.gdb = _mi([[RUN, STOP], [ERROR]])
+    campaign.gdb.set_breakpoint = Mock(return_value=1)
+    campaign.qemu.get_exit_status.return_value = (False, None)
+    campaign.qemu.qemu_error_line.return_value = None
+    campaign.qemu.get_uart_output.return_value = "ready\n"
+    campaign._capture_observable_state = Mock(return_value={"value": 42})
+    campaign._exit_code_at_fim_exit = Mock(return_value=None)
+    campaign._timeout_s = Mock(return_value=0.1)
+    for step in ("_start_qemu_for_injection", "_connect_gdb_for_injection",
+                 "_restore_checkpoint", "_execute_to_injection_point",
+                 "_launch_serial_feeder", "_stop_serial_feeder", "_cleanup_injection"):
+        monkeypatch.setattr(campaign, step, Mock())
+    try:
+        result = campaign._run_single_injection_from_spec(FaultSpec(0, 100, "register", "x10", 3))
+    except CampaignExecutionError as exc:
+        result = campaign._create_error_result(1, str(exc))
+    comparator = Mock()
+    comparator.compare_state.return_value = (True, [])
+    OutcomeClassifier(golden_output="ready\n",
+                      state_comparator=comparator).classify_batch([result])
+    assert len(campaign.gdb._gdbmi.write.call_args_list) == 2
+    assert result.outcome == "infrastructure_failure", (
+        result.outcome, result.error_message, result.exit_code, result.timed_out)
+
+
+def test_a_failed_second_resume_is_not_swallowed(campaign, monkeypatch):
+    calls = {"n": 0}
+
+    def execute(uart_patterns=None):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return ("ok\n", None, False)
+        raise CampaignExecutionError(
+            "infrastructure failure: GDB rejected the resume (-exec-continue): busy")
+
+    campaign.qemu.get_exit_status.return_value = (False, None)
+    campaign.qemu.get_uart_output.return_value = "ok\n"
+    campaign.qemu.qemu_error_line.return_value = None
+    campaign.qemu.hang_cutoff_reported.return_value = False
+    campaign.gdb.is_connected.return_value = True
+    for step in ("_start_qemu_for_injection", "_connect_gdb_for_injection",
+                 "_restore_checkpoint", "_execute_to_injection_point",
+                 "_launch_serial_feeder", "_stop_serial_feeder", "_cleanup_injection",
+                 "_exit_code_at_fim_exit", "_capture_observable_state"):
+        monkeypatch.setattr(campaign, step, Mock(return_value=None))
+    monkeypatch.setattr(campaign, "_execute_with_timeout", execute)
+    with pytest.raises(CampaignExecutionError, match="infrastructure failure"):
+        campaign._run_single_injection_from_spec(
+            FaultSpec(index=0, instruction_count=100, target_type="register",
+                      target_name="x10", bit_position=3))
+
+
+def test_an_error_beats_a_stopped_notification_in_the_same_batch(campaign):
+    campaign.gdb = _mi([[ERROR, STOP]])
+    campaign.qemu.get_exit_status.return_value = (False, None)
+    campaign.qemu.get_uart_output.return_value = ""
+    with pytest.raises(CampaignExecutionError, match="infrastructure failure"):
+        campaign._execute_with_timeout()
+
+
+def test_a_stopped_before_the_error_is_not_a_stop():
+    c = GDBController(gdb_binary="/usr/bin/gdb", timeout=2)
+    c._gdbmi = Mock()
+    c._connected = True
+    c._gdbmi.write.return_value = [STOP, ERROR]
+    with pytest.raises(GDBError, match="rejected the resume"):
+        c.continue_execution(timeout=2)
+
+
+def test_an_accepted_resume_still_returns_its_stop():
+    c = GDBController(gdb_binary="/usr/bin/gdb", timeout=2)
+    c._gdbmi = Mock()
+    c._connected = True
+    c._gdbmi.write.return_value = [RUN, STOP]
+    assert c.continue_execution(timeout=2) == "breakpoint-hit"
+
+
+def test_an_unacknowledged_resume_is_not_a_guest_timeout(campaign):
+    campaign.gdb = _mi([[]])
+    campaign._timeout_s = Mock(return_value=.05)
+    campaign.qemu.get_exit_status.return_value = (False, None)
+    campaign.qemu.get_uart_output.return_value = ""
+    with pytest.raises(CampaignExecutionError, match="infrastructure failure"):
+        campaign._execute_with_timeout()
