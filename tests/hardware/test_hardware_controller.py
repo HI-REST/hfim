@@ -288,7 +288,7 @@ def test_a_crash_before_the_timed_write_is_not_the_faults(make_controller):
     run = _run(ctrl, icount=6000)
     assert board.writes == []
     assert run.error_message.startswith("infrastructure failure:")
-    assert "before the fault was written" in run.error_message
+    assert "the fault was not written" in run.error_message
     assert run.stats["injection_report"]["crash_before_fault"] is True
     assert _outcome(ctrl, run) is Outcome.INFRASTRUCTURE_FAILURE
     ctrl.cleanup()
@@ -300,4 +300,54 @@ def test_a_crash_after_the_write_is_the_faults(make_controller):
     run = _run(ctrl, icount=6000)
     assert board.writes and run.error_message is None and run.crashed
     assert _outcome(ctrl, run) is Outcome.CRASH
+    ctrl.cleanup()
+
+
+def test_a_crash_after_the_write_survives_a_lost_debug_link(make_controller, monkeypatch):
+    """The fault is written and read back, the board prints its crash and
+    the debug link drops. The row carries an infrastructure message, but the
+    fault was written: the console crash is the fault's."""
+    from fim.analysis.classifier import Outcome
+    from fim.core.gdb_controller import GDBError
+    pattern = "FATAL EXCEPTION"
+    ctrl, board, _ = make_controller(crash_patterns=[pattern])
+    wait_stop = board.wait_stop
+
+    def wait_then_disconnect(timeout):
+        reason = wait_stop(timeout)
+        if board.writes:
+            ctrl.console._append(pattern + "\n")
+            raise GDBError("debug link lost after the signal")
+        return reason
+
+    monkeypatch.setattr(board, "wait_stop", wait_then_disconnect)
+    ctrl.inject_register_fault("sp", 32, instruction_count=6000)
+    run = ctrl.continue_and_wait(timeout=10)
+    assert board.writes and "debug link lost" in run.error_message
+    assert _outcome(ctrl, run) is Outcome.CRASH
+    ctrl.cleanup()
+
+
+@pytest.mark.parametrize(("pattern", "line", "expect_write"), [
+    pytest.param("PANIC [core0]", "PANIC [core0]", False, id="literal-with-brackets"),
+    pytest.param("[FATAL]", "BOOT OK", True, id="ordinary-boot-line"),
+])
+def test_crash_patterns_are_literal_at_the_halt(make_controller, monkeypatch, pattern, line,
+                                                expect_write):
+    """crash_patterns are literal strings, as the classifier reads them: a
+    pattern with brackets matches itself and nothing else."""
+    ctrl, board, _ = make_controller(crash_patterns=[pattern])
+    halt = ctrl._halt
+
+    def halt_with_console():
+        stopped = halt()
+        ctrl.console._append(line + "\n")
+        return stopped
+
+    monkeypatch.setattr(ctrl, "_halt", halt_with_console)
+    ctrl.inject_register_fault("t6", 32, instruction_count=6000)
+    run = ctrl.continue_and_wait(timeout=10)
+    assert bool(board.writes) == expect_write, (board.writes, run.error_message)
+    if not expect_write:
+        assert run.stats["injection_report"]["crash_before_fault"] is True
     ctrl.cleanup()

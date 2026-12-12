@@ -1272,3 +1272,18 @@ class TestSimulatorAbortVsInfraFailure:
             observed_state=None,
         )
         assert outcome == Outcome.INFRASTRUCTURE_FAILURE
+
+
+def test_a_qemu_crash_printed_before_the_host_signal_stays_a_crash():
+    """The guest prints its crash report, then the host kills QEMU. The
+    row carries an infrastructure message (the signal), but nothing says the
+    fault was not written: the console crash decides, as before."""
+    import types
+    from fim.campaigns.base_campaign import BaseCampaign, InjectionResult
+    row = InjectionResult(1, 150, "register", "a0", 128, 129, 0)
+    row.uart_output = "FATAL EXCEPTION\n"
+    row.exit_code = -9
+    BaseCampaign._flag_qemu_self_exit(types.SimpleNamespace(qemu=None), row)
+    assert row.error_message.startswith("infrastructure failure:")
+    OutcomeClassifier(golden_output="OK", crash_patterns=["FATAL EXCEPTION"]).classify_batch([row])
+    assert row.outcome == "crash"
