@@ -237,6 +237,49 @@ def _looks_like_simulator_abort(output: str) -> bool:
     return False
 
 
+def outcome_is_final(result: Any) -> bool:
+    """Whether a row's outcome is settled for good: an injection the
+    integrity check rejected (fim.core.injection_integrity), or any row
+    already classified infrastructure_failure. Such a row measured no
+    fault outcome, so no device evidence (a producer's verdict, an outcome
+    override) may replace its outcome. Every writer of a device-evidence
+    outcome asks this first."""
+    from fim.core.injection_integrity import is_rejection
+    return (bool(getattr(result, "injection_rejected", None))
+            or is_rejection(getattr(result, "error_message", None))
+            or getattr(result, "outcome", None) == Outcome.INFRASTRUCTURE_FAILURE.value)
+
+
+def _never_on_final(hook):
+    """An outcome override that leaves a final row (outcome_is_final)
+    alone, wherever and whenever it is called."""
+    import functools
+
+    @functools.wraps(hook)
+    def guarded(result: Any) -> None:
+        if outcome_is_final(result):
+            return
+        hook(result)
+    return guarded
+
+
+def apply_outcome_overrides(result: Any) -> None:
+    """Every outcome override, in order, on one classified row: the one
+    way a campaign applies device evidence to an outcome. A final row
+    (outcome_is_final) keeps its outcome."""
+    if outcome_is_final(result):
+        return
+    # An NVMain endurance failure dominates: the cell died whatever the
+    # program did.
+    override_outcome_for_endurance(result)
+    # Cache ECC verdict overrides masked when the decoder detected an
+    # uncorrectable error or the line was evicted unread.
+    override_outcome_for_cache_ecc(result)
+    # Tag-array parity verdict.
+    override_outcome_for_tag_parity(result)
+
+
+@_never_on_final
 def override_outcome_for_endurance(result: Any) -> None:
     """Endurance hook - if NVMain reported an endurance failure for this
     injection, override the instruction-level outcome with STUCK_AFTER_WEAR.
@@ -252,6 +295,7 @@ def override_outcome_for_endurance(result: Any) -> None:
         result.outcome = Outcome.STUCK_AFTER_WEAR.value
 
 
+@_never_on_final
 def override_outcome_for_cache_ecc(result: Any) -> None:
     """Cache ECC hook - reclassify based on cache ECC shadow-map verdict.
 
@@ -326,6 +370,7 @@ def override_outcome_for_cache_ecc(result: Any) -> None:
         result.outcome = Outcome.MASKED.value
 
 
+@_never_on_final
 def override_outcome_for_tag_parity(result: Any) -> None:
     """Tag parity hook - reclassify based on tag-array parity verdict.
 
@@ -581,6 +626,14 @@ class OutcomeClassifier:
         # the previous row's state_match.
         self._last_sdc_details = None
         self._last_observed_state = None
+
+        # Before everything: an injection the integrity check rejected
+        # (another instruction, another mask) measured a fault this row
+        # does not document, so its timeout, crash or output say nothing
+        # about this one (fim.core.injection_integrity).
+        from fim.core.injection_integrity import is_rejection
+        if is_rejection(error_message):
+            return Outcome.INFRASTRUCTURE_FAILURE
 
         # Priority 0: the guest printed its own crash report. A halted OS
         # then runs into the timeout, so this has to come first.
