@@ -9,6 +9,7 @@ registers and memory, and setting breakpoints. It connects to QEMU's GDB server
 to enable fault injection capabilities.
 """
 
+import itertools
 import os
 import re
 import subprocess
@@ -20,6 +21,10 @@ from pygdbmi.gdbcontroller import GdbController
 from fim.utils.coredump import disable_core_dumps
 from fim.utils.logger import get_logger
 from fim.utils.register_width import expected_readback
+
+# GDB/MI tokens for resumes: GDB echoes a command's token on its result
+# record, so an answer can be matched to the command that asked for it.
+_MI_TOKENS = itertools.count(1)
 
 logger = get_logger("fim.core.gdb_controller")
 
@@ -442,11 +447,14 @@ class GDBController:
             disable_core_dumps()
             self._gdbmi = GdbController(command=self._gdb_command())
 
-            # Wait for GDB to be ready. Starting a container costs more
-            # than exec'ing a local binary, and pygdbmi's first command
-            # against a not-yet-listening process fails without raising,
-            # which surfaces much later as "Not connected to GDB server".
-            time.sleep(3.0 if self.docker_image else 0.5)
+            # Wait for a containerised GDB to be up: `docker run -i` may
+            # not forward what is written before the container runs. A
+            # local gdb reads its stdin pipe once it starts, so nothing
+            # written earlier is lost, and every command below reads until
+            # its result record arrives (_execute_command): the attach
+            # answering is the readiness check, with no fixed wait.
+            if self.docker_image:
+                time.sleep(3.0)
 
             # mi-async must be enabled BEFORE the target is
             # connected (gdb rejects "set mi-async on" while an inferior
@@ -1144,7 +1152,8 @@ class GDBController:
         was read to confirm_continue. Lets a caller holding one connection
         per hart send every continue before reading any answer."""
         self._check_connected()
-        return self._send_only("-exec-continue")
+        self._resume_token = next(_MI_TOKENS)
+        return self._send_only(f"{self._resume_token}-exec-continue")
 
     # GDB answers ^running and only then inserts the breakpoints; when an
     # insert fails it answers the same continue again with ^error ("Command
@@ -1157,9 +1166,11 @@ class GDBController:
         """Read GDB's answer to a continue sent with send_continue: return
         on ^running not followed by an abort, raise GDBError on ^error or
         no answer."""
-        response = self._read_until_result(sent, timeout=timeout)
+        token = getattr(self, "_resume_token", None)
+        response = self._read_until_result(sent, timeout=timeout, token=token)
         for i, msg in enumerate(response):
-            if msg.get("type") != "result":
+            # Only the answer to this continue (its token) counts.
+            if msg.get("type") != "result" or msg.get("token") != token:
                 continue
             if msg.get("message") == "error":
                 payload = msg.get("payload") or {}
@@ -1180,7 +1191,8 @@ class GDBController:
                            for m in got):
                         break
                 for m in after:
-                    if m.get("type") == "result" and m.get("message") == "error":
+                    if (m.get("type") == "result" and m.get("token") == token
+                            and m.get("message") == "error"):
                         payload = m.get("payload") or {}
                         raise GDBError(f"continue aborted after ^running: "
                                        f"{payload.get('msg', payload)}")
@@ -1584,13 +1596,74 @@ class GDBController:
             # Use minimal timeout: just enough to send command and get ^running ack.
             # Must be very short to avoid consuming *stopped notification if the
             # benchmark completes quickly.
+            # Tokened, so a late ^running for it is never read as the
+            # answer to a later resume (continue_execution).
+            self._resume_token = next(_MI_TOKENS)
             self._gdbmi.write(
-                "-exec-continue",
+                f"{self._resume_token}-exec-continue",
                 timeout_sec=0.001,
                 raise_error_on_timeout=False
             )
         except Exception as e:
             raise GDBError(f"Failed to send continue: {e}") from e
+
+    def _resume_rejection(self, records: List[Dict[str, Any]],
+                          token: Optional[int]) -> Optional[str]:
+        """GDB's reason for refusing the resume with this token, from any
+        of its result records: GDB can answer ^running and then, when a
+        breakpoint cannot be inserted, ^error for the same command."""
+        if token is None:
+            return None
+        for m in records:
+            if (m.get("type") == "result" and m.get("token") == token
+                    and m.get("message") == "error"):
+                payload = m.get("payload") or {}
+                return str(payload.get("msg", payload) if isinstance(payload, dict) else payload)
+        return None
+
+    def start_resume(self, timeout: Optional[float] = None) -> List[Dict[str, Any]]:
+        """Send -exec-continue with an MI token and read GDB's answer to it;
+        return everything read. Only a result record carrying this token is
+        the answer: one with another token or with none answers an earlier
+        command (a fire-and-forget continue, read late). Any ^error with
+        this token is a rejected resume, and no answer within `timeout` is
+        a resume GDB never acknowledged; both raise GDBError as an
+        infrastructure failure. The token stays active, so an ^error for
+        it that comes later, while the stop is awaited, is caught too
+        (_wait_for_stop)."""
+        self._check_connected()
+        cmd_timeout = timeout if timeout is not None else self.timeout
+        token = next(_MI_TOKENS)
+        self._resume_token = token
+        response = self._read_until_result(
+            self._send_only(f"{token}-exec-continue"), timeout=cmd_timeout,
+            token=token)
+        rejected = self._resume_rejection(response, token)
+        if rejected is not None:
+            raise GDBError(
+                f"infrastructure failure: GDB rejected the resume "
+                f"(-exec-continue): {rejected}")
+        if not any(m.get("type") == "result" and m.get("token") == token for m in response):
+            raise GDBError(
+                f"infrastructure failure: GDB did not acknowledge the "
+                f"resume (-exec-continue) within {cmd_timeout}s")
+        return response
+
+    def pending_resume_rejection(self) -> Optional[str]:
+        """A rejection of the active resume that GDB sent after its
+        ^running, read without waiting; None when there is none."""
+        token = getattr(self, "_resume_token", None)
+        if token is None or not self._gdbmi:
+            return None
+        try:
+            got = self._gdbmi.get_gdb_response(timeout_sec=0.05,
+                                               raise_error_on_timeout=False)
+        except Exception:
+            return None
+        if not isinstance(got, list):
+            return None
+        self._keep_stop_events(got)
+        return self._resume_rejection(got, token)
 
     def continue_execution(self, timeout: Optional[float] = None, uart_patterns: Optional[List[str]] = None,
                            abort_patterns: Optional[List[str]] = None) -> str:
@@ -1613,7 +1686,7 @@ class GDBController:
         self._check_connected()
 
         cmd_timeout = timeout if timeout is not None else self.timeout
-        response = self._execute_command("-exec-continue", timeout=cmd_timeout)
+        response = self.start_resume(timeout=cmd_timeout)
 
         # Look for a *real* stop in the immediate response. GDB/MI emits two
         # classes of async record that pygdbmi both surface as type=="notify":
@@ -1622,12 +1695,9 @@ class GDBController:
         #     =thread-*, =library-*): informational; execution did NOT stop.
         # A breakpoint set with an ignore-count makes GDB emit
         # =breakpoint-modified as soon as -exec-continue resumes (the hit count
-        # field changes). The old code returned the first non-"running" notify,
-        # so it returned "breakpoint-modified" while the CPU was still running
-        # toward the breakpoint -- the caller then read registers off a live
-        # inferior and got "Failed to read register". Only a "stopped" record
-        # (or exit, handled by _wait_for_stop) is terminal; everything else is
-        # ignored so we fall through and actually wait for the stop.
+        # field changes). Only a "stopped" record (or exit, handled by
+        # _wait_for_stop) is terminal; everything else is ignored so we fall
+        # through and actually wait for the stop.
         for msg in response:
             if msg.get("type") == "notify" and msg.get("message") == "stopped":
                 payload = msg.get("payload", {})
@@ -1868,8 +1938,17 @@ class GDBController:
             # safe while the target runs.
             if self.firmware_boot and time.time() - last_poll >= 0.5:
                 last_poll = time.time()
+                polled_rejection = None
                 try:
                     ti = self._gdbmi.write("-thread-info", timeout_sec=3)
+                    # This read also takes whatever GDB sent before the
+                    # answer, such as a late ^error for the resume. Stopped
+                    # threads then are the target that never ran, not a
+                    # breakpoint hit.
+                    polled_rejection = self._resume_rejection(
+                        ti, getattr(self, "_resume_token", None))
+                    if polled_rejection is not None:
+                        ti = []
                     for msg in ti:
                         if msg.get("type") == "result" and \
                                 isinstance(msg.get("payload"), dict):
@@ -1884,13 +1963,26 @@ class GDBController:
                                 return "breakpoint-hit"
                 except Exception as e:
                     logger.debug(f"thread-info poll skipped: {e}")
+                if polled_rejection is not None:
+                    raise GDBError(
+                        f"infrastructure failure: GDB rejected the resume "
+                        f"(-exec-continue): {polled_rejection}")
 
+            rejected = None
             # Check GDB responses FIRST, before QEMU exit status.
             # This prevents a race condition where QEMU exits (e.g. via WFI)
             # before we process a buffered breakpoint-hit notification from GDB.
             try:
                 # Reduced timeout from 0.5s to 0.1s for faster exit detection
                 responses = self._gdbmi.get_gdb_response(timeout_sec=0.1)
+                # GDB refused the resume this wait belongs to (an ^error
+                # with its token, after its ^running: a breakpoint it could
+                # not insert). The target never ran, so no stop will come,
+                # and running out the budget is not the guest's timeout.
+                rejected = self._resume_rejection(
+                    responses, getattr(self, "_resume_token", None))
+                if rejected is not None:
+                    responses = []
                 for msg in responses:
                     msg_type = msg.get("type")
                     message = msg.get("message")
@@ -1947,6 +2039,10 @@ class GDBController:
                         logger.debug(f"QEMU exited with code {exit_code}")
                         self._connected = False
                         return "qemu-exited"
+            if rejected is not None:
+                raise GDBError(
+                    f"infrastructure failure: GDB rejected the resume "
+                    f"(-exec-continue): {rejected}")
 
             # Check if QEMU has exited AFTER processing GDB responses.
             # This ordering ensures we don't miss buffered breakpoint-hit
@@ -1992,12 +2088,21 @@ class GDBController:
         raise GDBError(f"Timeout waiting for stop notification ({timeout}s)")
 
     def _read_until_result(self, response: List[Dict[str, Any]],
-                           timeout: Optional[float] = None) -> List[Dict[str, Any]]:
+                           timeout: Optional[float] = None,
+                           token: Optional[int] = None) -> List[Dict[str, Any]]:
         """Keep reading GDB output until a result record arrives or the
-        timeout passes; return everything read."""
+        timeout passes; return everything read. With token, only a result
+        carrying that token ends the read: any other result answers an
+        earlier command."""
         out = list(response)
         deadline = time.time() + (timeout if timeout is not None else self.timeout)
-        while not any(m.get("type") == "result" for m in out) and time.time() < deadline:
+
+        def answered() -> bool:
+            return any(m.get("type") == "result"
+                       and (token is None or m.get("token") == token)
+                       for m in out)
+
+        while not answered() and time.time() < deadline:
             try:
                 got = self._gdbmi.get_gdb_response(timeout_sec=0.02, raise_error_on_timeout=False)
             except Exception:

@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
+from fim.core import qemu_options
 from fim.utils.elf_parser import ELFParser, ELFParserError
 
 
@@ -90,6 +91,10 @@ def alloc_free_port_pair() -> Tuple[int, int]:
     while qmp == gdb:
         qmp = alloc_free_tcp_port()
     return gdb, qmp
+
+
+class _QEMUExitedWhileStarting(QMPError):
+    """The launched child exited before its QMP socket answered."""
 
 class QEMUController:
     """
@@ -302,6 +307,11 @@ class QEMUController:
         # and two runs must never name the same container.
         self._container_name = (
             f"hfim-qemu-{os.getpid()}-{self.qmp_port}-{uuid.uuid4().hex[:8]}")
+        # Containers this controller launched whose removal the daemon has
+        # not yet confirmed. stop() asks the daemon to kill only these, so a
+        # stop with nothing launched (the reset before every start) costs no
+        # daemon round trip, and a kill that failed is tried again later.
+        self._containers_pending: List[str] = []
         self._qmp_socket: Optional[socket.socket] = None
         # The -name of the QEMU this controller launched last (start()).
         self.launch_name: Optional[str] = None
@@ -311,6 +321,12 @@ class QEMUController:
         self._stderr_reader_thread: Optional[threading.Thread] = None
         self._stderr_lines: List[str] = []
         self._stop_reader = threading.Event()
+        # Per launch: a pipe whose write end tells the readers the child has
+        # ended (see _pump_lines), and whether they finished reading.
+        self._reader_wake: Optional[Tuple[int, int]] = None
+        self.output_complete: bool = True
+        # Per launch: what stopped a reader before the end of its pipe.
+        self._reader_errors: List[BaseException] = []
         self._exit_code: Optional[int] = None  # Exit code if QEMU exited
         self._serial_pty_path: Optional[str] = None
         self._serial_pty_ready = threading.Event()
@@ -528,7 +544,7 @@ class QEMUController:
                 plugin_spec = self.plugin_path
             cmd.extend(["-plugin", plugin_spec])
 
-        cmd += self.extra_args
+        cmd += self._args_with_plugin_log(self.extra_args)
         return cmd
 
     def _build_firmware_boot_command(self) -> List[str]:
@@ -601,8 +617,74 @@ class QEMUController:
             plugin_spec = (f"{self.plugin_path},{self.plugin_args}"
                            if self.plugin_args else self.plugin_path)
             cmd += ["-plugin", plugin_spec]
-        cmd += self.extra_args
+        cmd += self._args_with_plugin_log(self.extra_args)
         return cmd
+
+    def _args_with_plugin_log(self, extra_args: List[str]) -> List[str]:
+        """extra_args, with the plugin's messages kept in QEMU's log.
+
+        QEMU prints a plugin's messages (qemu_plugin_outs) only when its log
+        mask has `plugin`, and they are evidence the run reads: the icount
+        plugin's hang cutoff and witness lines. QEMU keeps only the last -d
+        it is given, so the campaign's last -d (in either spelling, see
+        qemu_options) is not overridden but extended with `plugin`; without
+        one, `-d plugin` is added. The log then goes
+        to this launch's stderr, never to the guest's output.
+
+        A campaign that names its own log file (-D, or --D: QEMU takes both)
+        gets its arguments unchanged: the plugin's messages would go to that file, which can
+        be the guest's output channel (-D /dev/stdout puts them in the
+        UART and makes a false SDC), and HFIM does not read it as
+        evidence (workers can share it, QEMU expands a %d in its name, and
+        under Docker it can be private to the container). The plugin's
+        witness file, its marker and its own stderr carry the evidence
+        instead (see _check_cutoff_signal)."""
+        args = list(extra_args)
+        if not self.plugin_path or self._has_log_file(args):
+            return args
+        mask = qemu_options.last(args, "d")
+        if mask is None:
+            return ["-d", "plugin"] + args
+        if mask.value is None or "plugin" in mask.value.split(","):
+            return args  # QEMU refuses a -d without its argument
+        return qemu_options.with_value(args, mask, mask.value + ",plugin")
+
+    @staticmethod
+    def _has_log_file(args: List[str]) -> bool:
+        """True when args name a QEMU log file (-D or --D)."""
+        return qemu_options.given(args, "D")
+
+    def _plugin_arg(self, key: str) -> Optional[str]:
+        for part in (self.plugin_args or "").split(","):
+            name, sep, value = part.partition("=")
+            if sep and name.strip() == key:
+                return value.strip()
+        return None
+
+    def _check_cutoff_signal(self) -> None:
+        """Refuse a launch whose hang cutoff HFIM could not see.
+
+        The plugin reports a cutoff in its witness file, in its marker file
+        (hang_trigger), and on QEMU's log. With a campaign's -D the log
+        goes to a file HFIM does not read, and a plugin without the witness
+        (an image built before it) then has only the marker. A marker whose
+        directory does not exist on the host is never written (under Docker
+        it is not mounted either), so a cutoff would end the run like a
+        clean exit and classify as masked. Such a launch fails here, as an
+        infrastructure failure, instead of reading the log."""
+        if not self.plugin_path or not self._plugin_arg("hang_icount"):
+            return
+        if self._plugin_arg("witness") or not self._has_log_file(self.extra_args):
+            return
+        marker = self._plugin_arg("hang_trigger")
+        parent = os.path.dirname(os.path.join(self.working_dir or os.getcwd(), marker)) if marker else ""
+        if marker and parent and os.path.isdir(parent) and os.access(parent, os.W_OK):
+            return
+        raise RuntimeError(
+            "infrastructure failure: hang cutoff unverifiable: the QEMU log "
+            "goes to the campaign's -D file, the plugin has no stop witness, "
+            + (f"and its marker directory {parent!r} is not writable"
+               if marker else "and it has no marker (hang_trigger)"))
 
     def start(self) -> None:
         """
@@ -617,6 +699,7 @@ class QEMUController:
         """
         if self._process is not None:
             raise RuntimeError("QEMU is already running")
+        self._check_cutoff_signal()
 
         # Build QEMU command line. Every launch carries a name of its own,
         # last so nothing in extra_args overrides it: _connect_qmp reads it
@@ -649,6 +732,8 @@ class QEMUController:
             )
         except Exception as e:
             raise RuntimeError(f"Failed to start QEMU: {e}") from e
+        if self.docker_image:
+            self._containers_pending.append(self._container_name)
 
         # One controller serves every injection of a campaign (and of a
         # parallel worker), so the UART buffer must start empty per boot.
@@ -658,32 +743,43 @@ class QEMUController:
         self._stderr_lines = []
         self._exit_code = None
 
-        # Start background threads BEFORE sleeping, so they can capture
-        # early output (e.g., PTY path printed during QEMU startup)
+        # Start the readers before anything waits, so they capture early
+        # output (e.g., the PTY path printed during QEMU startup)
         self._stop_reader.clear()
         self._serial_pty_path = None
         self._serial_pty_ready.clear()
 
-        self._reader_thread = threading.Thread(target=self._read_output_thread, daemon=True)
+        # Each reader keeps its own launch's pipe and buffer until it reaches
+        # EOF, so a reader still draining one boot never writes into the
+        # next boot's buffer.
+        self._close_reader_wake()
+        self._reader_wake = os.pipe()
+        self.output_complete = True
+        self._reader_errors = []
+        wake_fd = self._reader_wake[0]
+        self._reader_thread = threading.Thread(
+            target=self._read_output_thread,
+            args=(self._process.stdout, self._uart_output),
+            kwargs={"wake_fd": wake_fd, "errors": self._reader_errors},
+            daemon=True)
         self._reader_thread.start()
 
-        self._stderr_reader_thread = threading.Thread(target=self._read_stderr_thread, daemon=True)
+        self._stderr_reader_thread = threading.Thread(
+            target=self._read_stderr_thread,
+            args=(self._process.stderr, self._stderr_lines),
+            kwargs={"wake_fd": wake_fd, "errors": self._reader_errors},
+            daemon=True)
         self._stderr_reader_thread.start()
 
-        # Wait for process to start
-        time.sleep(0.5)
-
-        # Check if process crashed immediately
-        if self._process.poll() is not None:
-            stdout, stderr = self._process.communicate()
-            raise RuntimeError(
-                f"QEMU process exited immediately with code {self._process.returncode}\n"
-                f"stdout: {stdout}\nstderr: {stderr}"
-            )
-
-        # Connect to QMP
+        # Readiness is QMP answering with this launch's name
+        # (_connect_qmp), not a fixed wait: it polls the child on every
+        # failed attempt, so a QEMU that dies while starting fails the start
+        # at once with its own exit code and stderr.
         try:
             self._connect_qmp()
+        except _QEMUExitedWhileStarting as e:
+            self.stop()
+            raise RuntimeError(str(e)) from e
         except Exception as e:
             self.stop()
             raise QMPError(f"Failed to establish QMP connection: {e}") from e
@@ -727,15 +823,26 @@ class QEMUController:
         # succeeds and the socket closes with nothing on it. Treating that
         # as a failed attempt rather than a fatal error is what makes the
         # retry cover the case it exists for.
+        #
+        # The whole wait has one deadline: every retry's pause plus one
+        # connect budget. A greeting must arrive whole within the connect
+        # budget, however it is split, and the receive polls our child, so
+        # a peer that holds the port and dribbles bytes (another QEMU, a
+        # stale proxy) cannot keep a launch that has died waiting.
         greeting = None
         from fim.core.qemu_launch import qmp_retries
         max_retries = qmp_retries()
+        ready_by = time.monotonic() + max_retries * 0.2 + self.QMP_CONNECT_TIMEOUT
         for attempt in range(max_retries):
             try:
                 self._qmp_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                 self._qmp_socket.settimeout(self.QMP_CONNECT_TIMEOUT)
                 self._qmp_socket.connect(("127.0.0.1", self.qmp_port))
-                greeting = self._qmp_receive()
+                self._qmp_buffer = b""
+                greeting = self._qmp_receive(
+                    timeout=max(0.0, min(self.QMP_CONNECT_TIMEOUT,
+                                         ready_by - time.monotonic())),
+                    child=self._process)
                 if "QMP" not in greeting:
                     raise QMPError(f"Invalid QMP greeting: {greeting}")
                 break
@@ -744,18 +851,18 @@ class QEMUController:
                     self._qmp_socket.close()
                 except OSError:
                     pass
-                if attempt == max_retries - 1:
-                    _diag = ""
-                    try:
-                        if self._process and self._process.poll() is not None:
-                            _o, _e2 = self._process.communicate(timeout=2)
-                            _diag = (" | qemu exited rc=%s stderr=%r" %
-                                     (self._process.returncode,
-                                      (_e2 or b"")[-400:].decode(errors="replace")))
-                    except Exception:
-                        pass
+                # A child that has exited will never answer: stop retrying
+                # now instead of spending every remaining attempt on it.
+                if self._process is not None and self._process.poll() is not None:
+                    self._join_readers(deadline=2.0)
+                    err = "".join(self._stderr_lines)[-400:]
+                    raise _QEMUExitedWhileStarting(
+                        f"QEMU process exited immediately with code "
+                        f"{self._process.returncode} (QMP port {self.qmp_port})"
+                        f"\nstderr: {err!r}") from e
+                if attempt == max_retries - 1 or time.monotonic() >= ready_by:
                     raise QMPError(
-                        f"QMP did not answer after {max_retries} attempts{_diag}") from e
+                        f"QMP did not answer after {attempt + 1} attempts") from e
                 time.sleep(0.2)
 
         # Execute qmp_capabilities command
@@ -794,12 +901,16 @@ class QEMUController:
                 f"QEMU exited with code {self._process.returncode} while "
                 f"starting (QMP port {self.qmp_port})")
 
-    def _qmp_receive(self, timeout: float = 10.0) -> Dict[str, Any]:
+    def _qmp_receive(self, timeout: float = 10.0,
+                     child: Optional[subprocess.Popen] = None) -> Dict[str, Any]:
         """
         Receive and parse a QMP response.
 
         Args:
-            timeout: Seconds to wait for data (default 10s).
+            timeout: Seconds the whole message may take to arrive, however
+                many pieces it comes in (default 10s).
+            child: A process that must stay alive while this waits (the
+                QEMU being started); its exit ends the wait at once.
 
         Returns:
             Parsed JSON response as dictionary.
@@ -812,12 +923,21 @@ class QEMUController:
 
         import select
 
+        deadline = time.monotonic() + timeout
         try:
             # Check buffer first for leftover data from previous recv
             while b'\n' not in self._qmp_buffer:
-                ready, _, _ = select.select([self._qmp_socket], [], [], timeout)
-                if not ready:
+                if child is not None and child.poll() is not None:
+                    raise QMPError(
+                        f"QEMU exited with code {child.returncode} while "
+                        f"waiting for QMP")
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
                     raise QMPError("timed out")
+                wait = min(remaining, 0.1) if child is not None else remaining
+                ready, _, _ = select.select([self._qmp_socket], [], [], wait)
+                if not ready:
+                    continue
                 chunk = self._qmp_socket.recv(4096)
                 if not chunk:
                     raise QMPError("QMP socket closed unexpectedly")
@@ -1014,50 +1134,161 @@ class QEMUController:
         except Exception as e:
             raise QMPError(f"Failed to restore snapshot '{name}': {e}") from e
 
-    def _read_output_thread(self) -> None:
-        """Background thread to continuously read QEMU stdout."""
+    def _pump_lines(self, stream, sink: List[str], on_line=None, wake_fd=None,
+                    errors: Optional[List[BaseException]] = None) -> None:
+        """Copy a child's pipe into sink, one line at a time, until EOF or
+        until stop() says the child has ended and the pipe is empty.
+
+        A complete line goes into sink as it arrives; a last line with no
+        newline goes in when the reading ends, as readline() handed it over
+        at EOF. The reading does not depend on EOF to end: another process
+        that inherited the pipe (a launcher's helper) can keep it open long
+        after QEMU has gone. Once the child is reaped, everything it wrote
+        is already in the pipe, so wake_fd (written by _request_drain)
+        switches the reader to taking what is there and stopping at the
+        first moment the pipe is empty.
+        """
+        import select
+        if wake_fd is None:
+            wake_fd = self._reader_wake[0] if self._reader_wake else None
+        if errors is None:
+            errors = self._reader_errors
+        fd = stream.fileno()
+        pending = b""
+        # poll, not select: select refuses a descriptor at or above
+        # FD_SETSIZE (1024), which a worker with many open files hands QEMU.
+        pipe_only = select.poll()
+        pipe_only.register(fd, select.POLLIN)
+        watched = select.poll()
+        watched.register(fd, select.POLLIN)
+        if wake_fd is not None:
+            watched.register(wake_fd, select.POLLIN)
+
+        def ready_fds(poller, timeout_ms=None):
+            events = poller.poll(timeout_ms)
+            for f, ev in events:
+                if ev & select.POLLNVAL:
+                    raise OSError(f"descriptor {f} is not open")
+            return [f for f, _ in events]
+
+        def emit(raw: bytes) -> None:
+            text = raw.decode('utf-8', errors='replace')
+            sink.append(text)
+            if on_line is not None:
+                on_line(text)
+
+        draining = False
+        drain_until = 0.0
+        try:
+            while True:
+                if draining:
+                    ready = ready_fds(pipe_only, 0)
+                    # Empty with the child reaped: all of QEMU's output has
+                    # been read. A holder that keeps writing is not QEMU,
+                    # and the bound keeps it from holding the run.
+                    if not ready or time.monotonic() > drain_until:
+                        break
+                else:
+                    ready = ready_fds(watched)
+                    if fd not in ready:
+                        draining = True
+                        drain_until = time.monotonic() + self.DRAIN_DEADLINE_S
+                        continue
+                data = os.read(fd, 65536)
+                if not data:
+                    break  # EOF: every writer of the pipe has closed it
+                pending += data
+                while True:
+                    nl = pending.find(b"\n")
+                    if nl < 0:
+                        break
+                    emit(pending[:nl + 1])
+                    pending = pending[nl + 1:]
+        except (OSError, ValueError) as e:
+            # The output was not read to its end: say so, so stop() leaves
+            # output_complete False instead of handing a shorter output on.
+            errors.append(e)
+        finally:
+            if pending:
+                emit(pending)
+
+    def _read_output_thread(self, stream=None, sink: Optional[List[str]] = None,
+                            wake_fd=None, errors=None) -> None:
+        """Read QEMU stdout (the guest's UART) into sink; see _pump_lines."""
         import re
-        if self._process is None or self._process.stdout is None:
-            return
+        if stream is None:
+            if self._process is None or self._process.stdout is None:
+                return
+            stream = self._process.stdout
+        if sink is None:
+            sink = self._uart_output
 
-        while not self._stop_reader.is_set():
-            try:
-                line = self._process.stdout.readline()
-                if not line:
-                    # EOF - process likely exited
-                    break
-                # Decode bytes to string (lossy for binary UART data)
-                text = line.decode('utf-8', errors='replace')
-                self._uart_output.append(text)
-                # QEMU prints PTY path to stdout (with -nographic -monitor none)
-                if self.serial_pty and self._serial_pty_path is None:
-                    match = re.search(r'/dev/pts/\d+', text)
-                    if match:
-                        self._serial_pty_path = match.group(0)
-                        self._serial_pty_ready.set()
-            except Exception:
-                break
-
-    def _read_stderr_thread(self) -> None:
-        """Background thread to read QEMU stderr and detect serial PTY path."""
-        import re
-        if self._process is None or self._process.stderr is None:
-            return
-
-        while not self._stop_reader.is_set():
-            try:
-                line = self._process.stderr.readline()
-                if not line:
-                    break
-                text = line.decode('utf-8', errors='replace')
-                self._stderr_lines.append(text)
-                # QEMU prints: "char device redirected to /dev/pts/N (label serial0)"
+        def on_line(text: str) -> None:
+            # QEMU prints PTY path to stdout (with -nographic -monitor none)
+            if self.serial_pty and self._serial_pty_path is None:
                 match = re.search(r'/dev/pts/\d+', text)
                 if match:
                     self._serial_pty_path = match.group(0)
                     self._serial_pty_ready.set()
-            except Exception:
-                break
+
+        self._pump_lines(stream, sink, on_line, wake_fd, errors)
+
+    def _read_stderr_thread(self, stream=None, sink: Optional[List[str]] = None,
+                            wake_fd=None, errors=None) -> None:
+        """Read QEMU stderr into sink and detect the serial PTY path."""
+        import re
+        if stream is None:
+            if self._process is None or self._process.stderr is None:
+                return
+            stream = self._process.stderr
+        if sink is None:
+            sink = self._stderr_lines
+
+        def on_line(text: str) -> None:
+            # QEMU prints: "char device redirected to /dev/pts/N (label serial0)"
+            match = re.search(r'/dev/pts/\d+', text)
+            if match:
+                self._serial_pty_path = match.group(0)
+                self._serial_pty_ready.set()
+
+        self._pump_lines(stream, sink, on_line, wake_fd, errors)
+
+    def _request_drain(self) -> None:
+        """Tell this launch's readers the child has ended: read what is in
+        the pipes and stop, without waiting for an EOF that a process which
+        inherited them may hold back."""
+        wake = self._reader_wake
+        if wake is not None:
+            try:
+                os.write(wake[1], b"x")
+            except OSError:
+                pass
+
+    def _close_reader_wake(self) -> None:
+        wake, self._reader_wake = self._reader_wake, None
+        if wake is not None:
+            for fd in wake:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+
+    def _join_readers(self, deadline: float = 2.0) -> bool:
+        """Wait, at most deadline seconds, for both readers to finish.
+
+        True when both finished. Called only for a child that has exited:
+        the readers are told so first (_request_drain), and then end as
+        soon as they have read what is in the pipes."""
+        self._request_drain()
+        end = time.monotonic() + deadline
+        done = True
+        for t in (self._reader_thread, self._stderr_reader_thread):
+            if t is None:
+                continue
+            t.join(timeout=max(0.0, end - time.monotonic()))
+            done = done and not t.is_alive()
+        # A reader that ended on an error did not read its pipe to the end.
+        return done and not self._reader_errors
 
     def _discover_serial_pty(self) -> Optional[str]:
         """Discover serial PTY path via QMP query-chardev command."""
@@ -1139,6 +1370,7 @@ class QEMUController:
         """QEMU's own error message from this boot's stderr, if it printed
         one ("qemu-system-riscv64: ..."). The guest never writes stderr, so
         such a line means QEMU itself failed, not the benchmark."""
+        self._drain_if_exited()
         for line in self._stderr_lines:
             if not (line.startswith("qemu-system-") or line.startswith("qemu: ")):
                 continue
@@ -1155,6 +1387,24 @@ class QEMUController:
             return line.strip()
         return None
 
+    # The line the icount plugin prints when its hang cutoff ends the run.
+    HANG_CUTOFF_LINE = "[icount] HANG cutoff at instruction"
+
+    def plugin_log_text(self) -> str:
+        """This boot's plugin messages on QEMU's stderr: this launch's own
+        pipe. A campaign's -D file is not read (see _args_with_plugin_log);
+        what the run must know also goes to the plugin's witness file."""
+        self._drain_if_exited()
+        return "".join(self._stderr_lines)
+
+    def hang_cutoff_reported(self) -> bool:
+        """True when this boot's stderr carries the icount plugin's hang
+        cutoff line. The plugin also writes a marker file and a `hang`
+        record in its witness; this is one more witness for a cutoff whose
+        marker could not be written, which would otherwise look like a
+        clean exit."""
+        return self.HANG_CUTOFF_LINE in self.plugin_log_text()
+
     def get_uart_output(self, wait_time: float = 0.5) -> str:
         """
         Get accumulated UART output from QEMU stdout.
@@ -1168,8 +1418,11 @@ class QEMUController:
         Returns:
             UART output as string.
         """
-        # Give the reader thread time to collect any remaining output
-        time.sleep(wait_time)
+        # A child that has exited wrote everything it will write: read its
+        # pipe through EOF instead of guessing a wait. A live one may still
+        # be writing, so it gets the caller's wait.
+        if not self._drain_if_exited() and self._process is not None:
+            time.sleep(wait_time)
         out = "".join(self._uart_output)
         # A guest OS whose console is a second UART (guest_uart_serial)
         # prints its program output there, not on the firmware's stdio, so
@@ -1182,22 +1435,41 @@ class QEMUController:
                 out += fh.read()
         return out
 
+    # How long stop() lets QEMU exit after SIGTERM before it sends SIGKILL.
+    TERMINATE_GRACE_S = 3.0
+    # How long a reader keeps taking bytes after the child has ended, for a
+    # pipe some other process keeps writing to (QEMU's own bytes are read
+    # at once: they are already in the pipe).
+    DRAIN_DEADLINE_S = 2.0
+    # How long stop() waits for the readers to finish. Reading what is in
+    # a pipe does not block, so this is a guard against a reader that is
+    # stuck, not a budget the bytes have to fit in; a reader that misses it
+    # leaves output_complete False instead of a shorter output.
+    READER_JOIN_S = 30.0
+
+    def _drain_if_exited(self) -> bool:
+        """True when the child has exited; its readers are then finished
+        (they read what is in the pipes), so the buffers hold all it wrote."""
+        if self._process is None or self._process.poll() is None:
+            return False
+        if not self._join_readers(deadline=self.READER_JOIN_S):
+            self.output_complete = False
+        return True
+
     def stop(self) -> None:
         """
         Stop QEMU process and close connections.
 
-        This performs graceful shutdown: stops output reader thread,
-        closes QMP socket, terminates QEMU process, and waits for cleanup.
+        Order matters for what the run reads afterwards. The child is asked
+        to end first (SIGTERM, which QEMU handles as a clean shutdown: a
+        plugin's atexit output is written), then reaped, escalating to
+        SIGKILL after TERMINATE_GRACE_S. Only then are the readers told to
+        finish: they read what is in the pipes, so stdout, stderr and the
+        guest console hold everything QEMU wrote before get_uart_output() is
+        asked for them. A reader that could not finish leaves
+        output_complete False; the run must not take that output as final.
         """
-        # Stop the reader threads
-        self._stop_reader.set()
-        if self._reader_thread is not None:
-            self._reader_thread.join(timeout=1.0)
-            self._reader_thread = None
-        if self._stderr_reader_thread is not None:
-            self._stderr_reader_thread.join(timeout=1.0)
-            self._stderr_reader_thread = None
-        self._serial_pty_path = None
+        process = self._process
 
         # Close QMP socket
         if self._qmp_socket is not None:
@@ -1208,21 +1480,46 @@ class QEMUController:
             finally:
                 self._qmp_socket = None
 
-        # Terminate QEMU process
-        if self._process is not None:
+        if process is not None:
             try:
-                self._process.terminate()
-                # Wait for graceful termination
+                if process.poll() is None:
+                    process.terminate()
                 try:
-                    self._process.wait(timeout=3.0)
+                    process.wait(timeout=self.TERMINATE_GRACE_S)
                 except subprocess.TimeoutExpired:
-                    # Force kill if graceful termination fails
-                    self._process.kill()
-                    self._process.wait()
+                    process.kill()
+                    process.wait(timeout=self.TERMINATE_GRACE_S)
             except Exception:
                 pass  # Ignore errors during cleanup
-            finally:
-                self._process = None
+            if process.poll() is None:
+                # Not even SIGKILL ended it: it may still be writing.
+                self.output_complete = False
+            # The child is reaped (or could not be): whatever it wrote is in
+            # the pipes. The readers take it and stop; they never wait on a
+            # process that inherited the pipes and keeps them open.
+            if not self._join_readers(deadline=self.READER_JOIN_S):
+                self.output_complete = False
+            readers_done = all(
+                t is None or not t.is_alive()
+                for t in (self._reader_thread, self._stderr_reader_thread))
+            for stream in (process.stdin, process.stdout, process.stderr):
+                # A reader still inside a read keeps its pipe open: closing
+                # the descriptor under it could hand the number to another
+                # file. It is closed when the stream is collected.
+                if stream is not None and stream is not process.stdin and not readers_done:
+                    continue
+                try:
+                    if stream is not None:
+                        stream.close()
+                except Exception:
+                    pass
+            if readers_done:
+                self._close_reader_wake()
+            self._process = None
+        self._reader_thread = None
+        self._stderr_reader_thread = None
+        self._stop_reader.set()
+        self._serial_pty_path = None
 
         # Keep the guest console in memory and drop its file, so a long
         # campaign does not leave one file per injection behind.
@@ -1235,16 +1532,30 @@ class QEMUController:
             except OSError:
                 pass
 
-        # Killing the local `docker run` does not necessarily stop the
-        # container: SIGTERM is forwarded, SIGKILL is not, and a survivor
-        # keeps the gdb and qmp ports the next run needs. Ask the daemon
-        # directly, which works either way.
-        if self.docker_image:
+        self._remove_pending_containers()
+
+    def _remove_pending_containers(self) -> None:
+        """Ask the daemon to kill every container this controller launched
+        whose removal it has not confirmed yet.
+
+        Killing the local `docker run` does not necessarily stop the
+        container: SIGTERM is forwarded, SIGKILL is not, and a survivor
+        keeps the gdb and qmp ports the next run needs. Asking the daemon
+        works either way. A name leaves the list once the daemon confirms
+        the kill or that the container is gone; a kill that failed or timed
+        out keeps it for the next stop()."""
+        for name in list(self._containers_pending):
             try:
-                subprocess.run(["docker", "kill", self._container_name],
-                               capture_output=True, timeout=10)
+                r = subprocess.run(["docker", "kill", name],
+                                   capture_output=True, timeout=10)
             except Exception:
-                pass  # The container is usually already gone; that is fine.
+                continue  # daemon unreachable or slow: try again next stop
+            err = (r.stderr or b"")
+            if isinstance(err, bytes):
+                err = err.decode(errors="replace")
+            if (r.returncode == 0 or "No such container" in err
+                    or "is not running" in err):
+                self._containers_pending.remove(name)
 
     def is_running(self) -> bool:
         """

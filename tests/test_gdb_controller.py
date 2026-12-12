@@ -8,9 +8,29 @@ These tests verify the GDBController's ability to connect to GDB servers,
 read/write registers and memory, set breakpoints, and control execution.
 """
 
+import re
+
 import pytest
 from unittest.mock import Mock, patch, MagicMock, call
 from fim.core.gdb_controller import GDBController, GDBError
+
+
+def _echo_tokens(write):
+    """Real GDB echoes an MI command's token on its result record: tag the
+    result records a mocked write returns with the token of the command."""
+    src = write.side_effect
+    it = iter(src) if src is not None else None
+
+    def answer(cmd, *args, **kwargs):
+        recs = next(it) if it is not None else write.return_value
+        m = re.match(r"(\d+)-", cmd)
+        if not m or not isinstance(recs, list):
+            return recs
+        return [dict(r, token=int(m.group(1)))
+                if r.get("type") == "result" and r.get("token") is None else r
+                for r in recs]
+
+    write.side_effect = answer
 
 
 class TestGDBControllerInit:
@@ -1036,8 +1056,10 @@ class TestGDBControllerExecution:
 
         mock_gdb.write.side_effect = [
             [{"type": "result", "message": "done"}],  # connect
-            [{"type": "notify", "message": "stopped"}],  # continue
+            [{"type": "result", "message": "running"},
+             {"type": "notify", "message": "stopped"}],  # continue
         ]
+        _echo_tokens(mock_gdb.write)
 
         controller = GDBController(gdb_binary="/usr/bin/gdb")
         controller.connect()
@@ -1073,6 +1095,7 @@ class TestGDBControllerExecution:
                  "payload": {"bkpt": {"number": "1"}}},
             ],
         ]
+        _echo_tokens(mock_gdb.write)
         # The real stop arrives later, picked up by _wait_for_stop.
         mock_gdb.get_gdb_response.return_value = [
             {"type": "notify", "message": "stopped",
@@ -1121,6 +1144,7 @@ class TestGDBControllerExecution:
             [{"type": "result", "message": "done"}],  # connect
             [{"type": "result", "message": "running"}],  # continue command
         ]
+        _echo_tokens(mock_gdb.write)
 
         # Simulate get_gdb_response timing out (raises exception)
         def mock_get_response(timeout_sec=0.5):
@@ -1163,6 +1187,7 @@ class TestGDBControllerExecution:
             [{"type": "result", "message": "done"}],  # connect
             [{"type": "result", "message": "running"}],  # continue command
         ]
+        _echo_tokens(mock_gdb.write)
 
         # Simulate get_gdb_response raising disconnect exception
         def mock_get_response(timeout_sec=0.5):
@@ -1194,6 +1219,7 @@ class TestGDBControllerExecution:
             [{"type": "result", "message": "done"}],  # connect
             [{"type": "result", "message": "running"}],  # continue command
         ]
+        _echo_tokens(mock_gdb.write)
 
         timeout_count = 0
         def mock_get_response(timeout_sec=0.5):
@@ -1771,6 +1797,7 @@ class TestUARTPatternPolling:
             [{"type": "result", "message": "running"}],  # continue
             [{"type": "result", "message": "done"}],  # interrupt (from UART detect)
         ]
+        _echo_tokens(mock_gdb.write)
         # No GDB stop notification - just empty responses so loop continues
         mock_gdb.get_gdb_response.return_value = []
 
@@ -1802,6 +1829,7 @@ class TestUARTPatternPolling:
             [{"type": "result", "message": "running"}],  # continue
             [{"type": "result", "message": "done"}],     # interrupt
         ]
+        _echo_tokens(mock_gdb.write)
         mock_gdb.get_gdb_response.return_value = []
         mock_qemu = MagicMock()
         mock_qemu.get_exit_status.return_value = (False, None)
@@ -1824,9 +1852,11 @@ class TestUARTPatternPolling:
         # Connect, then continue returns stopped notification
         mock_gdb.write.side_effect = [
             [{"type": "result", "message": "done"}],  # connect
-            [{"type": "notify", "message": "stopped",
+            [{"type": "result", "message": "running"},
+             {"type": "notify", "message": "stopped",
               "payload": {"reason": "breakpoint-hit"}}],  # continue
         ]
+        _echo_tokens(mock_gdb.write)
 
         controller = GDBController(gdb_binary="/usr/bin/gdb")
         controller.connect()
@@ -2096,6 +2126,7 @@ class TestWriteVerification:
             [{"type": "result", "message": "done"}],  # connect
             [{"type": "result", "message": "running"}],  # continue
         ]
+        _echo_tokens(mock_gdb.write)
         # No GDB notification
         mock_gdb.get_gdb_response.return_value = []
 
@@ -2248,9 +2279,12 @@ class TestGDBCommandStringFidelity:
         """continue_execution() must send -exec-continue."""
         ctrl, mock_gdb = self._make_connected(mock_gdb_class)
         mock_gdb.write.return_value = [
+            {"type": "result", "message": "running"},
             {"type": "notify", "message": "stopped",
              "payload": {"reason": "breakpoint-hit"}}
         ]
+        mock_gdb.write.side_effect = None
+        _echo_tokens(mock_gdb.write)
 
         ctrl.continue_execution()
 
@@ -2293,8 +2327,20 @@ class TestContinueConfirmation:
     def _controller(self, writes, reads):
         controller = GDBController(gdb_binary="/usr/bin/gdb")
         controller._gdbmi = MagicMock()
-        controller._gdbmi.write.return_value = writes
-        controller._gdbmi.get_gdb_response.side_effect = lambda **kw: reads.pop(0) if reads else []
+
+        wire = {}  # the token GDB read on the wire, which it echoes
+
+        def tag(recs):
+            return [dict(r, token=wire["token"])
+                    if r.get("type") == "result" and "token" not in r else r
+                    for r in recs]
+
+        def write(cmd, **kw):
+            m = re.fullmatch(r"(\d+)-exec-continue", cmd)
+            wire["token"] = int(m.group(1)) if m else None
+            return tag(writes)
+        controller._gdbmi.write.side_effect = write
+        controller._gdbmi.get_gdb_response.side_effect = lambda **kw: tag(reads.pop(0)) if reads else []
         controller._connected = True
         return controller
 

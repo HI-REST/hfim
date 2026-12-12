@@ -5,6 +5,7 @@
 backend registration, shared fault math, GDB helpers."""
 
 import os
+import re
 import socket
 import sys
 import textwrap
@@ -181,7 +182,13 @@ def _gdb(responses):
     g.timeout = 5.0
     g.arch = "riscv64"
     g._gdbmi = MagicMock()
-    g._gdbmi.write.side_effect = responses
+    batches = iter(responses)
+
+    def write(cmd, *args, **kwargs):  # GDB echoes a command's MI token
+        tok = cmd.split("-", 1)[0]
+        return [dict(r, token=int(tok)) if r.get("type") == "result" and tok.isdigit() else r
+                for r in next(batches)]
+    g._gdbmi.write.side_effect = write
     return g
 
 
@@ -240,7 +247,7 @@ def test_gdb_resume_follows_gdbs_answer():
     g = _gdb([[{"type": "result", "message": "running"},
                {"type": "notify", "message": "stopped"}]])
     g.resume()
-    assert g._gdbmi.write.call_args_list[0].args[0] == "-exec-continue"
+    assert re.fullmatch(r"[0-9]+-exec-continue", g._gdbmi.write.call_args_list[0].args[0])
     g = _gdb([[{"type": "log", "payload": "Cannot insert hardware breakpoint 1."},
                {"type": "result", "message": "error", "payload": {"msg": "Command aborted."}}]])
     with pytest.raises(GDBError, match="Command aborted"):

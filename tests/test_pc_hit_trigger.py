@@ -8,7 +8,7 @@ hot loop PC (hundreds of thousands of hits) that never arrives in time.
 From PC_TRIGGER_MIN_HITS on, QEMU starts with the plugin's PC-hit trigger
 armed; below it, nothing changes.
 """
-from types import SimpleNamespace
+from types import MethodType, SimpleNamespace
 from unittest.mock import MagicMock
 
 from fim.campaigns.base_campaign import BaseCampaign, PC_TRIGGER_MIN_HITS
@@ -18,11 +18,13 @@ def _campaign(plugin="/q/plugins/libicount_breakpoint.so", fim_init=0x80000444, 
     elf = MagicMock()
     elf.has_symbol.side_effect = lambda s: s == "fim_init" and fim_init is not None
     elf.get_symbol_address.return_value = fim_init
-    return SimpleNamespace(
+    c = SimpleNamespace(
         config=config or {},
         qemu=SimpleNamespace(plugin_path="stale", plugin_args="stale"),
         elf_parser=elf, logger=MagicMock(),
         _pc_trigger_plugin=plugin, _pc_trigger_path="stale")
+    c._stop_witness_arg = MethodType(BaseCampaign._stop_witness_arg, c)
+    return c
 
 
 def test_small_hit_instance_stays_with_gdb():
@@ -64,7 +66,8 @@ def test_program_ending_before_the_hit_is_a_retryable_miss(tmp_path):
     trigger = tmp_path / "t.trigger"
     trigger.write_text("fim_exit 218\n")
     c = SimpleNamespace(
-        gdb=SimpleNamespace(_execute_command=lambda *a, **k: None),
+        gdb=SimpleNamespace(start_resume=lambda *a, **k: [],
+                            pending_resume_rejection=lambda: None),
         qemu=SimpleNamespace(get_exit_status=lambda: (False, None)),
         logger=MagicMock())
     with pytest.raises(CampaignExecutionError, match="without hitting breakpoint"):
@@ -134,3 +137,12 @@ def test_signal_acknowledgement_is_not_a_qemu_error(tmp_path):
     assert c.qemu_error_line() is None
     c._stderr_lines.append("qemu-system-riscv64: loadvm failed")
     assert c.qemu_error_line() == "qemu-system-riscv64: loadvm failed"
+
+
+def test_a_plugin_with_the_stop_witness_records_where_the_pc_hit_stopped():
+    c = _campaign()
+    c._qemu_sim_package = True
+    c._plugin_features = {"pc_hit_trigger", "stop_witness"}
+    BaseCampaign._arm_pc_hit_trigger(c, (0x80000330, 409919))
+    assert f",witness={c._pc_trigger_path}.witness" in c.qemu.plugin_args
+    assert c._stop_witness_path == c._pc_trigger_path + ".witness"

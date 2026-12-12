@@ -46,6 +46,14 @@ from fim.utils import board as _board
 # about 0.5 s a stop, so there the plugin counts every K > 0.
 PC_TRIGGER_MIN_HITS = 1000
 PC_TRIGGER_MIN_HITS_FIRMWARE = 1
+# Arrival budget per hit on the exact path (gdb's ignore count, one machine
+# stop per hit; about 1.3 ms a hit measured on a 2-hart virt machine).
+EXACT_STOP_SECONDS_PER_HIT = 0.005
+# A counted PC-hit stop (plugin feature pc_hit_count) fires the plugin this
+# many hits before the drawn one and lets gdb count the rest, each hit
+# recorded in the witness. It covers the hits other harts take between the
+# fire and the pause; see BaseCampaign._COUNTED_STOP_PATH.
+PC_HIT_COUNT_MARGIN = 16
 
 
 def _replay_backend(sim) -> bool:
@@ -200,6 +208,10 @@ class InjectionResult:
         # classify as TIMEOUT (matching SOFIA's hang detection); this flag records
         # WHICH mechanism fired, for cross-simulator provenance.
         self.hang_cutoff: bool = False
+        # How the injection point was reached when it was not the usual
+        # path: "gdb_ignore_count" when the plugin refused the PC-hit stop
+        # and the same fault ran on gdb's count of the hits. Empty otherwise.
+        self.stop_path: str = ""
         self.observed_state: Optional[Any] = None  # ObservableState (TYPE_CHECKING import to avoid circular dependency)
         self.sdc_details: Optional[str] = None  # Detailed SDC information from state comparison
         self.state_match: Optional[bool] = None  # True if observed_state matches golden, False on mismatch, None if not captured
@@ -317,6 +329,11 @@ class InjectionResult:
             # timeout). Distinguishes the icount hang cut from a real
             # wall-clock TIMEOUT so analysis can tell the two apart.
             'hang_cutoff': self.hang_cutoff,
+            # How a hit instance counted in the plugin reached its stop
+            # (BaseCampaign._COUNTED_STOP_PATH, or _EXACT_STOP_PATH for the
+            # fallback); empty otherwise, so the column is pruned from a run
+            # that never used either.
+            'stop_path': self.stop_path,
             'sdc_details': self.sdc_details or '',
             'state_match': self.state_match if self.state_match is not None else '',
             # Cache-injection columns (blank for non-cache targets)
@@ -1138,8 +1155,12 @@ class BaseCampaign(ABC):
                 # What the bundled plugin understands. An older one
                 # ignores an argument it does not know without saying
                 # so, so a feature has to be declared to be used.
-                self._plugin_features = set(
-                    _qsim.raw.get("plugin_features") or [])
+                self._plugin_features = self._package_plugin_features(_qsim)
+                if "stop_witness" not in self._plugin_features:
+                    self.logger.warning(
+                        "simulator package's icount plugin has no stop_witness: "
+                        "a trigger stop that lands past its instruction cannot "
+                        "be detected with this build")
                 # target_registers: auto disassembles the ELF; the
                 # package ships the cross-target objdump.
                 _tools = (_qsim.raw.get("runtime") or {}).get(_qsim.form) or {}
@@ -1301,7 +1322,10 @@ class BaseCampaign(ABC):
                 snapshot_mode=snapshot_mode,
                 plugin_path=plugin_path,
                 plugin_args=plugin_args,
-                docker_image=self._qemu_docker_image,
+                # The image ID the plugin's features were read from, so
+                # the image that runs is the one that was asked; the tag
+                # stays in resolved_simulator for provenance.
+                docker_image=self._qemu_launch_image(),
                 docker_env=self._qemu_docker_env,
                 **self._qemu_view.controller_kwargs(),
             )
@@ -1324,7 +1348,7 @@ class BaseCampaign(ABC):
                 # Same package, same form: under docker the gdb that runs
                 # is the image's own, so a campaign needs nothing installed
                 # on this host either.
-                docker_image=self._qemu_docker_image,
+                docker_image=self._qemu_launch_image(),
                 docker_mounts=[self.elf_path],
             )
 
@@ -2135,6 +2159,7 @@ class BaseCampaign(ABC):
 
         # Configure icount plugin if in icount mode
         injection_mode = self.clock.injection_mode
+        self._stop_witness_path = None
         if injection_mode == "icount" and target_instruction is not None:
             import tempfile
             # TRIGGER mode: plugin creates trigger file at target instruction
@@ -2153,7 +2178,8 @@ class BaseCampaign(ABC):
                     relative_target = 0
             else:
                 relative_target = target_instruction
-            plugin_args = f"target_icount={relative_target},trigger={trigger_path}"
+            plugin_args = (f"target_icount={relative_target},trigger={trigger_path}"
+                           + self._stop_witness_arg(trigger_path))
 
             self._prearm_path = None
             margin = self._effective_precise_stop_margin(relative_target)
@@ -2228,8 +2254,10 @@ class BaseCampaign(ABC):
             if attempt > 1 or self.run_context.fresh_ports_per_launch:
                 self._take_fresh_ports()
             try:
+                # start() returns once this launch's QMP answers, so no
+                # settling wait follows; a QEMU that died in between is
+                # caught here.
                 self.qemu.start()
-                time.sleep(0.5)  # Allow QEMU to initialize
                 exited, code = self.qemu.get_exit_status()
                 if exited:
                     raise RuntimeError(
@@ -3023,6 +3051,25 @@ class BaseCampaign(ABC):
         if not path:
             return False
         fired = os.path.exists(path)
+        if not fired:
+            # The marker is one witness. The plugin also records the cutoff
+            # in this launch's stop witness and prints it on this launch's
+            # stderr. A marker that could not be written must not turn a
+            # cutoff into a clean exit.
+            try:
+                reported = self.qemu.hang_cutoff_reported() if self.qemu else False
+            except Exception:
+                reported = False
+            where = "on QEMU stderr" if reported is True else None
+            if where is None and BaseCampaign._witness_records_hang(
+                    getattr(self, '_stop_witness_path', None)):
+                where = "in the plugin's stop witness"
+            if where is not None:
+                self.logger.warning(
+                    "Icount hang cutoff reported %s without its "
+                    "marker file (hang_trigger=%s)", where, path)
+                self._hang_trigger_path = None
+                return True
         if fired:
             # The plugin wrote the checkpoint-relative instruction count it cut
             # at into the marker before _exit(0). Read it before unlinking so the
@@ -3046,6 +3093,20 @@ class BaseCampaign(ABC):
         self._hang_trigger_path = None
         return fired
 
+    @staticmethod
+    def _witness_records_hang(path: Optional[str]) -> bool:
+        """True when this launch's stop witness (see _check_stop_witness)
+        has the plugin's `hang <count>` record. The witness is named per
+        launch, so unlike a shared -D log it cannot hold another run's
+        cutoff."""
+        if not path:
+            return False
+        try:
+            with open(path) as fh:
+                return any(line.split()[:1] == ["hang"] for line in fh)
+        except OSError:
+            return False
+
     def _final_warm_cleanup(self) -> None:
         """End-of-campaign teardown for the warm pair: never leak a QEMU."""
         if getattr(self, '_warm_keepalive', False):
@@ -3065,6 +3126,14 @@ class BaseCampaign(ABC):
         """
         # Stop serial feeder before QEMU (feeder needs the PTY to be alive)
         self._stop_serial_feeder()
+
+        # The plugin's stop witness (see _check_stop_witness), one per launch.
+        witness = getattr(self, '_stop_witness_path', None)
+        if witness:
+            try:
+                os.unlink(witness)
+            except OSError:
+                pass
 
         # Disconnect GDB (may already be disconnected if QEMU exited). The
         # QEMU is stopped right below, so the session ends without `detach`:
@@ -3404,6 +3473,7 @@ class BaseCampaign(ABC):
         # If CPU is still alive (exit_code is None, not timed_out), we likely hit
         # a breakpoint (state_capture_function) or UART pattern was detected.
         # Capture observable state while CPU is paused.
+        resume_failure = None
         if exit_code is None and not timed_out and not ended_by_output:
             try:
                 if self.gdb and self.gdb.is_connected():
@@ -3431,15 +3501,25 @@ class BaseCampaign(ABC):
                                 exit_code = resume_exit_code
                             if resume_timed_out:
                                 timed_out = True
-                        except CampaignExecutionError:
+                        except CampaignExecutionError as e:
                             # QEMU may have exited during resume - that's expected
                             exited, code = self.qemu.get_exit_status()
                             if exited:
                                 exit_code = code
                                 uart_output = self.qemu.get_uart_output()
+                            else:
+                                # The machine is alive and the resume did not
+                                # run it to an end: nothing says the program
+                                # finished, so no outcome can be read.
+                                resume_failure = e
 
             except Exception as e:
                 self.logger.warning(f"Failed to capture state at breakpoint/UART detection: {e}")
+        if resume_failure is not None:
+            msg = str(resume_failure)
+            if "infrastructure failure" not in msg:
+                msg = f"infrastructure failure: resume after the state capture failed: {msg}"
+            raise CampaignExecutionError(msg)
 
         # Detect the icount hang cutoff. The plugin _exit(0)s the
         # QEMU process when the run passes factor x golden_icount, leaving the
@@ -3450,16 +3530,9 @@ class BaseCampaign(ABC):
             timed_out = True
             result.hang_cutoff = True
 
-        result.uart_output = uart_output
         result.exit_code = exit_code
         result.timed_out = timed_out
         self._flag_qemu_self_exit(result)
-
-        # Write output.txt after execution
-        try:
-            self.injection_file_writer.write_output(injection_id, uart_output)
-        except InjectionFileWriterError as e:
-            self.logger.warning(f"Failed to write output.txt for injection {injection_id}: {e}")
 
         # Capture ObservableState fallback (if breakpoint approach didn't capture it)
         if result.observed_state is None and not timed_out and not result.error_message:
@@ -3469,8 +3542,19 @@ class BaseCampaign(ABC):
                 # NOTE: state.json is NOT written here.
                 # It will be written after classification, only for SDC outcomes.
 
-        # Cleanup after injection (QEMU may have already exited via fim_exit)
+        # Cleanup after injection (QEMU may have already exited via fim_exit).
+        # The final output is read after it: stopping QEMU lets its readers
+        # reach EOF, so the output holds everything the guest printed, with
+        # no fixed wait for the reader to catch up.
         self._cleanup_injection()
+        uart_output = self._final_uart_output(uart_output)
+        result.uart_output = uart_output
+
+        # Write output.txt after execution
+        try:
+            self.injection_file_writer.write_output(injection_id, uart_output)
+        except InjectionFileWriterError as e:
+            self.logger.warning(f"Failed to write output.txt for injection {injection_id}: {e}")
 
         # Record execution time
         result.execution_time = time.time() - start_time
@@ -3533,8 +3617,13 @@ class BaseCampaign(ABC):
         bp_attempt = 0
         boot_attempt = 0
         retry_prng = None
+        # Set once the plugin's witness refused a PC-hit stop: the same fault
+        # then runs on gdb's own count of the hits (see _EXACT_STOP_PATH).
+        exact_stop = False
+        counted_retries = 0
 
         while True:
+            self._exact_stop = exact_stop
             # No live-QEMU reuse: a completed guest kills the process via
             # fim_exit, and a non-completed one leaves a wedged QMP after
             # the wall timeout ("No command response"), so a live process at
@@ -3552,7 +3641,7 @@ class BaseCampaign(ABC):
                 self._start_qemu_for_injection(
                     injection_id=injection_id,
                     pc_hit=(instruction_count, hit_instance)
-                    if injection_mode == "breakpoint" else None,
+                    if injection_mode == "breakpoint" and not exact_stop else None,
                 )
 
             # Connect GDB to fresh QEMU. A connection that fails (QEMU slow
@@ -3614,6 +3703,7 @@ class BaseCampaign(ABC):
                 break  # Success - breakpoint was hit (or stepi/timer completed)
             except CampaignExecutionError as e:
                 error_str = str(e)
+                pc_hit_attempt = getattr(self, '_pc_trigger_path', None) is not None
 
                 # The machine never reached fim_init: the firmware hung
                 # booting (on PolarFire, the HSS stops in its own start-up
@@ -3625,6 +3715,68 @@ class BaseCampaign(ABC):
                         f"Injection {injection_id}: the machine never reached "
                         f"fim_init, booting it again (attempt {boot_attempt}/"
                         f"{BOOT_RETRIES})")
+                    self._cleanup_injection()
+                    continue
+
+                # The plugin refused a PC-hit stop. On a machine with several
+                # harts and no -icount, another hart can take the next hit
+                # while the one that fired is held, and a plain retry meets
+                # the same race again. Run the same fault (PC, K, hart,
+                # target, bit) once more on gdb's own count instead: every
+                # hit stops the whole machine, so the stop is on hit K+1
+                # whichever hart takes it. Nothing was injected yet. Not on
+                # a firmware boot: there gdb counts from reset, not from
+                # fim_init like the plugin (_execute_to_injection_point_
+                # breakpoint), so its count would not be the same hit.
+                # A counted stop (_COUNTED_STOP_PATH) the plugin's record does
+                # not certify is run again the same way on a fresh boot first:
+                # the hits other harts take before the pause vary run to run.
+                if ("stop off target" in error_str and not exact_stop
+                        and getattr(self, '_pc_hit_count', None) is not None
+                        and counted_retries < BOOT_RETRIES):
+                    counted_retries += 1
+                    self._record_off_target(
+                        injection_id, error_str + "; running the same fault "
+                        f"again ({self._COUNTED_STOP_PATH}, attempt "
+                        f"{counted_retries}/{BOOT_RETRIES})")
+                    self.logger.warning(
+                        f"Injection {injection_id}: {error_str}; running it "
+                        f"again (attempt {counted_retries}/{BOOT_RETRIES})")
+                    self._cleanup_injection()
+                    continue
+                if ("stop off target" in error_str and pc_hit_attempt
+                        and not exact_stop
+                        and not self.campaign_spec.firmware_path):
+                    exact_stop = True
+                    self._record_off_target(
+                        injection_id, error_str + "; running the same fault "
+                        f"on the exact path ({self._EXACT_STOP_PATH})")
+                    self.logger.warning(
+                        f"Injection {injection_id}: {error_str}; running it "
+                        f"again on gdb's count of the hits ({self._EXACT_STOP_PATH})")
+                    self._cleanup_injection()
+                    continue
+
+                # On the exact path the fault keeps its identity: a stop it
+                # cannot reach is an infrastructure failure, never a redraw.
+                if exact_stop:
+                    if error_str.startswith("infrastructure failure"):
+                        raise
+                    raise CampaignExecutionError(
+                        f"infrastructure failure: the exact stop path "
+                        f"({self._EXACT_STOP_PATH}) for hit {hit_instance} of "
+                        f"0x{instruction_count:x} failed: {error_str}") from e
+
+                # The plugin says the stop did not land on the drawn instant.
+                # Nothing was injected: run the same fault again on a fresh
+                # boot instead of writing it somewhere else, and keep the
+                # refused stop on record.
+                if "stop off target" in error_str and boot_attempt < BOOT_RETRIES:
+                    boot_attempt += 1
+                    self._record_off_target(injection_id, error_str)
+                    self.logger.warning(
+                        f"Injection {injection_id}: {error_str}; running it "
+                        f"again (attempt {boot_attempt}/{BOOT_RETRIES})")
                     self._cleanup_injection()
                     continue
 
@@ -3708,6 +3860,10 @@ class BaseCampaign(ABC):
             hit_instance=hit_instance,
         )
         self._stamp_target_core(result)  # record injected hart
+        if exact_stop:
+            result.stop_path = self._EXACT_STOP_PATH
+        elif getattr(self, '_pc_hit_count', None) is not None:
+            result.stop_path = self._COUNTED_STOP_PATH
 
         # Continue execution until fim_exit() or timeout
         observable_outputs = self.classification.observable_outputs
@@ -3759,6 +3915,7 @@ class BaseCampaign(ABC):
         # If CPU is still alive (exit_code is None, not timed_out), we likely hit
         # a breakpoint (state_capture_function) or UART pattern was detected.
         # Capture observable state while CPU is paused.
+        resume_failure = None
         if exit_code is None and not timed_out and not ended_by_output:
             try:
                 if self.gdb and self.gdb.is_connected():
@@ -3786,15 +3943,25 @@ class BaseCampaign(ABC):
                                 exit_code = resume_exit_code
                             if resume_timed_out:
                                 timed_out = True
-                        except CampaignExecutionError:
+                        except CampaignExecutionError as e:
                             # QEMU may have exited during resume - that's expected
                             exited, code = self.qemu.get_exit_status()
                             if exited:
                                 exit_code = code
                                 uart_output = self.qemu.get_uart_output()
+                            else:
+                                # The machine is alive and the resume did not
+                                # run it to an end: nothing says the program
+                                # finished, so no outcome can be read.
+                                resume_failure = e
 
             except Exception as e:
                 self.logger.warning(f"Failed to capture state at breakpoint/UART detection: {e}")
+        if resume_failure is not None:
+            msg = str(resume_failure)
+            if "infrastructure failure" not in msg:
+                msg = f"infrastructure failure: resume after the state capture failed: {msg}"
+            raise CampaignExecutionError(msg)
 
         # Detect the icount hang cutoff. The plugin _exit(0)s the
         # QEMU process when the run passes factor x golden_icount, leaving the
@@ -3805,16 +3972,9 @@ class BaseCampaign(ABC):
             timed_out = True
             result.hang_cutoff = True
 
-        result.uart_output = uart_output
         result.exit_code = exit_code
         result.timed_out = timed_out
         self._flag_qemu_self_exit(result)
-
-        # Write output.txt after execution
-        try:
-            self.injection_file_writer.write_output(injection_id, uart_output)
-        except InjectionFileWriterError as e:
-            self.logger.warning(f"Failed to write output.txt for injection {injection_id}: {e}")
 
         # Capture ObservableState fallback (if breakpoint approach didn't capture it)
         if result.observed_state is None and not timed_out and not result.error_message:
@@ -3824,8 +3984,19 @@ class BaseCampaign(ABC):
                 # NOTE: state.json is NOT written here.
                 # It will be written after classification, only for SDC outcomes.
 
-        # Cleanup after injection (QEMU may have already exited via fim_exit)
+        # Cleanup after injection (QEMU may have already exited via fim_exit).
+        # The final output is read after it: stopping QEMU lets its readers
+        # reach EOF, so the output holds everything the guest printed, with
+        # no fixed wait for the reader to catch up.
         self._cleanup_injection()
+        uart_output = self._final_uart_output(uart_output)
+        result.uart_output = uart_output
+
+        # Write output.txt after execution
+        try:
+            self.injection_file_writer.write_output(injection_id, uart_output)
+        except InjectionFileWriterError as e:
+            self.logger.warning(f"Failed to write output.txt for injection {injection_id}: {e}")
 
         # Record execution time
         result.execution_time = time.time() - start_time
@@ -3836,6 +4007,27 @@ class BaseCampaign(ABC):
         )
 
         return result
+
+    def _final_uart_output(self, uart_output: str) -> str:
+        """The run's whole console output, read once QEMU has stopped.
+
+        get_uart_output() always returns the whole boot's buffer; after the
+        stop that buffer is complete. A controller that could not read its
+        pipes to the end says so (output_complete), and a shorter output
+        must not be classified as if it were the program's: that run is an
+        infrastructure failure. Without a controller, the output already
+        read stands."""
+        if not self.qemu:
+            return uart_output
+        if getattr(self.qemu, "output_complete", True) is False:
+            raise CampaignExecutionError(
+                "infrastructure failure: QEMU's console output could not be "
+                "read to its end")
+        try:
+            return self.qemu.get_uart_output(wait_time=0)
+        except Exception as e:
+            self.logger.warning(f"Could not read the final console output: {e}")
+            return uart_output
 
     def _create_error_result(self, injection_id: int, error_msg: str, outcome: str = "error") -> InjectionResult:
         """
@@ -4377,6 +4569,12 @@ class BaseCampaign(ABC):
         else:
             arrival_floor = 30.0
         bp_arrival_timeout = max(arrival_floor, golden_t * 10.0)
+        # On the exact path (a refused PC-hit stop run again on gdb's count)
+        # every hit before the drawn one is a machine stop: budget for each.
+        if getattr(self, '_exact_stop', False):
+            bp_arrival_timeout = max(
+                bp_arrival_timeout,
+                arrival_floor + hit_instance * EXACT_STOP_SECONDS_PER_HIT)
 
         # K was drawn from the golden's per-PC hits between fim_init and
         # fim_exit (the plugin only counts inside that window), but GDB's
@@ -4406,12 +4604,47 @@ class BaseCampaign(ABC):
         # A large hit instance was armed in the plugin when QEMU started:
         # it counts the hits and holds the machine on the K-th, so gdb only
         # has to take the next one, the (K+1)th, as an ignore count of K
-        # would.
+        # would. A counted stop (_COUNTED_STOP_PATH) fires a few hits early
+        # and gdb counts the rest from the exact count the plugin recorded.
+        counted = getattr(self, '_pc_hit_count', None)
         if self._pc_trigger_path:
+            what = f"hit {counted[1] if counted else hit_instance} of 0x{target_address:x}"
             self._run_to_plugin_trigger(
-                self._pc_trigger_path, bp_arrival_timeout,
-                f"hit {hit_instance} of 0x{target_address:x}")
+                self._pc_trigger_path, bp_arrival_timeout, what)
             hit_instance = 0
+            if counted:
+                hits = counted[1]
+                done, _over = self._witness_pc_hits()
+                try:
+                    pc_now = self.gdb.get_pc()
+                except GDBError as e:
+                    raise CampaignExecutionError(
+                        f"infrastructure failure: stop at {what} unverified: "
+                        f"no PC at the pause: {e}") from e
+                if done == hits and pc_now == target_address:
+                    # The pause is the stop before hit K+1 itself.
+                    self._certify_pc_hit_count(target_address, pc_now, what)
+                    self._last_actual_pc = pc_now
+                    return
+                # gdb steps the thread it resumes over a breakpoint at its
+                # own PC without reporting it: that hit runs uncounted.
+                hit_instance = hits - done - (1 if pc_now == target_address else 0)
+                if hit_instance < 0:
+                    raise CampaignExecutionError(
+                        f"infrastructure failure: stop off target at {what}: "
+                        f"the plugin counted {done} hits at the pause")
+            else:
+                # The pause can land with the hart on the target itself (a
+                # loop head, at the end of a block): hit K is done and K+1
+                # is next, so this is the stop. gdb would step this hart
+                # over a breakpoint here without counting it, a hit late.
+                try:
+                    pc_now = self.gdb.get_pc()
+                except GDBError:
+                    pc_now = None
+                if pc_now == target_address:
+                    self._last_actual_pc = pc_now
+                    return
 
         # Set GDB breakpoint at random address. ignore_count=hit_instance makes
         # GDB skip the first K hits and stop on the (K+1)th, spreading the
@@ -4539,6 +4772,18 @@ class BaseCampaign(ABC):
                 f"PC deviation: expected 0x{target_address:x}, got "
                 f"0x{actual_pc:x} (diff={actual_pc - target_address} bytes); "
                 f"not injecting at the wrong instruction")
+
+        if counted:
+            try:
+                self._certify_pc_hit_count(
+                    target_address, actual_pc,
+                    f"hit {counted[1]} of 0x{target_address:x}")
+            except CampaignExecutionError:
+                try:
+                    self.gdb.delete_breakpoint(bp_num)
+                except GDBError:
+                    pass
+                raise
 
         # Remove breakpoint to avoid interfering with post-injection execution
         try:
@@ -4745,6 +4990,8 @@ class BaseCampaign(ABC):
         the plugin.
         """
         self._pc_trigger_path = None
+        self._stop_witness_path = None
+        self._pc_hit_count = None
         self.qemu.plugin_path = None
         self.qemu.plugin_args = ""
         min_hits = (PC_TRIGGER_MIN_HITS_FIRMWARE if _board.multi_cluster(self.config)
@@ -4761,9 +5008,19 @@ class BaseCampaign(ABC):
                 self._pc_trigger_path = tempfile.mktemp(
                     suffix=".trigger", prefix="fim_pc_")
                 self.qemu.plugin_path = self._pc_trigger_plugin
+                witness = self._stop_witness_arg(self._pc_trigger_path)
+                fire = hits
+                # A counted stop: fire PC_HIT_COUNT_MARGIN hits early with
+                # every hit up to K recorded, gdb counting the rest. Not on
+                # a firmware boot, where gdb counts from reset.
+                if (witness and 'pc_hit_count' in getattr(self, '_plugin_features', set())
+                        and not self.campaign_spec.firmware_path):
+                    fire = max(1, hits - PC_HIT_COUNT_MARGIN)
+                    self._pc_hit_count = (fire, hits)
+                    witness += f",target_pc_last={hits}"
                 self.qemu.plugin_args = (
-                    f"target_pc=0x{pc:x},target_pc_hits={hits},"
-                    f"trigger={self._pc_trigger_path}")
+                    f"target_pc=0x{pc:x},target_pc_hits={fire},"
+                    f"trigger={self._pc_trigger_path}" + witness)
                 # K was drawn from the golden's [fim_init, fim_exit)
                 # histogram: count from fim_init too. fim_exit lets the
                 # plugin say the program ended before the K-th hit.
@@ -4852,17 +5109,31 @@ class BaseCampaign(ABC):
         count) and by breakpoint mode for a large hit instance (the K-th
         execution of a PC, counted in QEMU instead of by gdb). on_poll runs
         on every wait iteration (icount's pre-arm switch)."""
-        # Send GDB continue (returns after ^running)
+        # Resume with an MI token and read GDB's own answer: a rejected
+        # resume (^error, also after ^running) means the target never ran,
+        # so waiting out the budget would turn it into a guest timeout.
         try:
-            self.gdb._execute_command("-exec-continue", timeout=2)
-        except GDBError:
-            pass  # Response is just "running"
+            self.gdb.start_resume(timeout=2)
+        except GDBError as e:
+            raise CampaignExecutionError(str(e)) from e
+
+        def _resume_rejected() -> None:
+            rejected = self.gdb.pending_resume_rejection()
+            if rejected is not None:
+                raise CampaignExecutionError(
+                    f"infrastructure failure: GDB rejected the resume "
+                    f"(-exec-continue) before {what}: {rejected}")
 
         start_time = time.time()
+        last_check = start_time
         trigger_detected = False
         while time.time() - start_time < timeout:
             if on_poll is not None:
                 on_poll()
+
+            if time.time() - last_check >= 0.25:
+                last_check = time.time()
+                _resume_rejected()
 
             # Check if trigger file was created by the plugin
             if os.path.exists(trigger_path):
@@ -4880,6 +5151,7 @@ class BaseCampaign(ABC):
             time.sleep(0.001)  # 1ms polling interval
 
         if not trigger_detected:
+            _resume_rejected()
             where = self._record_stall(what, timeout)
             raise CampaignExecutionError(
                 f"Timeout ({timeout}s) waiting for icount trigger at {what}"
@@ -4926,7 +5198,21 @@ class BaseCampaign(ABC):
                 "icount trigger: QMP pause took %.0f ms",
                 (time.time() - _pause_t0) * 1000.0)
         except Exception as e:
+            # A QMP connection that drops mid-stop is usually QEMU exiting;
+            # give the process a moment to be reaped before asking.
             exited, exit_code = self.qemu.get_exit_status()
+            deadline = time.time() + 2.0
+            while not exited and time.time() < deadline:
+                time.sleep(0.05)
+                exited, exit_code = self.qemu.get_exit_status()
+            if exited and trigger_path == getattr(self, '_pc_trigger_path', None):
+                # The plugin held the hart that took the drawn hit, yet the
+                # machine ran to its end: another hart went on past the hit
+                # while the pause was on its way. That stop is off target.
+                raise CampaignExecutionError(
+                    f"infrastructure failure: stop off target at {what}: the "
+                    f"machine ran on and exited (code={exit_code}) before the "
+                    f"pause took effect")
             if exited:
                 raise CampaignExecutionError(
                     f"Program exited (code={exit_code}) between trigger and pause"
@@ -4954,6 +5240,182 @@ class BaseCampaign(ABC):
             raise CampaignExecutionError(
                 f"Program exited (code={exit_code}) after trigger at {what}"
             )
+
+        self._check_stop_witness(trigger_path, what)
+
+    def _package_plugin_features(self, _qsim) -> set:
+        """What the package's icount plugin understands (plugin_features).
+        In the docker form the stop witness is only asked of a plugin that
+        has it: the image's own manifest says what its plugin is, and a
+        prebuilt image can carry an older plugin than the package checkout
+        lists. An image whose manifest cannot be read is not trusted with
+        it; the stops then go unverified as before (warned at setup).
+
+        The image is asked by its ID, resolved from the tag now, and the
+        campaign launches that same ID (_qemu_docker_image_id): a tag moved
+        to another image while the process runs is read again, and the
+        image that runs is the one that was asked."""
+        features = set(_qsim.raw.get("plugin_features") or [])
+        self._qemu_docker_image_id = None
+        if _qsim.form == "docker":
+            from fim.core.machine_binding import docker_image_id
+            self._qemu_docker_image_id = docker_image_id(_qsim.image)
+        # The same holds for pc_hit_count (target_pc_last=), which an older
+        # plugin would not understand.
+        checked = [f for f in ("stop_witness", "pc_hit_count") if f in features]
+        if checked and _qsim.form == "docker":
+            from fim.core.machine_binding import image_plugin_features
+            root = (((_qsim.raw.get("runtime") or {}).get("docker") or {})
+                    .get("root") or "/opt/qemu")
+            in_image = (image_plugin_features(self._qemu_docker_image_id, root)
+                        if self._qemu_docker_image_id else None)
+            for feature in checked:
+                if in_image is None or feature not in in_image:
+                    features.discard(feature)
+                    self.logger.warning(
+                        "image %s does not list %s in its own manifest "
+                        "(%s/manifest.yaml): its plugin is older than the "
+                        "package checkout's; rebuild the image for it",
+                        _qsim.image, feature, root)
+        return features
+
+    def _qemu_launch_image(self) -> Optional[str]:
+        """The docker image QEMU and GDB run in: the ID its features were
+        read from when it resolved, else the configured name."""
+        if not self._qemu_docker_image:
+            return self._qemu_docker_image
+        return getattr(self, "_qemu_docker_image_id", None) or self._qemu_docker_image
+
+    def _stop_witness_arg(self, trigger_path: str) -> str:
+        """The plugin argument that asks for a stop witness, when the
+        packaged plugin offers one (feature stop_witness); empty otherwise,
+        and the stop then goes unverified as before (warned at setup)."""
+        if "stop_witness" not in getattr(self, "_plugin_features", set()):
+            self._stop_witness_path = None
+            return ""
+        self._stop_witness_path = trigger_path + ".witness"
+        return f",witness={self._stop_witness_path}"
+
+    # The line the plugin prints when a witness record could not be written.
+    WITNESS_FAILED_LINE = "[icount] WITNESS write failed"
+
+    # How a row whose PC-hit stop the plugin refused reached its injection
+    # point: gdb's ignore count on the target PC, the path a hit instance
+    # below PC_TRIGGER_MIN_HITS always takes. Stamped in the row's stop_path.
+    _EXACT_STOP_PATH = "gdb_ignore_count"
+    # A hit instance counted in the plugin up to a few hits before K, gdb
+    # counting the rest, and the stop certified from the plugin's record of
+    # every hit: exactly K hits on all harts and the PC on the target.
+    _COUNTED_STOP_PATH = "pc_hit_counted"
+
+    def _witness_pc_hits(self) -> Tuple[int, bool]:
+        """The highest PC hit the plugin's witness records (fired, hit or
+        overshot) and whether it records an overshoot; (0, False) without
+        a readable witness."""
+        path = getattr(self, '_stop_witness_path', None)
+        try:
+            with open(path) as fh:
+                lines = fh.read().splitlines()
+        except (OSError, TypeError):
+            return 0, False
+        top, over = 0, False
+        for line in lines:
+            r = line.split()
+            if len(r) == 3 and r[1] == "pc_hit" and r[2].isdigit():
+                top = max(top, int(r[2]))
+                over = over or r[0] == "overshot"
+        return top, over
+
+    def _certify_pc_hit_count(self, target_address: int, pc, what: str) -> None:
+        """Inject on a counted stop only where the plugin's record says the
+        drawn hit is exact: K hits taken on all harts, none past it, and
+        the stopped PC the target."""
+        hits = self._pc_hit_count[1]
+        done, over = self._witness_pc_hits()
+        if done != hits or over or pc != target_address:
+            pc_s = f"0x{pc:x}" if isinstance(pc, int) else "unknown"
+            raise CampaignExecutionError(
+                f"infrastructure failure: stop off target at {what}: the "
+                f"plugin counted {done} hits{' and an overshoot' if over else ''} "
+                f"at the stop, PC {pc_s}; not injecting")
+
+    def _check_stop_witness(self, trigger_path: str, what: str) -> None:
+        """Refuse a stop the icount plugin does not vouch for.
+
+        With witness=<path> the plugin records, one a line: "fired", then
+        "released" when the campaign released its hold in time or "expired"
+        when the hold ran out (the vCPU ran on), and "overshot <n>" when an
+        instruction after the one that fired started before the pause took
+        effect ("overshot pc_hit <n>" when the PC of a PC-hit was hit again,
+        on any vCPU, the hit count spanning them all). A stop is good only on fired + released with neither of the
+        others: a missing record, a missing file or a record the plugin
+        says it could not write is an unverified stop, never a good one.
+        With precise stops off for this run (the HFIM_NO_ONE_INSN_PER_TB
+        escape hatch, or a pre-armed switch) a stop at the end of its block
+        is the documented trade and is only logged; an expired hold and a
+        repeat PC hit are refused either way. A plugin without the feature gets no witness
+        and its stops are taken as before."""
+        path = getattr(self, '_stop_witness_path', None)
+        if not path:
+            return
+        try:
+            with open(path) as fh:
+                records = [line.split() for line in fh.read().splitlines() if line.strip()]
+        except OSError:
+            records = None
+        tags = [r[0] for r in records or []]
+        if not tags or tags[0] != "fired":
+            raise CampaignExecutionError(
+                f"infrastructure failure: stop at {what} unverified: the "
+                f"plugin's stop witness {path} has no fired record")
+        if "expired" in tags:
+            raise CampaignExecutionError(
+                f"infrastructure failure: stop off target at {what}: the "
+                f"plugin's hold expired before the pause, so the machine ran on")
+        if "released" not in tags:
+            raise CampaignExecutionError(
+                f"infrastructure failure: stop at {what} unverified: the "
+                f"plugin's stop witness has no release record")
+        try:
+            log = self.qemu.plugin_log_text() if self.qemu else ""
+        except Exception:
+            log = ""
+        if isinstance(log, str) and self.WITNESS_FAILED_LINE in log:
+            raise CampaignExecutionError(
+                f"infrastructure failure: stop at {what} unverified: the "
+                f"plugin could not write its stop witness")
+        overshot = next((r for r in records if r[0] == "overshot"), None)
+        if overshot is None:
+            return
+        at = overshot[-1] if len(overshot) > 1 else "?"
+        if len(overshot) > 2 and overshot[1] == "pc_hit":
+            # The PC was hit again after the drawn hit, on any vCPU: the
+            # pause came after the hit, not at a block end, whatever the
+            # precision setting.
+            raise CampaignExecutionError(
+                f"infrastructure failure: stop off target at {what}: the "
+                f"target PC was hit again (hit {at}) before the pause took effect")
+        precise = getattr(self.qemu, "_icount_targeted", None)
+        if callable(precise) and precise() is True:
+            raise CampaignExecutionError(
+                f"infrastructure failure: stop off target at {what}: "
+                f"instruction {at} started before the pause took effect")
+        self.logger.info(
+            "Stop for %s landed at the end of its block (instruction %s "
+            "started); precise stops are off for this run", what, at)
+
+    def _record_off_target(self, injection_id: int, message: str) -> None:
+        """Keep the evidence of a refused stop in infra_diagnostics/."""
+        out_dir = getattr(self, 'output_dir', None)
+        if not out_dir:
+            return
+        try:
+            d = os.path.join(out_dir, "infra_diagnostics")
+            os.makedirs(d, exist_ok=True)
+            with open(os.path.join(d, f"injection_{int(injection_id):04d}.txt"), "a") as fh:
+                fh.write(message + "\n")
+        except OSError as e:
+            self.logger.debug(f"off-target record failed: {e}")
 
     def _execute_to_injection_point_icount(self, target_instruction: int) -> None:
         """
@@ -5122,6 +5584,9 @@ class BaseCampaign(ABC):
         Raises:
             CampaignExecutionError: If execution fails unexpectedly.
         """
+        # The output returned here is what the run has printed so far, read
+        # without waiting: the injection reads the final output again after
+        # QEMU has stopped, through EOF (_final_uart_output).
         timeout = self._timeout_s()
         crash_patterns = list(self.classification.crash_patterns or ())
         self._ended_by_crash_report = False
@@ -5137,11 +5602,11 @@ class BaseCampaign(ABC):
             # output, so stop here instead of waiting out the timeout.
             if stop_reason == "crash-reported":
                 self._ended_by_crash_report = True
-                return (self.qemu.get_uart_output(), None, False)
+                return (self.qemu.get_uart_output(wait_time=0), None, False)
 
             # UART pattern detected: CPU is paused, caller should capture state
             if stop_reason == "uart-pattern-detected":
-                uart_output = self.qemu.get_uart_output()
+                uart_output = self.qemu.get_uart_output(wait_time=0)
                 return (uart_output, None, False)
 
             # Check for QEMU exit (fim_exit() was called)
@@ -5149,11 +5614,11 @@ class BaseCampaign(ABC):
                 exited, exit_code = self.qemu.get_exit_status()
                 if exited:
                     # Get UART output before QEMU cleanup
-                    uart_output = self.qemu.get_uart_output()
+                    uart_output = self.qemu.get_uart_output(wait_time=0)
                     return (uart_output, exit_code, False)
 
             # Normal GDB-based exit
-            uart_output = self.qemu.get_uart_output()
+            uart_output = self.qemu.get_uart_output(wait_time=0)
 
             # Check if QEMU exited even if GDB didn't report it
             exited, exit_code = self.qemu.get_exit_status()
@@ -5165,14 +5630,14 @@ class BaseCampaign(ABC):
             # Check if it's a timeout
             if "Timeout" in error_str:
                 # Try to get whatever output we have
-                uart_output = self.qemu.get_uart_output() if self.qemu else ""
+                uart_output = self.qemu.get_uart_output(wait_time=0) if self.qemu else ""
                 return (uart_output, None, True)
 
             # Check if QEMU exited (might have happened during GDB timeout)
             if self.qemu:
                 exited, exit_code = self.qemu.get_exit_status()
                 if exited:
-                    uart_output = self.qemu.get_uart_output()
+                    uart_output = self.qemu.get_uart_output(wait_time=0)
                     return (uart_output, exit_code, False)
 
             raise CampaignExecutionError(f"Execution failed: {e}")
