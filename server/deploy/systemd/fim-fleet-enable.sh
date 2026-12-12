@@ -177,8 +177,12 @@ echo "wrote $ENVFILE (namespace=${STUDENT}, workers=${COUNT})"
 # Pre-create the student-owned state tree so the first gateway start does not
 # race on mkdir; systemd RuntimeDirectory handles $RUNDIR. An account that was
 # made again has a new uid: its state tree follows it (no file is removed).
-if [ -d "$STATE_HOME" ] && [ "$(stat -c %u "$STATE_HOME")" != "$(id -u "$ACCOUNT")" ]; then
-    chown -R "$ACCOUNT:$ACCOUNT" "$STATE_HOME"
+# The tree is in the account's home, so root never follows a link there: a
+# symlink at STATE_HOME is left alone and chown -R -P changes links, not
+# what they name.
+if [ -d "$STATE_HOME" ] && [ ! -L "$STATE_HOME" ] \
+        && [ "$(stat -c %u "$STATE_HOME")" != "$(id -u "$ACCOUNT")" ]; then
+    chown -R -P "$ACCOUNT:$ACCOUNT" "$STATE_HOME"
     echo "gave ${STATE_HOME} to ${ACCOUNT} (its uid changed)"
 fi
 sudo -u "$ACCOUNT" mkdir -p \
