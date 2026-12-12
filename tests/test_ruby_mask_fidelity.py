@@ -12,6 +12,8 @@ injections.csv reports the faultlist's varied bit_positions. Unit-level only; no
 
 from __future__ import annotations
 
+import os
+
 import pytest
 
 from fim.core.gem5_simulator import Gem5SimulatorController
@@ -99,7 +101,12 @@ def test_report_mask_disagreement_is_infrastructure_failure(tmp_path):
     surface the classifier's infrastructure-failure marker."""
     import json
     from fim.core.gem5_controller import FaultSpec
-    check = Gem5SimulatorController._check_report_mask_agreement
+    from fim.core.injection_integrity import report_rejection
+
+    def check(pending, outdir):
+        path = os.path.join(outdir, "injection_report.json")
+        report = json.load(open(path)) if os.path.isfile(path) else None
+        return report_rejection(pending, report)
     pending = FaultSpec(target_type="ruby_directory", target_name="ruby_directory",
                         fault_model="bit_flip", fault_mask=0x08, instruction_count=1)
 
@@ -165,7 +172,11 @@ def test_report_icount_disagreement_is_infrastructure_failure(tmp_path):
     warmup N would land N instructions after the CSV said."""
     import json
     from fim.core.gem5_controller import FaultSpec
-    check = Gem5SimulatorController._check_report_mask_agreement
+    from fim.core.injection_integrity import report_rejection
+
+    def check(pending, outdir):
+        return report_rejection(
+            pending, json.load(open(os.path.join(outdir, "injection_report.json"))))
     pending = FaultSpec(target_type="cache", target_name="l1d",
                         fault_model="bit_flip", fault_mask=0x04, instruction_count=6191)
     (tmp_path / "injection_report.json").write_text(json.dumps(

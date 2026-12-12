@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from fim.core.simulator_controller import GoldenResult, InjectionRun
+from fim.core.injection_integrity import report_rejection, with_rejection
 
 logger = logging.getLogger(__name__)
 
@@ -1006,15 +1007,20 @@ class GEM5Controller:
             else:
                 error_message = stderr_excerpt
 
+        # The integrity verdict, here where the sequential run and the
+        # parallel workers both pass, so every gem5 run carries it. It
+        # leads the error message, ahead of teardown noise.
+        rejected = report_rejection(fault_spec, report)
         return InjectionRun(
             output=simout,
             exit_code=exit_code,
             timed_out=timed_out,
             crashed=crashed,
             execution_time=elapsed,
-            error_message=error_message,
+            error_message=with_rejection(error_message, rejected),
             stats=stats,
             completed=completed,
+            rejected=rejected,
         )
 
     def parse_stats(self, stats_file: str) -> Dict[str, str]:

@@ -26,6 +26,7 @@ from typing import Dict, Any, Iterator, Optional, Tuple, List
 from fim.core.qemu_controller import QEMUController, qemu_kwargs_from_config, QMPError  # noqa: F401
 from fim.core import lifecycle as _lifecycle
 from fim.core.hook_view import hook_spec
+from fim.core.injection_integrity import settle as settle_integrity
 from fim.core.clock_view import AUTO_TIMEOUT_FLOOR_S
 from fim.core.configuration.run_context import RunContext
 from fim.core.gdb_controller import GDBController, GDBError
@@ -187,6 +188,10 @@ class InjectionResult:
         # of being folded into exit_code/error_message upstream.
         self.crashed: Optional[bool] = None     # backend crash verdict (decide_crash)
         self.completed: Optional[bool] = None   # backend saw the run finish
+        # The run's integrity verdict (InjectionRun.rejected): set, the
+        # fault that ran is not the one this row documents, and the row is
+        # an infrastructure failure that no outcome override can change.
+        self.injection_rejected: Optional[str] = None
         # True when the run was cut by the icount hang cutoff
         # (factor x golden_icount) rather than the wall-clock timeout. Both
         # classify as TIMEOUT (matching SOFIA's hang detection); this flag records
@@ -2604,6 +2609,9 @@ class BaseCampaign(ABC):
                 if injection_run.exit_code is not None:
                     result.exit_code = injection_run.exit_code
                 result.error_message = injection_run.error_message
+                # The integrity verdict, from the run itself whether it came
+                # from this loop or from a parallel worker.
+                settle_integrity(result, injection_run.rejected)
                 # Carry the controller's evidence as-is. The
                 # classifier applies the gem5 teardown-noise rule itself
                 # (completed run => non-zero exit is not a crash); nothing
@@ -2742,6 +2750,7 @@ class BaseCampaign(ABC):
                 if run.exit_code is not None:
                     result.exit_code = run.exit_code
                 result.error_message = run.error_message
+                settle_integrity(result, run.rejected)
                 result.crashed = run.crashed
                 result.completed = run.completed
                 observed = sim.last_observed_state()
