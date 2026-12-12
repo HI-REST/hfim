@@ -74,6 +74,33 @@ FIM_BASE="/srv/hfim"
 USER_DIR="${FIM_BASE}/users/${USERNAME}"
 KEYS_DIR="${FIM_BASE}/keys/${USERNAME}"
 
+# Everything inside USER_DIR belongs to the account, so its owner can replace
+# any of it, between two runs of this script or while it runs: a file by a
+# symlink to /etc/shadow, .venv/bin/python3 by a program of their own. This
+# script runs as root, so root never executes, reads, writes or chowns a path
+# inside USER_DIR. The account does that itself, through as_member, with its
+# own rights, as fim/provision/forms/native.py does for the Feeder Venv probe.
+# Root only acts on USER_DIR itself (its entry is in root's /srv/hfim/users)
+# and on paths outside it.
+as_member() {  # run a command as the account, with its own home
+    runuser -u "$FIM_USER" -- env HOME="$USER_DIR" "$@"
+}
+member_write() {  # stdin -> file in USER_DIR, written by the account (mode $2)
+    # A new file renamed over the old name: a symlink planted there is
+    # replaced, never followed.
+    as_member sh -c 'umask 077; t="$(mktemp "$1.XXXXXX")" && cat >"$t" && chmod "$2" "$t" && mv -f "$t" "$1"' \
+        _ "$1" "$2"
+}
+member_dir() {  # a directory in USER_DIR, made by the account
+    # Anything else at that name (a symlink, a file) is moved aside, so the
+    # directory the fleet uses is always a real one of the account.
+    as_member sh -c 'if [ -L "$1" ] || { [ -e "$1" ] && [ ! -d "$1" ]; }; then
+            mv -f "$1" "$1.not-a-directory-$(date -u +%Y%m%dT%H%M%SZ)"
+            echo "moved $1 aside: it was not a directory"
+        fi
+        mkdir -p "$1"' _ "$1"
+}
+
 # ── Remove user ──────────────────────────────────────────────────
 if [ "$REMOVE" = true ]; then
     echo "Removing FIM user: ${USERNAME}"
@@ -148,14 +175,15 @@ elif [ "$EXISTS" = true ]; then
     echo "User ${FIM_USER} exists - updating in place (data and key kept; --recreate wipes)."
 fi
 
-# Worker count: explicit flag wins; an update keeps the recorded value.
+# Worker count: explicit flag wins; an update keeps the recorded value. The
+# record is the fleet env file fim-fleet-enable.sh writes (root's, in
+# /etc/hfim), never .fim_user.json: the account can edit that one, and the
+# count sets the CPU, memory and task limits of the account.
 if [ -z "$MAX_WORKERS" ]; then
-    MAX_WORKERS=1
-    if [ "$EXISTS" = true ] && [ -f "$USER_DIR/.fim_user.json" ]; then
-        MAX_WORKERS=$(python3 -c "import json,sys; print(int(json.load(open(sys.argv[1])).get('max_workers', 1)))" \
-            "$USER_DIR/.fim_user.json" 2>/dev/null || echo 1)
-    fi
+    MAX_WORKERS="$(sed -n 's/^FIM_WORKER_COUNT=\([0-9][0-9]*\)$/\1/p' "/etc/hfim/${USERNAME}.env" 2>/dev/null | tail -n1 || true)"
+    [ -n "$MAX_WORKERS" ] || MAX_WORKERS=1
 fi
+case "$MAX_WORKERS" in ''|*[!0-9]*|0) echo "--workers must be a positive integer"; exit 1 ;; esac
 
 # Create base directories
 mkdir -p "$FIM_BASE/users" "$FIM_BASE/keys"
@@ -189,16 +217,18 @@ else
     echo "Created user: ${FIM_USER} (home: ${USER_DIR}, groups: ${SUPPLEMENTARY_GROUPS})"
 fi
 
-# Workspace subdirectories. Only the dirs we create are chowned on an update,
-# never the student's whole tree.
-mkdir -p "$USER_DIR/benchmarks" "$USER_DIR/results" "$USER_DIR/golden" "$USER_DIR/logs"
+# Workspace subdirectories, made by the account itself. On an update only
+# USER_DIR is chowned, and never through a link: everything below it is the
+# account's own already.
 if [ "$EXISTS" = true ]; then
-    chown "$FIM_USER:$FIM_USER" "$USER_DIR" "$USER_DIR/benchmarks" "$USER_DIR/results" \
-        "$USER_DIR/golden" "$USER_DIR/logs"
+    chown -h "$FIM_USER:$FIM_USER" "$USER_DIR"
 else
-    chown -R "$FIM_USER:$FIM_USER" "$USER_DIR"
+    chown -R -P "$FIM_USER:$FIM_USER" "$USER_DIR"
 fi
 chmod 700 "$USER_DIR"
+for sub in benchmarks results golden logs; do
+    member_dir "$USER_DIR/$sub"
+done
 
 # Per-user Python venv for benchmark dependencies (pybullet, etc.): the Feeder
 # Venv. The docker form has none on the host: the account's containers run the
@@ -211,6 +241,8 @@ chmod 700 "$USER_DIR"
 # old venv is moved aside, never deleted.
 VENV="$USER_DIR/.venv"
 BASE_PACKAGES="pybullet pyserial pyyaml numpy"
+# Both probes run as the account (as_member): the venv is the account's, so
+# its interpreter and its files are the account's to run and read.
 _venv_runs() {  # the interpreter starts and is the version the venv was made for
     local want have
     [ -x "$VENV/bin/python3" ] || return 1
@@ -231,18 +263,18 @@ _venv_packages() {  # name==version of each package the venv holds, from dist-in
 }
 if [ "$FORM" = "docker" ]; then
     echo "docker form: no Feeder Venv on the host"
-elif [ -d "$VENV" ] && _venv_runs; then
+elif as_member env VENV="$VENV" bash -c "$(declare -f _venv_runs); _venv_runs"; then
     echo "Keeping existing Python venv at ${VENV}"
 else
     PACKAGES=""
-    if [ -d "$VENV" ] || [ -L "$VENV" ]; then
-        PACKAGES="$(_venv_packages)"
+    if as_member test -e "$VENV" || as_member test -L "$VENV"; then
+        PACKAGES="$(as_member env VENV="$VENV" bash -c "$(declare -f _venv_packages); _venv_packages")"
         AWAY="${VENV}.broken-$(date -u +%Y%m%dT%H%M%SZ)"
-        mv "$VENV" "$AWAY"
+        as_member mv "$VENV" "$AWAY"
         echo "The Python venv at ${VENV} does not run; moved it to ${AWAY}"
     fi
-    sudo -u "$FIM_USER" python3 -m venv "$VENV"
-    sudo -u "$FIM_USER" "$VENV/bin/pip" install --upgrade pip -q
+    as_member python3 -m venv "$VENV"
+    as_member "$VENV/bin/pip" install --upgrade pip -q
     if [ -n "$PACKAGES" ]; then
         # The exact versions first. When that fails (a package has no build
         # for the new Python), each package on its own, at its version, else
@@ -251,21 +283,21 @@ else
         # account goes on.
         MISSING=""
         # shellcheck disable=SC2086
-        if ! sudo -u "$FIM_USER" "$VENV/bin/pip" install -q $PACKAGES; then
+        if ! as_member "$VENV/bin/pip" install -q $PACKAGES; then
             for pkg in $PACKAGES; do
-                sudo -u "$FIM_USER" "$VENV/bin/pip" install -q "$pkg" \
-                    || sudo -u "$FIM_USER" "$VENV/bin/pip" install -q "${pkg%%==*}" \
+                as_member "$VENV/bin/pip" install -q "$pkg" \
+                    || as_member "$VENV/bin/pip" install -q "${pkg%%==*}" \
                     || MISSING="$MISSING ${pkg%%==*}"
             done
         fi
         echo "Made the Python venv at ${VENV} again with its packages:" $(printf '%s\n' $PACKAGES | sed 's/==.*//')
         if [ -n "$MISSING" ]; then
-            echo "WARNING: these packages did not install on $("$VENV/bin/python3" -V 2>&1):${MISSING};" \
+            echo "WARNING: these packages did not install on $(as_member "$VENV/bin/python3" -V 2>&1):${MISSING};" \
                  "${USERNAME}'s campaigns that need them fail until they do"
         fi
     else
         # shellcheck disable=SC2086
-        sudo -u "$FIM_USER" "$VENV/bin/pip" install $BASE_PACKAGES -q
+        as_member "$VENV/bin/pip" install $BASE_PACKAGES -q
         echo "Created Python venv at ${VENV} (with base packages)"
     fi
 fi
@@ -359,33 +391,31 @@ KEY_OPTS="no-agent-forwarding,no-X11-forwarding,no-user-rc"
 if [ "$ALLOW_TUNNEL" = true ]; then
     echo "NOTE: --allow-tunnel has no effect: the sshd rule of hfim server install decides forwarding"
 fi
-mkdir -p "$USER_DIR/.ssh"
+member_dir "$USER_DIR/.ssh"
+as_member chmod 700 "$USER_DIR/.ssh"
 AUTH_KEYS="$USER_DIR/.ssh/authorized_keys"
 PUB_BLOB=$(awk '{print $2}' "$PUB_FILE")
-touch "$AUTH_KEYS"
 # Drop any previous line for this key (with or without options), keep lines an
-# admin added by hand, then append the key with the current options.
-grep -vF "$PUB_BLOB" "$AUTH_KEYS" > "$AUTH_KEYS.tmp" || true
-printf '%s %s\n' "$KEY_OPTS" "$(cat "$PUB_FILE")" >> "$AUTH_KEYS.tmp"
-mv "$AUTH_KEYS.tmp" "$AUTH_KEYS"
-chown -R "$FIM_USER:$FIM_USER" "$USER_DIR/.ssh"
-chmod 700 "$USER_DIR/.ssh"
-chmod 600 "$AUTH_KEYS"
+# admin added by hand, then append the key with the current options. The
+# account reads and writes the file; root only supplies the key line.
+{
+    as_member cat "$AUTH_KEYS" 2>/dev/null | grep -vF "$PUB_BLOB" || true
+    printf '%s %s\n' "$KEY_OPTS" "$(cat "$PUB_FILE")"
+} | member_write "$AUTH_KEYS" 600
 
-# Write user config (keep the original creation time on an update)
+# Write user config (keep the original creation time on an update). The file
+# is the account's: it reads the old one and writes the new one itself. Only
+# a creation time of the expected form is kept.
 CREATED="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-if [ -f "$USER_DIR/.fim_user.json" ]; then
-    CREATED=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('created', sys.argv[2]))" \
-        "$USER_DIR/.fim_user.json" "$CREATED" 2>/dev/null || echo "$CREATED")
-fi
-cat > "$USER_DIR/.fim_user.json" <<EOF
+OLD_CREATED="$(as_member sed -n 's/^ *"created": *"\([0-9TZ:-]*\)".*/\1/p' "$USER_DIR/.fim_user.json" 2>/dev/null | head -n1 || true)"
+[ -z "$OLD_CREATED" ] || CREATED="$OLD_CREATED"
+member_write "$USER_DIR/.fim_user.json" 644 <<EOF
 {
   "username": "${USERNAME}",
   "max_workers": ${MAX_WORKERS},
   "created": "${CREATED}"
 }
 EOF
-chown "$FIM_USER:$FIM_USER" "$USER_DIR/.fim_user.json"
 
 # Per-student redis ACL user, set up BEFORE the fleet: fim-fleet-enable.sh
 # points the fleet at it, and refuses to start a fleet without one (redis down,
