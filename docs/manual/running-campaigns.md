@@ -445,6 +445,8 @@ To move a campaign's bulk files to an archive, set `results_store` in the campai
 | `hfim results fetch <campaign_id> [dest]` | restore it from the store |
 | `hfim results url <campaign_id>` | print where it is stored |
 
+A campaign ID is one name: letters, digits, `.`, `_` and `-`, starting with a letter or digit. `fetch` writes only inside `<dest>/<campaign_id>`. It refuses an archive with a member or a link that points outside that directory, and anything other than files, directories and links. An `ssh://` store is reached with `ssh` alone, and the store path and the campaign ID are quoted on the store host.
+
 ## Replaying exact faults
 
 A campaign normally draws its faults from `seed`: for each injection, the seed picks the instant, the target and the bit. With `faultlist_csv`, the campaign draws nothing. It injects the faults listed in a CSV (comma-separated values) file instead, one run per row, in the order of their `injection_id`.
