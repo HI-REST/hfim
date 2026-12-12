@@ -203,7 +203,7 @@ Binds the result to the exact inputs and tools that produced it. Two campaigns w
 | `schema_version` | `fim/provenance/v1` |
 | `campaign_id` | the campaign ID |
 | `inputs.benchmark` | `name`, `elf_path`, `elf_sha256`, `elf_size_bytes`, `section_hashes`, `entry_point`, `embedded_provenance` |
-| `inputs.golden_run` | SHA-256 of the golden run's `trace.json`, `expected_output.txt`, `observable_state.json` |
+| `inputs.golden_run` | `path` of the Golden directory the campaign was bound to (in the artifact store, the directory named by the Golden key) and the SHA-256 of its `trace.json`, `expected_output.txt`, `observable_state.json`. `hfim provenance verify` re-hashes the files in that directory, else in `golden/<benchmark>/<golden_key>` |
 | `inputs.config` | path and SHA-256 of the campaign file |
 | `inputs.included_files` | every file of the campaign's include chain, in the order it was read: path and SHA-256 of the content the run used |
 | `inputs.qemu_plugin` | `icount` mode: path and SHA-256 of the icount plugin |
