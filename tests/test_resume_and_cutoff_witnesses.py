@@ -117,16 +117,40 @@ def test_no_cutoff_without_either_witness(campaign, tmp_path):
     assert campaign._consume_hang_trigger() is False
 
 
-def test_plugin_messages_reach_stderr(tmp_path):
-    """QEMU prints qemu_plugin_outs only under -d plugin; without it the
-    cutoff line never reaches stderr. A campaign's own -d comes later and
-    still decides."""
+def _cmd(tmp_path, extra_args):
     elf = tmp_path / "p.elf"
     elf.write_bytes(b"\x7fELF")
     q = QEMUController(elf_path=str(elf), qemu_binary="/opt/qemu/bin/qemu-system-riscv64",
                        docker_image="img", plugin_path="/opt/qemu/lib/libicount_breakpoint.so",
-                       extra_args=["-d", "in_asm"])
-    cmd = q._build_qemu_command()
-    i = cmd.index("-plugin")
-    assert cmd[i + 2:i + 4] == ["-d", "plugin"]
-    assert cmd[-2:] == ["-d", "in_asm"]
+                       extra_args=extra_args, working_dir=str(tmp_path))
+    return q, q._build_qemu_command()
+
+
+def test_plugin_messages_reach_stderr(tmp_path):
+    """QEMU prints qemu_plugin_outs only under -d plugin; without it the
+    cutoff line never reaches stderr."""
+    _, cmd = _cmd(tmp_path, [])
+    i = cmd.index("-d")
+    assert cmd[i + 1] == "plugin"
+
+
+def test_a_campaign_mask_keeps_the_plugin_messages(tmp_path):
+    """QEMU keeps only the last -d. A campaign's own mask is extended with
+    plugin instead of replacing it (QEMU 9.2.4: -d guest_errors alone hid a
+    real cutoff whose marker was missing, which read as masked)."""
+    _, cmd = _cmd(tmp_path, ["-d", "guest_errors"])
+    masks = [cmd[i + 1] for i, a in enumerate(cmd) if a == "-d"]
+    assert masks == ["guest_errors,plugin"]
+    _, cmd = _cmd(tmp_path, ["-d", "in_asm,plugin"])
+    assert [cmd[i + 1] for i, a in enumerate(cmd) if a == "-d"] == ["in_asm,plugin"]
+
+
+def test_a_cutoff_logged_to_a_d_file_is_still_a_cutoff(campaign, tmp_path):
+    """-D sends the plugin's messages to a file: that file is read too."""
+    q, _ = _cmd(tmp_path, ["-D", "qemu.log"])
+    (tmp_path / "qemu.log").write_text(
+        "[icount] HANG cutoff at instruction 900 (limit 900), terminating\n")
+    assert q.hang_cutoff_reported() is True
+    campaign._hang_trigger_path = str(tmp_path / "never-written.hang")
+    campaign.qemu = q
+    assert campaign._consume_hang_trigger() is True
