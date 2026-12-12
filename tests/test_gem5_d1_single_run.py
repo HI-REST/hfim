@@ -592,6 +592,7 @@ def test_a_crash_pattern_in_a_run_without_a_fault_is_not_a_crash(tmp_path, monke
                             uart="fatal: input did not arrive\n")
         assert _classify(landed, rows) == ["crash"] * 2, workers
 
+
 def test_a_silent_image_matches_its_silent_golden(tmp_path, monkeypatch):
     """An image that prints nothing: the golden's output and the run's are
     both the empty UART, never gem5's own lines."""
@@ -601,6 +602,59 @@ def test_a_silent_image_matches_its_silent_golden(tmp_path, monkeypatch):
         rows, _ = _campaign(run_dir, monkeypatch, workers, uart="")
         assert [r.uart_output for r in rows] == ["", ""]
         assert _classify(run_dir, rows, golden_output="") == ["masked"] * 2, workers
+
+
+def test_a_run_whose_exit_record_was_lost_reads_it_from_the_dump(tmp_path, monkeypatch):
+    """gem5 exited 139 and its FIM_EXIT_CAUSE line was lost: the state
+    dump, taken at the marker, still says the run reached fim_exit and
+    what a0 was there."""
+    dump = {"fim_exit_icount": 1000, "fim_exit_a0": 1, "total_committed_insts": 1000}
+    for workers in (1, 2):
+        run_dir = tmp_path / f"w{workers}"
+        run_dir.mkdir()
+        rows, _ = _campaign(run_dir, monkeypatch, workers, cause=None, rc=139, dump=dump)
+        assert _classify(run_dir, rows) == ["detected"] * 2, workers
+
+
+def test_a_run_with_no_record_of_its_end_is_not_compared(tmp_path, monkeypatch):
+    """No exit cause and no fim_exit in the dump: stats and a report do not
+    say the run got to fim_exit, so it is not compared with the golden."""
+    unset = (1 << 64) - 1
+    dump = {"fim_exit_icount": unset, "fim_exit_a0": None, "total_committed_insts": 900}
+    for rc in (0, 139):
+        for workers in (1, 2):
+            run_dir = tmp_path / f"rc{rc}w{workers}"
+            run_dir.mkdir()
+            rows, _ = _campaign(run_dir, monkeypatch, workers, cause=None, rc=rc, dump=dump)
+            assert _classify(run_dir, rows) == ["infrastructure_failure"] * 2, (rc, workers)
+
+
+def test_a_crashed_gem5_without_stats_is_not_complete(tmp_path):
+    """A report alone (the fault landed) and exit 2 without stats.txt: the
+    run did not finish, so its status is not teardown noise (SE route)."""
+    out = tmp_path / "injection_0001"
+    controller = GEM5Controller(gem5_binary=str(tmp_path / "gem5.opt"),
+                                inject_config="/tmp/fim_inject.py",
+                                memory_size="256MB", timeout_seconds=60)
+
+    def fake(self, config_script, outdir, extra_args, timeout, volume_mounts=None):
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "injection_report.json").write_text(json.dumps(
+            {"fault_mask": "0x1", "mask_source": "explicit", "instruction_count": 10}))
+        return SimpleNamespace(returncode=2, stdout="OK\n", stderr=""), False, 0.1
+
+    spec = FaultSpec(target_type="register", target_name="a0", fault_mask=1,
+                     fault_model="bit_flip", instruction_count=10)
+    with patch.object(GEM5Controller, "_run_subprocess", fake):
+        run = controller.run_injection(benchmark_elf="/tmp/elf", checkpoint_dir="",
+                                       fault_spec=spec, output_dir=str(out))
+    assert not run.completed
+    from fim.analysis.classifier import OutcomeClassifier
+    outcome = OutcomeClassifier(golden_output="OK\n").classify(
+        run.timed_out, run.crashed, run.output, run.error_message, run.exit_code,
+        completed=run.completed)
+    assert outcome == Outcome.CRASH
+
 
 def test_the_se_route_compares_the_same_stream_in_golden_and_run(tmp_path):
     """Without a simout, neither run has a guest output of its own: the
@@ -635,6 +689,7 @@ def test_the_se_route_compares_the_same_stream_in_golden_and_run(tmp_path):
         completed=run.completed)
     assert outcome == Outcome.MASKED
 
+
 def test_a_budget_that_rounds_to_no_instruction_is_refused(tmp_path, monkeypatch):
     import pytest
     from fim.campaigns.base_campaign import CampaignSetupError
@@ -645,6 +700,7 @@ def test_a_budget_that_rounds_to_no_instruction_is_refused(tmp_path, monkeypatch
     ok.mkdir()
     _, launches = _campaign(ok, monkeypatch, 1, extra={"hang_icount_factor": 0.001})
     assert all("--max-insts=1" in a for a in launches)
+
 
 def test_a_ruby_run_on_a_platform_takes_no_budget(tmp_path):
     """The Ruby route (its script ignores --max-insts) is decided as the
@@ -667,6 +723,7 @@ def test_a_ruby_run_on_a_platform_takes_no_budget(tmp_path):
                            "inject_config": str(tmp_path / "fim_inject_d1.py"),
                            "golden_config": str(tmp_path / "fim_golden.py")})
     assert classic.enforces_instruction_budget
+
 
 def test_a_pin_is_read_by_its_package_name_in_any_spelling():
     from fim.core.gem5_simulator import Gem5SimulatorController as C
