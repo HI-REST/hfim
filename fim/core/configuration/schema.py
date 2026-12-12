@@ -790,6 +790,10 @@ ROOTED_SETTINGS: FrozenSet[str] = PATH_SETTINGS | frozenset({
 CONTENT_FILE_SETTINGS: FrozenSet[str] = frozenset({
     "dramsim3_ini", "nvmain_config", "golden_config", "inject_config",
     "mcpat_template", "mcpat_translator"})
+# Of those, the ones that take effect only when another setting is on: when
+# it is off, the file is not read and its content is not an input.
+CONTENT_FILE_ENABLED_BY: Dict[str, str] = {
+    "mcpat_template": "mcpat", "mcpat_translator": "mcpat"}
 # Of those, the ones that name a program: a bare name is looked up on PATH.
 EXECUTABLE_SETTINGS: FrozenSet[str] = frozenset({"qemu_path", "gdb_path", "gem5_binary",
                                                 "mcpat_binary"})

@@ -282,7 +282,7 @@ Every campaign key belongs to one group (`fim/core/artifacts/classification.py`)
 | `injection_plan` | the campaign result only | `seed`, `num_injections`, `fault`, `target_registers`, `fault_model` |
 | `neutral` | nothing; listed in provenance | `campaign_label`, `num_workers`, `gdb_port`, `log_level` |
 
-The `execution_setup` keys that name a configuration file the run reads (`dramsim3_ini`, `nvmain_config`, `golden_config`, `inject_config`, `mcpat_template`, `mcpat_translator`) enter the Golden Record by the file's content when the file exists: editing the file asks for a new golden run, and the same file at another path does not. A file inside the campaign repository also travels with a server Snapshot. A value that names no file is fingerprinted as written.
+The `execution_setup` keys that name a configuration file the run reads (`dramsim3_ini`, `nvmain_config`, `golden_config`, `inject_config`, `mcpat_template`, `mcpat_translator`) enter the Golden Record by the file's content when the file exists: editing the file asks for a new golden run, and the same file at another path does not. The channel and memory files an NVMain configuration names (`CONFIG_CHANNEL<n>`, `MM_CONFIG`) enter the same way. `mcpat_template` and `mcpat_translator` enter by content only with `mcpat: true`; with McPAT off the run does not read them. A native gem5 simulator package runs its own golden script, which enters by content. A file inside the campaign repository also travels with a server Snapshot. A value that names no file is fingerprinted as written.
 
 A key outside the table counts as `execution_setup`, so an unclassified key measures the golden run again. `tests/artifacts/test_classification.py` fails on any accepted key without an entry.
 

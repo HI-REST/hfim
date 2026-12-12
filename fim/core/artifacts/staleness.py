@@ -16,7 +16,8 @@ from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
 
 from fim.core.configuration.groups import grouped
 
-from .classification import CONTENT_FILE_SETTINGS, PATH_SETTINGS, Group, classify
+from .classification import (CONTENT_FILE_ENABLED_BY, CONTENT_FILE_SETTINGS, PATH_SETTINGS,
+                             Group, classify)
 from .hashing import ContentHasher
 from .inputs import (ENVIRONMENT_INPUTS, BoardDescription, BuildOutputs, BuildRefused,
                      ConfigLoader, Environment, LoadedCampaign, ProgramInputs,
@@ -176,6 +177,13 @@ class PreparationPlan:
         }
 
 
+def _in_effect(key: str, settings: Dict[str, Any]) -> bool:
+    """False for a content file whose enabling setting is off: the run does
+    not read it, so it is fingerprinted as written, not by content."""
+    enabler = CONTENT_FILE_ENABLED_BY.get(key)
+    return enabler is None or bool(settings.get(enabler))
+
+
 def _inside(path: Path, root: Path) -> bool:
     try:
         path.resolve().relative_to(Path(root).resolve())
@@ -255,25 +263,37 @@ class StalenessService:
         self._env(c, Group.PROGRAM)
         return InputRecord("build", tuple(c.fps), None), c
 
+    def _content_file(self, c: "_Collector", lc: LoadedCampaign, key: str, path: Path) -> None:
+        """A file a setting names, by content. One in the repository is an
+        Input file a Snapshot carries; one elsewhere (an install) is
+        fingerprinted without being carried. A file named but missing is
+        recorded as missing."""
+        if not path.is_file():
+            c.add("execution_setup", key, "missing")
+        elif _inside(path, lc.root):
+            c.file("execution_setup", key, path)
+        else:
+            c.add("execution_setup", key, self.hasher.hash_file(path))
+
     def _golden(self, lc: LoadedCampaign, build_key: str) -> Tuple[InputRecord, _Collector]:
         c = _Collector(self.hasher, lc.root)
         files = self.outputs.files(lc)
         for name in BUILD_OUTPUTS:
             c.file("build_output", name, files.get(name), output=True,
                    elf_image=name in ELF_OUTPUTS)
+        settings = {key: value for key, value, _ in grouped(lc.config)}
         for key, value, group in grouped(lc.config):
             if (value is not None and key not in PATH_SETTINGS
                     and group is Group.EXECUTION_SETUP):
                 path = (self._path(lc, value)
-                        if key in CONTENT_FILE_SETTINGS and isinstance(value, str) else None)
+                        if key in CONTENT_FILE_SETTINGS and isinstance(value, str)
+                        and _in_effect(key, settings) else None)
                 if path is not None and path.is_file():
-                    # A file in the repository is an Input file a
-                    # Snapshot carries; one elsewhere (an install) is
-                    # fingerprinted without being carried.
-                    if _inside(path, lc.root):
-                        c.file("execution_setup", key, path)
-                    else:
-                        c.add("execution_setup", key, self.hasher.hash_file(path))
+                    self._content_file(c, lc, key, path)
+                    if key == "nvmain_config":
+                        from fim.core.nvmain_config import included_files
+                        for child in included_files(path):
+                            self._content_file(c, lc, f"{key}:{child.name}", child)
                 else:
                     c.add("execution_setup", key, setting_value(value))
         for prop, value in self.board.properties(lc).items():

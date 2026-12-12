@@ -149,6 +149,16 @@ class PackageSimulator:
             parts["plugins"] = {k: self.hasher.hash_file(Path(v))
                                 for k, v in sorted(sim.plugins.items())}
             prefix = "native:"
+            if lc.campaign.backend.startswith("gem5"):
+                # A native gem5 package runs its own golden script from the
+                # host: the script the Golden runs is an input of it.
+                from fim.core.gem5_launch import gem5_launch
+                try:
+                    script = gem5_launch(cfg, sim).golden_config
+                except ValueError as e:
+                    raise SimulatorRefused(str(e)) from None
+                if script and Path(str(script)).is_file():
+                    parts["golden_script"] = self.hasher.hash_file(Path(str(script)))
         # Files of the execution host's own runtime the package runs on
         # (manifest host.files, e.g. a vendor runtime library and processor
         # model): a different SDK or model is a different Golden.
