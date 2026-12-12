@@ -225,6 +225,8 @@ Binds the result to the exact inputs and tools that produced it. Two campaigns w
 
 `fleet.consistent` is `false` when the per-injection provenance files disagree, for example after a rebuild or a new golden run during the campaign. `differing_indices` lists those injections.
 
+A parallel or server campaign merges the per-injection files into one `provenance.json` with the same sections as a local campaign. `execution` counts the merged rows and spans the earliest start to the latest end. `environment` is the one environment every injection ran in; when the workers differ, it lists each environment under `workers` with its injections. `outputs` hashes the merged `injections.csv`, `report.tsv` and `faultlist.json`, and `integrity` is computed last, so `hfim provenance verify` checks the merged result.
+
 ## report.tsv
 
 One line per injection, tab-separated, for `grep` and `awk`.
