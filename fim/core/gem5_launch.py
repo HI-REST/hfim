@@ -120,9 +120,10 @@ class Gem5Launch:
     # that declares it (BUDGET_SINCE or newer). The SE and Ruby scripts take
     # only --max-ticks.
     enforces_instruction_budget: bool = False
-    # The files an SE program's stdout and stderr go to in the outdir, as
-    # the package declares them (manifest guest_output); () when it
-    # declares none (explicit paths, packages before 23.5.0).
+    # The package's guest_output (manifest): the option its SE scripts take
+    # to write the program's stdout and stderr to these files in the outdir.
+    # Empty when it declares none (explicit paths, packages before 23.5.0).
+    guest_output_option: str = ""
     guest_output_files: Tuple[str, ...] = ()
 
     def controller_kwargs(self, **overrides: Any) -> Dict[str, Any]:
@@ -145,6 +146,7 @@ class Gem5Launch:
             docker_env=dict(self.docker_env) if self.docker_env else None,
             extra_args=list(self.gem5_args),
             gem5_platform=self.gem5_platform,
+            guest_output_option=self.guest_output_option,
             guest_output_files=list(self.guest_output_files),
         )
         kwargs.update(overrides)
@@ -295,19 +297,35 @@ def gem5_launch(config: Mapping[str, Any], simulator=None,
         gem5_platform="" if platform == "se" else platform,
         enforces_instruction_budget=_enforces_instruction_budget(
             platform, simulator, ruby=is_ruby),
-        guest_output_files=_guest_output_files(simulator),
+        **_guest_output(simulator),
     )
 
 
-def _guest_output_files(simulator) -> Tuple[str, ...]:
-    """The package's guest_output: the files its SE scripts write the
-    program's stdout and stderr to, in the outdir."""
+def _guest_output(simulator) -> Dict[str, Any]:
+    """The package's guest_output: the option its SE scripts take to write
+    the program's stdout and stderr to their own files, and those files in
+    the outdir, in order:
+
+        guest_output:
+          option: --guest-output
+          files: [guest_stdout.txt, guest_stderr.txt]
+
+    Nothing when the package declares none."""
     raw = getattr(simulator, "raw", None) or {}
-    files = raw.get("guest_output") or ()
-    if isinstance(files, str) or not all(isinstance(f, str) and f for f in files):
-        raise ValueError(f"{getattr(simulator, 'name', 'simulator')} manifest: guest_output "
-                         "must be a list of file names")
-    return tuple(files)
+    declared = raw.get("guest_output")
+    if declared is None:
+        return {}
+    name = getattr(simulator, "name", "simulator")
+    option = declared.get("option") if isinstance(declared, dict) else None
+    files = declared.get("files") if isinstance(declared, dict) else None
+    if (not isinstance(option, str) or not option.startswith("--")
+            or not isinstance(files, list) or not files
+            or not all(isinstance(f, str) and f and "/" not in f for f in files)):
+        raise ValueError(
+            f"{name} manifest: guest_output must be a mapping with option (a "
+            f"command-line option, such as --guest-output) and files (a list of "
+            f"file names), got {declared!r}")
+    return {"guest_output_option": option, "guest_output_files": tuple(files)}
 
 
 # The options that say which fault a gem5 run injects. HFIM sets them from
