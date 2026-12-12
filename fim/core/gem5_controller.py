@@ -83,6 +83,8 @@ EXIT_CAUSE_MAX_TICKS = "max_ticks"
 # "uart_lines", its normal end.
 EXIT_CAUSE_MAX_UART_LINES = "max_uart_lines"
 HANG_EXIT_CAUSES = (EXIT_CAUSE_MAX_INSTS, EXIT_CAUSE_MAX_TICKS, EXIT_CAUSE_MAX_UART_LINES)
+# A state dump count the FIMController never set (its probe did not fire).
+ICOUNT_UNSET = (1 << 64) - 1
 # How gem5 itself names the instruction limit as an exit cause.
 GEM5_MAX_INSTS_TEXT = "a thread reached the max instruction count"
 # MinorCPU ends gem5 with this fatal when a load or store gets an error
@@ -695,7 +697,6 @@ class GEM5Controller:
         #     `fim_init_icount`, `fim_exit_icount`, `total_committed_insts`.
         #   - UINT64_MAX sentinel = probe didn't fire. Treat as "unset"
         #     and fall back to stats.txt::simInsts with a logged warning.
-        ICOUNT_UNSET = (1 << 64) - 1
         fim_init_icount = 0
         # Track exit-probe-fired separately from
         # total_insts. fim_exit_icount stays None when the probe
@@ -744,8 +745,8 @@ class GEM5Controller:
         # too, is not one. gem5's status is not read: its teardown may
         # fail after a good run, as the SE route tolerates above.
         if self.single_run:
-            golden_a0 = self._read_fim_exit_a0(state_dump_path)
-            cause = self.explicit_exit_cause(result.stdout or "") if result else None
+            cause, golden_a0 = self._single_run_end(
+                result.stdout if result else "", state_dump_path)
             problems = []
             if cause != EXIT_CAUSE_FIM_EXIT:
                 problems.append("its exit cause is %s, not fim_exit" % (cause or "unknown"))
@@ -1045,9 +1046,21 @@ class GEM5Controller:
         # FIM_EXIT_CAUSE of its own) must not hide the limit or the stop
         # the simulator reported.
         exit_cause = self.explicit_exit_cause(result.stdout or "") if result else None
+        # A single-run image: the end the script recorded, or the state
+        # dump's exit record when gem5 lost that line (_single_run_end).
+        record_a0 = None
+        if self.single_run:
+            exit_cause, record_a0 = self._single_run_end(
+                result.stdout if result else "",
+                os.path.join(output_dir, "state_dump.json"))
+        no_record = exit_cause is None
         if exit_cause is None:
             exit_cause = self.get_exit_cause(console)
 
+        # gem5 wrote its statistics: the run got to its end. Read before
+        # the report joins the dictionary, which a run that died after the
+        # fault landed also has.
+        has_stats = bool(stats)
         # Merge injection report into stats if available
         report = self._read_injection_report(injection_report)
         if report:
@@ -1079,8 +1092,8 @@ class GEM5Controller:
         fim_exit_a0 = None
         missing_a0 = False
         if exit_cause == EXIT_CAUSE_FIM_EXIT and state_dump:
-            fim_exit_a0 = self._read_fim_exit_a0(
-                os.path.join(output_dir, "state_dump.json"))
+            fim_exit_a0 = (record_a0 if self.single_run else self._read_fim_exit_a0(
+                os.path.join(output_dir, "state_dump.json")))
             if fim_exit_a0 is not None:
                 exit_code = fim_exit_a0
             # Stopped at fim_exit with no exit code read: nothing says
@@ -1092,8 +1105,22 @@ class GEM5Controller:
         # written BEFORE the Py_FinalizeEx teardown segfault that gem5 v23
         # SE-mode hits on every run, so they're the reliable signal. The
         # older "Exiting @ tick" stdout check is unreliable - Py segfaults
-        # before the print() reaches stdout.
-        completed = bool(stats) and bool(report)
+        # before the print() reaches stdout. The statistics are gem5's own:
+        # a report alone only says the fault landed. A single-run image
+        # completed when it reached fim_exit with its exit code: its
+        # statistics are written at every end, a limit included.
+        if self.single_run:
+            completed = (bool(report) and exit_cause == EXIT_CAUSE_FIM_EXIT
+                         and fim_exit_a0 is not None)
+        else:
+            completed = has_stats and bool(report)
+        # A single-run image whose end nothing records: no FIM_EXIT_CAUSE
+        # line, no exit record in the state dump, and no exit line, abort
+        # or access fault of gem5's own. Stats and a report do not say it
+        # reached fim_exit, so it is neither compared nor counted a crash.
+        unrecorded_end = (self.single_run and bool(report) and no_record
+                          and exit_cause == EXIT_CAUSE_UNKNOWN and not timed_out
+                          and not access_fault)
         crashed = (not access_fault) and self._is_crash(
             exit_cause, exit_code, completed=completed)
         # fim_exit(code > 1) is the image's own crash code; QEMU counts it a
@@ -1121,6 +1148,11 @@ class GEM5Controller:
         # infrastructure-failure marker.
         if error_message:
             pass
+        elif unrecorded_end:
+            crashed = False
+            error_message = (
+                "infrastructure failure: the run left no record of how it ended "
+                "(no FIM_EXIT_CAUSE line, no fim_exit in its state dump)")
         elif missing_a0 and report:
             crashed = False
             error_message = (
@@ -1159,6 +1191,32 @@ class GEM5Controller:
             completed=completed,
             rejected=rejected,
         )
+
+    def _single_run_end(self, stdout: str, state_dump_path: str
+                        ) -> Tuple[Optional[str], Optional[int]]:
+        """(exit cause, a0) of a single-run image. The cause is the config
+        script's FIM_EXIT_CAUSE line. Without it (gem5's stdout is a file,
+        and a teardown that fails can lose its last lines), the state dump
+        is the record: the FIMController writes it once, at the first
+        commit of fim_exit, with that commit's count and a0, so a dump with
+        fim_exit_icount set says the run reached fim_exit. None: nothing
+        says how the run ended."""
+        cause = self.explicit_exit_cause(stdout or "")
+        try:
+            with open(state_dump_path) as fh:
+                dump = json.load(fh)
+        except (OSError, ValueError):
+            dump = {}
+        if not isinstance(dump, dict):
+            dump = {}
+        a0 = dump.get("fim_exit_a0")
+        a0 = a0 if isinstance(a0, int) and not isinstance(a0, bool) else None
+        icount = dump.get("fim_exit_icount")
+        reached = (isinstance(icount, int) and not isinstance(icount, bool)
+                   and icount != ICOUNT_UNSET)
+        if cause is None and reached:
+            cause = EXIT_CAUSE_FIM_EXIT
+        return cause, a0
 
     @staticmethod
     def _read_fim_exit_a0(state_dump_path: str) -> Optional[int]:
