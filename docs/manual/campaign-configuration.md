@@ -249,7 +249,7 @@ A wall-clock limit depends on host load: the same injection can finish on an idl
 num_workers: 8
 ```
 
-`num_workers` is the number of injections run at once. `hfim run --workers N` sets it from the command line. QEMU and gem5 campaigns run that many injections at once on one machine; OVP refuses more than 1.
+`num_workers` is the number of injections run at once. `hfim run --workers N` sets it from the command line. QEMU and gem5 campaigns run that many injections at once on one machine; OVP refuses more than 1. With `continue_on_error: false`, the first injection that fails to run stops the campaign as it does with one worker: no further injection starts and the run exits non-zero.
 
 ## Which simulator
 

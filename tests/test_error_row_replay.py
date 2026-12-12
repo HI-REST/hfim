@@ -5,6 +5,7 @@
 prior run's injections.csv replays every row, and records the time spent
 on the attempt."""
 
+import threading
 import time
 from types import SimpleNamespace
 
@@ -62,7 +63,8 @@ def test_parallel_worker_error_row_keeps_the_planned_fault(tmp_path):
     c._cleanup_injection = lambda: None
     got = []
     worker = InjectionWorker(0, type(c), "unused", list(c.faultlist),
-                             SimpleNamespace(put=got.append, put_error=None), None)
+                             SimpleNamespace(put=got.append, put_error=None,
+                                             cancel=threading.Event()), None)
     worker._run_faults(c)
     assert [r.injection_id for r in got] == [1, 2]
     for result, spec in zip(got, c.faultlist):
