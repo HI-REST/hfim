@@ -70,6 +70,14 @@ own Redis user is not started: there is no shared password. It
 restarts a running fleet when the env file changed or the units are not yet
 in `fim-<student>.slice`.
 
+`add-user.sh` runs as root, but it never runs, reads, writes or chowns
+anything inside the account's home itself: the Feeder Venv probe, the
+workspace directories, `.ssh/authorized_keys` and `.fim_user.json` are
+handled by the account (`runuser`), and a file there is replaced, never
+written through a link. Run without `--workers`, it keeps the worker count
+of `/etc/hfim/<student>.env`, never the one in the account's
+`.fim_user.json`.
+
 `fim-redis-acl.sh` talks to redis with the admin password through a host
 `redis-cli` if there is one, else `docker exec` into `FIM_REDIS_CONTAINER`
 (default `fim-redis`). It builds the rules with `/opt/hfim/.venv/bin/python3
