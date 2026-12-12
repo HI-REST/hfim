@@ -97,6 +97,9 @@ class CampaignRunner:
         self.comparator = None
         self.state_comparator = None
         self.classifier = None
+        # The size of the result run() finalized (signed by provenance.json),
+        # reset at the start of every run().
+        self._results_finalized: Optional[int] = None
 
     def run(self, shared_campaign_id: Optional[str] = None) -> str:
         """
@@ -118,6 +121,10 @@ class CampaignRunner:
         self.logger.info(f"Fault model: {self.campaign_spec.fault_model}")
         self.logger.info("=" * 80)
 
+        # Per-run state: a runner used for a second run must not carry the
+        # first run's finalized marker, or an interrupt in the second run
+        # would skip saving its rows.
+        self._results_finalized: Optional[int] = None
         try:
             # Create campaign instance
             self.campaign = self._create_campaign()

@@ -220,3 +220,85 @@ def test_sigint_keeps_hook_verdicts_and_finalized_files(tmp_path, monkeypatch, w
         recorded = json.loads((csv_path.parent / "provenance.json").read_text())
         assert (recorded["outputs"]["injections_csv"]["sha256"]
                 == hashlib.sha256(csv_path.read_bytes()).hexdigest())
+
+
+# -- round 3 ---------------------------------------------------------------
+
+
+_REUSE_CHILD = r"""
+import csv, json, sys
+from pathlib import Path
+from fim.scripts.run_campaign import CampaignRunner
+runner = CampaignRunner("campaigns/ovp.yaml")
+runner.run()
+first = Path(runner.output_dir) / "injections.csv"
+snapshot = first.read_bytes()
+Path("second").touch()
+try:
+    runner.run()
+except KeyboardInterrupt:
+    second = Path(runner.output_dir) / "injections.csv"
+    saved = runner.save_partial()
+    outcomes = None
+    if second.is_file():
+        with second.open(newline="") as fh:
+            outcomes = [r["outcome"] for r in csv.DictReader(fh)]
+    print("PROBE " + json.dumps(dict(
+        distinct=str(first) != str(second),
+        first_unchanged=first.read_bytes() == snapshot,
+        finished=len(runner.campaign.results), saved=saved,
+        outcomes=outcomes)), flush=True)
+    sys.exit(0)
+sys.exit(3)
+"""
+
+
+@pytest.mark.skipif(not _riscv_compiler(),
+                    reason="the fake OVP golden builds fibonacci with a riscv64 compiler")
+def test_a_reused_runner_saves_its_second_interrupted_run(tmp_path, monkeypatch):
+    """A CampaignRunner that finished one run and is interrupted in its
+    second must save the second run's rows. The finalized marker of the
+    first run does not belong to the second."""
+    import json
+    import os
+    import signal
+    import subprocess
+    import time
+    from tests.ovp_support import ROOT, install_package
+    from tests.test_ovp_outputs import _repo, _run
+
+    install_package(tmp_path, monkeypatch, {"golden_count": 1200, "init_count": 40,
+                                            "corrupt_on_bits": [3]})
+    root, elf = _repo(tmp_path)
+    path = root / "campaigns" / "ovp.yaml"
+    cfg = yaml.safe_load(path.read_text())
+    cfg["hooks"] = {"injection_start": (
+        "if test -f second && test {injection_id} = 3; then "
+        "touch ready-for-sigint && exec sleep 5; fi")}
+    path.write_text(yaml.safe_dump(cfg))
+    g = _run(root, "fim.scripts.run_golden", "fibonacci", "--backend", "ovp",
+             "--config", "campaigns/ovp.yaml", "--elf", str(elf))
+    assert g.returncode == 0, g.stdout[-2000:] + g.stderr[-2000:]
+
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(
+        p for p in (str(ROOT), os.environ.get("PYTHONPATH", "")) if p))
+    log = root / "run.log"
+    with log.open("wb") as stream:
+        p = subprocess.Popen([sys.executable, "-c", _REUSE_CHILD], cwd=root,
+                             env=env, stdout=stream, stderr=subprocess.STDOUT)
+        try:
+            stop = time.monotonic() + 60
+            while (not (root / "ready-for-sigint").exists() and p.poll() is None
+                   and time.monotonic() < stop):
+                time.sleep(0.02)
+            assert (root / "ready-for-sigint").exists(), log.read_text()[-2000:]
+            p.send_signal(signal.SIGINT)
+            assert p.wait(timeout=30) == 0, log.read_text()[-2000:]
+        finally:
+            if p.poll() is None:
+                p.kill()
+    probe, = [ln for ln in log.read_text().splitlines() if ln.startswith("PROBE ")]
+    got = json.loads(probe[len("PROBE "):])
+    assert got["distinct"] and got["first_unchanged"]
+    assert got["finished"] == 2 and got["saved"] == 2
+    assert got["outcomes"] == ["sdc", "masked"]
