@@ -1938,8 +1938,17 @@ class GDBController:
             # safe while the target runs.
             if self.firmware_boot and time.time() - last_poll >= 0.5:
                 last_poll = time.time()
+                polled_rejection = None
                 try:
                     ti = self._gdbmi.write("-thread-info", timeout_sec=3)
+                    # This read also takes whatever GDB sent before the
+                    # answer, such as a late ^error for the resume. Stopped
+                    # threads then are the target that never ran, not a
+                    # breakpoint hit.
+                    polled_rejection = self._resume_rejection(
+                        ti, getattr(self, "_resume_token", None))
+                    if polled_rejection is not None:
+                        ti = []
                     for msg in ti:
                         if msg.get("type") == "result" and \
                                 isinstance(msg.get("payload"), dict):
@@ -1954,6 +1963,10 @@ class GDBController:
                                 return "breakpoint-hit"
                 except Exception as e:
                     logger.debug(f"thread-info poll skipped: {e}")
+                if polled_rejection is not None:
+                    raise GDBError(
+                        f"infrastructure failure: GDB rejected the resume "
+                        f"(-exec-continue): {polled_rejection}")
 
             rejected = None
             # Check GDB responses FIRST, before QEMU exit status.
