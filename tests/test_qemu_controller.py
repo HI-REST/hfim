@@ -57,7 +57,7 @@ class TestQEMUControllerInit:
         assert controller.gdb_port == 1234
         assert controller.qmp_port == 4444
         assert controller.machine == "virt"
-        assert controller.cpu == "c906fdv"
+        assert controller.cpu is None
         assert controller.memory == "256M"
 
     def test_init_with_missing_elf(self, tmp_path):
@@ -168,8 +168,8 @@ class TestQEMUControllerStartStop:
         assert str(qemu_binary.absolute()) in cmd
         assert "-machine" in cmd
         assert "virt" in cmd
-        assert "-cpu" in cmd
-        assert "c906fdv" in cmd
+        # No CPU given: QEMU boots the machine's own default CPU.
+        assert "-cpu" not in cmd
         assert "-S" in cmd
         assert "-gdb" in cmd
         assert "tcp:127.0.0.1:1234" in cmd

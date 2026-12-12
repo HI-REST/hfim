@@ -37,8 +37,8 @@
 | hart | A RISC-V hardware thread, one per core on the boards HFIM supports. Numbered within its cluster in `target_core`. |
 | hit instance | In breakpoint mode, which execution of the injection address the fault fires on, counted from 0. Column `hit_instance`. |
 | HSS | Hart Software Services: Microchip's firmware for PolarFire SoC. It runs on the E51 and starts the program on the U54s. |
-| icount | Retired-instruction count. In `icount` mode the injection point is an instruction number inside the injection window. |
-| icount plugin | The QEMU plugin (`libicount_breakpoint.so`) that counts retired instructions, stops QEMU at the injection point, counts breakpoint hits, and enforces the instruction limit. Shipped with `hfim-sim-qemu`. |
+| icount | Executed-instruction count. On QEMU the icount plugin counts each instruction as it starts, so an instruction that traps is counted. In `icount` mode the injection point is an instruction number inside the injection window. |
+| icount plugin | The QEMU plugin (`libicount_breakpoint.so`) that counts executed instructions, stops QEMU at the injection point, counts breakpoint hits, and enforces the instruction limit. Shipped with `hfim-sim-qemu`. |
 | `infrastructure_failure` | Outcome value for an injection that was not carried out: the simulator did not start, GDB did not connect, or the run never reached its injection point. Excluded from rates. |
 | included file | A YAML file under `campaigns/` that a campaign names under `include:`, by a path relative to itself. It fills only the keys the campaign leaves unset; the file run wins, and in one `include:` list the first file listed wins. See [Sharing settings with include](../manual/campaign-configuration.md#sharing-settings-with-include). |
 | injection | One run of the benchmark with one fault, classified into one outcome. One row of `injections.csv`. |

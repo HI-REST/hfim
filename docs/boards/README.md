@@ -150,6 +150,7 @@ emulation:
 | `emulation.boot_seconds` | seconds | the longest wait before the program runs, for a board that boots firmware first; the minimum wait for the injection point | no |
 | `emulation.timing` | `icount` | adds `-icount shift=N,align=off,sleep=off` to every QEMU of the campaign and its golden run; the guest clock follows instructions, not the host | yes |
 | `emulation.icount_shift` | integer `N` | each instruction is 2^N ns of guest time | yes |
+| `emulation.uart_lsr` | address | the line status register of the board's 16550-compatible UART, read before a `serial_pty` checkpoint to check that no byte is in flight; QEMU `virt` needs none | no |
 | `emulation.requires_qemu_patches` | list of names | QEMU fixes the simulator package must carry; HFIM refuses to start when the package's `manifest.yaml` does not list one under `qemu_patches` | yes |
 | `cache.line_size`, `cache.<level>.size`, `cache.<level>.assoc` | bytes, size, ways | gem5 cache campaigns check `cache_set` and `cache_way` against this geometry | |
 

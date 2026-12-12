@@ -12,6 +12,7 @@ core applies that; a board that declares nothing runs exactly as before.
       icount_shift: 1       # 2**shift ns per instruction (or cpu.clock_hz)
       exit_device: none     # none | sifive_test | psci
       boot_seconds: 30      # longest reasonable wait for the program
+      uart_lsr: 0x10000005  # 16550 line status register (serial_pty checkpoints)
       requires_qemu_patches: [sdhci-v4-sdma]   # fixes the QEMU build must carry
     cpu:
       clusters: 2           # >1: one gdb inferior per cluster
@@ -141,6 +142,22 @@ def boot_seconds(config: Dict[str, Any]) -> Optional[float]:
     s = board_settings(config)
     value = _section(s, "emulation").get("boot_seconds")
     return float(value) if value is not None else None
+
+
+def uart_lsr(config: Dict[str, Any]) -> Optional[int]:
+    """The address of the board's 16550 UART line status register, if
+    declared (emulation.uart_lsr, an integer or a hex string)."""
+    s = board_settings(config)
+    value = _section(s, "emulation").get("uart_lsr")
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        raise ValueError(f"board.yaml emulation.uart_lsr must be an address, got {value!r}")
+    try:
+        return int(value, 0) if isinstance(value, str) else int(value)
+    except (TypeError, ValueError):
+        raise ValueError(
+            f"board.yaml emulation.uart_lsr must be an address, got {value!r}") from None
 
 
 def icount_args(config: Dict[str, Any]) -> List[str]:

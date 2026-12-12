@@ -35,7 +35,7 @@ from fim.core.gdb_controller import GDBError
 from fim.utils import get_logger, initialize_logging, ELFParser
 from fim.utils.config import load_config, ConfigError
 from fim.utils.sp_probes import (GDB_REPORT, gdb_tracker_commands, parse_gdb_report,
-                                 sp_probe_addresses)
+                                 UnsupportedArch, program_patterns, sp_probe_addresses)
 from fim.campaigns.fault_plan import needs_stack_envelope
 from fim.analysis import ObservableState, StateCaptureError
 
@@ -708,8 +708,20 @@ class GoldenRunner:
         for name, (addr, size) in sections.items():
             insns.extend(self.gdb.disassemble_range(addr, addr + size))
         insns.sort()
+        arch = getattr(self, "_arch_name", None) or "riscv64"
+        try:
+            _, isa, _ = program_patterns(self.elf_path)
+        except (OSError, TypeError, AttributeError):
+            isa = None      # no ISA string: Zcmp is not ruled out
+        try:
+            lowering = sp_probe_addresses(insns, arch, isa)
+        except UnsupportedArch as e:
+            raise GoldenRunError(
+                f"sp envelope: cannot measure an exact stack envelope: {e}. "
+                f"A .stack-live campaign in icount or timer mode needs one; "
+                f"use breakpoint mode or another memory target.") from e
         # The pass ends at fim_exit, whose own stop must stay a stop.
-        addrs = [a for a in sp_probe_addresses(insns) if a != self.fim_exit_addr]
+        addrs = [a for a in lowering if a != self.fim_exit_addr]
         if not addrs:
             raise GoldenRunError("sp envelope: no sp-lowering instruction found")
         self.logger.info(f"sp envelope: {len(addrs)} probes over {len(insns)} instructions")
@@ -1018,10 +1030,16 @@ class GoldenRunner:
                 if self._qemu_view().serial_pty:
                     from fim.core.checkpoint_policy import (
                         check_quiescence, CheckpointConfigError)
+                    from fim.utils.board import uart_lsr
                     try:
-                        check_quiescence(self.gdb, 'virt', self.logger)
-                    except CheckpointConfigError as e:
-                        raise RuntimeError(str(e))
+                        check_quiescence(self.gdb, self._qemu_view().machine,
+                                         self.logger, uart_lsr(self.config or {}),
+                                         getattr(self, "_arch_name", None) or "riscv64")
+                    except (CheckpointConfigError, ValueError) as e:
+                        # The anchor snapshot is the campaign's starting
+                        # state: a golden that cannot take it stops here
+                        # with the cause, not at the first restore.
+                        raise GoldenRunError(str(e)) from e
                 self.gdb.delete_all_breakpoints()
             self.checkpoint_mgr.create_checkpoint(
                 name=name,
@@ -1045,6 +1063,8 @@ class GoldenRunner:
             if name == "main":
                 self._checkpoint_created = True
             return True
+        except GoldenRunError:
+            raise
         except Exception as e:
             self.logger.error(f"Failed to create checkpoint '{name}': {e}")
             return False
@@ -1117,6 +1137,8 @@ class GoldenRunner:
         # fim_exit). Empty when the plugin lacked window bounds; the campaign
         # degrades hit-instance K to 0 (first-hit) in that case.
         window_hits: dict = {}
+        # The vCPUs the plugin saw; None from a plugin that predates it.
+        num_vcpus = None
 
         if self.icount_json_path.exists():
             try:
@@ -1125,6 +1147,7 @@ class GoldenRunner:
                 total_instructions = icount_data.get("total_instructions", 0)
                 fim_init_icount = icount_data.get("fim_init_icount", 0)
                 window_hits = icount_data.get("window_hits", {}) or {}
+                num_vcpus = icount_data.get("num_vcpus")
                 # Keep what the plugin measured: the run summary reports
                 # self.instruction_count, which otherwise stays at its
                 # initial 0 and makes a successful golden run look like it
@@ -1196,6 +1219,9 @@ class GoldenRunner:
             "stack_sp_initial": stack_sp_initial,
             "stack_sp_method": stack_sp_method,
             "window_hits": window_hits,
+            # The vCPUs QEMU started, as the icount plugin counted them: an
+            # icount campaign needs 1 (BaseCampaign._load_instruction_counts).
+            "num_vcpus": num_vcpus,
             # fim_cpu_hart[i]: the hart the program's CPU i ran on, when the
             # benchmark publishes it (see BaseCampaign memory_per_core).
             "cpu_harts": getattr(self, '_cpu_harts', None),

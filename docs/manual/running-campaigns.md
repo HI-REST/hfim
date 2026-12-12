@@ -229,13 +229,17 @@ checkpoint:
 
 Rules enforced when the campaign loads:
 
-- `injection_mode` must be `breakpoint`. A restore resets the instruction counter of the icount plugin (the QEMU plugin that counts retired instructions), so an instruction number from the golden run does not name the same instant after a restore. A program counter does.
+- `injection_mode` must be `breakpoint`. A restore resets the instruction counter of the icount plugin (the QEMU plugin that counts executed instructions), so an instruction number from the golden run does not name the same instant after a restore. A program counter does.
 - `simulator_backend` must be `qemu`.
 - `breakpoint_kind: soft` is rejected.
 - A hex-address anchor is accepted with a warning: it is wrong after any recompile. Prefer a symbol, with `offset` if needed.
 - `checkpoint_locations: [X]` is an older form that names the same anchor as `checkpoint: {anchor: X}`. Setting both is an error.
 
 The anchor must be reached exactly once before the injection window. `fim_init` meets that condition in every benchmark. The checkpoint is stored with the golden run, under `golden/<benchmark>/<golden key>/checkpoints/<key>/`, and is restored only into a campaign whose golden and checkpoint settings match it.
+
+With `serial_pty`, the golden run checks the UART before it takes the snapshot: the receive FIFO must be empty and the transmitter idle, read from the line status register of a 16550-compatible UART. On the RISC-V QEMU `virt` machine HFIM knows that register, whatever machine options follow its name (`virt,aia=none`). The ARM `virt` machine has a PL011, not a 16550. Another board declares its register address as `emulation.uart_lsr` in its [board.yaml](../boards/README.md). Without it, or when the register cannot be read, the golden run stops and names the cause rather than take a snapshot it cannot check.
+
+After each restore, some thread must stand at the anchor's program counter. If none does, the injection stops with the program counter of every thread: the snapshot is missing or holds another state. Measure the golden run again.
 
 ## On a server
 
@@ -481,7 +485,7 @@ HFIM reads the columns in this table and ignores every other column, so the resu
 | Column | Required | Meaning |
 |---|---|---|
 | `injection_id` | yes | integer; sets the order of the runs and the id of the result row. The ids do not need to run from 1 to N |
-| `instruction_count` | yes | the instant: a retired-instruction count in `icount` mode, the program counter (in decimal) in `breakpoint` mode, a committed-instruction count on gem5 |
+| `instruction_count` | yes | the instant: an executed-instruction count in `icount` mode, the program counter (in decimal) in `breakpoint` mode, a committed-instruction count on gem5 |
 | `target_type` | yes | `register` or `memory` |
 | `target_name` | yes | a register name (`x14`) or a memory address (`0x80000210`) |
 | `bit_position` | yes | the bit to change |
@@ -489,7 +493,7 @@ HFIM reads the columns in this table and ignores every other column, so the resu
 | `hit_instance` | no | `breakpoint` mode: which execution of the address the fault fires on, `0` for the first. Empty means `0` |
 | `target_core` | no | multicore: the hart that takes the fault. Empty means the campaign's `target_core` decides |
 
-A fault list that you write by hand needs only the five required columns. This one holds a single register fault, taken from a real `fibonacci` campaign in `icount` mode: flip bit 12 of `x10` after 108 retired instructions.
+A fault list that you write by hand needs only the five required columns. This one holds a single register fault, taken from a real `fibonacci` campaign in `icount` mode: flip bit 12 of `x10` after 108 instructions.
 
 ```text
 injection_id,instruction_count,target_type,target_name,bit_position

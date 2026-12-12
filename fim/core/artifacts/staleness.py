@@ -247,6 +247,17 @@ class StalenessService:
         self._env(c, Group.PROGRAM)
         return InputRecord("build", tuple(c.fps), None), c
 
+    def _unbuildable(self, lc: LoadedCampaign) -> Optional[str]:
+        """Why nothing can build this campaign's program, or None when its
+        Build can run."""
+        if self.program.build_command(lc) is not None:
+            return None
+        try:
+            self.program.build_arguments(lc)
+        except BuildRefused as e:
+            return str(e)
+        return None
+
     def _golden(self, lc: LoadedCampaign, build_key: str) -> Tuple[InputRecord, _Collector]:
         c = _Collector(self.hasher, lc.root)
         files = self.outputs.files(lc)
@@ -279,7 +290,24 @@ class StalenessService:
             return None
         fps = (InputFingerprint("measurement", "stack_envelope", "sp-write-probes"),
                InputFingerprint("measurement", "envelope_version", str(ENVELOPE_VERSION)))
+        # The sp-write patterns the probes use on this program, where they
+        # differ from the first release's: an envelope measured with older
+        # patterns is measured again, and a RISC-V program without Zcmp
+        # keeps its key.
+        patterns = self._probe_patterns(lc)
+        if patterns is not None:
+            fps += (InputFingerprint("measurement", "sp_probe_patterns", patterns),)
         return InputRecord("envelope", fps, golden_key)
+
+    def _probe_patterns(self, lc: LoadedCampaign) -> Optional[str]:
+        elf = self.outputs.files(lc).get("program_elf")
+        if elf is None or not Path(elf).is_file():
+            return None
+        from fim.utils.sp_probes import program_patterns
+        try:
+            return program_patterns(elf)[2]
+        except OSError:
+            return None
 
     def _checkpoint(self, lc: LoadedCampaign, golden_key: str) -> Optional[InputRecord]:
         # An empty checkpoint_locations (the loader's default) asks for no
@@ -410,7 +438,19 @@ class StalenessService:
                                                 "built it; it is built again once")
             else:
                 verdict = StalenessVerdict("build", "missing", build.key)
-            if request.allow_build:
+            unbuildable = self._unbuildable(lc)
+            if unbuildable is not None:
+                # Nothing here builds this program (a board image): it is
+                # used as given, and the Golden reads it by content.
+                if built:
+                    plan.actions.append(Action("reuse", "build", StalenessVerdict(
+                        "build", "fresh", build.key, note=unbuildable)))
+                    rebuild = False
+                else:
+                    plan.actions.append(Action("refuse", "build", StalenessVerdict(
+                        "build", "missing", build.key, note=unbuildable)))
+                    return plan
+            elif request.allow_build:
                 plan.actions.append(Action("build", "build", verdict))
                 rebuild = True
             elif request.allow_stale and built:

@@ -2965,3 +2965,78 @@ def test_qemu_start_exhaustion_raises_infrastructure_marked_error(
 
 if __name__ == '__main__':
     pytest.main([__file__, '-v'])
+
+
+@pytest.mark.parametrize("num_vcpus,refused", [(2, True), (1, False), (None, False)])
+def test_icount_refused_when_the_golden_ran_on_several_vcpus(
+        temp_config_file, concrete_campaign_class, tmp_path, monkeypatch, num_vcpus, refused):
+    """The icount plugin's counts sum every vCPU while a target ordinal is
+    one vCPU's own count. A golden whose plugin saw more than one vCPU
+    (a machine that boots several harts whatever num_cores says) cannot
+    time an icount injection. A golden without the field (an older
+    plugin) is read as before."""
+    import json
+    from fim.campaigns.base_campaign import CampaignSetupError
+
+    golden_dir = tmp_path / "golden" / "test_benchmark"
+    golden_dir.mkdir(parents=True, exist_ok=True)
+    trace = {"benchmark": "test_benchmark", "total_instructions": 1000,
+             "fim_init_icount": 10}
+    if num_vcpus is not None:
+        trace["num_vcpus"] = num_vcpus
+    (golden_dir / "trace.json").write_text(json.dumps(trace))
+    monkeypatch.chdir(tmp_path)
+
+    campaign = concrete_campaign_class(temp_config_file)
+    campaign.config = with_changes(campaign.config, injection_mode='icount',
+                                   benchmark='test_benchmark')
+    if refused:
+        with pytest.raises(CampaignSetupError, match="2 vCPUs"):
+            campaign._load_instruction_counts()
+    else:
+        campaign._load_instruction_counts()
+        assert campaign.total_instructions == 1000
+
+
+def test_breakpoint_mode_reads_a_several_vcpu_golden(
+        temp_config_file, concrete_campaign_class, tmp_path, monkeypatch):
+    import json
+    golden_dir = tmp_path / "golden" / "test_benchmark"
+    golden_dir.mkdir(parents=True, exist_ok=True)
+    (golden_dir / "trace.json").write_text(json.dumps(
+        {"total_instructions": 1000, "fim_init_icount": 10, "num_vcpus": 5}))
+    monkeypatch.chdir(tmp_path)
+    campaign = concrete_campaign_class(temp_config_file)
+    campaign.config = with_changes(campaign.config, injection_mode='breakpoint',
+                                   benchmark='test_benchmark')
+    campaign._load_instruction_counts()
+    assert campaign.total_instructions == 1000
+
+
+@pytest.mark.parametrize("mode,num_vcpus,threads,refused", [
+    ("icount", None, ["1:stopped@0x80000000", "2:stopped@0x80000000"], True),
+    ("icount", None, ["1:stopped@0x80000000"], False),
+    ("icount", 1, ["1:stopped@0x80000000", "2:stopped@0x80000000"], False),
+    ("breakpoint", None, ["1:stopped@0x80000000", "2:stopped@0x80000000"], False),
+])
+def test_a_legacy_golden_is_checked_against_the_running_harts(
+        temp_config_file, concrete_campaign_class, mode, num_vcpus, threads, refused):
+    """A golden from a plugin without num_vcpus cannot say how many harts
+    its counts summed; the running QEMU can. Checked once, on attach."""
+    from unittest.mock import MagicMock
+    from fim.campaigns.base_campaign import CampaignExecutionError
+    campaign = concrete_campaign_class(temp_config_file)
+    campaign.config = with_changes(campaign.config, injection_mode=mode)
+    campaign.golden_num_vcpus = num_vcpus
+    campaign.elf_path = "app.elf"
+    campaign.gdb = MagicMock()
+    campaign.gdb.thread_states.return_value = threads
+    campaign.qemu = MagicMock()
+    if refused:
+        with pytest.raises(CampaignExecutionError, match="2:stopped"):
+            campaign._attach_gdb()
+    else:
+        campaign._attach_gdb()
+        campaign._attach_gdb()
+    calls = campaign.gdb.thread_states.call_count
+    assert calls == (1 if mode == "icount" and num_vcpus is None else 0)

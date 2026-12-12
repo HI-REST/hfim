@@ -50,8 +50,10 @@ class QEMUSimulatorController(SimulatorController):
             gdb_binary (str):        Path to GDB executable.
             gdb_port (int):          TCP port for GDB server (default 1234).
             qmp_port (int):          TCP port for QMP socket (default 4444).
-            machine (str):           QEMU machine type (default "virt").
-            cpu (str):               QEMU CPU model (default "c906fdv").
+            machine (str):           QEMU machine type; else qemu_machine,
+                                     the board's, the ELF arch's.
+            cpu (str):               QEMU CPU model; else qemu_cpu, the
+                                     board's, the ELF arch's.
             memory (str):            RAM size (default "256M").
             working_dir (str):       QEMU working directory.
             snapshot_file (str):     Path to qcow2 for snapshots.

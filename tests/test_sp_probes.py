@@ -296,3 +296,106 @@ def test_budget_cut_wait_names_the_budget(monkeypatch):
     spec.golden_completion_patterns.return_value = None
     with pytest.raises(GoldenRunError, match="budget"):
         r._measure_sp_envelope(spec)
+
+
+# -- per architecture -----------------------------------------------------------
+#
+# What gdb-multiarch 15 (hfim-sim-qemu:9.2.4) prints for an AArch64 object
+# assembled from: sub sp,sp,#16; stp x29,x30,[sp,#-64]!; mov x29,sp;
+# str x19,[sp,#-16]!; sub sp,sp,x1; add sp,sp,#32; str x0,[sp,#8];
+# stp x1,x2,[sp,#16]; ldp x29,x30,[sp],#64; ldr x19,[sp],#16; mov sp,x29;
+# add x0,sp,#16; ret; nop.
+_GDB_AARCH64 = [
+    (0x00, "sub\tsp, sp, #0x10"),
+    (0x04, "stp\tx29, x30, [sp, #-64]!"),
+    (0x08, "mov\tx29, sp"),
+    (0x0c, "str\tx19, [sp, #-16]!"),
+    (0x10, "sub\tsp, sp, x1"),
+    (0x14, "add\tsp, sp, #0x20"),
+    (0x18, "str\tx0, [sp, #8]"),
+    (0x1c, "stp\tx1, x2, [sp, #16]"),
+    (0x20, "ldp\tx29, x30, [sp], #64"),
+    (0x24, "ldr\tx19, [sp], #16"),
+    (0x28, "mov\tsp, x29"),
+    (0x2c, "add\tx0, sp, #0x10"),
+    (0x30, "ret"),
+    (0x34, "nop"),
+]
+
+
+def _arch_runner(arch, insns):
+    r = GoldenRunner.__new__(GoldenRunner)
+    r._arch_name = arch
+    r.fim_exit_addr = None
+    r.logger = Mock()
+    r.elf_parser = Mock()
+    r.elf_parser.get_executable_sections.return_value = {".text": (0, 0x38)}
+    r.gdb = Mock()
+    r.gdb.disassemble_range.return_value = insns
+    return r
+
+
+def test_aarch64_pre_indexed_stores_and_sub_are_probed():
+    """A pre-indexed store lowers sp as it writes back; the probe follows
+    it. Plain stores, post-indexed loads and add #imm cannot lower sp."""
+    r = _arch_runner("aarch64", _GDB_AARCH64)
+    assert r._sp_probe_addresses() == [0x04, 0x08, 0x10, 0x14, 0x2c]
+
+
+def test_riscv_probes_are_unchanged_by_the_arch_dispatch():
+    r = _arch_runner("riscv64", _GDB13_MICRO_CNN)
+    assert r._sp_probe_addresses() == [0x8000002a, 0x80000036, 0x800001c6]
+
+
+@pytest.mark.parametrize("arch", ["arm", "x86_64", "mips"])
+def test_an_arch_without_sp_patterns_refuses_the_exact_envelope(arch):
+    """An instruction set whose sp writes HFIM does not recognise cannot
+    give an exact minimum: the golden stops instead of publishing one."""
+    r = _arch_runner(arch, _GDB_AARCH64)
+    with pytest.raises(GoldenRunError, match="exact stack envelope"):
+        r._sp_probe_addresses()
+
+
+from pathlib import Path
+
+_FIB = str(Path(__file__).resolve().parent / "fixtures" / "ovp" / "fibonacci_riscv64.elf")
+
+# -- RISC-V Zcmp ---------------------------------------------------------------
+#
+# GDB 13.1 (hfim-sim-qemu) prints cm.push {ra,s0},-32 (0xb856) as the
+# compressed FP store with the same encoding.
+_GDB_ZCMP = [
+    (0x80000000, "add\tsp,sp,-16"),
+    (0x80000002, "fsd\tfs5,48(sp)"),
+    (0x80000004, "nop"),
+]
+_RV_D = "rv64i2p1_m2p0_a2p1_f2p2_d2p2_c2p0_zicsr2p0"
+
+
+@pytest.mark.parametrize("isa,expected", [
+    (None, [0x80000002, 0x80000004]),                  # ISA unknown: may be cm.push
+    (_RV_D + "_zcmp1p0", [0x80000002, 0x80000004]),    # Zcmp: it is cm.push
+    (_RV_D, [0x80000002]),                             # D, no Zcmp: a real FP store
+])
+def test_a_compressed_sp_fp_store_is_probed_unless_the_isa_rules_out_zcmp(isa, expected):
+    assert sp_probe_addresses(_GDB_ZCMP, "riscv64", isa) == expected
+
+
+def test_a_four_byte_fsd_is_never_a_push():
+    insns = [(0x0, "fsd\tfs5,48(sp)"), (0x4, "nop"), (0x6, "nop")]
+    assert sp_probe_addresses(insns, "riscv64", None) == []
+
+
+def test_the_golden_reads_the_isa_of_its_elf():
+    from fim.utils.sp_probes import program_patterns
+    arch, isa, patterns = program_patterns(_FIB)
+    assert arch == "riscv64" and isa.startswith("rv64i") and "_d2p2" in isa
+    assert patterns is None                      # the first pattern set: key unchanged
+
+
+def test_the_golden_probes_a_possible_push_of_an_elf_without_isa(tmp_path):
+    elf = tmp_path / "noattr.elf"
+    elf.write_bytes(open(_FIB, "rb").read()[:64])
+    r = _arch_runner("riscv64", _GDB_ZCMP)
+    r.elf_path = str(elf)
+    assert r._sp_probe_addresses() == [0x80000002, 0x80000004]

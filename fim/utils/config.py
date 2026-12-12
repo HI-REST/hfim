@@ -901,6 +901,37 @@ def _check_boot_mode(config: Dict[str, Any]) -> None:
             "without -cpu. Remove qemu_cpu.")
 
 
+def qemu_args_harts(args: Any) -> Optional[int]:
+    """The hart count an -smp among QEMU arguments starts (the last one
+    wins, as in QEMU), or None when they give none. QEMU's rule: `cpus`
+    (`-smp 2` or `cpus=2`) when given, else `maxcpus`, else the product of
+    the topology (`sockets=2,cores=1`)."""
+    if not isinstance(args, (list, tuple)):
+        return None
+    args = [str(a) for a in args]
+    found = None
+    for i, a in enumerate(args[:-1]):
+        if a not in ("-smp", "--smp"):
+            continue
+        cpus, maxcpus, topology = None, None, 1
+        for j, item in enumerate(args[i + 1].split(",")):
+            key, eq, value = item.partition("=")
+            try:
+                if not eq and j == 0:
+                    cpus = int(key, 0)
+                elif key == "cpus":
+                    cpus = int(value, 0)
+                elif key == "maxcpus":
+                    maxcpus = int(value, 0)
+                elif key in ("sockets", "dies", "clusters", "modules", "books",
+                             "drawers", "cores", "threads"):
+                    topology *= int(value, 0)
+            except ValueError:
+                continue
+        found = cpus if cpus else (maxcpus if maxcpus else topology)
+    return found
+
+
 def validate_config(config: Dict[str, Any]) -> None:
     """
     Validate campaign configuration.
@@ -1506,6 +1537,19 @@ def validate_config(config: Dict[str, Any]) -> None:
                     f"more clusters (e.g. microchip-icicle-kit, clusters: 2) "
                     f"or a lower target_cluster."
                 )
+
+    # The harts QEMU starts: an -smp among qemu_args counts as num_cores
+    # does, since it comes after the controller's own -smp.
+    args_harts = qemu_args_harts(config.get("qemu_args"))
+    if args_harts is not None and args_harts > 1 and \
+            config.get("simulator_backend", "qemu") == "qemu" and \
+            config.get("injection_mode", INJECTION_MODE_DEFAULT) == "icount":
+        raise ConfigValidationError(
+            f"injection_mode=icount is incompatible with qemu_args "
+            f"starting {args_harts} harts (-smp): the icount plugin "
+            f"compares a target with one hart's count, while the golden "
+            f"run's counts sum every hart. Use injection_mode=breakpoint "
+            f"for multicore QEMU campaigns.")
 
     if num_cores is not None and num_cores > 1:
         backend = config.get("simulator_backend", "qemu")

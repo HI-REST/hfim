@@ -143,20 +143,58 @@ def parse_checkpoint_config(config: Dict[str, Any], elf_parser,
 
 # -- UART quiescence (serial_pty only) -------------------------------------
 
-UART_LSR = {"virt": 0x10000005}
+# The line status register of the 16550 UART a QEMU machine model has at a
+# fixed address, by instruction set family and machine name: QEMU's RISC-V
+# virt has a 16550 there, its ARM virt a PL011 elsewhere. Another board
+# declares its own (board.yaml emulation.uart_lsr, fim.utils.board.uart_lsr).
+UART_LSR = {("riscv", "virt"): 0x10000005}
 LSR_DR = 0x01
 LSR_THRE = 0x20
 
 
-def check_quiescence(gdb, machine: str, log=None) -> None:
+def _family(arch: str) -> str:
+    arch = str(arch or "")
+    return "riscv" if arch.startswith("riscv") else arch
+
+
+def lsr_address(machine: str, declared: Optional[int] = None,
+                arch: str = "riscv64") -> Optional[int]:
+    """The address of the UART line status register to check: the board's
+    declaration, else the one the QEMU machine model has for this
+    architecture, else None. Machine options (`virt,aia=none`) do not
+    change the model's UART."""
+    if declared is not None:
+        return declared
+    base = str(machine or "").split(",", 1)[0].strip()
+    return UART_LSR.get((_family(arch), base))
+
+
+def check_quiescence(gdb, machine: str, log=None,
+                     lsr_addr: Optional[int] = None,
+                     arch: str = "riscv64") -> None:
     """Q1: RX FIFO empty (LSR.DR==0). Q2: TX idle (LSR.THRE==1).
-    LSR reads are side-effect-free on the 16550 (unlike RBR)."""
+    LSR reads are side-effect-free on the 16550 (unlike RBR).
+
+    `lsr_addr` is the board's declared LSR address, if any. A machine with
+    neither a declaration nor a known UART cannot be verified, and a
+    snapshot that may freeze a byte in flight is refused rather than taken
+    unchecked. A register that cannot be read is refused the same way."""
     log = log or logger
-    lsr_addr = UART_LSR.get(machine)
+    lsr_addr = lsr_address(machine, lsr_addr, arch)
     if lsr_addr is None:
-        log.warning("quiescence check: unknown machine %r, skipping", machine)
-        return
-    lsr = gdb.read_memory(lsr_addr, 1)[0]
+        raise CheckpointConfigError(
+            f"quiescence check: HFIM knows no UART line status register for "
+            f"the {arch} QEMU machine {machine!r}, so a serial_pty checkpoint "
+            f"there cannot be verified. Declare the address of the board's "
+            f"16550-compatible LSR as emulation.uart_lsr in its board.yaml, "
+            f"or run the campaign without a checkpoint.")
+    try:
+        lsr = gdb.read_memory(lsr_addr, 1)[0]
+    except Exception as e:
+        raise CheckpointConfigError(
+            f"quiescence check: cannot read the UART line status register at "
+            f"{lsr_addr:#x} ({e}); the snapshot is not taken unverified. Check "
+            f"emulation.uart_lsr in the board's board.yaml.") from e
     if lsr & LSR_DR:
         raise CheckpointConfigError(
             "quiescence Q1 failed: a byte sits unconsumed in the UART RX "

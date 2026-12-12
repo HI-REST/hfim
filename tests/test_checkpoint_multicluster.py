@@ -19,6 +19,7 @@ import pytest
 
 from fim.core.configuration.frozen import with_changes
 
+from fim.campaigns.base_campaign import CampaignExecutionError
 from fim.core.gdb_controller import GDBController
 
 ANCHOR = 0x8000046C
@@ -176,16 +177,26 @@ def test_pc_check_accepts_any_thread_at_the_anchor(tmp_path, caplog):
     assert "PC mismatch" not in caplog.text
 
 
-def test_pc_check_names_the_threads_when_no_thread_is_at_the_anchor(
-        tmp_path, caplog):
-    """A restore that put no thread at the anchor warns, and the
-    warning says where every thread is."""
+def test_pc_check_refuses_when_no_thread_is_at_the_anchor(tmp_path):
+    """A restore that put no thread at the anchor is refused, and the
+    error says where every thread is: an injection from that state would
+    start from somewhere the golden never was."""
     c = _campaign(tmp_path)
     c.gdb.pcs["2.1"] = 0x80001000
-    with caplog.at_level(logging.WARNING):
+    with pytest.raises(CampaignExecutionError) as e:
         c._restore_checkpoint()
-    assert "PC mismatch after checkpoint restore" in caplog.text
-    assert "2.1:stopped@0x80001000" in caplog.text
+    assert "PC mismatch after checkpoint restore" in str(e.value)
+    assert "2.1:stopped@0x80001000" in str(e.value)
+
+
+def test_single_cluster_mismatch_is_refused_wherever_the_pc_is(tmp_path):
+    """No address is special: a non-reset PC is refused like the reset
+    vector of one machine."""
+    for pc in (0x1000, 0x80000004, 0x20000000):
+        c = _campaign(tmp_path, polarfire=False)
+        c.gdb.pcs["1.1"] = pc
+        with pytest.raises(CampaignExecutionError, match="PC mismatch"):
+            c._restore_checkpoint()
 
 
 def test_single_cluster_restore_attaches_nothing(tmp_path, caplog):

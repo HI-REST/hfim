@@ -125,7 +125,7 @@ class QEMUController:
         gdb_port: int = 1234,
         qmp_port: int = 4444,
         machine: str = "virt",
-        cpu: str = "c906fdv",
+        cpu: Optional[str] = None,
         memory: str = "256M",
         working_dir: Optional[str] = None,
         snapshot_file: Optional[str] = None,
@@ -152,7 +152,8 @@ class QEMUController:
             gdb_port: TCP port for GDB server (default: 1234).
             qmp_port: TCP port for QMP socket (default: 4444).
             machine: QEMU machine type (default: "virt").
-            cpu: QEMU CPU model (default: "c906fdv").
+            cpu: QEMU CPU model; None leaves -cpu out, so QEMU boots
+                the machine's own default CPU.
             memory: RAM size (default: "256M").
             working_dir: Working directory for QEMU process (default: current dir).
             snapshot_file: Path to qcow2 file for snapshot storage. Required for
@@ -444,12 +445,10 @@ class QEMUController:
         if self.firmware_path is not None:
             return self._build_firmware_boot_command()
 
-        cmd = [
-            self.qemu_binary,
-            "-machine", self.machine,
-            "-cpu", self.cpu,
-            "-m", self.memory,
-        ]
+        cmd = [self.qemu_binary, "-machine", self.machine]
+        if self.cpu:
+            cmd += ["-cpu", self.cpu]
+        cmd += ["-m", self.memory]
         # An icount injection names one instruction, and QEMU can only
         # honour a pending stop at the end of a translation block. A hot
         # loop is one block that jumps to itself, so every stop lands on

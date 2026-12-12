@@ -386,3 +386,26 @@ class TestLiveTargetedCoreCampaign:
         real = {"masked", "sdc", "detected", "crash", "timeout"}
         outcomes = {r.get("outcome") for r in rows}
         assert outcomes and outcomes <= real, f"non-fault outcomes: {outcomes}"
+
+
+class TestQemuArgsHartsRejectIcount:
+    """The hart count QEMU starts with is the effective one: an -smp in
+    qemu_args counts as num_cores does."""
+
+    @pytest.mark.parametrize("args", [["-smp", "2"], ["-smp", "cpus=2,sockets=1"],
+                                      ["-smp", "4,sockets=2"], ["--smp", "sockets=2,cores=1"],
+                                      ["-smp", "maxcpus=2"]])
+    def test_smp_in_qemu_args_rejects_icount(self, args):
+        cfg = _base_config(injection_mode="icount", qemu_args=args)
+        with pytest.raises(ConfigValidationError, match="icount"):
+            validate_config(cfg)
+
+    # cpus=1,maxcpus=2 started one vCPU on QEMU 9.2.4: cpus wins.
+    @pytest.mark.parametrize("args", [["-smp", "1"], ["-d", "in_asm"],
+                                      ["-smp", "cpus=1,maxcpus=2,cores=2"]])
+    def test_one_hart_keeps_icount(self, args):
+        validate_config(_base_config(injection_mode="icount", qemu_args=args))
+
+    def test_smp_in_qemu_args_breakpoint_ok(self):
+        validate_config(_base_config(injection_mode="breakpoint",
+                                     qemu_args=["-smp", "2"]))

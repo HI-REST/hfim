@@ -1469,9 +1469,22 @@ class BaseCampaign(ABC):
                 + (f", exec_time={self.golden_execution_time:.3f}s" if self.golden_execution_time else "")
             )
 
+            # How many vCPUs the golden's icount plugin saw (None: a plugin
+            # that predates the field).
+            self.golden_num_vcpus = trace_data.get('num_vcpus')
+
             # Validate for icount mode
             injection_mode = self.clock.injection_mode
             if injection_mode == "icount":
+                if isinstance(self.golden_num_vcpus, int) and self.golden_num_vcpus > 1:
+                    raise CampaignSetupError(
+                        f"injection_mode=icount needs a machine with one hart, but "
+                        f"the golden run's QEMU started {self.golden_num_vcpus} vCPUs "
+                        f"(the machine's own hart count, or an -smp in qemu_args). "
+                        f"The icount plugin compares a target with one hart's count "
+                        f"while the golden's counts sum every hart, so a drawn "
+                        f"instruction would not name the same instant. Use "
+                        f"injection_mode=breakpoint for multicore QEMU campaigns.")
                 if self.total_instructions == 0:
                     raise CampaignSetupError(
                         f"Icount mode requires non-zero total_instructions. "
@@ -2265,6 +2278,28 @@ class BaseCampaign(ABC):
         # inject_fault's later _select_target_hart() re-selects the same
         # thread harmlessly.
         self.gdb.bind_firmware_clusters(self.config)
+        self._check_icount_single_hart()
+
+    def _check_icount_single_hart(self) -> None:
+        """An icount campaign whose golden does not say how many vCPUs its
+        QEMU started (a plugin older than num_vcpus) is checked against the
+        running machine once: more than one GDB thread means the golden's
+        counts summed several harts, and no drawn instruction names one
+        hart's instant. A golden that states num_vcpus was checked when
+        it was loaded."""
+        if self.clock.injection_mode != "icount" or getattr(self, "_harts_checked", False):
+            return
+        if isinstance(getattr(self, "golden_num_vcpus", None), int):
+            return
+        self._harts_checked = True
+        threads = self.gdb.thread_states() or []
+        if len(threads) > 1:
+            raise CampaignExecutionError(
+                f"injection_mode=icount needs a machine with one hart, but this "
+                f"QEMU runs {len(threads)} ({' '.join(threads)}), and the golden "
+                f"run does not record how many it counted over (its icount "
+                f"plugin predates num_vcpus). Use injection_mode=breakpoint, or "
+                f"start one hart and measure the golden again.")
 
     def _run_gem5_campaign(self) -> list["InjectionResult"]:
         """gem5 per-injection loop.
@@ -3941,19 +3976,18 @@ class BaseCampaign(ABC):
                 # thread sits at the anchor, so the restore is right.
                 pc = expected_pc
             if isinstance(expected_pc, int) and pc != expected_pc:
-                if pc == 0x1000:
-                    raise CampaignExecutionError(
-                        f"Checkpoint restore failed: PC=0x{pc:x} (reset vector) "
-                        f"instead of expected 0x{expected_pc:x}. "
-                        "This usually means the qcow2 snapshot file is missing. "
-                        "Re-run the golden run to create it."
-                    )
-                else:
-                    self.logger.warning(
-                        f"PC mismatch after checkpoint restore: "
-                        f"got 0x{pc:x}, expected 0x{expected_pc:x} "
-                        f"(threads {' '.join(self.gdb.thread_states()) or 'unknown'})"
-                    )
+                # No thread is where the golden took the snapshot, so an
+                # injection from here would start from a state the golden
+                # never had. Refused on every machine, whatever the PC: a
+                # missing snapshot file leaves the reset vector, which is
+                # different on each board.
+                raise CampaignExecutionError(
+                    f"PC mismatch after checkpoint restore: got 0x{pc:x}, "
+                    f"expected 0x{expected_pc:x} "
+                    f"(threads {' '.join(self.gdb.thread_states()) or 'unknown'}). "
+                    "The snapshot is missing or was taken from another state; "
+                    "measure the golden again to take it."
+                )
 
         except GDBError as e:
             self.logger.error(f"GDB read failed after checkpoint restore: {e}")

@@ -66,9 +66,29 @@ def template_build(lc: LoadedCampaign) -> Optional[str]:
     return build.strip() if isinstance(build, str) and build.strip() else None
 
 
-def sdk_target(lc: LoadedCampaign) -> str:
-    backend = lc.campaign.backend
-    return "gem5-se" if backend.startswith("gem5") else "qemu-bare"
+def gem5_platform(lc: LoadedCampaign) -> str:
+    """The gem5 full-system platform the campaign runs on, "" for syscall
+    emulation (gem5_platform unset or `se`) and for any other backend."""
+    if not lc.campaign.backend.startswith("gem5"):
+        return ""
+    from fim.core.gem5_launch import gem5_platform as platform_of
+    return platform_of(lc.config)
+
+
+def sdk_target(lc: LoadedCampaign) -> Optional[str]:
+    """The hfim-sdk target that builds this campaign's program: qemu-bare,
+    gem5-se for gem5 syscall emulation, or None for a gem5 full-system
+    platform, which boots an image built for the board and has no SDK
+    target."""
+    if not lc.campaign.backend.startswith("gem5"):
+        return "qemu-bare"
+    return None if gem5_platform(lc) else "gem5-se"
+
+
+def build_target_name(lc: LoadedCampaign) -> str:
+    """The name of the Build's target in its Record: the SDK target, else
+    gem5-<platform> for a board image."""
+    return sdk_target(lc) or f"gem5-{gem5_platform(lc)}"
 
 
 class RepoBuildOutputs:
@@ -80,6 +100,10 @@ class RepoBuildOutputs:
         spec = lc.campaign
         if spec.elf_path:
             return resolve(lc, spec.elf_path)
+        if sdk_target(lc) is None:
+            # A board image is named, never found: the SDK's files in
+            # benchmarks/<b>/build are builds for another target.
+            return None
         import glob
         from fim.utils.config import pick_benchmark_elf
         b = lc.benchmark

@@ -149,7 +149,16 @@ def test_tx_busy_aborts():
     assert 'Q2' in str(e.value)
 
 
-def test_unknown_machine_skips_with_warning():
-    log = _Log()
-    check_quiescence(_Gdb(0x01), 'weirdboard', log)  # would fail Q1 if checked
-    assert any('unknown machine' in w for w in log.warnings)
+def test_unknown_machine_is_refused():
+    with pytest.raises(CheckpointConfigError, match="emulation.uart_lsr"):
+        check_quiescence(_Gdb(0x60), 'weirdboard', _Log())
+
+
+def test_declared_lsr_wins():
+    class _At(_Gdb):
+        def read_memory(self, addr, size):
+            assert addr == 0x20000005 and size == 1
+            return bytes([self.lsr])
+    check_quiescence(_At(0x60), 'weirdboard', _Log(), 0x20000005)
+    with pytest.raises(CheckpointConfigError, match="Q1"):
+        check_quiescence(_At(0x61), 'virt', _Log(), 0x20000005)

@@ -102,6 +102,8 @@ A board-driven run needs hfim-sim-gem5 23.0.3 or later. Version 23.0.2 rejects `
 
 By default gem5 runs a benchmark in syscall-emulation mode: a static Linux ELF built for gem5, in user mode. `gem5_platform: d1` runs a bare-metal image built for the Allwinner D1 board (the XuanTie C906 of the Nezha) instead, unmodified, in full system, with the T-Head instructions the C906 adds. The package's `golden_d1` and `inject_d1` scripts replace the SE ones; hfim-sim-gem5 23.1.0 and later ship them.
 
+hfim-sdk builds no image for a full-system platform; its gem5 target makes the static Linux ELF of syscall emulation. `hfim run` therefore uses the image that `elf_path` names as it is, and never builds one in its place. Without that file, the plan refuses the campaign and names the missing image. A template with its own build command (`build:` in `hfim.yaml`) builds the image as before. The golden reads the image by content, so a changed image means a new golden.
+
 The golden boots the image and takes a checkpoint at the first instruction of a symbol you name. The golden and every injection start from that checkpoint, so a run does not repeat the boot, and the injection instant counts from there. A campaign whose golden left no checkpoint stops before the first injection and asks you to measure the golden again.
 
 A board image usually has no `fim_init` and `fim_exit` and loops over its work. `gem5_args` passes the run controls the D1 scripts take, each one string:
