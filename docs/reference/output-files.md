@@ -242,12 +242,12 @@ Sections, in order:
 | Section | Contents |
 |---|---|
 | header | benchmark, architecture, fault model, injection mode, seed, total, duration, average time per injection |
-| `OUTCOME DISTRIBUTION` | count and percentage per outcome, `VALID` and `TOTAL` |
+| `OUTCOME DISTRIBUTION` | count and percentage per outcome, `VALID` and `TOTAL`; `VALID` shows `n/a` instead of a percentage when no row is valid |
 | DMR effectiveness | when the campaign has `detected` rows: `detected / (detected + sdc + crash)` |
 | `PER-REGISTER BREAKDOWN` | outcome counts per `target_name` |
 | `PER-HART BREAKDOWN (target_core)` | multicore: outcome counts per hart, named as in `board.yaml` |
 | `STATISTICAL CONFIDENCE` | sample size, error margin at 95 % and 99 %, injections needed for ±1 % |
-| `PROVENANCE` | campaign ID, date, benchmark, ELF, seed, fault model, targets; what ran: the simulator package with its form and image, the QEMU binary with its machine and CPU (on the hardware backend, the probe), and the GDB; injection mode and timeout |
+| `PROVENANCE` | campaign ID, date, benchmark, the ELF the campaign resolved (also when a Build or the benchmark directory supplied it), seed, fault model, targets; what ran: the simulator package with its form and image, the QEMU binary with its machine and CPU (on the hardware backend, the probe), and the GDB; injection mode and timeout |
 | `STATISTICAL SAMPLING` | campaigns with a `sampling:` block: the rule, the stop index and reason, the [valid rows](glossary.md) and the excluded ones, each outcome's rate and interval, the zones and their sizes, notes. See [sampling.json](#samplingjson) |
 
 ## sampling.json
