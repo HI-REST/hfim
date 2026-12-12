@@ -367,3 +367,40 @@ def test_the_launch_hands_the_platform_to_every_controller(tmp_path):
     assert GEM5Controller(**board.controller_kwargs()).gem5_platform == "d1"
     se = gem5_launch({**base, "gem5_platform": "se"})
     assert GEM5Controller(**se.controller_kwargs()).gem5_platform == ""
+
+
+def _golden(tmp_path, stdout, dump, returncode=0, single_run=True):
+    controller = GEM5Controller(gem5_binary=str(tmp_path / "gem5.opt"),
+                                golden_config="/x/fim_golden_d1.py", gem5_platform="d1",
+                                extra_args=["--stop-at-fim-exit"] if single_run else [])
+
+    def fake(self, config_script, outdir, extra_args, timeout, volume_mounts=None):
+        out = tmp_path / "m5out"
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "stats.txt").write_text("simInsts 100\n")
+        (out / "state_dump.json").write_text(json.dumps(dump))
+        return (SimpleNamespace(returncode=returncode, stdout=stdout,
+                                stderr="fim_golden_d1: never reached fim_exit"), False, 0.1)
+
+    with patch.object(GEM5Controller, "_run_subprocess", fake):
+        return controller.run_golden("/tmp/elf", max_instructions=100,
+                                     output_dir=str(tmp_path))
+
+
+def test_a_failed_single_run_golden_is_refused_although_it_left_stats(tmp_path):
+    import pytest
+    unset = 2 ** 64 - 1
+    bad = [
+        ("", 1, {"fim_init_icount": 1, "fim_exit_icount": unset, "fim_exit_a0": None}),
+        ("FIM_EXIT_CAUSE: max_ticks\n", 0, {"fim_init_icount": 1, "fim_exit_icount": 90,
+                                            "fim_exit_a0": 0}),
+        ("FIM_EXIT_CAUSE: fim_exit\n", 0, {"fim_init_icount": 1, "fim_exit_icount": unset,
+                                           "fim_exit_a0": 0}),
+        ("FIM_EXIT_CAUSE: fim_exit\n", 0, {"fim_init_icount": 1, "fim_exit_icount": 90}),
+    ]
+    for stdout, rc, dump in bad:
+        with pytest.raises(RuntimeError, match="did not reach fim_exit"):
+            _golden(tmp_path, stdout, dump, returncode=rc)
+    good = _golden(tmp_path, "FIM_EXIT_CAUSE: fim_exit\n",
+                   {"fim_init_icount": 1, "fim_exit_icount": 90, "fim_exit_a0": 0})
+    assert good.fim_exit_icount == 90
