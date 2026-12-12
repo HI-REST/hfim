@@ -81,3 +81,27 @@ def test_merge_keeps_every_column_an_index_recorded(tmp_path, order):
     for g, w in zip(got_rows, want_rows):
         for col in ("actual_pc", "error_message", "set", "way", "outcome"):
             assert g[col] == w[col], col
+
+
+def test_an_unreadable_index_keeps_its_diagnostic_in_the_merge(tmp_path):
+    """An index whose CSV cannot be read becomes a stand-in row carrying an
+    error_message. Its columns are part of the merge like any written row,
+    even when every readable index pruned error_message."""
+    runner = _runner(tmp_path)
+    ok = _rows()[0]
+    runner._apply_classification([ok])
+    fleet = tmp_path / "fleet"
+    good = fleet / "injections" / "0001"
+    good.mkdir(parents=True)
+    runner.output_dir = str(good)
+    runner._save_results([ok])
+    assert "error_message" not in _read(good / "injections.csv")[0]
+    bad = fleet / "injections" / "0002"
+    bad.mkdir(parents=True)
+    # A NUL byte makes the csv reader raise.
+    (bad / "injections.csv").write_bytes(b"injection_id,outcome\n2,\x00masked\n")
+    consolidate(str(fleet), config={"num_injections": 2})
+    header, rows = _read(fleet / "injections.csv")
+    assert "error_message" in header
+    stand_in = [r for r in rows if r["outcome"] == "infrastructure_failure"]
+    assert len(stand_in) == 1 and stand_in[0]["error_message"]

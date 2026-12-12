@@ -157,7 +157,9 @@ def consolidate(out_dir: str,
     pattern = os.path.join(out_dir, "injections", "*", "injections.csv")
     rows = []
     headers: list = []
-    for path in glob.glob(pattern):
+    # Sorted, so the first-seen place of a column the writer does not know
+    # is the same on every filesystem.
+    for path in sorted(glob.glob(pattern)):
         try:
             with open(path, newline="") as fh:
                 reader = csv.DictReader(fh)
@@ -167,7 +169,11 @@ def consolidate(out_dir: str,
             # One cell still over the raised limit. Keep the injection in
             # the merge as a failed read so the closer does not abort the
             # campaign, and so the row is not silently missing.
-            rows.append(_unreadable_index_row(path))
+            stand_in = _unreadable_index_row(path)
+            rows.append(stand_in)
+            # The stand-in is written like any row, so its columns (its
+            # error_message, at least) are part of the merged header.
+            headers.append(list(stand_in))
             continue
         except OSError:
             continue
