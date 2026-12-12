@@ -8,6 +8,12 @@
   while the stop is awaited, is a rejected resume: an infrastructure
   failure, never a guest timeout. A reply without the token answers some
   other command and acknowledges nothing.
+- The plugin's diagnostics never share the guest's output: a campaign
+  that names its own QEMU log file (-D, which can be /dev/stdout) gets no
+  forced `-d plugin`.
+- A launch whose hang cutoff HFIM could not see is refused: with a -D log
+  and no stop witness, the marker is the only signal left, so its
+  directory must exist and be writable.
 """
 
 import time
@@ -18,6 +24,7 @@ import pytest
 
 from fim.campaigns.base_campaign import BaseCampaign, CampaignExecutionError
 from fim.core.gdb_controller import GDBController, GDBError
+from fim.core.qemu_controller import QEMUController
 
 
 def _gdb(first, later=()):
@@ -107,3 +114,77 @@ def test_another_commands_error_is_not_a_hardware_resume_abort():
     gdb = _gdb([RUN], later=[[NOTIFY_RUN], [INSERT, ABORTED]])
     with pytest.raises(GDBError, match="aborted after"):
         gdb.resume()
+
+
+# ---- item 1: plugin diagnostics stay off the guest output ------------------
+
+def _qemu(tmp_path, extra_args=(), plugin_args=None):
+    elf = tmp_path / "p.elf"
+    elf.write_bytes(b"\x7fELF")
+    binary = tmp_path / "qemu-system-riscv64"
+    binary.write_text("#!/bin/sh\nexit 0\n")
+    binary.chmod(0o755)
+    return QEMUController(elf_path=str(elf), qemu_binary=str(binary),
+                          plugin_path="/opt/qemu/lib/libicount_breakpoint.so",
+                          plugin_args=plugin_args, extra_args=list(extra_args),
+                          working_dir=str(tmp_path))
+
+
+def _masks(cmd):
+    return [cmd[i + 1] for i, a in enumerate(cmd[:-1]) if a == "-d"]
+
+
+def test_a_d_file_on_stdout_gets_no_forced_plugin_log(tmp_path):
+    """-D /dev/stdout plus a forced -d plugin printed [icount] lines into
+    the UART, and the run classified as SDC."""
+    cmd = _qemu(tmp_path, ["-D", "/dev/stdout"])._build_qemu_command()
+    assert _masks(cmd) == [], cmd
+
+
+def test_a_campaign_mask_with_a_d_file_is_left_as_given(tmp_path):
+    cmd = _qemu(tmp_path, ["-d", "in_asm", "-D", "/dev/stdout"])._build_qemu_command()
+    assert _masks(cmd) == ["in_asm"], cmd
+
+
+def test_without_a_d_file_the_plugin_log_still_goes_to_stderr(tmp_path):
+    assert _masks(_qemu(tmp_path)._build_qemu_command()) == ["plugin"]
+    assert _masks(_qemu(tmp_path, ["-d", "int"])._build_qemu_command()) == ["int,plugin"]
+
+
+# ---- item 5: a cutoff HFIM could not see is refused at launch --------------
+
+def _hang_args(marker, witness=None):
+    args = f"output=/tmp/counts,hang_icount=100,hang_trigger={marker}"
+    return args + (f",witness={witness}" if witness else "")
+
+
+@pytest.fixture
+def no_launch(monkeypatch):
+    """Popen refuses, so a launch that passes the check stops right there."""
+    def refuse(*a, **k):
+        raise OSError("not launched in this test")
+    monkeypatch.setattr("fim.core.qemu_controller.subprocess.Popen", refuse)
+
+
+def test_a_d_log_without_witness_and_an_unwritable_marker_is_refused(tmp_path, no_launch):
+    q = _qemu(tmp_path, ["-D", "/tmp/private-qemu.log"],
+              _hang_args(tmp_path / "absent" / "hang"))
+    with pytest.raises(RuntimeError, match="infrastructure failure: hang cutoff unverifiable"):
+        q.start()
+    assert q._process is None
+
+
+def test_a_d_log_without_witness_and_a_writable_marker_launches(tmp_path, no_launch):
+    q = _qemu(tmp_path, ["-D", "/tmp/private-qemu.log"],
+              _hang_args(tmp_path / "hang"))
+    with pytest.raises(RuntimeError, match="Failed to start QEMU"):
+        q.start()
+
+
+def test_a_witness_or_a_stderr_log_is_a_readable_cutoff_signal(tmp_path, no_launch):
+    marker = tmp_path / "absent" / "hang"
+    for q in (_qemu(tmp_path, ["-D", "/tmp/q.log"],
+                    _hang_args(marker, witness=tmp_path / "w")),
+              _qemu(tmp_path, [], _hang_args(marker))):
+        with pytest.raises(RuntimeError, match="Failed to start QEMU"):
+            q.start()
