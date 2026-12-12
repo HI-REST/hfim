@@ -737,6 +737,28 @@ class GEM5Controller:
                 state_dump_path, e,
             )
 
+        # A single-run golden is the reference every injection is judged
+        # against: it must have run to fim_exit (the script's own cause,
+        # printed only after the run got there), with the window's end and
+        # the image's exit code. stats.txt alone, which a failed run writes
+        # too, is not one. gem5's status is not read: its teardown may
+        # fail after a good run, as the SE route tolerates above.
+        if self.single_run:
+            golden_a0 = self._read_fim_exit_a0(state_dump_path)
+            cause = self.explicit_exit_cause(result.stdout or "") if result else None
+            problems = []
+            if cause != EXIT_CAUSE_FIM_EXIT:
+                problems.append("its exit cause is %s, not fim_exit" % (cause or "unknown"))
+            if fim_exit_icount is None:
+                problems.append("its state dump has no fim_exit_icount")
+            if golden_a0 is None:
+                problems.append("its state dump has no fim_exit_a0")
+            if problems:
+                stderr_excerpt = (result.stderr or "")[-500:] if result else ""
+                raise RuntimeError(
+                    "Single-run golden did not reach fim_exit: "
+                    + "; ".join(problems) + (": " + stderr_excerpt if stderr_excerpt else ""))
+
         return GoldenResult(
             output=simout,
             total_instructions=total_insts,
