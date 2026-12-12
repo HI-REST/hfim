@@ -320,12 +320,20 @@ def platform_takes_instruction_budget(config: Mapping[str, Any]) -> bool:
     platform = str(config.get("gem5_platform") or "").strip().lower()
     if not platform or platform == "se":
         return False
-    name, _, version = str(config.get("simulator") or "").partition("@")
-    if name.strip() != "hfim-sim-gem5" or not version.strip():
+    ref = str(config.get("simulator") or "").strip()
+    if not ref:
         return True
-    from fim.core.simulator_manifest import core_in_range
+    from fim.core.simulator_manifest import core_in_range, parse_package_ref
     try:
-        return core_in_range(f">={BUDGET_SINCE}", version.strip())
+        # The resolver's own reading of the pin: gem5@, HFIM-SIM-GEM5@ and
+        # hfim-sim-gem5@ name one package.
+        name, version = parse_package_ref(ref)
+    except Exception:
+        return True  # not a reference this reads: the setup check reads the package
+    if name != "hfim-sim-gem5" or not version:
+        return True
+    try:
+        return core_in_range(f">={BUDGET_SINCE}", version)
     except Exception:
         return True  # not a plain version: the setup check reads the package
 

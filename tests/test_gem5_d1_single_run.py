@@ -574,6 +574,7 @@ def _classify(tmp_path, rows, golden_output="done\n"):
 
 
 # --- round 3 ---
+
 def test_a_crash_pattern_in_a_run_without_a_fault_is_not_a_crash(tmp_path, monkeypatch):
     """No fault was written (no report): the guest's own crash report is
     not the fault's doing, so the row stays out of the sample."""
@@ -590,3 +591,12 @@ def test_a_crash_pattern_in_a_run_without_a_fault_is_not_a_crash(tmp_path, monke
         rows, _ = _campaign(landed, monkeypatch, workers, extra=pattern, cause="max_ticks",
                             uart="fatal: input did not arrive\n")
         assert _classify(landed, rows) == ["crash"] * 2, workers
+
+def test_a_pin_is_read_by_its_package_name_in_any_spelling():
+    from fim.core.gem5_simulator import Gem5SimulatorController as C
+    for ref in ("gem5@23.2.0", "HFIM-SIM-GEM5@23.2.0", " hfim-sim-gem5@23.2.0"):
+        assert not C.enforces_instruction_budget_for(
+            {"gem5_platform": "d1", "simulator": ref}), ref
+    for ref in ("gem5@23.3.0", "Gem5@23.3.0", "gem5"):
+        assert C.enforces_instruction_budget_for(
+            {"gem5_platform": "d1", "simulator": ref}), ref
