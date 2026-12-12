@@ -210,34 +210,44 @@ def run_streamed(argv: List[str], env: Dict[str, str], cwd: Path,
 
 def process(agent, msg_id, job: Dict, redelivered: bool = False) -> None:
     from hfim_server.worker.agent import GROUP, JOBS_STREAM  # noqa: PLC0415
-    ledger, store = V1Ledger.from_env(), Store()
-    sid = job.get("submission_id", "")
-    try:
-        if ledger.submission(sid) is None:
-            log.error("job for unknown Submission %s dropped", sid)
-            return
-        ctx = Context(ledger, store, sid)
-        ctx.legacy = agent.ledger
-        kind = job.get("v1")
+    # The delivery is renewed for the whole handler, from the Ledger open
+    # through Preparation, the run and the fan-in, so no other worker
+    # reclaims a Job that is still alive and runs it a second time.
+    with agent.heartbeat(msg_id):
+        # Opened before the acknowledging block: a worker that cannot open
+        # the Ledger has recorded nothing, so the delivery stays pending.
+        ledger, store = V1Ledger.from_env(), Store()
         try:
-            if kind == "prepare":
-                prepare(agent, ctx)
-            elif kind == "inject":
-                inject(agent, ctx, job, redelivered)
-            elif kind == "campaign":
-                whole_campaign(agent, ctx, job)
-            else:
-                log.error("unknown v1 job kind %r", kind)
-        except Exception as exc:  # noqa: BLE001
-            log.exception("v1 job %s of %s failed", kind, sid)
-            cid = job.get("campaign_id")
-            targets = [c["campaign_id"] for c in ledger.campaigns(sid)
-                       if c["state"] not in TERMINAL] if kind == "prepare" else [cid]
-            for c in targets:
-                fail_campaign(ctx, c, 1, f"infrastructure failure: {exc!r}")
-            maybe_finish(ctx)
-    finally:
-        agent.r.xack(JOBS_STREAM, GROUP, msg_id)
+            _process(agent, ledger, store, job, redelivered)
+        finally:
+            agent.r.xack(JOBS_STREAM, GROUP, msg_id)
+
+
+def _process(agent, ledger: V1Ledger, store: Store, job: Dict, redelivered: bool) -> None:
+    sid = job.get("submission_id", "")
+    if ledger.submission(sid) is None:
+        log.error("job for unknown Submission %s dropped", sid)
+        return
+    ctx = Context(ledger, store, sid)
+    ctx.legacy = agent.ledger
+    kind = job.get("v1")
+    try:
+        if kind == "prepare":
+            prepare(agent, ctx)
+        elif kind == "inject":
+            inject(agent, ctx, job, redelivered)
+        elif kind == "campaign":
+            whole_campaign(agent, ctx, job)
+        else:
+            log.error("unknown v1 job kind %r", kind)
+    except Exception as exc:  # noqa: BLE001
+        log.exception("v1 job %s of %s failed", kind, sid)
+        cid = job.get("campaign_id")
+        targets = [c["campaign_id"] for c in ledger.campaigns(sid)
+                   if c["state"] not in TERMINAL] if kind == "prepare" else [cid]
+        for c in targets:
+            fail_campaign(ctx, c, 1, f"infrastructure failure: {exc!r}")
+        maybe_finish(ctx)
 
 
 def _flags(options: Dict) -> List[str]:
