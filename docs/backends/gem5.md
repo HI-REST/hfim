@@ -104,13 +104,16 @@ A board-driven run needs hfim-sim-gem5 23.0.3 or later. Version 23.0.2 rejects `
 
 By default gem5 runs a benchmark in syscall-emulation mode: a static Linux ELF built for gem5, in user mode. `gem5_platform: d1` runs a bare-metal image built for the Allwinner D1 board (the XuanTie C906 of the Nezha) instead, unmodified, in full system, with the T-Head instructions the C906 adds. The package's `golden_d1` and `inject_d1` scripts replace the SE ones; hfim-sim-gem5 23.1.0 and later ship them.
 
-The golden boots the image and takes a checkpoint at the first instruction of a symbol you name. The golden and every injection start from that checkpoint, so a run does not repeat the boot, and the injection instant counts from there. A campaign whose golden left no checkpoint stops before the first injection and asks you to measure the golden again.
+With `--checkpoint-symbol`, the golden boots the image and takes a checkpoint at the first instruction of the symbol you name. The golden and every injection start from that checkpoint, so a run does not repeat the boot, and the injection instant counts from there. A campaign whose golden left no checkpoint stops before the first injection and asks you to measure the golden again.
+
+gem5's classic caches keep no lines in a checkpoint: a run restored from one starts with empty L1 caches, and everything written before the checkpoint is clean in memory. On the board the L1D at that point holds what the code before it wrote, dirty. For cache faults, leave `--checkpoint-symbol` out: the golden and every injection then boot the image from reset, the instant counts from reset, and the window opens at the first commit of `fim_init` (or `--window-start`). Each injection repeats the boot, which costs the instructions before the window.
 
 A board image usually has no `fim_init` and `fim_exit` and loops over its work. `gem5_args` passes the run controls the D1 scripts take, each one string:
 
 | Argument | What it does |
 |---|---|
 | `--checkpoint-symbol=SYM` | the golden checkpoints at the first commit of `SYM`; every run starts there |
+| `--stop-at-fim-exit` | for a single-run image (`init(); fim_init(); test(); fim_exit(code)`): the run stops at the first commit of `fim_exit`, a0 is the exit code (1 = detected, above 1 = crash), and `observable_outputs` are read through the L1D; any other end is a timeout (`max_insts`, no commit for 1 ms, `max_ticks`) or a crash. hfim-sim-gem5 23.3.0 and later |
 | `--window-start=SYM`, `--window-end=SYM` | the first commit of each symbol after the checkpoint opens and closes the injection window |
 | `--poke=VAR=VALUE@PC[:SIZE]` | every commit of `PC` writes `VALUE` to `VAR` (symbols or numbers), for example to end the image's loop early |
 | `--stop-after-lines=N` | the run stops after `N` UART lines, counted from the checkpoint |
