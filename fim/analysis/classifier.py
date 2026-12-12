@@ -229,10 +229,10 @@ def decide_crash(
 # script that never published the UART).
 NO_GUEST_OUTPUT = (
     "infrastructure failure: the run has no guest output of its own to "
-    "compare with the golden's (only its simulator console)")
+    "compare with the golden's (its package writes one, the run left none)")
 
 
-def _looks_like_simulator_abort(output: str) -> bool:
+def looks_like_simulator_abort(output: str) -> bool:
     """Return True iff `output` contains a known simulator-abort
     signature. Used by classify() to disambiguate
     `observed_state is None` between "simulator crashed" (CRASH)
@@ -599,6 +599,7 @@ class OutcomeClassifier:
         observed_state: Optional["ObservableState"] = None,
         completed: Optional[bool] = None,
         output_comparable: Optional[bool] = None,
+        simulator_abort: Optional[bool] = None,
     ) -> Outcome:
         """
         Classify a fault injection outcome.
@@ -608,6 +609,10 @@ class OutcomeClassifier:
         never compared with the golden's; a run that only that comparison
         could judge is not judged (INFRASTRUCTURE_FAILURE, the reason in
         last_refusal).
+
+        simulator_abort: the backend's reading of its own console for a
+        simulator abort (InjectionRun.simulator_abort); None: `output` is
+        read for one.
 
         Classification follows strict priority order:
         1. TIMEOUT: timed_out flag is True
@@ -758,7 +763,9 @@ class OutcomeClassifier:
                 # injection violates the thread-context invariants) as
                 # framework-bug noise. Disambiguate by sniffing `output`
                 # for known gem5/simulator abort signatures.
-                if _looks_like_simulator_abort(output):
+                aborted = (simulator_abort if simulator_abort is not None
+                           else looks_like_simulator_abort(output))
+                if aborted:
                     return Outcome.CRASH
                 return Outcome.INFRASTRUCTURE_FAILURE
 
@@ -920,6 +927,7 @@ class OutcomeClassifier:
                     observed_state=observed_state,
                     completed=completed,
                     output_comparable=getattr(result, 'output_comparable', None),
+                    simulator_abort=getattr(result, 'simulator_abort', None),
                 )
 
                 # Update result object

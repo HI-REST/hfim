@@ -194,6 +194,8 @@ class InjectionResult:
         # uart_output is the guest's own stream, comparable with the
         # golden's (InjectionRun.output_comparable); None: not said.
         self.output_comparable: Optional[bool] = None
+        # The simulator's console shows an abort (InjectionRun.simulator_abort).
+        self.simulator_abort: Optional[bool] = None
         # The run's integrity verdict (InjectionRun.rejected): set, the
         # fault that ran is not the one this row documents, and the row is
         # an infrastructure failure that no outcome override can change.
@@ -2716,6 +2718,7 @@ class BaseCampaign(ABC):
                 result.crashed = injection_run.crashed
                 result.completed = injection_run.completed
                 result.output_comparable = injection_run.output_comparable
+                result.simulator_abort = injection_run.simulator_abort
 
                 # Attach the ObservableState parsed from FIMController's
                 # state_dump.json (when observable_outputs is configured).
@@ -2859,6 +2862,7 @@ class BaseCampaign(ABC):
                 result.crashed = run.crashed
                 result.completed = run.completed
                 result.output_comparable = run.output_comparable
+                result.simulator_abort = run.simulator_abort
                 observed = sim.last_observed_state()
                 if observed is not None:
                     result.observed_state = observed

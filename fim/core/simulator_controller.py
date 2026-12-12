@@ -41,8 +41,8 @@ class GoldenResult:
     # scales the per-injection cap from it (fim.core.clock_view).
     execution_time: Optional[float] = None
     # Whether `output` is the guest's own output stream, which the runs'
-    # outputs are compared with. False: the backend has no such stream
-    # (gem5 SE), and `output` is empty. None: the backend does not say.
+    # outputs are compared with. False: the package writes one and the run
+    # left none. None: the backend does not say (compared as before).
     output_comparable: Optional[bool] = None
 
 
@@ -71,12 +71,16 @@ class InjectionRun:
     # infrastructure failure whatever else the run shows.
     rejected: Optional[str] = None
     # Evidence, not a verdict. True when `output` is the guest's own
-    # output stream, comparable with the golden's; False when the run has
-    # none (gem5 SE, whose guest output is mixed into gem5's console, or a
-    # full-system script that failed before publishing it), and `output`
-    # is the simulator's console, where the guest's markers are still
-    # read; None when the backend does not say (compared as before).
+    # output stream, comparable with the golden's; False when the package
+    # writes one and the run left none (a gem5 script that failed before
+    # publishing it), and `output` is the simulator's console, where the
+    # guest's markers are still read; None when the backend does not say
+    # (compared as before: an older gem5 SE package, whose program writes
+    # into gem5's console).
     output_comparable: Optional[bool] = None
+    # Evidence: the simulator's own console shows an abort (an assertion,
+    # a panic), read there by the backend; None when it does not say.
+    simulator_abort: Optional[bool] = None
 
 
 class SimulatorController(ABC):

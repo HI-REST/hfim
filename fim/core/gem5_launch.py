@@ -120,6 +120,10 @@ class Gem5Launch:
     # that declares it (BUDGET_SINCE or newer). The SE and Ruby scripts take
     # only --max-ticks.
     enforces_instruction_budget: bool = False
+    # The files an SE program's stdout and stderr go to in the outdir, as
+    # the package declares them (manifest guest_output); () when it
+    # declares none (explicit paths, packages before 23.5.0).
+    guest_output_files: Tuple[str, ...] = ()
 
     def controller_kwargs(self, **overrides: Any) -> Dict[str, Any]:
         """Keyword arguments for GEM5Controller(...)."""
@@ -141,6 +145,7 @@ class Gem5Launch:
             docker_env=dict(self.docker_env) if self.docker_env else None,
             extra_args=list(self.gem5_args),
             gem5_platform=self.gem5_platform,
+            guest_output_files=list(self.guest_output_files),
         )
         kwargs.update(overrides)
         return kwargs
@@ -290,7 +295,19 @@ def gem5_launch(config: Mapping[str, Any], simulator=None,
         gem5_platform="" if platform == "se" else platform,
         enforces_instruction_budget=_enforces_instruction_budget(
             platform, simulator, ruby=is_ruby),
+        guest_output_files=_guest_output_files(simulator),
     )
+
+
+def _guest_output_files(simulator) -> Tuple[str, ...]:
+    """The package's guest_output: the files its SE scripts write the
+    program's stdout and stderr to, in the outdir."""
+    raw = getattr(simulator, "raw", None) or {}
+    files = raw.get("guest_output") or ()
+    if isinstance(files, str) or not all(isinstance(f, str) and f for f in files):
+        raise ValueError(f"{getattr(simulator, 'name', 'simulator')} manifest: guest_output "
+                         "must be a list of file names")
+    return tuple(files)
 
 
 # The options that say which fault a gem5 run injects. HFIM sets them from

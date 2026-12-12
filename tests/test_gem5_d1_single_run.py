@@ -709,10 +709,12 @@ def test_a_pin_is_read_by_its_package_name_in_any_spelling():
 # --- round 4 ---
 
 def _se_campaign(tmp_path, monkeypatch, workers, golden_guest, guest, extra=None,
-                 stderr=""):
-    """A two-injection campaign on gem5 SE, as real gem5 runs it: the guest's
-    output goes to gem5's console between gem5's banner and its exit line,
-    and nothing writes simout. Returns (rows, the golden run)."""
+                 stderr="", sim="23.5.0"):
+    """A two-injection campaign on gem5 SE, as real gem5 runs it. On
+    hfim-sim-gem5 23.5.0 the program writes to guest_stdout.txt and
+    guest_stderr.txt in the outdir and gem5's console holds only gem5's
+    banner and the script's lines; on an older package (sim "23.4.0") the
+    program writes into that console. Returns (rows, the golden run)."""
     import subprocess
     import time
     from pathlib import Path
@@ -745,15 +747,19 @@ def _se_campaign(tmp_path, monkeypatch, workers, golden_guest, guest, extra=None
         out.mkdir(parents=True, exist_ok=True)
         args = dict(a.split("=", 1) for a in extra_args if "=" in a)
         injecting = "--injection-report" in args
+        program = guest if injecting else golden_guest
         if injecting:
             Path(args["--injection-report"]).write_text(json.dumps(
                 {"fault_mask": args["--fault-mask"], "mask_source": "explicit",
                  "instruction_count": int(args["--inject-at-instr"])}))
         (out / "stats.txt").write_text("simInsts 20\n")
+        if sim == "23.5.0":
+            (out / "guest_stdout.txt").write_text(program)
+            (out / "guest_stderr.txt").write_text("")
+            program = ""
         stdout = ("gem5 started %f\ncommand line: gem5.opt %s %s\n\n%s"
                   "Exiting @ tick 77 because exiting with last active thread context\n"
-                  % (time.time(), config_script, " ".join(extra_args),
-                     guest if injecting else golden_guest))
+                  % (time.time(), config_script, " ".join(extra_args), program))
         return subprocess.CompletedProcess([], 0, stdout, stderr), False, 0.1
 
     monkeypatch.setattr(gem5_parallel_runner.GEM5ParallelExecutor, "run",
@@ -772,51 +778,117 @@ def _se_campaign(tmp_path, monkeypatch, workers, golden_guest, guest, extra=None
     return rows, golden
 
 
-def test_se_guest_markers_are_read_from_gem5s_console(tmp_path, monkeypatch):
-    """gem5 SE writes the guest's output to its own console (Process.output
-    is cout) and writes no simout: the guest's detection and crash markers
-    are read there, as before."""
+def test_se_guest_markers_are_read_on_either_package(tmp_path, monkeypatch):
+    """detection_string and crash_patterns read the program's output: its
+    own file on 23.5.0, gem5's console on an older package."""
     cases = [({"detection_string": "DMR MISMATCH"}, "answer=43\nDMR MISMATCH\n", "detected"),
              ({"crash_patterns": ["GUEST FATAL ERROR"]}, "GUEST FATAL ERROR\n", "crash")]
-    for extra, guest, expected in cases:
+    for sim in ("23.5.0", "23.4.0"):
+        for extra, guest, expected in cases:
+            for workers in (1, 2):
+                run_dir = tmp_path / f"{sim}{expected}{workers}"
+                run_dir.mkdir()
+                rows, golden = _se_campaign(run_dir, monkeypatch, workers, "answer=42\n", guest,
+                                            extra=extra, sim=sim)
+                assert _classify(run_dir, rows, golden.output) == [expected] * 2, \
+                    (sim, extra, workers)
+
+
+def test_an_se_run_is_compared_by_the_programs_own_output(tmp_path, monkeypatch):
+    """hfim-sim-gem5 23.5.0: the golden and every injection read the
+    program's files, without gem5's banner: equal is masked, changed sdc."""
+    for guest, expected in (("answer=42\n", "masked"), ("answer=43\n", "sdc")):
         for workers in (1, 2):
             run_dir = tmp_path / f"{expected}{workers}"
             run_dir.mkdir()
-            rows, golden = _se_campaign(run_dir, monkeypatch, workers, "answer=42\n", guest,
-                                        extra=extra)
-            assert _classify(run_dir, rows, golden.output) == [expected] * 2, (extra, workers)
+            rows, golden = _se_campaign(run_dir, monkeypatch, workers, "answer=42\n", guest)
+            assert golden.output == "answer=42\n" and golden.output_comparable
+            assert [r.uart_output for r in rows] == [guest] * 2
+            assert _classify(run_dir, rows, golden.output) == [expected] * 2, (guest, workers)
 
 
-def test_an_se_run_has_no_guest_output_to_compare(tmp_path, monkeypatch):
-    """gem5's SE console mixes the guest's output with gem5's banner and the
-    config script's lines, which differ run to run: neither an equal nor a
-    changed guest output can be told from it, so a campaign that only
-    compares the output with the golden's judges no SE row."""
-    for golden_guest, guest in (("answer=42\n", "answer=43\n"), ("answer=42\n", "answer=42\n")):
+def test_an_older_se_package_compares_gem5s_console_as_main_did(tmp_path, monkeypatch):
+    """A package before 23.5.0 writes the program's output into gem5's
+    console: the console, banner included, is the output of the golden and
+    of every run, compared as main compares it. The banner's start time
+    differs run to run, so equal program output still reads sdc there."""
+    for guest in ("answer=42\n", "answer=43\n"):
         for workers in (1, 2):
             run_dir = tmp_path / f"{guest.strip()[-2:]}w{workers}"
             run_dir.mkdir()
-            rows, golden = _se_campaign(run_dir, monkeypatch, workers, golden_guest, guest)
-            assert golden.output_comparable is False
-            assert _classify(run_dir, rows, golden.output) == ["infrastructure_failure"] * 2
-            assert all("no guest output of its own" in r.error_message for r in rows), \
-                [r.error_message for r in rows]
+            rows, golden = _se_campaign(run_dir, monkeypatch, workers, "answer=42\n", guest,
+                                        sim="23.4.0")
+            assert golden.output.startswith("gem5 started") and golden.output_comparable is None
+            assert all(r.output_comparable is None and guest in r.uart_output for r in rows)
+            assert _classify(run_dir, rows, golden.output) == ["sdc"] * 2, (guest, workers)
 
 
-def test_a_simulator_abort_on_se_is_read_from_the_console(tmp_path):
-    """An SE run with observable outputs whose gem5 aborted after the fault
-    (no state dump): the abort is in gem5's console, and it is a crash."""
+def test_a_declared_guest_output_the_run_left_out_is_not_compared(tmp_path):
+    """The package declares the program's files (guest_output) and the run
+    has none: nothing to compare, the row is not judged; a golden without
+    them is refused."""
+    import pytest
+    from fim.analysis.classifier import OutcomeClassifier
     controller = GEM5Controller(gem5_binary=str(tmp_path / "gem5.opt"),
                                 inject_config="/tmp/fim_inject.py",
+                                golden_config="/tmp/fim_golden.py",
+                                guest_output_files=["guest_stdout.txt", "guest_stderr.txt"],
+                                memory_size="256MB", timeout_seconds=60)
+
+    def fake(self, config_script, outdir, extra_args, timeout, volume_mounts=None):
+        from pathlib import Path
+        Path(outdir).mkdir(parents=True, exist_ok=True)
+        (Path(outdir) / "stats.txt").write_text("simInsts 20\n")
+        if any(a.startswith("--fault-mask") for a in extra_args):
+            (Path(outdir) / "injection_report.json").write_text(json.dumps(
+                {"fault_mask": "0x1", "mask_source": "explicit", "instruction_count": 10}))
+        return SimpleNamespace(returncode=0, stdout="answer=42\n", stderr=""), False, 0.1
+
+    spec = FaultSpec(target_type="register", target_name="x5", fault_mask=1,
+                     fault_model="bit_flip", instruction_count=10)
+    with patch.object(GEM5Controller, "_run_subprocess", fake):
+        with pytest.raises(RuntimeError, match="guest_stdout.txt"):
+            controller.run_golden("/tmp/elf", 0, str(tmp_path / "golden"),
+                                  checkpoint_at_end=False)
+        run = controller.run_injection(benchmark_elf="/tmp/elf", checkpoint_dir="",
+                                       fault_spec=spec,
+                                       output_dir=str(tmp_path / "injection_0001"))
+    assert run.output_comparable is False
+    outcome = OutcomeClassifier(golden_output="answer=42\n").classify(
+        run.timed_out, run.crashed, run.output, run.error_message, run.exit_code,
+        completed=run.completed, output_comparable=run.output_comparable)
+    assert outcome == Outcome.INFRASTRUCTURE_FAILURE
+
+
+def test_the_launch_takes_the_packages_guest_output():
+    import pytest
+    from fim.core.gem5_launch import _guest_output_files
+    assert _guest_output_files(None) == ()
+    assert _guest_output_files(SimpleNamespace(raw={})) == ()
+    files = SimpleNamespace(raw={"guest_output": ["guest_stdout.txt", "guest_stderr.txt"]})
+    assert _guest_output_files(files) == ("guest_stdout.txt", "guest_stderr.txt")
+    with pytest.raises(ValueError, match="guest_output"):
+        _guest_output_files(SimpleNamespace(name="x", raw={"guest_output": "guest_stdout.txt"}))
+
+
+def test_a_simulator_abort_is_read_from_gem5s_console(tmp_path):
+    """An SE run with observable outputs whose gem5 aborted after the fault
+    (no state dump): the abort is on gem5's console, not in the program's
+    output, and it is a crash."""
+    controller = GEM5Controller(gem5_binary=str(tmp_path / "gem5.opt"),
+                                inject_config="/tmp/fim_inject.py",
+                                guest_output_files=["guest_stdout.txt", "guest_stderr.txt"],
                                 memory_size="256MB", timeout_seconds=60)
     out = tmp_path / "injection_0001"
 
     def fake(self, config_script, outdir, extra_args, timeout, volume_mounts=None):
         out.mkdir(parents=True, exist_ok=True)
         (out / "stats.txt").write_text("simInsts 20\n")
+        (out / "guest_stdout.txt").write_text("answer=42\n")
+        (out / "guest_stderr.txt").write_text("")
         (out / "injection_report.json").write_text(json.dumps(
             {"fault_mask": "0x1", "mask_source": "explicit", "instruction_count": 10}))
-        return SimpleNamespace(returncode=-6, stdout="answer=42\n", stderr=(
+        return SimpleNamespace(returncode=-6, stdout="", stderr=(
             "gem5.opt: src/cpu/o3/commit.cc:1100: Assertion `x' failed.\n"
             "Program aborted at tick 1000\n")), False, 0.1
 
@@ -825,10 +897,11 @@ def test_a_simulator_abort_on_se_is_read_from_the_console(tmp_path):
     with patch.object(GEM5Controller, "_run_subprocess", fake):
         run = controller.run_injection(benchmark_elf="/tmp/elf", checkpoint_dir="",
                                        fault_spec=spec, output_dir=str(out), state_dump=True)
+    assert run.output == "answer=42\n" and run.simulator_abort
     from fim.analysis.classifier import OutcomeClassifier
     outcome = OutcomeClassifier(golden_output="", state_comparator=object()).classify(
         run.timed_out, run.crashed, run.output, run.error_message, run.exit_code,
-        observed_state=None, completed=run.completed)
+        observed_state=None, completed=run.completed, simulator_abort=run.simulator_abort)
     assert outcome == Outcome.CRASH
 
 
