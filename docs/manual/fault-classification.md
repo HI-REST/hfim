@@ -117,7 +117,7 @@ On gem5, some fault targets refine the outcome after the six checks, using what 
 | [Cache tags](fault-targets/cache-tags.md) | a lookup matched the wrong line: `tag_false_hit`. A hit became a miss: `tag_false_miss`. No lookup used the corrupted tag: `tag_latent` |
 | [NVM tags and endurance](fault-targets/nvm-tags.md) (non-volatile memory) | a cell exceeded its write endurance: `stuck_after_wear`, whatever the program did |
 
-These values describe the chip, so they count in the rates. Their pages explain each one.
+These values describe the chip, so they count in the rates. Their pages explain each one. None of these rules applies to a row that is already `infrastructure_failure`: that run measured no fault outcome, so what the simulator saw inside the structure does not describe the fault the row documents.
 
 ## Differences between backends
 
