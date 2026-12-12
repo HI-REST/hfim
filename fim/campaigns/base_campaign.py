@@ -4900,17 +4900,31 @@ class BaseCampaign(ABC):
         count) and by breakpoint mode for a large hit instance (the K-th
         execution of a PC, counted in QEMU instead of by gdb). on_poll runs
         on every wait iteration (icount's pre-arm switch)."""
-        # Send GDB continue (returns after ^running)
+        # Resume with an MI token and read GDB's own answer: a rejected
+        # resume (^error, also after ^running) means the target never ran,
+        # so waiting out the budget would turn it into a guest timeout.
         try:
-            self.gdb._execute_command("-exec-continue", timeout=2)
-        except GDBError:
-            pass  # Response is just "running"
+            self.gdb.start_resume(timeout=2)
+        except GDBError as e:
+            raise CampaignExecutionError(str(e)) from e
+
+        def _resume_rejected() -> None:
+            rejected = self.gdb.pending_resume_rejection()
+            if rejected is not None:
+                raise CampaignExecutionError(
+                    f"infrastructure failure: GDB rejected the resume "
+                    f"(-exec-continue) before {what}: {rejected}")
 
         start_time = time.time()
+        last_check = start_time
         trigger_detected = False
         while time.time() - start_time < timeout:
             if on_poll is not None:
                 on_poll()
+
+            if time.time() - last_check >= 0.25:
+                last_check = time.time()
+                _resume_rejected()
 
             # Check if trigger file was created by the plugin
             if os.path.exists(trigger_path):
@@ -4928,6 +4942,7 @@ class BaseCampaign(ABC):
             time.sleep(0.001)  # 1ms polling interval
 
         if not trigger_detected:
+            _resume_rejected()
             where = self._record_stall(what, timeout)
             raise CampaignExecutionError(
                 f"Timeout ({timeout}s) waiting for icount trigger at {what}"
