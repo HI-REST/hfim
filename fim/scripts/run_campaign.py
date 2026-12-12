@@ -131,8 +131,10 @@ class CampaignRunner:
             self.campaign_id = self.campaign.campaign_id
             # A full run writes a whole campaign: a directory that already
             # holds one would keep the earlier run's files next to the new
-            # ones. Refuse it; nothing is deleted.
-            _refuse_occupied_campaign_dir(
+            # ones. Claim the directory for this run (a second run under the
+            # same id is refused while this one holds it), then refuse it if
+            # an earlier run left results. Nothing is deleted.
+            self._claim = _claim_campaign_dir(
                 results_spec(self.config).campaign_dir(
                     shared_campaign_id or self.campaign_id))
 
@@ -381,6 +383,9 @@ class CampaignRunner:
         finally:
             if self.campaign is not None:
                 self.campaign.teardown()
+            claim, self._claim = getattr(self, "_claim", None), None
+            if claim is not None:
+                os.close(claim)  # closing the descriptor releases the lock
 
     def run_single_index(self, index: int,
                          shared_campaign_id: Optional[str] = None) -> str:
@@ -1378,23 +1383,51 @@ class CampaignRunner:
 
 # Files only a campaign run writes into its results directory.
 _RUN_OUTPUTS = ("injections.csv", "metadata.json", "provenance.json", "results.txt",
-                "report.tsv", "faultlist.json", "sampling.json")
+                "report.tsv", "sampling.json")
+
+# The lock a full run holds on its results directory while it runs.
+CLAIM_FILE = ".hfim-run.lock"
 
 
-def _refuse_occupied_campaign_dir(campaign_dir: str) -> None:
-    """Raise CampaignRunnerError when campaign_dir holds an earlier run: one
-    of its output files, or anything under injections/. An empty tree (a
-    server prepares results/<id>/injections/ before the run) is free."""
+def _claim_campaign_dir(campaign_dir: str) -> int:
+    """Claim campaign_dir for one full run and return the descriptor that
+    holds the claim; closing it (or the process ending) releases it.
+
+    The claim is an exclusive lock on CLAIM_FILE, taken before the run
+    writes anything. A second run under the same id while the first holds
+    it is refused, so two runs never write the same injections.csv. The
+    kernel drops the lock with a dead process, so a retry of a run that
+    died is not blocked by it.
+
+    Holding the claim, the directory is then refused when an earlier run
+    left results in it: one of its output files, or anything under
+    injections/. A faultlist.json alone is a plan with no measurement (a
+    run that stopped before its first injection) and is written again by
+    this run from the same seed. An empty tree (a server prepares
+    results/<id>/injections/ before the run) is free. Nothing is deleted.
+    """
+    import fcntl
+    os.makedirs(campaign_dir, exist_ok=True)
+    fd = os.open(os.path.join(campaign_dir, CLAIM_FILE), os.O_CREAT | os.O_RDWR, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        raise CampaignRunnerError(
+            f"another run is writing {campaign_dir}. Choose another --campaign-id, "
+            f"or wait for that run to finish")
     held = [name for name in _RUN_OUTPUTS
             if os.path.exists(os.path.join(campaign_dir, name))]
     injections = os.path.join(campaign_dir, "injections")
     if os.path.isdir(injections) and os.listdir(injections):
         held.append("injections/")
     if held:
+        os.close(fd)
         raise CampaignRunnerError(
             f"{campaign_dir} already holds a campaign ({', '.join(held)}). "
             f"Choose another --campaign-id, or move or remove that directory "
             f"to run again under this one")
+    return fd
 
 
 def main():
