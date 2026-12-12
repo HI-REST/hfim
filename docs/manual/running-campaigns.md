@@ -506,6 +506,7 @@ HFIM checks the fault list against the program before any injection runs. A faul
 - **No provenance.** A CSV with no `provenance.json` beside it, such as one you wrote by hand, runs unchecked, with the warning `faultlist <path> names no Build (no provenance.json beside it); replaying it unchecked`.
 - **Every row.** A missing required column, a value that is not an integer, a negative `hit_instance` or an unknown `target_type` stops the campaign with `Invalid row in faultlist_csv <path>: ...` and the reason.
 - **Memory bits.** A memory row must name a bit inside the bytes the injector writes: bits 0 to 7 on gem5, which changes one byte, and bits 0 to `8 * memory_access_size - 1` on QEMU, which writes the whole access. A bit outside that range is refused at load time.
+- **One row per `injection_id`.** Each `injection_id` names one run, its `injection_NNNN` directory and its row in `injections.csv`. A CSV that repeats an `injection_id` stops the campaign with `faultlist_csv <path> repeats injection_id <n> (<k> rows)`, whatever `sampling_with_replacement` says.
 
 ### How replay changes the other settings
 

@@ -503,6 +503,22 @@ class FaultlistBuilder:
 
         # Authoritative order is injection_id; the file may be unsorted.
         faultlist.sort(key=lambda fs: fs.index)
+        # Each row is one injection: injection_id names its worker result,
+        # its injection_NNNN directory and its row in injections.csv. Two
+        # rows with one id would overwrite each other's run, so the replay
+        # is refused, whatever sampling_with_replacement says (that rule
+        # is about repeated faults, not repeated ids).
+        counts = {}
+        for fault in faultlist:
+            counts[fault.index] = counts.get(fault.index, 0) + 1
+        repeated = sorted(i for i, n in counts.items() if n > 1)
+        if repeated:
+            shown = ", ".join(f"injection_id {i + 1} ({counts[i]} rows)"
+                              for i in repeated[:5])
+            more = f" and {len(repeated) - 5} more" if len(repeated) > 5 else ""
+            raise CampaignSetupError(
+                f"faultlist_csv {csv_path} repeats {shown}{more}; every row needs "
+                "its own injection_id. The CSV was not modified.")
         if not self._plan.sampling_with_replacement:
             seen = {}
             for fault in faultlist:

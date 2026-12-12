@@ -373,3 +373,21 @@ def test_only_a_missing_instant_takes_inject_at_instruction(tmp_path, monkeypatc
     assert staged(None) == 7
     assert staged(0) == 0
     assert staged(5) == 5
+
+
+def test_a_replay_with_a_repeated_injection_id_is_refused(tmp_path):
+    """Two replay rows with one injection_id would share a worker result and
+    an injection_NNNN directory, so one row's run would be recorded on the
+    other. The load refuses them, whatever sampling_with_replacement says."""
+    from fim.campaigns.base_campaign import CampaignSetupError
+    from tests.test_sampling_with_replacement import (
+        _campaign as _replay_campaign, _csv_row, _write_faultlist)
+    rows = [_csv_row(1, target_name="x10", bit_position=0, instruction_count=10),
+            _csv_row(1, target_name="x11", bit_position=1, instruction_count=11)]
+    path = _write_faultlist(tmp_path / "faults.csv", rows)
+    for replacement in (False, True):
+        campaign = _replay_campaign(
+            {"sampling_with_replacement": replacement, "faultlist_csv": path},
+            points=iter(()), targets=iter(()))
+        with pytest.raises(CampaignSetupError, match="injection_id 1 .*2 rows"):
+            campaign._load_faultlist_from_csv(path)
