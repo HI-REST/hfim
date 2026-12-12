@@ -886,9 +886,11 @@ class BaseCampaign(ABC):
             sim_config = with_changes(self.config, output_dir=self.output_dir,
                                       golden_dir=self._golden_dir(),
                                       elf_path=self.elf_path)
+            # Before setup: a refused campaign must not acquire anything
+            # (a hardware station lock, a board connection).
+            self._check_instruction_budget()
             self._sim_controller.setup(sim_config)
             self._check_simulator(getattr(self._sim_controller, "simulator", None))
-            self._check_instruction_budget()
             # What runs, for provenance: the package, and the machine gem5
             # builds with who chose each part of it, as the
             # QEMU path records its machine and CPU.
@@ -1511,8 +1513,8 @@ class BaseCampaign(ABC):
             made checkpoint-relative in _start_qemu_for_injection like
             target_icount). Requires injection_mode == icount (config validation
             enforces this).
-          - gem5: passed as --max-insts (see gem5 controller); native cutoff,
-            on a full-system platform only. A backend that cannot enforce
+          - gem5: not passed yet (Gem5SimulatorController
+            .FORWARDS_INSTRUCTION_BUDGET). A backend that cannot enforce
             it is refused at setup (_check_instruction_budget).
         Requires a known golden total_instructions; if it is 0 (golden never
         recorded an icount, e.g. timer mode on QEMU) the factor cannot be
@@ -1818,8 +1820,7 @@ class BaseCampaign(ABC):
             return
         raise CampaignSetupError(
             f"hang_icount_factor: {factor} needs a backend that stops a run at "
-            f"an instruction budget (QEMU in icount mode, OVP, or a gem5 "
-            f"full-system platform set by gem5_platform). This "
+            f"an instruction budget (QEMU in icount mode, OVP). This "
             f"{self.campaign_spec.backend} campaign would run without the "
             f"cutoff. Remove hang_icount_factor; timeout still bounds every run.")
 

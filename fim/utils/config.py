@@ -1691,8 +1691,8 @@ def validate_config(config: Dict[str, Any]) -> None:
     #   - QEMU  : armed as a second icount-plugin target at factor x golden_icount;
     #             requires injection_mode == "icount" (the plugin is only loaded
     #             there). A hit is classified TIMEOUT (the SOFIA-Hang equivalent).
-    #   - gem5  : resolved to --max-insts = factor x golden_icount (native), on
-    #             a full-system platform only; SE and Ruby are refused at setup
+    #   - gem5  : not passed to gem5 yet (Gem5SimulatorController
+    #             .FORWARDS_INSTRUCTION_BUDGET); refused at setup
     #             (BaseCampaign._check_instruction_budget), as is hardware.
     # Unset => no icount cutoff; the run is bounded only by `timeout` seconds,
     # i.e. behaviour is byte-identical to today (rollback path).

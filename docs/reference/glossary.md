@@ -46,7 +46,7 @@
 | injection point | The instant a fault is applied: an instruction count, or an address and hit instance. |
 | injection window | The part of the run between `fim_init()` and `fim_exit()`. Faults land only there. |
 | `injections.csv` | The result file of a campaign, one row per injection. See [Output files](output-files.md#injectionscsv). |
-| instruction limit | `hang_icount_factor` times the golden run's instruction count. A run that exceeds it ends as `timeout`. QEMU only. |
+| instruction limit | `hang_icount_factor` times the golden run's instruction count. A run that exceeds it ends as `timeout`. QEMU (`icount` mode) and OVP. |
 | manifest hash | `integrity.manifest_hash` in `provenance.json`: one hash over every input, tool and parameter of the campaign. |
 | margin | `sampling.margin`: the largest half-width of the interval a sampled campaign accepts for its monitored outcome. 0.01 is plus or minus 1 percentage point. See [Statistical sampling](../manual/statistical-sampling.md). |
 | masked | Outcome. The program finished and its observables equal the golden run. |
