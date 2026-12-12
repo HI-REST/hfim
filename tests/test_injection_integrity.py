@@ -30,10 +30,12 @@ from fim.scripts.run_campaign import CampaignRunner
 
 
 def _fake_gem5(tmp_path: Path, *, icount_skew: int = 0, mask=None,
-               exit_status: int = 0, output: str = "OK") -> Path:
+               exit_status: int = 0, output: str = "OK", stderr: str = "") -> Path:
     """A gem5 stand-in: writes stats.txt and injection_report.json next to
-    --injection-report, echoing the requested instant plus icount_skew and
-    the requested mask (or `mask` when given)."""
+    --injection-report. Like FIMController, the fault lands at the first
+    committed instruction at or after the requested one, never before the
+    first instruction (1) or the warmup; icount_skew moves it further. The
+    report echoes the requested mask (or `mask` when given)."""
     script = tmp_path / "gem5.opt"
     script.write_text(f"""#!{sys.executable}
 import json, os, sys
@@ -50,9 +52,11 @@ if report:
     with open(report, 'w') as fh:
         json.dump(dict(fault_type=args['fault-type'], target=args['fault-target'],
                        fault_mask=hex(mask), mask_source='explicit',
-                       instruction_count=int(args['inject-at-instr']) + {icount_skew},
+                       instruction_count=max(int(args['inject-at-instr']), 1,
+                                             int(args.get('warmup-instr', 0))) + {icount_skew},
                        original_value='0x0', faulty_value=hex(mask)), fh)
 print({output!r})
+sys.stderr.write({stderr!r})
 sys.exit({exit_status})
 """)
     script.chmod(0o755)
@@ -68,7 +72,7 @@ class _Campaign(BaseCampaign):
 
 
 def _campaign(tmp_path, monkeypatch, *, workers: int, fault_target="register",
-              **fake):
+              icounts=(100, 200), extra=None, **fake):
     binary = _fake_gem5(tmp_path, **fake)
     configs = tmp_path / "configs"
     configs.mkdir()
@@ -85,6 +89,7 @@ def _campaign(tmp_path, monkeypatch, *, workers: int, fault_target="register",
         "gem5_binary": str(binary),
         "inject_config": str(configs / "fim_inject.py"),
         "golden_config": str(configs / "fim_golden.py"),
+        **(extra or {}),
     }
     if fault_target == "register":
         config.update(target_types=["register"], target_registers=["x10", "x11"])
@@ -98,9 +103,10 @@ def _campaign(tmp_path, monkeypatch, *, workers: int, fault_target="register",
     sim = Gem5SimulatorController()
     sim.setup({**config, "output_dir": campaign.output_dir})
     campaign._sim_controller = sim
-    names = ("x10", "x11") if fault_target == "register" else ("l1d", "l1d")
+    names = {"register": ("x10", "x11"), "cache_l1d": ("l1d", "l1d")}.get(
+        fault_target, (fault_target, fault_target))
     campaign.faultlist = [
-        FaultSpec(index=i, instruction_count=100 * (i + 1),
+        FaultSpec(index=i, instruction_count=icounts[i],
                   target_type=fault_target, target_name=names[i], bit_position=i + 1)
         for i in range(2)
     ]
@@ -172,3 +178,152 @@ def test_no_override_turns_a_rejected_row_into_a_fault_outcome(
     outcomes = _classify(path, campaign, results)
     assert outcomes == ["infrastructure_failure"] * 2
     assert outcome_statistics(outcomes)["valid_total"] == 0
+
+
+# -- round 2 ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("workers", [1, 2], ids=["serial", "parallel"])
+@pytest.mark.parametrize("target", ["rob", "dram"])
+def test_the_instant_is_checked_without_a_mask(tmp_path, monkeypatch, workers, target):
+    """A target the faultlist hands no mask (the injector draws the bits)
+    still names the instant; a fault at another instant is rejected."""
+    campaign, path = _campaign(tmp_path, monkeypatch, workers=workers,
+                               fault_target=target, icount_skew=1)
+    results = campaign._run_gem5_campaign()
+    assert _classify(path, campaign, results) == ["infrastructure_failure"] * 2
+
+
+@pytest.mark.parametrize("workers", [1, 2], ids=["serial", "parallel"])
+def test_a_warmup_that_delays_the_fault_is_rejected(tmp_path, monkeypatch, workers):
+    """Requests before the warmup land at the warmup instead (FIMController
+    gates on it), for a masked and an unmasked target alike."""
+    campaign, path = _campaign(tmp_path, monkeypatch, workers=workers,
+                               fault_target="dram", icounts=(11, 12),
+                               extra={"warmup_instructions": 20})
+    results = campaign._run_gem5_campaign()
+    assert _classify(path, campaign, results) == ["infrastructure_failure"] * 2
+
+
+@pytest.mark.parametrize("workers", [1, 2], ids=["serial", "parallel"])
+def test_instant_zero_is_checked(tmp_path, monkeypatch, workers):
+    """Instant 0 is a request, not a missing one: no fault can land before
+    the first instruction, so the report says another instant."""
+    campaign, path = _campaign(tmp_path, monkeypatch, workers=workers,
+                               icounts=(0, 5))
+    results = campaign._run_gem5_campaign()
+    assert _classify(path, campaign, results) == ["infrastructure_failure", "masked"]
+
+
+def test_a_report_that_states_no_instant_or_mask_is_rejected():
+    from fim.core.gem5_controller import FaultSpec as Gem5Fault
+    from fim.core.injection_integrity import report_rejection
+    fault = Gem5Fault(target_type="register", target_name="x10",
+                      fault_model="bit_flip", fault_mask=0x8, instruction_count=10)
+    assert report_rejection(fault, {"fault_mask": "0x8", "instruction_count": 10}) is None
+    assert report_rejection(fault, {"fault_mask": "0x8"})
+    assert report_rejection(fault, {"instruction_count": 10})
+    assert report_rejection(fault, {"fault_mask": "bogus", "instruction_count": 10})
+
+
+@pytest.mark.parametrize("workers", [1, 2], ids=["serial", "parallel"])
+def test_the_campaign_return_never_shows_a_device_verdict_on_a_rejected_row(
+        tmp_path, monkeypatch, workers):
+    """Campaign.run() returns rows before CampaignRunner classifies them.
+    The ECC producer's detected verdict must not appear on a rejected row
+    there either; its device columns stay recorded."""
+    campaign, _ = _campaign(tmp_path, monkeypatch, workers=workers,
+                            fault_target="cache_l1d", icount_skew=1,
+                            stderr="FIM-ECC detected bits=2 addr=0x80\n")
+    results = campaign._run_gem5_campaign()
+    assert [r.outcome for r in results] == ["infrastructure_failure"] * 2
+    assert [r.cache_ecc_detected_bits for r in results] == [2, 2]
+    from fim.analysis.classifier import OutcomeClassifier as C
+    assert C(golden_output="OK").get_statistics(results)["valid_total"] == 0
+
+
+def _infra_row(rejected: bool):
+    from fim.campaigns.base_campaign import InjectionResult
+    from fim.core.injection_integrity import settle
+    r = InjectionResult(1, 10, "cache_l1d", "l1d", 0, 1, 0)
+    r.uart_output, r.exit_code = "OK", 0
+    if rejected:
+        settle(r, "infrastructure failure: injection rejected: test")
+    else:
+        r.outcome = "infrastructure_failure"
+        r.error_message = "infrastructure failure: no injection_report.json"
+    return r
+
+
+@pytest.mark.parametrize("rejected", [True, False], ids=["rejected", "infra"])
+@pytest.mark.parametrize("evidence", [
+    {"cache_ecc_engaged": True, "cache_ecc_detected_bits": 2},
+    {"cache_ecc_engaged": True, "cache_evicted_unread": True},
+    {"cache_ecc_engaged": True, "ecc_false_correct": True},
+    {"tag_fault_engaged": True, "tag_verdict_snapshot": "tag_false_hit"},
+    {"endurance_failed": True},
+], ids=["ecc-due", "ecc-evicted-unread", "ecc-false-correct", "tag-parity",
+        "endurance"])
+def test_every_override_hook_leaves_an_infrastructure_row_alone(evidence, rejected):
+    """The hooks themselves, called directly (as before classification),
+    cannot turn an infrastructure failure into a fault outcome."""
+    from fim.analysis import classifier
+    hooks = [classifier.override_outcome_for_endurance,
+             classifier.override_outcome_for_cache_ecc,
+             classifier.override_outcome_for_tag_parity,
+             classifier.apply_outcome_overrides]
+    for hook in hooks:
+        r = _infra_row(rejected)
+        for k, v in evidence.items():
+            setattr(r, k, v)
+        hook(r)
+        assert r.outcome == "infrastructure_failure", hook.__name__
+
+
+def test_the_producers_leave_an_infrastructure_row_alone(tmp_path):
+    from fim.core.gem5_producers import populate_result_from_m5out
+    (tmp_path / "gem5_stderr.log").write_text("FIM-ECC detected bits=2 addr=0x80\n")
+    r = _infra_row(True)
+    populate_result_from_m5out(r, str(tmp_path), fault_target="cache_l1d",
+                               mem_backend="gem5_builtin")
+    assert r.outcome == "infrastructure_failure"
+    assert r.cache_ecc_detected_bits == 2
+
+
+@pytest.mark.parametrize("timed_out,output,completed", [
+    (True, "OK", False), (False, "PANIC", True), (False, "OK", False)],
+    ids=["timeout", "crash-pattern", "incomplete"])
+def test_single_row_classify_gives_a_rejection_infrastructure_failure(
+        timed_out, output, completed):
+    """OutcomeClassifier.classify, the single-row API, applies the same
+    rule: a rejected injection is infrastructure_failure whatever the run
+    did afterwards."""
+    from fim.core.injection_integrity import REJECTION_PREFIX
+    clf = OutcomeClassifier(golden_output="OK", crash_patterns=["PANIC"])
+    msg = f"{REJECTION_PREFIX}: injection_report instruction_count 11 disagrees"
+    assert clf.classify(timed_out, False, output, msg, 0,
+                        completed=completed).value == "infrastructure_failure"
+
+
+def test_batch_reads_the_rejection_from_the_message_too(tmp_path, monkeypatch):
+    """A row whose message carries the rejection but not the flag (a row
+    built from a CSV, say) is still a rejection, timeout or not."""
+    from fim.campaigns.base_campaign import InjectionResult
+    from fim.core.injection_integrity import report_rejection
+    from fim.core.gem5_controller import FaultSpec as Gem5Fault
+    r = InjectionResult(1, 10, "cache_l1d", "l1d", 0, 1, 0)
+    r.timed_out = True
+    r.error_message = report_rejection(
+        Gem5Fault(target_type="cache", target_name="l1d", fault_model="bit_flip",
+                  fault_mask=1, instruction_count=10),
+        {"fault_mask": "0x1", "instruction_count": 11})
+    r.cache_ecc_engaged, r.cache_ecc_detected_bits = True, 2
+    path = tmp_path / "c.yaml"
+    path.write_text(yaml.safe_dump({"benchmark": "t", "simulator_backend": "gem5",
+                                    "fault_target": "cache_l1d", "seed": 1,
+                                    "fault_model": "single_bit_flip",
+                                    "num_injections": 1, "timeout": 5}))
+    runner = CampaignRunner(str(path))
+    runner.classifier = OutcomeClassifier(golden_output="OK")
+    runner._apply_classification([r])
+    assert r.outcome == "infrastructure_failure"

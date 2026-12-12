@@ -111,11 +111,11 @@ def test_report_mask_disagreement_is_infrastructure_failure(tmp_path):
                         fault_model="bit_flip", fault_mask=0x08, instruction_count=1)
 
     (tmp_path / "injection_report.json").write_text(json.dumps(
-        {"fault_mask": "0x0000000000000008", "mask_source": "explicit"}))
+        {"fault_mask": "0x0000000000000008", "mask_source": "explicit", "instruction_count": 1}))
     assert check(pending, str(tmp_path)) is None
 
     (tmp_path / "injection_report.json").write_text(json.dumps(
-        {"fault_mask": "0x0000000000000040", "mask_source": "rng_fallback"}))
+        {"fault_mask": "0x0000000000000040", "mask_source": "rng_fallback", "instruction_count": 1}))
     msg = check(pending, str(tmp_path))
     assert msg and msg.startswith("infrastructure failure")
     assert "0x40" in msg and "0x8" in msg

@@ -680,5 +680,13 @@ def populate_result_from_m5out(
 
 
 def _apply(result: Any, values: Dict[str, Any]) -> None:
+    """Record a producer's columns on the row. Its outcome verdict too,
+    unless the row's outcome is final (a rejected injection, an
+    infrastructure failure): the device columns stay as evidence, the
+    outcome does not change."""
+    from fim.analysis.classifier import outcome_is_final
+    final = outcome_is_final(result)
     for k, v in values.items():
+        if k == "outcome" and final:
+            continue
         setattr(result, k, v)

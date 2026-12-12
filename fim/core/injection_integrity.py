@@ -23,6 +23,9 @@ from __future__ import annotations
 from typing import Any, Mapping, Optional
 
 REJECTION_PREFIX = "infrastructure failure: injection rejected"
+# Outcome.INFRASTRUCTURE_FAILURE's value (fim.analysis.classifier), spelled
+# here so the core does not import the analysis package.
+INFRASTRUCTURE_FAILURE = "infrastructure_failure"
 
 
 def _as_int(value: Any) -> Optional[int]:
@@ -44,39 +47,51 @@ def report_rejection(requested: Any,
     target_type, fault_mask and instruction_count. `report` is the
     backend's own record of the fault it applied.
 
-    The check runs only when a nonzero mask was requested: an explicit zero
-    keeps the documented contract that the injector picks the bit itself
-    (it says so with mask_source=rng_fallback). With no report there is no
-    fault to compare; the run that wrote none is already an infrastructure
+    Two independent checks:
+      - The instant. Every requested instruction_count, 0 included, must be
+        the report's instruction_count (the absolute retired count at
+        which the fault landed). It does not depend on the mask: a target
+        whose injector draws its own bits still lands at an instant.
+      - The bits, when a nonzero mask was requested. An explicit zero keeps
+        the documented contract that the injector picks the bits itself.
+    A report that does not state a field it is checked on cannot confirm
+    the fault, and is a rejection too. With no report at all there is no
+    fault to compare: the run that wrote none is already an infrastructure
     failure (or a timeout) on its own evidence.
     """
     if requested is None or not report:
         return None
-    want_mask = int(getattr(requested, "fault_mask", 0) or 0)
-    if not want_mask:
-        return None
     target = getattr(requested, "target_type", "") or "fault"
 
-    # The instant: the report's instruction_count is the absolute retired
-    # count at which the fault landed, the faultlist's instruction_count.
-    want_ic = int(getattr(requested, "instruction_count", 0) or 0)
-    got_ic = report.get("instruction_count")
-    if want_ic and got_ic is not None:
-        got = _as_int(got_ic)
-        if got is not None and got != want_ic:
+    want_ic = getattr(requested, "instruction_count", None)
+    if want_ic is not None:
+        want_ic = int(want_ic)
+        got_ic = _as_int(report.get("instruction_count"))
+        if got_ic is None:
+            return (
+                f"{REJECTION_PREFIX}: injection_report states no instruction_count "
+                f"(asked for {want_ic}) for {target}; the instant the fault landed "
+                "is not known"
+            )
+        if got_ic != want_ic:
             return (
                 f"{REJECTION_PREFIX}: injection_report instruction_count "
-                f"{got} disagrees with the faultlist instruction_count "
+                f"{got_ic} disagrees with the faultlist instruction_count "
                 f"{want_ic} for {target}; the fault landed at a different "
                 "instant than injections.csv documents"
             )
 
-    # The bits: the report must echo the requested mask, and must not say
-    # the injector drew its own.
-    reported = _as_int(report.get("fault_mask", "0x0"))
+    want_mask = int(getattr(requested, "fault_mask", 0) or 0)
+    if not want_mask:
+        return None
+    reported = _as_int(report.get("fault_mask"))
     source = report.get("mask_source")
     if reported is None:
-        return None
+        return (
+            f"{REJECTION_PREFIX}: injection_report states no fault_mask "
+            f"(asked for 0x{want_mask:x}) for {target}; the injected bits are "
+            "not known"
+        )
     if reported != want_mask or source == "rng_fallback":
         return (
             f"{REJECTION_PREFIX}: injection_report fault_mask 0x{reported:x} "
@@ -85,6 +100,12 @@ def report_rejection(requested: Any,
             "injections.csv documents"
         )
     return None
+
+
+def is_rejection(error_message: Optional[str]) -> bool:
+    """Whether an error message carries an integrity rejection (a row read
+    back from injections.csv has the message, not the flag)."""
+    return bool(error_message) and REJECTION_PREFIX in error_message
 
 
 def with_rejection(error_message: Optional[str],
@@ -99,8 +120,13 @@ def with_rejection(error_message: Optional[str],
 def settle(result: Any, rejected: Optional[str]) -> None:
     """Carry a run's integrity verdict onto its InjectionResult.
 
-    The verdict goes on result.injection_rejected (what the classifier
-    reads) and leads the row's error_message (what injections.csv shows).
+    The verdict goes on result.injection_rejected and leads the row's
+    error_message (what injections.csv shows). A rejected row's outcome is
+    infrastructure_failure from this moment: the campaign's own return
+    shows it before any classification, and no producer or outcome
+    override can replace it (fim.analysis.classifier.outcome_is_final).
     """
     result.injection_rejected = rejected or None
     result.error_message = with_rejection(result.error_message, rejected)
+    if rejected:
+        result.outcome = INFRASTRUCTURE_FAILURE
