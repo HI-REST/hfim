@@ -255,6 +255,16 @@ def gem5_launch(config: Mapping[str, Any], simulator=None,
         return value if value not in (None, "", {}) else board.get(key, default)
 
     cache = _stated_cache(config, board)
+    if simulator is not None:
+        # What the package declares the platform's scripts accept, checked
+        # here, before a build or a Golden run, not inside gem5. The L2 is
+        # the one gem5 is asked for (cache_args), stated or by default.
+        from fim.core.simulator_manifest import check_platform
+        targets = config.get("target_types")
+        faults = [str(t) for t in targets] if isinstance(targets, list) and targets else [ft]
+        check_platform(simulator, platform or "se", faults,
+                       ["l2"] if cache_hierarchy(cache, is_ruby)["l2_enabled"] else [],
+                       bool(config.get("observable_outputs")))
     asked = stated("cpu_model", DEFAULT_CPU_MODEL)
     cpu_model, reason = asked, None
     if needs_cache_hierarchy(ft, is_ruby) and asked == DEFAULT_CPU_MODEL:

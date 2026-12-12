@@ -58,10 +58,31 @@ Lookup order:
 | `runtime.native` | `install.sh` and paths under `${HFIM_SIM_QEMU}` or `${HFIM_SIM_GEM5}` |
 | `plugin_features` (QEMU) | arguments the bundled icount plugin understands |
 | `qemu_patches` (QEMU) | fixes the build carries; a board that needs one lists it under `emulation.requires_qemu_patches` |
-| `configs` (gem5) | `fim_golden.py`, `fim_inject.py`, `fim_inject_ruby.py` |
+| `configs` (gem5) | `fim_golden.py`, `fim_inject.py`, `fim_inject_ruby.py`, and `golden_<platform>`, `inject_<platform>` for each `gem5_platform` |
+| `platforms` (gem5) | optional: what each platform's scripts support, see [Platform support](#platform-support) |
 | `env` | variables set for the simulator process, for example `LD_LIBRARY_PATH` for DRAMsim3 |
 
 `HFIM_RUNTIME` selects the form: `docker` on a laptop, `native` on a Server.
+
+#### Platform support
+
+A gem5 package can declare, under `platforms.<name>`, what the scripts of one platform support. `se` names the default platform. Every key is optional; a key the package leaves out is not checked, so a manifest without `platforms` runs as before.
+
+```yaml
+platforms:
+  d1:
+    faults: [register, cache_l1d, cache_l1i, ecc_parity_l1d, ecc_parity_l1i]
+    caches: [l1d, l1i]
+    observable_outputs: false
+```
+
+| Key | Value | A campaign is stopped when |
+|---|---|---|
+| `faults` | the `fault` values the platform accepts | its `fault` (every entry of `target_types`) is not listed |
+| `caches` | the cache levels the platform builds | gem5 would be asked for an L2 (from `cache_config`, the board or by default) and `l2` is not listed |
+| `observable_outputs` | `true` or `false` | it states `observable_outputs` and the value is `false` |
+
+`hfim run` checks the campaign against the declaration of the pinned package before it builds anything, and the gem5 controller checks it again when the campaign starts. The declaration belongs to the package version, so a later version that supports more says so in its own manifest. HFIM knows no platform by name; a campaign that names its own `golden_config` and `inject_config` is not checked.
 
 ### SDK build targets
 

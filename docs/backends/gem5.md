@@ -133,6 +133,8 @@ num_injections: 2000
 
 The output the classifier compares is the UART text of the image, without the dropped columns. The machine is the board's, as for SE: the Nezha C906 board gives MinorCPU at 1 GHz, a 32 kB 2-way L1I, a 32 kB 4-way L1D and no L2.
 
+A platform supports what its package's scripts support. A package can declare that in its manifest ([Platform support](../developers/internals.md#platform-support)), and `hfim run` then stops a campaign that asks the platform for anything else before it builds the benchmark, instead of gem5 stopping inside the golden or the first injection. For the D1 board, hfim-sim-gem5 accepts `register`, the L1 cache and L1 ECC check-bit targets, no L2 and no `observable_outputs`: the UART output is compared. A campaign that names its own `golden_config` and `inject_config` is not checked.
+
 ## Parameters
 
 The keys below are read only by the gem5 backend. Keys common to every backend: [Campaign configuration](../manual/campaign-configuration.md). All keys: [Configuration keys](../reference/configuration-keys.md).
