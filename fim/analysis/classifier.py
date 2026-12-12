@@ -246,10 +246,23 @@ def _guest_texts(output: str, output_streams: Optional[Sequence[bytes]]) -> List
     searched: each guest output stream on its own when the run has them, so
     a marker never spans the end of one stream and the start of the next
     (the joined text puts stdout before stderr, whatever order the program
-    wrote them in); else the output text."""
+    wrote them in); else the output text.
+
+    Each stream is searched as written and with its line endings read as
+    a text file reads them (CRLF and a lone CR as LF), the text core 1.18.3
+    searched: a marker that ends in LF, such as a YAML literal block
+    ("DMR MISMATCH\n"), still matches a UART line that ends in CRLF, and a
+    CRLF marker matches as written. Only the comparison reads the bytes."""
     if output_streams is None:
         return [output] if output else []
-    return [s.decode("utf-8", errors="replace") for s in output_streams]
+    texts = []
+    for stream in output_streams:
+        text = stream.decode("utf-8", errors="replace")
+        texts.append(text)
+        lines = text.replace("\r\n", "\n").replace("\r", "\n")
+        if lines != text:
+            texts.append(lines)
+    return texts
 
 
 def looks_like_simulator_abort(output: str) -> bool:
