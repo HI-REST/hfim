@@ -280,16 +280,22 @@ def _write_results_summary(out_dir: str, rows: list, config: Optional[dict],
     already merged."""
     try:
         ran = None
+        elf_path = None
         try:
             with open(os.path.join(out_dir, "provenance.json")) as fh:
-                ran = (json.load(fh).get("toolchain") or {}).get("qemu_resolved")
-        except (OSError, ValueError):
+                manifest = json.load(fh)
+            ran = (manifest.get("toolchain") or {}).get("qemu_resolved")
+            inputs = manifest.get("inputs") or {}
+            bench = inputs.get("benchmark") or {}
+            elf_path = bench.get("elf_path")
+        except (OSError, ValueError, AttributeError):
             pass
         expected_ids = _expected_ids(config or {}, expected_count)
         write_results_txt(
             out_dir, campaign_id or os.path.basename(os.path.normpath(out_dir)), config, rows,
             outcome_statistics((r.get("outcome") or "unknown").strip() for r in rows),
-            ran, len(expected_ids) if expected_ids is not None else None)
+            ran, len(expected_ids) if expected_ids is not None else None,
+            elf_path=elf_path)
     except Exception:  # noqa: BLE001
         logger.warning("results.txt not written for %s", out_dir, exc_info=True)
 
