@@ -57,3 +57,20 @@ def test_field_still_over_the_limit_is_one_injection(tmp_path, monkeypatch):
 
 def test_missing_csv_is_none(tmp_path):
     assert _read_single_row(str(tmp_path / "missing.csv")) is None
+
+
+def test_faultlist_rowcount_reads_a_prior_injections_csv_with_a_long_detail(
+        tmp_path):
+    """A replay of a prior injections.csv is counted, not a gateway 500."""
+    from hfim_server.api.snapshot import faultlist_rowcount
+
+    detail = "result[0]: expected 2, got 2148533280; " * 5000
+    assert len(detail) > 131072
+    path = tmp_path / "injections.csv"
+    _write_row(path, detail)
+    previous = csv.field_size_limit()
+    csv.field_size_limit(64)
+    try:
+        assert faultlist_rowcount(str(path)) == 1
+    finally:
+        csv.field_size_limit(previous)
