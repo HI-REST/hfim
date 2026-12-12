@@ -1594,6 +1594,14 @@ class BaseCampaign(ABC):
             )
             self._hang_icount = None
             return
+        # The budget the runs get, not only the factor: a cutoff that
+        # rounds below one instruction is no cutoff at all (gem5 reads
+        # --max-insts=0 as none, and the launch leaves it out).
+        if cutoff < 1:
+            raise CampaignSetupError(
+                f"hang_icount_factor: {factor} x the golden's {total} instructions "
+                f"is a budget of {cutoff} instructions; a run needs at least one. "
+                f"Raise hang_icount_factor or remove it.")
         self._hang_icount = cutoff
         self.logger.info(
             "hang_icount_factor=%s resolved to hang cutoff %d instructions "

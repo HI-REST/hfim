@@ -592,6 +592,17 @@ def test_a_crash_pattern_in_a_run_without_a_fault_is_not_a_crash(tmp_path, monke
                             uart="fatal: input did not arrive\n")
         assert _classify(landed, rows) == ["crash"] * 2, workers
 
+def test_a_budget_that_rounds_to_no_instruction_is_refused(tmp_path, monkeypatch):
+    import pytest
+    from fim.campaigns.base_campaign import CampaignSetupError
+    with pytest.raises(CampaignSetupError, match="hang_icount_factor"):
+        _campaign(tmp_path, monkeypatch, 1, extra={"hang_icount_factor": 0.0004})
+    # The smallest budget that is one instruction still runs, with it.
+    ok = tmp_path / "ok"
+    ok.mkdir()
+    _, launches = _campaign(ok, monkeypatch, 1, extra={"hang_icount_factor": 0.001})
+    assert all("--max-insts=1" in a for a in launches)
+
 def test_a_ruby_run_on_a_platform_takes_no_budget(tmp_path):
     """The Ruby route (its script ignores --max-insts) is decided as the
     launch decides it: the backend, a ruby_ target or a Ruby binary."""
