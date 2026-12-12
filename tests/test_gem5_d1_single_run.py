@@ -20,7 +20,7 @@ from fim.core.gem5_controller import FaultSpec, GEM5Controller
 from fim.core.gem5_producers import parse_resident_cache_fault
 
 
-def _run(tmp_path, stdout, dump=None, report=True, returncode=0, **kwargs):
+def _run(tmp_path, stdout, dump=None, report=True, returncode=0, uart="", **kwargs):
     """run_injection against a fake gem5 that leaves the given artifacts."""
     controller = GEM5Controller(gem5_binary=str(tmp_path / "gem5.opt"),
                                 inject_config="/tmp/fim_inject_d1.py",
@@ -30,7 +30,7 @@ def _run(tmp_path, stdout, dump=None, report=True, returncode=0, **kwargs):
     def fake(self, config_script, outdir, extra_args, timeout, volume_mounts=None):
         out.mkdir(parents=True, exist_ok=True)
         (out / "stats.txt").write_text("simInsts 1000 # n\n")
-        (out / "simout").write_text("")  # the image prints nothing
+        (out / "simout").write_text(uart)  # the image's UART
         if report:
             (out / "injection_report.json").write_text(json.dumps(
                 {"fault_mask": "0x0000000000000001", "mask_source": "explicit",
@@ -82,6 +82,28 @@ def test_the_instruction_budget_is_a_hang(tmp_path):
 
 def test_a_tick_limit_is_a_hang_too(tmp_path):
     run = _run(tmp_path, "FIM_EXIT_CAUSE: max_ticks\n", dump={"fim_exit_a0": None})
+    assert run.timed_out and not run.crashed
+
+
+def test_gem5s_own_words_for_the_instruction_limit_are_a_hang(tmp_path):
+    # hfim-sim-gem5 23.2.0 printed gem5's cause text as FIM_EXIT_CAUSE.
+    run = _run(tmp_path, "FIM_EXIT_CAUSE: a thread reached the max instruction count\n",
+               uart="done\n", dump={"fim_exit_a0": None})
+    assert run.timed_out and not run.crashed
+
+
+def test_the_simulators_record_outranks_the_image_uart(tmp_path):
+    """A log line or a FIM_EXIT_CAUSE the image itself prints must not hide
+    the limit the config script reported on gem5's stdout."""
+    for uart in ("fatal: input did not arrive\n", "FIM_EXIT_CAUSE: fim_exit\n"):
+        run = _run(tmp_path, "Exiting @ tick 9 because max_ticks\nFIM_EXIT_CAUSE: max_ticks\n",
+                   uart=uart, dump={"fim_exit_a0": 0})
+        assert run.timed_out and not run.crashed, uart
+
+
+def test_a_uart_line_limit_before_fim_exit_is_a_hang(tmp_path):
+    run = _run(tmp_path, "FIM_EXIT_CAUSE: max_uart_lines\n", uart="log\n",
+               dump={"fim_exit_a0": None})
     assert run.timed_out and not run.crashed
 
 

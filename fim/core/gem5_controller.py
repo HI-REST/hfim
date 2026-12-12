@@ -75,7 +75,14 @@ EXIT_CAUSE_FIM_EXIT = "fim_exit"
 # run that stopped committing this way) or --max-ticks. It never reached
 # its end, so it is a hang, never an output to compare.
 EXIT_CAUSE_MAX_TICKS = "max_ticks"
-HANG_EXIT_CAUSES = (EXIT_CAUSE_MAX_INSTS, EXIT_CAUSE_MAX_TICKS)
+# A single-run image stopped at the script's UART line limit before
+# fim_exit (hfim-sim-gem5 d1_board.single_run_cause): it never reached its
+# end, so it is a hang as well. A run that is not single-run stops there as
+# "uart_lines", its normal end.
+EXIT_CAUSE_MAX_UART_LINES = "max_uart_lines"
+HANG_EXIT_CAUSES = (EXIT_CAUSE_MAX_INSTS, EXIT_CAUSE_MAX_TICKS, EXIT_CAUSE_MAX_UART_LINES)
+# How gem5 itself names the instruction limit as an exit cause.
+GEM5_MAX_INSTS_TEXT = "a thread reached the max instruction count"
 # MinorCPU ends gem5 with this fatal when a load or store gets an error
 # response (an address nothing answers). On a full-system board that access
 # is an access fault into the image's trap handler; the single-run images
@@ -995,14 +1002,14 @@ class GEM5Controller:
         simout = self.get_uart_output(output_dir)
         if not simout and result is not None:
             simout = (result.stdout or "") + (result.stderr or "")
-        exit_cause = self.get_exit_cause(simout)
-        # A full-system script writes the image's UART to simout and its
-        # own FIM_EXIT_CAUSE line to stdout: read the cause there when the
-        # UART text names none.
-        if exit_cause == EXIT_CAUSE_UNKNOWN and result is not None:
-            stdout_cause = self.get_exit_cause(result.stdout or "")
-            if stdout_cause != EXIT_CAUSE_UNKNOWN:
-                exit_cause = stdout_cause
+        # The config script's own record (a FIM_EXIT_CAUSE line on gem5's
+        # stdout) outranks anything in the image's output: a full-system
+        # image writes its UART to simout, and text there (a "fatal:" log
+        # line, a FIM_EXIT_CAUSE of its own) must not hide the limit or
+        # the stop the simulator reported.
+        exit_cause = self.explicit_exit_cause(result.stdout or "") if result else None
+        if exit_cause is None:
+            exit_cause = self.get_exit_cause(simout)
 
         # Merge injection report into stats if available
         report = self._read_injection_report(injection_report)
@@ -1175,6 +1182,20 @@ class GEM5Controller:
             logger.warning("Failed to read simout %s: %s", simout_path, exc)
             return ""
 
+    @staticmethod
+    def explicit_exit_cause(text: str) -> Optional[str]:
+        """The cause of the first FIM_EXIT_CAUSE line of text, or None.
+        gem5's own wording of the instruction limit (a package older than
+        23.3.0 prints it as the cause) is max_insts."""
+        for line in (text or "").splitlines():
+            match = FIM_EXIT_CAUSE_PATTERN.search(line)
+            if match:
+                cause = match.group(1).strip()
+                if GEM5_MAX_INSTS_TEXT in cause:
+                    return EXIT_CAUSE_MAX_INSTS
+                return cause
+        return None
+
     def get_exit_cause(self, simout_content: str) -> str:
         """Parse exit cause from gem5 simulation output.
 
@@ -1198,10 +1219,9 @@ class GEM5Controller:
             return EXIT_CAUSE_UNKNOWN
 
         # Check for FIM-specific exit cause first (from FIMController SimObject)
-        for line in simout_content.splitlines():
-            fim_match = FIM_EXIT_CAUSE_PATTERN.search(line)
-            if fim_match:
-                return fim_match.group(1).strip()
+        explicit = self.explicit_exit_cause(simout_content)
+        if explicit is not None:
+            return explicit
 
         # Fall back to gem5 standard exit line
         for line in simout_content.splitlines():
@@ -1212,7 +1232,7 @@ class GEM5Controller:
                     return EXIT_CAUSE_NORMAL
                 if "simulate() limit reached" in cause:
                     return EXIT_CAUSE_TIMEOUT
-                if "a thread reached the max instruction count" in cause:
+                if GEM5_MAX_INSTS_TEXT in cause:
                     return EXIT_CAUSE_MAX_INSTS
                 return cause
 
