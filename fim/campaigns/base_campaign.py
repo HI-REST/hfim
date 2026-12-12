@@ -1098,6 +1098,11 @@ class BaseCampaign(ABC):
                 # so, so a feature has to be declared to be used.
                 self._plugin_features = set(
                     _qsim.raw.get("plugin_features") or [])
+                if "stop_witness" not in self._plugin_features:
+                    self.logger.warning(
+                        "simulator package's icount plugin has no stop_witness: "
+                        "a trigger stop that lands past its instruction cannot "
+                        "be detected with this build")
                 # target_registers: auto disassembles the ELF; the
                 # package ships the cross-target objdump.
                 _tools = (_qsim.raw.get("runtime") or {}).get(_qsim.form) or {}
@@ -3015,6 +3020,16 @@ class BaseCampaign(ABC):
         # Stop serial feeder before QEMU (feeder needs the PTY to be alive)
         self._stop_serial_feeder()
 
+        # The plugin's stop witnesses (see _check_stop_witness); the
+        # overshoot one is also written once the resumed run moves on.
+        trigger = getattr(self, '_icount_trigger_path', None)
+        if trigger:
+            for suffix in (".expired", ".overshot"):
+                try:
+                    os.unlink(trigger + suffix)
+                except OSError:
+                    pass
+
         # Disconnect GDB (may already be disconnected if QEMU exited). The
         # QEMU is stopped right below, so the session ends without `detach`:
         # a detach resumes the target, and on a port that answered for
@@ -3578,6 +3593,19 @@ class BaseCampaign(ABC):
                         f"Injection {injection_id}: the machine never reached "
                         f"fim_init, booting it again (attempt {boot_attempt}/"
                         f"{BOOT_RETRIES})")
+                    self._cleanup_injection()
+                    continue
+
+                # The plugin says the stop did not land on the drawn instant.
+                # Nothing was injected: run the same fault again on a fresh
+                # boot instead of writing it somewhere else, and keep the
+                # refused stop on record.
+                if "stop off target" in error_str and boot_attempt < BOOT_RETRIES:
+                    boot_attempt += 1
+                    self._record_off_target(injection_id, error_str)
+                    self.logger.warning(
+                        f"Injection {injection_id}: {error_str}; running it "
+                        f"again (attempt {boot_attempt}/{BOOT_RETRIES})")
                     self._cleanup_injection()
                     continue
 
@@ -4925,6 +4953,63 @@ class BaseCampaign(ABC):
             raise CampaignExecutionError(
                 f"Program exited (code={exit_code}) after trigger at {what}"
             )
+
+        self._check_stop_witness(trigger_path, what)
+
+    def _check_stop_witness(self, trigger_path: str, what: str) -> None:
+        """Refuse a stop the icount plugin says did not land where it fired.
+
+        The plugin (feature stop_witness) writes <trigger>.expired when its
+        hold on the vCPU ran out before the campaign released it, and
+        <trigger>.overshot when an instruction after the one that fired
+        started before the pause took effect. Either way the machine is
+        stopped somewhere other than the drawn instant, so the fault must
+        not be written there. With precise stops off for this run (the
+        HFIM_NO_ONE_INSN_PER_TB escape hatch, or a pre-armed switch) a stop
+        at the end of its block is the documented trade and is only
+        logged; an expired hold is refused either way."""
+        def _take(path):
+            try:
+                with open(path) as fh:
+                    words = fh.read().split()
+            except OSError:
+                return None
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+            return words
+
+        expired = _take(trigger_path + ".expired")
+        overshot = _take(trigger_path + ".overshot")
+        if expired is not None:
+            raise CampaignExecutionError(
+                f"infrastructure failure: stop off target at {what}: the "
+                f"plugin's hold expired before the pause, so the machine ran on")
+        if overshot is None:
+            return
+        at = overshot[-1] if overshot else "?"
+        precise = getattr(self.qemu, "_icount_targeted", None)
+        if callable(precise) and precise() is True:
+            raise CampaignExecutionError(
+                f"infrastructure failure: stop off target at {what}: "
+                f"instruction {at} started before the pause took effect")
+        self.logger.info(
+            "Stop for %s landed at the end of its block (instruction %s "
+            "started); precise stops are off for this run", what, at)
+
+    def _record_off_target(self, injection_id: int, message: str) -> None:
+        """Keep the evidence of a refused stop in infra_diagnostics/."""
+        out_dir = getattr(self, 'output_dir', None)
+        if not out_dir:
+            return
+        try:
+            d = os.path.join(out_dir, "infra_diagnostics")
+            os.makedirs(d, exist_ok=True)
+            with open(os.path.join(d, f"injection_{int(injection_id):04d}.txt"), "a") as fh:
+                fh.write(message + "\n")
+        except OSError as e:
+            self.logger.debug(f"off-target record failed: {e}")
 
     def _execute_to_injection_point_icount(self, target_instruction: int) -> None:
         """
