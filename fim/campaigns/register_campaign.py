@@ -20,7 +20,7 @@ import subprocess
 from typing import List, Tuple, Optional
 
 from fim.campaigns.base_campaign import BaseCampaign, CampaignExecutionError
-from fim.core.fault_models import FaultModel
+from fim.core.fault_models import FaultModel, FaultWidthError, check_fault_bits
 from fim.core.gdb_controller import GDBError
 
 
@@ -554,6 +554,14 @@ class RegisterCampaign(BaseCampaign):
         Raises:
             CampaignExecutionError: If register read/write fails.
         """
+        # Each bit of a fault once (fault_models.check_fault_bits): a bit
+        # named twice would be flipped twice and cancel.
+        if bit_positions:
+            try:
+                check_fault_bits(bit_positions, None, f"register {target}")
+            except FaultWidthError as e:
+                raise CampaignExecutionError(
+                    f"Register fault at {target} not injected (infrastructure failure): {e}")
         try:
             # On a multicore campaign, scope the injection to
             # target_core before reading/writing (no-op single-core).

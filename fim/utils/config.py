@@ -77,15 +77,24 @@ def memory_word_bytes(config: Dict[str, Any]) -> int:
 
 
 def derived_bit_width(config: Dict[str, Any]) -> int:
-    """The bit width a campaign can actually
-    flip. Explicit bit_width wins; otherwise it is derived from the target
-    (memory -> access size in bits, registers -> 64)."""
+    """The bit width a campaign can actually flip.
+
+    A memory fault is the memory_access_size bytes at its address, so a
+    campaign that faults only memory flips below 8 * memory_access_size: a
+    stated bit_width narrows that and never widens it (the draw rule,
+    faultlist_builder.fault_draw_width). Otherwise an explicit bit_width
+    wins, and with none it is derived from the target (memory -> access
+    size in bits, registers -> 64)."""
     explicit = config.get("bit_width")
+    targets = set(config.get("target_types") or []) or {
+        config.get("fault_target") or config.get("fault")}
+    memory_bits = memory_word_bytes(config) * 8
     if explicit is not None:
+        if targets == {"memory"}:
+            return min(int(explicit), memory_bits)
         return int(explicit)
-    targets = config.get("target_types") or []
-    if "memory" in targets or config.get("fault") == "memory":
-        return memory_word_bytes(config) * 8
+    if "memory" in targets:
+        return memory_bits
     return 64
 
 
@@ -1147,12 +1156,16 @@ def validate_config(config: Dict[str, Any]) -> None:
         # target_variable names a data symbol whose [addr, addr+st_size) range
         # is resolved from the ELF at setup(): it supplies the range itself,
         # so memory_start/memory_end are not required when it is set.
+        # memory_random_fallback (gem5): the injector draws a word anywhere
+        # in the simulated DRAM, so no range is needed (setup() resolves
+        # none); one given anyway is still checked.
+        fallback = config.get("memory_random_fallback") is True
         if target_variable is not None:
             if not isinstance(target_variable, str) or not target_variable:
                 raise ConfigValidationError(
                     "target_variable must be a non-empty symbol name string"
                 )
-        else:
+        elif not (fallback and memory_start is None and memory_end is None):
             if memory_start is None:
                 raise ConfigValidationError(
                     "memory_start is required when target_types includes 'memory' "
@@ -1170,8 +1183,10 @@ def validate_config(config: Dict[str, Any]) -> None:
             memory_end = None
 
         # Validate memory addresses (can be int, hex string, or section name).
-        # Skipped when target_variable supplies the range (start/end are None).
-        if target_variable is None:
+        # Skipped when target_variable supplies the range (start/end are None)
+        # and when the random fallback names none.
+        if target_variable is None and not (
+                fallback and memory_start is None and memory_end is None):
             if isinstance(memory_start, str) and not memory_start.startswith("."):
                 # Hex string
                 try:
