@@ -3705,10 +3705,17 @@ class BaseCampaign(ABC):
         # Set once the plugin's witness refused a PC-hit stop: the same fault
         # then runs on gdb's own count of the hits (see _EXACT_STOP_PATH).
         exact_stop = False
-        counted_retries = 0
+        # A counted stop that is refused or misses runs once more with the
+        # plugin firing on K itself (no early fire), then on gdb's count.
+        stop_rung = "counted"
+        # Set once a stop for this fault was refused or the plugin fired
+        # early for it: from then on the fault (PC, K, hart, target, bit)
+        # is kept whatever happens, never redrawn.
+        pinned = False
 
         while True:
             self._exact_stop = exact_stop
+            self._stop_rung = stop_rung
             # No live-QEMU reuse: a completed guest kills the process via
             # fim_exit, and a non-completed one leaves a wedged QMP after
             # the wall timeout ("No command response"), so a live process at
@@ -3813,32 +3820,36 @@ class BaseCampaign(ABC):
                 # a firmware boot: there gdb counts from reset, not from
                 # fim_init like the plugin (_execute_to_injection_point_
                 # breakpoint), so its count would not be the same hit.
-                # A counted stop (_COUNTED_STOP_PATH) the plugin's record does
-                # not certify is run again the same way on a fresh boot first:
-                # the hits other harts take before the pause vary run to run.
-                if ("stop off target" in error_str and not exact_stop
-                        and getattr(self, '_pc_hit_count', None) is not None
-                        and counted_retries < BOOT_RETRIES):
-                    counted_retries += 1
-                    self._record_off_target(
-                        injection_id, error_str + "; running the same fault "
-                        f"again ({self._COUNTED_STOP_PATH}, attempt "
-                        f"{counted_retries}/{BOOT_RETRIES})")
-                    self.logger.warning(
-                        f"Injection {injection_id}: {error_str}; running it "
-                        f"again (attempt {counted_retries}/{BOOT_RETRIES})")
-                    self._cleanup_injection()
-                    continue
-                if ("stop off target" in error_str and pc_hit_attempt
-                        and not exact_stop
+                # A fault whose stop was refused, or for which the plugin
+                # fired early (a counted stop: the early hold can change a
+                # timing-dependent guest's path), is pinned: a refusal or a
+                # miss on it (the program ending before hit K, the window
+                # closing) never draws another point. It runs again as the
+                # same fault: a counted stop with the plugin firing on K
+                # itself, then gdb's count; past that it is an
+                # infrastructure failure.
+                refused = "stop off target" in error_str
+                miss = any(m in error_str for m in (
+                    "dead code path", "without hitting breakpoint",
+                    "before reaching target"))
+                counted_now = getattr(self, '_pc_hit_count', None) is not None
+                if refused and pc_hit_attempt:
+                    pinned = True
+                if counted_now and self._witness_fired():
+                    pinned = True
+                if (pinned and (refused or miss) and not exact_stop
                         and not self.campaign_spec.firmware_path):
-                    exact_stop = True
+                    if counted_now and stop_rung == "counted":
+                        stop_rung = "at_k"
+                        how = f"with the plugin firing on hit {hit_instance} itself"
+                    else:
+                        exact_stop = True
+                        how = f"on gdb's count of the hits ({self._EXACT_STOP_PATH})"
                     self._record_off_target(
-                        injection_id, error_str + "; running the same fault "
-                        f"on the exact path ({self._EXACT_STOP_PATH})")
+                        injection_id, error_str + f"; running the same fault {how}")
                     self.logger.warning(
-                        f"Injection {injection_id}: {error_str}; running it "
-                        f"again on gdb's count of the hits ({self._EXACT_STOP_PATH})")
+                        f"Injection {injection_id}: {error_str}; running the "
+                        f"same fault {how}")
                     self._cleanup_injection()
                     continue
 
@@ -3864,6 +3875,13 @@ class BaseCampaign(ABC):
                         f"again (attempt {boot_attempt}/{BOOT_RETRIES})")
                     self._cleanup_injection()
                     continue
+
+                if pinned and miss:
+                    raise CampaignExecutionError(
+                        f"infrastructure failure: hit {hit_instance} of "
+                        f"0x{instruction_count:x} was not reached after the "
+                        f"plugin fired for it or its stop was refused "
+                        f"({error_str}); the fault is kept, not redrawn") from e
 
                 bp_attempt += 1
 
@@ -3948,7 +3966,8 @@ class BaseCampaign(ABC):
         if exact_stop:
             result.stop_path = self._EXACT_STOP_PATH
         elif getattr(self, '_pc_hit_count', None) is not None:
-            result.stop_path = self._COUNTED_STOP_PATH
+            result.stop_path = (self._COUNTED_STOP_PATH if stop_rung == "counted"
+                                else self._AT_K_STOP_PATH)
 
         # Continue execution until fim_exit() or timeout
         observable_outputs = self.classification.observable_outputs
@@ -4699,7 +4718,7 @@ class BaseCampaign(ABC):
             hit_instance = 0
             if counted:
                 hits = counted[1]
-                done, _over = self._witness_pc_hits()
+                done, _over, _closed = self._witness_pc_hits()
                 try:
                     pc_now = self.gdb.get_pc()
                 except GDBError as e:
@@ -4754,7 +4773,13 @@ class BaseCampaign(ABC):
         # board with no exit device (board.yaml emulation.exit_device: none)
         # it would only show as the arrival timeout, so there arrival also
         # stops at fim_exit.
-        exit_addr = (None if _board.has_exit_device(self.config)
+        # The drawn hit lies inside the golden's [fim_init, fim_exit) window
+        # on every board, so arrival also stops at fim_exit wherever the
+        # program defines it: a target the program still runs while it
+        # shuts down is not taken for the drawn hit. A firmware boot runs
+        # its own payload, whose fim_exit need not be the ELF's.
+        exit_addr = (None if (_board.has_exit_device(self.config)
+                              and self.campaign_spec.firmware_path)
                      else self._fim_exit_addr())
         exit_bp = None
         if exit_addr is not None and exit_addr != target_address:
@@ -5085,8 +5110,18 @@ class BaseCampaign(ABC):
             # A packaged simulator says what its plugin understands; an older
             # plugin would ignore target_pc without a word and the trigger
             # would never come. Without a package there is no such list.
+            features = getattr(self, '_plugin_features', set())
             supported = (not getattr(self, '_qemu_sim_package', False)
-                         or 'pc_hit_trigger' in getattr(self, '_plugin_features', set()))
+                         or 'pc_hit_trigger' in features)
+            counts = ('pc_hit_count' in features and 'stop_witness' in features
+                      and not self.campaign_spec.firmware_path)
+            # A plugin without pc_hit_count counts a target at fim_init's
+            # own address from its second visit, one late against the
+            # golden's window; gdb counts that one from fim_init instead.
+            init = (self.elf_parser.get_symbol_address('fim_init')
+                    if self.elf_parser and self.elf_parser.has_symbol('fim_init') else None)
+            if not counts and init is not None and pc_hit[0] == init:
+                supported = False
             if self._pc_trigger_plugin and supported:
                 import tempfile
                 pc, hits = pc_hit
@@ -5096,11 +5131,12 @@ class BaseCampaign(ABC):
                 witness = self._stop_witness_arg(self._pc_trigger_path)
                 fire = hits
                 # A counted stop: fire PC_HIT_COUNT_MARGIN hits early with
-                # every hit up to K recorded, gdb counting the rest. Not on
-                # a firmware boot, where gdb counts from reset.
-                if (witness and 'pc_hit_count' in getattr(self, '_plugin_features', set())
-                        and not self.campaign_spec.firmware_path):
-                    fire = max(1, hits - PC_HIT_COUNT_MARGIN)
+                # every hit up to K recorded, gdb counting the rest (on the
+                # at_k rung of a retry, on K itself). Not on a firmware boot,
+                # where gdb counts from reset.
+                if counts:
+                    if getattr(self, '_stop_rung', "counted") == "counted":
+                        fire = max(1, hits - PC_HIT_COUNT_MARGIN)
                     self._pc_hit_count = (fire, hits)
                     witness += f",target_pc_last={hits}"
                 self.qemu.plugin_args = (
@@ -5392,36 +5428,54 @@ class BaseCampaign(ABC):
     # counting the rest, and the stop certified from the plugin's record of
     # every hit: exactly K hits on all harts and the PC on the target.
     _COUNTED_STOP_PATH = "pc_hit_counted"
+    # The same, with the plugin firing on K itself: the run again of a
+    # counted stop that was refused or missed, without the early hold.
+    _AT_K_STOP_PATH = "pc_hit_at_k"
 
-    def _witness_pc_hits(self) -> Tuple[int, bool]:
+    def _witness_fired(self) -> bool:
+        """Whether the plugin's witness records that its trigger fired on a
+        PC hit (the early hold has happened in this run)."""
+        try:
+            with open(self._stop_witness_path) as fh:
+                first = fh.readline().split()
+        except (OSError, TypeError):
+            return False
+        return first[:2] == ["fired", "pc_hit"]
+
+    def _witness_pc_hits(self) -> Tuple[int, bool, bool]:
         """The highest PC hit the plugin's witness records (fired, hit or
-        overshot) and whether it records an overshoot; (0, False) without
-        a readable witness."""
+        overshot), whether it records an overshoot, and whether the window
+        closed (fim_exit) after the trigger; (0, False, False) without a
+        readable witness."""
         path = getattr(self, '_stop_witness_path', None)
         try:
             with open(path) as fh:
                 lines = fh.read().splitlines()
         except (OSError, TypeError):
-            return 0, False
-        top, over = 0, False
+            return 0, False, False
+        top, over, closed = 0, False, False
         for line in lines:
             r = line.split()
             if len(r) == 3 and r[1] == "pc_hit" and r[2].isdigit():
+                if r[0] == "closed":
+                    closed = True
+                    continue
                 top = max(top, int(r[2]))
                 over = over or r[0] == "overshot"
-        return top, over
+        return top, over, closed
 
     def _certify_pc_hit_count(self, target_address: int, pc, what: str) -> None:
         """Inject on a counted stop only where the plugin's record says the
         drawn hit is exact: K hits taken on all harts, none past it, and
         the stopped PC the target."""
         hits = self._pc_hit_count[1]
-        done, over = self._witness_pc_hits()
-        if done != hits or over or pc != target_address:
+        done, over, closed = self._witness_pc_hits()
+        if done != hits or over or closed or pc != target_address:
             pc_s = f"0x{pc:x}" if isinstance(pc, int) else "unknown"
             raise CampaignExecutionError(
                 f"infrastructure failure: stop off target at {what}: the "
-                f"plugin counted {done} hits{' and an overshoot' if over else ''} "
+                f"plugin counted {done} hits{' and an overshoot' if over else ''}"
+                f"{', the window closed (fim_exit)' if closed else ''} "
                 f"at the stop, PC {pc_s}; not injecting")
 
     def _check_stop_witness(self, trigger_path: str, what: str) -> None:
@@ -5469,6 +5523,11 @@ class BaseCampaign(ABC):
             raise CampaignExecutionError(
                 f"infrastructure failure: stop at {what} unverified: the "
                 f"plugin could not write its stop witness")
+        if "closed" in tags:
+            raise CampaignExecutionError(
+                f"infrastructure failure: stop off target at {what}: the "
+                f"window closed (fim_exit) before the pause, so the stop is "
+                f"outside it")
         overshot = next((r for r in records if r[0] == "overshot"), None)
         if overshot is None:
             return
