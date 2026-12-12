@@ -32,6 +32,8 @@ def test_validator_enum():
         "fault_model": "single_bit_flip", "bit_width": 64,
         "target_types": ["memory"], "timeout": 60,
         "memory_start": 0x1000, "memory_end": 0x2000,
+        # bit_width 64 is the 8-byte access; wider than the access is refused.
+        "memory_access_size": 8,
     }
     # Valid enum values.
     for v in ("none", "single_bit", "multi_bit", "row", "retention"):

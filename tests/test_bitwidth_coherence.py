@@ -92,15 +92,12 @@ def _base_valid(**extra):
     return cfg
 
 
-def test_bit_width_wider_than_access_warns():
-    """It warns rather than aborting: a memory fault draws from its access
-    whatever bit_width says, and bit_width still bounds the register faults
-    of a campaign that targets both."""
-    import warnings as _w
-    with _w.catch_warnings(record=True) as caught:
-        _w.simplefilter("always")
+def test_bit_width_wider_than_access_is_refused():
+    """A memory campaign faults only memory, and a memory fault draws from
+    its access: a wider bit_width would bound nothing, so it is refused at
+    load rather than clamped or recorded."""
+    with pytest.raises(ConfigValidationError, match="wider than a memory fault"):
         validate_config(_base_valid(memory_access_size=1, bit_width=32))
-    assert any("wider than a memory fault" in str(x.message) for x in caught)
 
 
 def test_wide_access_size_widens_the_flippable_bits():

@@ -77,24 +77,16 @@ def memory_word_bytes(config: Dict[str, Any]) -> int:
 
 
 def derived_bit_width(config: Dict[str, Any]) -> int:
-    """The bit width a campaign can actually flip.
-
-    A memory fault is the memory_access_size bytes at its address, so a
-    campaign that faults only memory flips below 8 * memory_access_size: a
-    stated bit_width narrows that and never widens it (the draw rule,
-    faultlist_builder.fault_draw_width). Otherwise an explicit bit_width
-    wins, and with none it is derived from the target (memory -> access
-    size in bits, registers -> 64)."""
+    """The bit width a campaign can actually
+    flip. Explicit bit_width wins (validate_config refuses one wider than a
+    memory-only campaign's access); otherwise it is derived from the target
+    (memory -> access size in bits, registers -> 64)."""
     explicit = config.get("bit_width")
-    targets = set(config.get("target_types") or []) or {
-        config.get("fault_target") or config.get("fault")}
-    memory_bits = memory_word_bytes(config) * 8
     if explicit is not None:
-        if targets == {"memory"}:
-            return min(int(explicit), memory_bits)
         return int(explicit)
-    if "memory" in targets:
-        return memory_bits
+    targets = config.get("target_types") or []
+    if "memory" in targets or config.get("fault") == "memory":
+        return memory_word_bytes(config) * 8
     return 64
 
 
@@ -1156,10 +1148,13 @@ def validate_config(config: Dict[str, Any]) -> None:
         # target_variable names a data symbol whose [addr, addr+st_size) range
         # is resolved from the ELF at setup(): it supplies the range itself,
         # so memory_start/memory_end are not required when it is set.
-        # memory_random_fallback (gem5): the injector draws a word anywhere
-        # in the simulated DRAM, so no range is needed (setup() resolves
-        # none); one given anyway is still checked.
-        fallback = config.get("memory_random_fallback") is True
+        # memory_random_fallback: gem5's injector draws a word anywhere in
+        # the simulated DRAM, so a gem5 campaign needs no range (setup()
+        # resolves none); one given anyway is still checked. No other
+        # backend implements the fallback, so elsewhere the range stays
+        # required and a config missing it fails here, not per injection.
+        fallback = (config.get("memory_random_fallback") is True
+                    and str(config.get("simulator_backend") or "qemu").startswith("gem5"))
         if target_variable is not None:
             if not isinstance(target_variable, str) or not target_variable:
                 raise ConfigValidationError(
@@ -1236,23 +1231,27 @@ def validate_config(config: Dict[str, Any]) -> None:
                 f"memory_access_size must be one of {sorted(VALID_MEMORY_SIZES)}"
             )
 
-        # A memory fault is the memory_access_size bytes at its address on
-        # every backend, so its bits lie below 8 * memory_access_size
-        # (faultlist_builder.fault_draw_width). A wider bit_width does not
-        # widen it: memory faults draw from the access and bit_width still
-        # bounds the register draw of the same campaign. Say so, do not
-        # refuse: configs that fault registers and memory carry bit_width: 64.
         explicit_bw = config.get("bit_width")
         access_bits = 8 * int(memory_access_size)
-        if explicit_bw is not None and int(explicit_bw) > access_bits:
-            warnings.warn(
-                f"bit_width={explicit_bw} is wider than a memory fault: with "
-                f"memory_access_size={memory_access_size} a memory fault is "
-                f"{memory_access_size} byte(s) and draws bits 0-{access_bits - 1}. "
-                f"bit_width still bounds register faults. To fault a wider "
-                f"memory word, raise memory_access_size.",
-                stacklevel=2,
-            )
+        if explicit_bw is not None:
+            # A memory fault is the memory_access_size bytes at its address
+            # on every backend (faultlist_builder.fault_draw_width). A stated
+            # bit_width is checked as written, never clamped: one of the
+            # valid widths, and no wider than the access, which it cannot
+            # widen (one campaign faults one target type, so a wider value
+            # would bound nothing and be recorded as a width no fault has).
+            if isinstance(explicit_bw, bool) or int(explicit_bw) not in VALID_BIT_WIDTHS:
+                raise ConfigValidationError(
+                    f"bit_width must be one of {sorted(VALID_BIT_WIDTHS)}, got {explicit_bw!r}"
+                )
+            if int(explicit_bw) > access_bits:
+                raise ConfigValidationError(
+                    f"bit_width={explicit_bw} is wider than a memory fault: with "
+                    f"memory_access_size={memory_access_size} a memory fault is "
+                    f"{memory_access_size} byte(s), bits 0-{access_bits - 1}. Leave "
+                    f"bit_width unset, set it to {access_bits} or less, or raise "
+                    f"memory_access_size to fault a wider word."
+                )
 
     # Validate fault_model
     fault_model = config.get("fault_model")
