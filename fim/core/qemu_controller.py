@@ -323,7 +323,6 @@ class QEMUController:
         # Per launch: a pipe whose write end tells the readers the child has
         # ended (see _pump_lines), and whether they finished reading.
         self._reader_wake: Optional[Tuple[int, int]] = None
-        self._plugin_log_file: Optional[str] = None
         self.output_complete: bool = True
         # Per launch: what stopped a reader before the end of its pipe.
         self._reader_errors: List[BaseException] = []
@@ -627,11 +626,11 @@ class QEMUController:
         mask has `plugin`, and they are evidence the run reads: the icount
         plugin's hang cutoff and witness lines. QEMU keeps only the last -d
         it is given, so a campaign's own -d is not overridden but extended
-        with `plugin`; without one, `-d plugin` is added. A -D sends the log
-        to a file instead of stderr; that file is remembered and read too
-        (plugin_log_text)."""
+        with `plugin`; without one, `-d plugin` is added. A -D file is not
+        read as evidence: workers can share it, QEMU expands a %d in its
+        name, and under Docker it can be private to the container. The
+        plugin's per-launch witness file carries that evidence instead."""
         args = list(extra_args)
-        self._plugin_log_file = None
         if not self.plugin_path:
             return args
         has_mask = False
@@ -641,11 +640,6 @@ class QEMUController:
                 items = args[i + 1].split(",")
                 if "plugin" not in items:
                     args[i + 1] = args[i + 1] + ",plugin"
-            elif arg == "-D":
-                path = args[i + 1]
-                if not os.path.isabs(path) and self.working_dir:
-                    path = os.path.join(self.working_dir, path)
-                self._plugin_log_file = path
         if not has_mask:
             args = ["-d", "plugin"] + args
         return args
@@ -1354,24 +1348,18 @@ class QEMUController:
     HANG_CUTOFF_LINE = "[icount] HANG cutoff at instruction"
 
     def plugin_log_text(self) -> str:
-        """This boot's plugin messages: QEMU's stderr, plus the log file a
-        campaign's -D sent them to."""
+        """This boot's plugin messages on QEMU's stderr: this launch's own
+        pipe. A campaign's -D file is not read (see _args_with_plugin_log);
+        what the run must know also goes to the plugin's witness file."""
         self._drain_if_exited()
-        text = "".join(self._stderr_lines)
-        path = getattr(self, "_plugin_log_file", None)
-        if path and os.path.isfile(path):
-            try:
-                with open(path, encoding="utf-8", errors="replace") as fh:
-                    text += fh.read()
-            except OSError:
-                pass
-        return text
+        return "".join(self._stderr_lines)
 
     def hang_cutoff_reported(self) -> bool:
-        """True when this boot's plugin log carries the icount plugin's hang
-        cutoff line. The plugin also writes a marker file; this is the
-        second witness for a cutoff whose marker could not be written, which
-        would otherwise look like a clean exit."""
+        """True when this boot's stderr carries the icount plugin's hang
+        cutoff line. The plugin also writes a marker file and a `hang`
+        record in its witness; this is one more witness for a cutoff whose
+        marker could not be written, which would otherwise look like a
+        clean exit."""
         return self.HANG_CUTOFF_LINE in self.plugin_log_text()
 
     def get_uart_output(self, wait_time: float = 0.5) -> str:
