@@ -434,7 +434,8 @@ def test_a_failed_single_run_golden_is_refused_although_it_left_stats(tmp_path):
 # --- a whole campaign, sequential and with workers (CampaignRunner) ---
 
 def _campaign(tmp_path, monkeypatch, workers, extra=None, gem5_args=("--stop-at-fim-exit",),
-              cause="fim_exit", a0=0, report=True, uart="done\n", rc=0, dump=None):
+              cause="fim_exit", a0=0, report=True, uart="done\n", rc=0, dump=None,
+              console=""):
     """Set up and run a two-injection D1 campaign; gem5 is replaced by the
     files the scripts write (cause None: no FIM_EXIT_CAUSE line; dump: the
     state dump's fields, else only fim_exit_a0). Returns (rows, the gem5
@@ -483,7 +484,7 @@ def _campaign(tmp_path, monkeypatch, workers, extra=None, gem5_args=("--stop-at-
             Path(args["--state-dump"]).write_text(json.dumps(
                 dump if dump is not None else {"fim_exit_a0": a0}))
         stdout = "Exiting @ tick 77 because %s\nFIM_EXIT_CAUSE: %s\n" % (cause, cause) if cause else ""
-        return subprocess.CompletedProcess([], rc, stdout, ""), False, 0.1
+        return subprocess.CompletedProcess([], rc, console + stdout, ""), False, 0.1
 
     # The worker body runs in this process, so the fake applies to it too.
     monkeypatch.setattr(gem5_parallel_runner.GEM5ParallelExecutor, "run",
@@ -893,6 +894,30 @@ def test_an_undeclared_se_run_reads_a_published_simout_first(tmp_path, monkeypat
             assert outcomes == [expected] * 2, (extra, guest, workers)
 
 
+def test_host_text_never_stands_in_for_a_missing_guest_output(tmp_path, monkeypatch):
+    """A declared SE run without guest_stdout.txt, and a D1 run whose
+    script failed before it published simout: gem5's console carries the
+    host's fault line and the benchmark's file name, but the guest's
+    markers are never read there. Without a0, a limit, a crash or the
+    observables the row is not judged."""
+    for extra in ({"detection_string": "Fault:"}, {"crash_patterns": ["Fault:"]}):
+        for workers in (1, 2):
+            outcomes, rows, *_ = _se(tmp_path, monkeypatch, f"se{workers}{list(extra)[0]}",
+                                     workers, "answer=42\n", "answer=42\n", extra=extra,
+                                     drop=("guest_stdout.txt",))
+            assert [r.uart_output for r in rows] == ["", ""]
+            assert outcomes == ["infrastructure_failure"] * 2, (extra, workers)
+    dump = {"fim_exit_icount": 1000, "fim_exit_a0": 0, "total_committed_insts": 1000}
+    for extra in ({"detection_string": "DMR"}, {"crash_patterns": ["bench_DMR"]}):
+        for workers in (1, 2):
+            run_dir = tmp_path / f"d1{workers}{list(extra)[0]}"
+            run_dir.mkdir()
+            rows, _ = _campaign(run_dir, monkeypatch, workers, extra=extra, cause=None, rc=1,
+                                dump=dump, uart=None,
+                                console="FIM Injection Run: bench_DMR.elf\nFault: l1d\n")
+            assert _classify(run_dir, rows) == ["infrastructure_failure"] * 2, (extra, workers)
+
+
 def _declared_controller(tmp_path, **kwargs):
     return GEM5Controller(gem5_binary=str(tmp_path / "gem5.opt"),
                           inject_config="/tmp/fim_inject.py",
@@ -928,7 +953,7 @@ def test_a_declared_guest_output_the_run_left_out_is_not_compared(tmp_path):
         run = controller.run_injection(benchmark_elf="/tmp/elf", checkpoint_dir="",
                                        fault_spec=spec,
                                        output_dir=str(tmp_path / "injection_0001"))
-    assert run.output_comparable is False
+    assert run.output_comparable is False and run.output == ""
     outcome = OutcomeClassifier(golden_output="answer=42\n").classify(
         run.timed_out, run.crashed, run.output, run.error_message, run.exit_code,
         completed=run.completed, output_comparable=run.output_comparable)

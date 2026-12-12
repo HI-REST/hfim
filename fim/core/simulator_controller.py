@@ -73,8 +73,8 @@ class InjectionRun:
     # Evidence, not a verdict. True when `output` is the guest's own
     # output stream, comparable with the golden's; False when the package
     # writes one and the run left none (a gem5 script that failed before
-    # publishing it), and `output` is the simulator's console, where the
-    # guest's markers are still read; None when the backend does not say
+    # publishing it), and `output` is empty: the simulator's console is
+    # never read for the guest's markers; None when the backend does not say
     # (compared as before: an older gem5 SE package, whose program writes
     # into gem5's console).
     output_comparable: Optional[bool] = None
