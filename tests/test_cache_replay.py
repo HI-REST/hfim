@@ -98,6 +98,12 @@ def test_an_injections_csv_replays_the_drawn_faults(tmp_path, target, extra):
     path = _injections_csv(tmp_path, _cache_campaign(tmp_path, target, **extra), drawn)
     replay = _cache_campaign(tmp_path, target, name="replay", faultlist_csv=str(path), **extra)
     replayed = replay._load_faultlist_from_csv(str(path))
+    # The row records the cell gem5 was given: a stated slot fills the
+    # coordinates the draw left to the campaign.
+    for f in drawn:
+        for key in ("cache_set", "cache_way"):
+            if getattr(f, key) is None and key in extra:
+                setattr(f, key, extra[key])
     assert [_fault(f) for f in replayed] == [_fault(f) for f in drawn]
 
 
@@ -139,3 +145,21 @@ def test_other_gem5_targets_stay_refused(tmp_path):
     replay = _cache_campaign(tmp_path, "cache_l1d", name="replay", faultlist_csv=str(path))
     with pytest.raises(CampaignSetupError, match="target_type"):
         replay._load_faultlist_from_csv(str(path))
+
+
+def test_a_check_bit_row_replays_where_the_check_bits_are_faulted(tmp_path):
+    """check_bit_fault: true on a cache_l1d campaign faults the check bits;
+    its rows say so, and replay in an ecc_parity_l1d campaign."""
+    source = _cache_campaign(tmp_path, "cache_l1d", check_bit_fault=True, cache_ecc_enabled=True)
+    path = _injections_csv(tmp_path, source, _draw(_cache_campaign(
+        tmp_path, "cache_l1d", name="draw", check_bit_fault=True, cache_ecc_enabled=True)))
+    rows = list(csv.DictReader(open(path)))
+    assert {r["cache_check_bit"] for r in rows} == {"True"}
+    replay = _cache_campaign(tmp_path, "ecc_parity_l1d", name="replay", faultlist_csv=str(path))
+    assert len(replay._load_faultlist_from_csv(str(path))) == len(rows)
+
+
+def test_a_register_row_keeps_the_columns_it_had():
+    from fim.campaigns.base_campaign import CACHE_REPLAY_COLUMNS, InjectionResult
+    row = InjectionResult(1, 100, "register", "x10", 1, 2, 0).to_dict()
+    assert not set(CACHE_REPLAY_COLUMNS) & set(row)

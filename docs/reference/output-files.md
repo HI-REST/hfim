@@ -93,7 +93,8 @@ One row per injection, sorted by `injection_id`. The header is the union of ever
 | `set` | gem5 | cache set index |
 | `way` | gem5 | cache way index |
 | `block_offset` | gem5 | byte offset in the cache line |
-| `cache_set`, `cache_way`, `cache_byte`, `cache_valid_pick` | gem5 | the cell the campaign drew for a cache data or check-bit fault: the set, the way, the byte of the line, and the pick among the valid lines. Empty where the draw left that part to the campaign's `cache_set`/`cache_way` or to gem5. A replay of the row reads them back ([Replaying exact faults](../manual/running-campaigns.md#replaying-exact-faults)) |
+| `cache_set`, `cache_way`, `cache_byte`, `cache_valid_pick` | gem5 | the cell gem5 was given for a cache data or check-bit fault: the set and the way (drawn, or the campaign's `cache_set` and `cache_way`), the byte of the line, and the pick among the valid lines. Empty where gem5 chose that part. A replay of the row reads them back ([Replaying exact faults](../manual/running-campaigns.md#replaying-exact-faults)). Written only for cache data and check-bit rows |
+| `cache_check_bit` | gem5 | `True` when that fault was on the check bits (`ecc_parity_*`, or `check_bit_fault: true`). Written only for cache data and check-bit rows |
 | `cache_ecc_corrected` | gem5 | `True` when the cache ECC model undid the fault |
 | `cache_ecc_detected_bits` | gem5 | number of flipped bits the ECC model saw when it detected but did not correct |
 | `cache_ecc_engaged` | gem5 | `True` when the faulty line was read while the fault was present |

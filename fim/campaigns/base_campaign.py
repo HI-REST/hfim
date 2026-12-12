@@ -200,13 +200,16 @@ class InjectionResult:
         self.set: Optional[int] = None  # cache set index
         self.way: Optional[int] = None  # cache way index
         self.block_offset: Optional[int] = None  # byte offset within cache line
-        # The cell the faultlist drew for a cache fault (CACHE_CELL_KEYS),
-        # so a replay of this row runs the same fault. Blank where the
-        # draw left that part to the campaign's setting or to gem5.
+        # The cell gem5 was given for a cache data or check-bit fault
+        # (CACHE_CELL_KEYS: the draw, or the campaign's stated slot) and
+        # whether the fault was on the check bits, so a replay of this row
+        # runs the same fault. Written only for those rows: other campaigns
+        # keep their columns. A cell part left to gem5 stays blank.
         self.cache_set: Optional[int] = None
         self.cache_way: Optional[int] = None
         self.cache_byte: Optional[int] = None
         self.cache_valid_pick: Optional[int] = None
+        self.cache_check_bit: Optional[bool] = None
         # DRAMsim3 per-access energy (populated only when mem_backend=dramsim3)
         self.dram_energy_J: Optional[float] = None
         # McPAT power/area (populated by post-processor on gem5 campaigns)
@@ -316,9 +319,11 @@ class InjectionResult:
             'set': self.set if self.set is not None else '',
             'way': self.way if self.way is not None else '',
             'block_offset': self.block_offset if self.block_offset is not None else '',
-            # The drawn cell, as the faultlist CSV reads it back.
-            **{key: getattr(self, key) if getattr(self, key) is not None else ''
-               for key in CACHE_CELL_KEYS},
+            # The cell and bit type of a cache fault, as the faultlist CSV
+            # reads them back; absent for every other row.
+            **({key: getattr(self, key) if getattr(self, key) is not None else ''
+                for key in CACHE_REPLAY_COLUMNS}
+               if self.cache_check_bit is not None else {}),
             # DRAMsim3 per-access energy
             'dram_energy_J': self.dram_energy_J if self.dram_energy_J is not None else '',
             # McPAT power/area
@@ -384,6 +389,8 @@ def injection_core(config: Dict[str, Any], drawn: Optional[int]) -> int:
 # The FaultSpec keys naming the cache cell of a fault.
 CACHE_CELL_KEYS = ('cache_set', 'cache_way', 'cache_byte', 'cache_valid_pick')
 CACHE_LEVELS = ('l1d', 'l1i', 'l2')
+# The injections.csv columns a cache row replays from.
+CACHE_REPLAY_COLUMNS = CACHE_CELL_KEYS + ('cache_check_bit',)
 # The fault families whose faultlist rows name a cache cell: data
 # (cache_<level>) and check bits (ecc_parity_<level>).
 CACHE_ROW_FAMILIES = ('cache', 'ecc_parity')
@@ -2508,8 +2515,17 @@ class BaseCampaign(ABC):
                         result.set = int(cs)
                     if cw is not None:
                         result.way = int(cw)
+                    # The cell gem5 was given: the draw, else the stated
+                    # slot (as inject_cache_fault fills it), and the bit
+                    # type, so the row replays as the same fault.
+                    from fim.core.gem5_launch import effective_check_bit_fault
                     for key in CACHE_CELL_KEYS:
                         setattr(result, key, getattr(fault_spec, key, None))
+                    if result.cache_set is None and cs is not None:
+                        result.cache_set = int(cs)
+                    if result.cache_way is None and cw is not None:
+                        result.cache_way = int(cw)
+                    result.cache_check_bit = effective_check_bit_fault(self.config)
                 result.uart_output = injection_run.output
                 result.execution_time = injection_run.execution_time
                 result.timed_out = injection_run.timed_out
