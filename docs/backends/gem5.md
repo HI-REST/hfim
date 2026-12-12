@@ -27,7 +27,7 @@ flowchart LR
   ctrl -- "fault and observable values" --> out
 ```
 
-The FIM controller counts committed instructions and fires at the drawn count. Each arrow into a structure is labelled with the `fault` values that reach it. At `fim_exit` the controller writes the observable variables to `state_dump.json`, each one whole, at the size its symbol has in the ELF's symbol table; the classifier compares them with the golden run. On SE the program's console text reaches only gem5's own console, between gem5's banner, the config script's lines and gem5's diagnostics, which differ from run to run, so it is not the compared output: an SE campaign is judged by its observable variables.
+The FIM controller counts committed instructions and fires at the drawn count. Each arrow into a structure is labelled with the `fault` values that reach it. At `fim_exit` the controller writes the observable variables to `state_dump.json`, each one whole, at the size its symbol has in the ELF's symbol table; the classifier compares them with the golden run. Without observable variables the classifier compares the program's output; on SE, hfim-sim-gem5 23.5.0 and later write it to its own files in the outdir (see Limitations for older packages).
 
 ## Setup
 
@@ -339,6 +339,6 @@ A `register` fault on `DerivO3CPU` ends with gem5's message `Program aborted at 
 - A `register` fault on `DerivO3CPU` aborts gem5; use `phys_reg`.
 - No interconnect model: router buffers and network-on-chip state are out of reach.
 - One fault per run. `multi_bit_count` flips several bits in one word, not two separate events.
-- In SE mode the program's output goes to gem5's own console, between gem5's banner, the configuration script's lines and gem5's warnings, which differ from run to run. HFIM reads `detection_string` and `crash_patterns` there but compares no SE output with the golden run: an SE campaign needs `observable_outputs` (or a detection string) to tell `masked` from `sdc`, and without them its rows are `infrastructure_failure`.
+- In SE mode, hfim-sim-gem5 23.5.0 and later write the program's stdout and stderr to `guest_stdout.txt` and `guest_stderr.txt` in the run's outdir, the files the package's `guest_output` key names, and HFIM compares, and reads `detection_string` and `crash_patterns` in, those files only, for the golden run and every injection. A package that declares them and a run that left them out gives `infrastructure_failure`, and a golden without them is refused. Older packages write the program's output into gem5's own console, between gem5's banner (start time, process id, command line), the configuration script's lines and gem5's warnings, and HFIM compares that whole console as before: the banner differs from run to run, so a plain console comparison on them reports `sdc` for most rows. Use 23.5.0 or later, or `observable_outputs`, for SE campaigns without a detection string.
 - SDC rates describe the simulated workload and machine. Estimating a silicon error rate requires calibration against physical measurements.
 - The server's distributed workers run QEMU only; a gem5 campaign runs on one machine. `num_workers` above 1 runs several gem5 processes at once on that machine.

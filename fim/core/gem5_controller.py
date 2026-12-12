@@ -114,6 +114,18 @@ from fim.core.machine_binding import gem5_machine  # noqa: E402
 
 
 
+# The files hfim-sim-gem5's SE scripts write the program's stdout and stderr
+# to (its manifest's guest_output since 23.5.0): read when a run has them,
+# whatever package ran it.
+GUEST_OUTPUT_FILES = ("guest_stdout.txt", "guest_stderr.txt")
+
+def _simulator_abort(console: str) -> bool:
+    """Whether gem5's console shows a simulator abort (classifier's
+    signatures): read there, whatever stream is the guest's output."""
+    from fim.analysis.classifier import looks_like_simulator_abort
+    return looks_like_simulator_abort(console)
+
+
 def _exit_a0(dump: Dict) -> Optional[int]:
     """fim_exit_a0 of a state dump: an integer, never a JSON boolean (true
     is not exit code 1); None when absent."""
@@ -187,6 +199,10 @@ class GEM5Controller:
         # The platform the image runs on (gem5_platform, resolved by
         # gem5_launch): "" for SE, else a full-system board.
         gem5_platform: str = "",
+        # The files in the outdir that hold an SE program's own stdout and
+        # stderr, as the package declares them (manifest guest_output);
+        # empty when it declares none.
+        guest_output_files: Optional[List[str]] = None,
     ):
         """Initialize GEM5Controller.
 
@@ -223,6 +239,7 @@ class GEM5Controller:
         self._package_env = dict(docker_env or {})
         self.extra_args = list(extra_args or [])
         self.gem5_platform = "" if gem5_platform == "se" else (gem5_platform or "")
+        self.guest_output_files = list(guest_output_files or [])
         # A single-run image (init, fim_init, test, fim_exit(code)) runs
         # to the first commit of fim_exit; its exit code is a0 there.
         self.single_run = SINGLE_RUN_FLAG in self.extra_args
@@ -767,18 +784,20 @@ class GEM5Controller:
                     "Single-run golden did not reach fim_exit: "
                     + "; ".join(problems) + (": " + stderr_excerpt if stderr_excerpt else ""))
 
-        # A full-system platform's script publishes the guest's UART when
-        # the run ends. A golden without it has no output to compare the
-        # injections with, which an empty output would stand in for.
-        if self.gem5_platform and not output_comparable:
+        # A golden whose package writes the guest's output to its own file
+        # (simout on a platform, guest_output_files on SE) and has none has
+        # no output to compare the injections with; an empty output would
+        # stand in for it.
+        if output_comparable is False:
             stderr_excerpt = (result.stderr or "")[-500:] if result else ""
+            names = "simout" if self.gem5_platform else ", ".join(self.guest_output_files)
             raise RuntimeError(
-                "Golden run published no guest output: no readable simout in "
-                f"{m5out_dir}, which the {self.gem5_platform} config script writes "
-                "when the run ends" + (": " + stderr_excerpt if stderr_excerpt else ""))
+                f"Golden run published no guest output: no readable {names} in "
+                f"{m5out_dir}, which the config script writes"
+                + (": " + stderr_excerpt if stderr_excerpt else ""))
 
         return GoldenResult(
-            output=simout if output_comparable else "",
+            output=simout,
             output_comparable=output_comparable,
             total_instructions=total_insts,
             fim_init_icount=fim_init_icount,
@@ -1201,6 +1220,7 @@ class GEM5Controller:
             completed=completed,
             rejected=rejected,
             output_comparable=output_comparable,
+            simulator_abort=_simulator_abort(console),
         )
 
     def _single_run_end(self, stdout: str, state_dump_path: str
@@ -1273,21 +1293,26 @@ class GEM5Controller:
 
         return stats
 
-    def guest_output(self, output_dir: str, result=None) -> Tuple[str, bool]:
+    def guest_output(self, output_dir: str, result=None) -> Tuple[str, Optional[bool]]:
         """The guest's output of a run and whether it is the guest's own
-        stream, which runs are compared by. run_golden and run_injection both
-        read it here, so the golden and every injection read it alike.
+        stream. run_golden and run_injection both read it here, so the
+        golden and every injection read it alike.
 
-        A full-system platform's config script publishes the guest's UART
-        in <outdir>/simout when the run ends (empty when the image printed
-        nothing): the guest's own stream. gem5 SE has none: the guest
-        writes to gem5's console (Process.output is cout), between gem5's
-        banner, the config script's lines and gem5's diagnostics, which
-        differ run to run, and gem5 23.0 has no option to send it
-        elsewhere. Without its own stream (SE, or a platform script that
-        failed before it published simout) the run's console is returned,
-        not comparable: the guest's markers (detection_string,
-        crash_patterns) and gem5's abort lines are read there, as before."""
+        Full-system platform: the script publishes the guest's UART in
+        <outdir>/simout when the run ends (empty when the image printed
+        nothing). Without it the run has no output to compare (False).
+
+        SE: the package's scripts write the program's stdout and stderr to
+        their own files in the outdir (guest_output_files; hfim-sim-gem5
+        23.5.0 and later), read in that order. A package that declares the
+        files and a run without them: no output to compare (False). An
+        older package writes the program's output into gem5's console, with
+        gem5's banner, the config script's lines and gem5's diagnostics:
+        the console is then the output, compared as before (None).
+
+        Without a guest stream the console is returned, so the run's
+        markers are still read there."""
+        console = ((result.stdout or "") + (result.stderr or "")) if result else ""
         if self.gem5_platform:
             simout_path = os.path.join(output_dir, "simout")
             try:
@@ -1295,8 +1320,20 @@ class GEM5Controller:
                     return fh.read(), True
             except OSError as exc:
                 logger.warning("No guest output published at %s: %s", simout_path, exc)
-        console = ((result.stdout or "") + (result.stderr or "")) if result else ""
-        return console, False
+            return console, False
+        names = self.guest_output_files or list(GUEST_OUTPUT_FILES)
+        try:
+            parts = []
+            for name in names:
+                with open(os.path.join(output_dir, name), "r", errors="replace") as fh:
+                    parts.append(fh.read())
+            return "".join(parts), True
+        except OSError:
+            pass
+        if self.guest_output_files:
+            logger.warning("No guest output (%s) in %s", ", ".join(names), output_dir)
+            return console, False
+        return console, None
 
     def get_uart_output(self, output_dir: str) -> str:
         """Read simulated program output from gem5 simout file.
