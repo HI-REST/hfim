@@ -89,7 +89,7 @@ NOT_CONFIGURATION = {
     ("fim/utils/provenance.py", "inputs"),
     ("fim/utils/provenance.py", "manifest.get('inputs', {})"),
     ("fim/utils/provenance.py", "benchmark"), ("fim/utils/provenance.py", "parameters"),
-    ("fim/scripts/run_golden.py", "trace_data"), ("fim/core/gem5_simulator.py", "report"),
+    ("fim/scripts/run_golden.py", "trace_data"), ("fim/core/injection_integrity.py", "report"),
     ("fim/core/artifacts/staleness.py", "plan.records"),
     # injection rows and the fault parameters handed to a simulator
     ("fim/campaigns/base_campaign.py", "d"), ("fim/campaigns/base_campaign.py", "data"),
