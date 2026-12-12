@@ -73,7 +73,7 @@ def test_site_examples_validate_and_command_examples_run(gateway, member, repo,
     assert access.render_command(tunnel) == (
         "exec ssh -N -o ExitOnForwardFailure=yes -o BatchMode=yes -i "
         f"{member.home}/.ssh/fim-labowner "
-        "-L '{local_socket}:/run/fim-labowner/api.sock' fim-labowner@192.0.2.42")
+        "-L '{local_socket}:/run/fim-labowner/api.sock' -- fim-labowner@192.0.2.42")
 
     gateway.tokens = {TOKEN}
     gateway.allow_anonymous = False

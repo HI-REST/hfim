@@ -21,7 +21,7 @@ campaign, fetching it back, checking before a rerun, and printing a link:
 Providers resolve by URI scheme. Two ship:
 
     file:///srv/hfim/results-archive      a directory (local disk or a mount)
-    ssh://user@host/srv/hfim/archive      scp to a server
+    ssh://user@host/srv/hfim/archive      a directory on a server, over ssh
 
 The cloud schemes (gdrive://, onedrive://, dropbox://) are reserved so a
 manifest written today stays valid when one is implemented; asking for one
@@ -31,6 +31,8 @@ now raises rather than silently doing nothing.
 from __future__ import annotations
 
 import os
+import re
+import shlex
 import shutil
 import subprocess
 import tarfile
@@ -51,54 +53,116 @@ SMALL_TIER = (
 
 RESERVED_SCHEMES = ("gdrive", "onedrive", "dropbox", "s3", "gs")
 
+# A campaign id names one file in the store and one directory under the
+# fetch destination, so it is one path component: the rule the Server
+# applies to the campaign ids of a Submission (hfim_server/v1/store.py NAME).
+CAMPAIGN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+
 
 class ResultsStoreError(RuntimeError):
     """The store could not be reached, or was asked for something it does
     not implement."""
 
 
+def safe_campaign_id(campaign_id: str) -> str:
+    """The campaign id, when it is a single safe path component."""
+    if not isinstance(campaign_id, str) or not CAMPAIGN_ID.match(campaign_id) \
+            or campaign_id in (".", ".."):
+        raise ResultsStoreError(
+            f"not a campaign id: {campaign_id!r} (letters, digits, '.', '_' and '-', "
+            "starting with a letter or digit)")
+    return campaign_id
+
+
 @dataclass
 class ResultsStore:
-    """Base: a store addressed by campaign id."""
+    """Base: a store addressed by campaign id. Every verb checks the id here,
+    once, before a provider turns it into a path or a command."""
 
     uri: str
 
     def put(self, campaign_id: str, path: str) -> str:
-        raise NotImplementedError
+        return self._put(safe_campaign_id(campaign_id), path)
 
     def get(self, campaign_id: str, dest: str) -> str:
-        raise NotImplementedError
+        return self._get(safe_campaign_id(campaign_id), dest)
 
     def exists(self, campaign_id: str) -> bool:
-        raise NotImplementedError
+        return self._exists(safe_campaign_id(campaign_id))
 
     def url(self, campaign_id: str) -> str:
-        return f"{self.uri.rstrip('/')}/{campaign_id}{ARCHIVE_SUFFIX}"
+        return f"{self.uri.rstrip('/')}/{safe_campaign_id(campaign_id)}{ARCHIVE_SUFFIX}"
+
+    def _put(self, campaign_id: str, path: str) -> str:
+        raise NotImplementedError
+
+    def _get(self, campaign_id: str, dest: str) -> str:
+        raise NotImplementedError
+
+    def _exists(self, campaign_id: str) -> bool:
+        raise NotImplementedError
 
 
-def _pack(campaign_dir: str, campaign_id: str) -> str:
-    """Tar a campaign directory into a temporary archive. The small tier is
-    included too: an archive should restore the whole run, not a fragment."""
+def _pack(campaign_dir: str, campaign_id: str) -> Path:
+    """Tar a campaign directory into an archive in a new private temporary
+    directory; the caller removes that directory. The small tier is included
+    too: an archive should restore the whole run, not a fragment."""
     src = Path(campaign_dir)
     if not src.is_dir():
         raise ResultsStoreError(f"not a campaign directory: {campaign_dir}")
     tmp = Path(tempfile.mkdtemp(prefix="hfim-store-")) / f"{campaign_id}{ARCHIVE_SUFFIX}"
     with tarfile.open(tmp, "w:gz") as tar:
         tar.add(src, arcname=campaign_id)
-    return str(tmp)
+    return tmp
+
+
+def _inside(path: str, root: str) -> bool:
+    return os.path.commonpath([path, root]) == root
 
 
 def _unpack(archive: str, dest: str, campaign_id: str) -> str:
+    """Extract a store archive into dest/<campaign_id>, and nowhere else.
+
+    The archive comes from a store other people may write to, so each member
+    is checked as it is extracted, against the tree as it is on disk at that
+    moment (os.path.realpath follows the links already extracted):
+      - its path, and the target of a link, stay inside dest/<campaign_id>;
+      - only directories, regular files and links are extracted;
+      - set-id, sticky and group/other write bits are dropped.
+    These are the rules of tarfile's "data" filter, which is also applied
+    where this Python has it; the check here gives every supported Python
+    the same containment.
+    """
     out = Path(dest)
     out.mkdir(parents=True, exist_ok=True)
+    root_real = os.path.realpath(out)
+    top = os.path.join(root_real, campaign_id)
+    use_filter = {"filter": "data"} if hasattr(tarfile, "data_filter") else {}
     with tarfile.open(archive, "r:gz") as tar:
-        # A store archive is ours, but refuse paths that would escape dest.
-        for member in tar.getmembers():
-            target = (out / member.name).resolve()
-            if not str(target).startswith(str(out.resolve())):
-                raise ResultsStoreError(
-                    f"archive member escapes the destination: {member.name}")
-        tar.extractall(out)
+        for member in tar:
+            name = member.name
+            if os.path.isabs(name) or ".." in Path(name).parts or "\\" in name:
+                raise ResultsStoreError(f"archive member escapes the destination: {name}")
+            if not (member.isdir() or member.isreg() or member.issym() or member.islnk()):
+                raise ResultsStoreError(f"archive member is not a file or directory: {name}")
+            target = os.path.realpath(os.path.join(root_real, name))
+            if not _inside(target, top):
+                raise ResultsStoreError(f"archive member escapes the destination: {name}")
+            if member.issym():
+                link = member.linkname
+                dest_of_link = os.path.realpath(
+                    os.path.join(os.path.dirname(os.path.join(root_real, name)), link))
+                if os.path.isabs(link) or not _inside(dest_of_link, top):
+                    raise ResultsStoreError(
+                        f"archive link escapes the destination: {name} -> {link}")
+            elif member.islnk():
+                dest_of_link = os.path.realpath(os.path.join(root_real, member.linkname))
+                if os.path.isabs(member.linkname) or not _inside(dest_of_link, top):
+                    raise ResultsStoreError(
+                        f"archive link escapes the destination: {name} -> {member.linkname}")
+            if not use_filter and (member.isdir() or member.isreg()):
+                member.mode &= 0o755
+            tar.extract(member, root_real, **use_filter)
     return str(out / campaign_id)
 
 
@@ -113,27 +177,34 @@ class FileStore(ResultsStore):
     def _archive(self, campaign_id: str) -> Path:
         return self.root / f"{campaign_id}{ARCHIVE_SUFFIX}"
 
-    def put(self, campaign_id: str, path: str) -> str:
+    def _put(self, campaign_id: str, path: str) -> str:
         self.root.mkdir(parents=True, exist_ok=True)
         tmp = _pack(path, campaign_id)
         try:
-            shutil.move(tmp, self._archive(campaign_id))
+            shutil.move(str(tmp), self._archive(campaign_id))
         finally:
-            shutil.rmtree(Path(tmp).parent, ignore_errors=True)
+            shutil.rmtree(tmp.parent, ignore_errors=True)
         return str(self._archive(campaign_id))
 
-    def get(self, campaign_id: str, dest: str) -> str:
+    def _get(self, campaign_id: str, dest: str) -> str:
         archive = self._archive(campaign_id)
         if not archive.is_file():
             raise ResultsStoreError(f"{campaign_id} is not in {self.uri}")
         return _unpack(str(archive), dest, campaign_id)
 
-    def exists(self, campaign_id: str) -> bool:
+    def _exists(self, campaign_id: str) -> bool:
         return self._archive(campaign_id).is_file()
 
 
 class SSHStore(ResultsStore):
-    """ssh://[user@]host/path - scp, the transport the client already uses."""
+    """ssh://[user@]host/path - over the ssh login the client already uses.
+
+    Every remote action is one shell command line built here, each value
+    quoted with shlex.quote, so neither the store path nor the campaign id is
+    read as shell syntax on the store host. The archive itself travels on
+    ssh's stdin and stdout (no scp, whose remote path rules differ between
+    OpenSSH versions). The destination follows `--`, and one that starts with
+    '-' is refused, so it is never read as an ssh option."""
 
     @property
     def _target(self):
@@ -141,44 +212,60 @@ class SSHStore(ResultsStore):
         if not parsed.hostname:
             raise ResultsStoreError(f"ssh store needs a host: {self.uri}")
         host = f"{parsed.username}@{parsed.hostname}" if parsed.username else parsed.hostname
-        return host, parsed.path.rstrip("/")
+        if host.startswith("-"):
+            raise ResultsStoreError(f"ssh store host must not start with '-': {self.uri}")
+        root = parsed.path.rstrip("/")
+        if not root:
+            raise ResultsStoreError(f"ssh store needs a directory: {self.uri}")
+        return host, root
 
-    def _run(self, argv, **kw):
+    def _ssh(self, host: str, remote: str, **kw):
+        argv = ["ssh", "--", host, remote]
+        kw.setdefault("stdout", subprocess.PIPE)
+        kw.setdefault("stderr", subprocess.PIPE)
         try:
-            return subprocess.run(argv, capture_output=True, text=True, **kw)
+            return subprocess.run(argv, **kw)
         except OSError as exc:
-            raise ResultsStoreError(f"{argv[0]} not available: {exc}") from None
+            raise ResultsStoreError(f"ssh not available: {exc}") from None
 
-    def put(self, campaign_id: str, path: str) -> str:
+    @staticmethod
+    def _err(r) -> str:
+        err = r.stderr
+        return (err.decode(errors="replace") if isinstance(err, bytes) else (err or "")).strip()
+
+    def _put(self, campaign_id: str, path: str) -> str:
         host, root = self._target
         tmp = _pack(path, campaign_id)
+        final = f"{root}/{campaign_id}{ARCHIVE_SUFFIX}"
+        partial = f"{final}.partial"
+        remote = (f"mkdir -p -- {shlex.quote(root)} && cat > {shlex.quote(partial)} "
+                  f"&& mv -f -- {shlex.quote(partial)} {shlex.quote(final)}")
         try:
-            mk = self._run(["ssh", host, f"mkdir -p {root}"])
-            if mk.returncode != 0:
-                raise ResultsStoreError(f"cannot create {root} on {host}: {mk.stderr.strip()}")
-            cp = self._run(["scp", "-q", tmp, f"{host}:{root}/{campaign_id}{ARCHIVE_SUFFIX}"])
-            if cp.returncode != 0:
-                raise ResultsStoreError(f"scp to {host} failed: {cp.stderr.strip()}")
+            with open(tmp, "rb") as fh:
+                r = self._ssh(host, remote, stdin=fh)
+            if r.returncode != 0:
+                raise ResultsStoreError(f"cannot store {campaign_id} on {host}: {self._err(r)}")
         finally:
-            shutil.rmtree(Path(tmp).parent, ignore_errors=True)
+            shutil.rmtree(tmp.parent, ignore_errors=True)
         return self.url(campaign_id)
 
-    def get(self, campaign_id: str, dest: str) -> str:
+    def _get(self, campaign_id: str, dest: str) -> str:
         host, root = self._target
         tmpdir = tempfile.mkdtemp(prefix="hfim-store-")
         local = os.path.join(tmpdir, f"{campaign_id}{ARCHIVE_SUFFIX}")
+        remote = f"cat -- {shlex.quote(f'{root}/{campaign_id}{ARCHIVE_SUFFIX}')}"
         try:
-            cp = self._run(["scp", "-q", f"{host}:{root}/{campaign_id}{ARCHIVE_SUFFIX}", local])
-            if cp.returncode != 0:
-                raise ResultsStoreError(
-                    f"{campaign_id} is not in {self.uri}: {cp.stderr.strip()}")
+            with open(local, "wb") as fh:
+                r = self._ssh(host, remote, stdout=fh)
+            if r.returncode != 0:
+                raise ResultsStoreError(f"{campaign_id} is not in {self.uri}: {self._err(r)}")
             return _unpack(local, dest, campaign_id)
         finally:
             shutil.rmtree(tmpdir, ignore_errors=True)
 
-    def exists(self, campaign_id: str) -> bool:
+    def _exists(self, campaign_id: str) -> bool:
         host, root = self._target
-        probe = self._run(["ssh", host, f"test -f {root}/{campaign_id}{ARCHIVE_SUFFIX}"])
+        probe = self._ssh(host, f"test -f {shlex.quote(f'{root}/{campaign_id}{ARCHIVE_SUFFIX}')}")
         return probe.returncode == 0
 
 
