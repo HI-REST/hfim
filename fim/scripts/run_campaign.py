@@ -129,6 +129,12 @@ class CampaignRunner:
                 self.campaign._shared_output_dir = results_spec(
                     self.config).campaign_dir(shared_campaign_id)
             self.campaign_id = self.campaign.campaign_id
+            # A full run writes a whole campaign: a directory that already
+            # holds one would keep the earlier run's files next to the new
+            # ones. Refuse it; nothing is deleted.
+            _refuse_occupied_campaign_dir(
+                results_spec(self.config).campaign_dir(
+                    shared_campaign_id or self.campaign_id))
 
             # Setup campaign to create output directory (setup is idempotent)
             self.campaign.setup()
@@ -1368,6 +1374,27 @@ class CampaignRunner:
             with open(txt_path, "a") as f:
                 f.write(section)
         self.logger.info(f"Results summary saved to: {txt_path}")
+
+
+# Files only a campaign run writes into its results directory.
+_RUN_OUTPUTS = ("injections.csv", "metadata.json", "provenance.json", "results.txt",
+                "report.tsv", "faultlist.json", "sampling.json")
+
+
+def _refuse_occupied_campaign_dir(campaign_dir: str) -> None:
+    """Raise CampaignRunnerError when campaign_dir holds an earlier run: one
+    of its output files, or anything under injections/. An empty tree (a
+    server prepares results/<id>/injections/ before the run) is free."""
+    held = [name for name in _RUN_OUTPUTS
+            if os.path.exists(os.path.join(campaign_dir, name))]
+    injections = os.path.join(campaign_dir, "injections")
+    if os.path.isdir(injections) and os.listdir(injections):
+        held.append("injections/")
+    if held:
+        raise CampaignRunnerError(
+            f"{campaign_dir} already holds a campaign ({', '.join(held)}). "
+            f"Choose another --campaign-id, or move or remove that directory "
+            f"to run again under this one")
 
 
 def main():

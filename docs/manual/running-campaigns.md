@@ -51,7 +51,7 @@ The hexadecimal value is the record key, explained in [The golden run](#the-gold
 |---|---|
 | `--workers N` | run N injections at once; overrides `num_workers` (see [Parallel workers](#parallel-workers)) |
 | `--inject-index I` | run only injection I, to reproduce one row of `injections.csv` |
-| `--campaign-id CID` | name the results directory instead of generating the name |
+| `--campaign-id CID` | name the results directory instead of generating the name. A directory that already holds a campaign is refused, and nothing in it is changed |
 | `--no-build` | never build the benchmark, even when no ELF exists |
 | `--no-golden` | never run the golden run; refuse when it is missing or stale |
 | `--allow-stale` | use the closest golden run when the matching one is missing, and record the difference in `provenance.json` |
