@@ -80,9 +80,30 @@ def test_the_instruction_budget_is_a_hang(tmp_path):
     assert run.timed_out and not run.crashed
 
 
-def test_max_insts_without_a_budget_is_not_a_hang(tmp_path):
-    run = _run(tmp_path, "FIM_EXIT_CAUSE: max_insts\n", dump={})
+def test_a_tick_limit_is_a_hang_too(tmp_path):
+    run = _run(tmp_path, "FIM_EXIT_CAUSE: max_ticks\n", dump={"fim_exit_a0": None})
+    assert run.timed_out and not run.crashed
+
+
+def test_a_timeout_before_the_fault_landed_is_an_infrastructure_failure(tmp_path):
+    from fim.analysis.classifier import OutcomeClassifier
+    run = _run(tmp_path, "FIM_EXIT_CAUSE: max_insts\n", dump={}, report=False,
+               hang_max_insts=3000)
     assert not run.timed_out
+    assert run.error_message.startswith("infrastructure failure")
+    outcome = OutcomeClassifier(golden_output="").classify(
+        output="", timed_out=run.timed_out, crashed=run.crashed,
+        error_message=run.error_message, exit_code=run.exit_code,
+        completed=run.completed)
+    assert outcome == Outcome.INFRASTRUCTURE_FAILURE
+
+
+def test_a_run_ended_otherwise_is_a_crash(tmp_path):
+    # --stop-at-fim-exit: the D1 scripts print "abort (<cause>)" for an end
+    # that is neither fim_exit nor a limit; it is never compared.
+    run = _run(tmp_path, "FIM_EXIT_CAUSE: abort (some other exit)\n",
+               dump={"fim_exit_a0": None})
+    assert run.crashed and not run.timed_out
 
 
 def test_the_budget_reaches_the_gem5_command_line(tmp_path):

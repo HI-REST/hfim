@@ -67,9 +67,15 @@ EXIT_CAUSE_TIMEOUT = "timeout"
 EXIT_CAUSE_MAX_INSTS = "max_insts"
 EXIT_CAUSE_UNKNOWN = "unknown"
 # A full-system single-run image stopped at the first commit of fim_exit
-# (hfim-sim-gem5 >= 23.0.7, --stop-at-fim-exit); a0 there, in the state
+# (hfim-sim-gem5 >= 23.3.0, --stop-at-fim-exit); a0 there, in the state
 # dump's fim_exit_a0, is the image's exit code.
 EXIT_CAUSE_FIM_EXIT = "fim_exit"
+# The run hit a simulation limit before it ended: the instruction budget
+# (--max-insts, hang_icount_factor; a full-system script also reports a
+# run that stopped committing this way) or --max-ticks. It never reached
+# its end, so it is a hang, never an output to compare.
+EXIT_CAUSE_MAX_TICKS = "max_ticks"
+HANG_EXIT_CAUSES = (EXIT_CAUSE_MAX_INSTS, EXIT_CAUSE_MAX_TICKS)
 
 # Pattern for FIM_EXIT_CAUSE printed by FIMController SimObject
 FIM_EXIT_CAUSE_PATTERN = re.compile(r"FIM_EXIT_CAUSE:\s*(.+)")
@@ -991,11 +997,12 @@ class GEM5Controller:
             stats["injection_report"] = report
 
         exit_code = result.returncode if result else None
-        # hang_icount_factor: the run reached the instruction budget (or,
-        # on a full-system platform, stopped committing: a trap with no
-        # handler). That is the hang QEMU's icount cutoff reports, so the
-        # run is a timeout, not a completed run to compare.
-        if hang_max_insts > 0 and exit_cause == EXIT_CAUSE_MAX_INSTS:
+        # The run reached the instruction budget (hang_icount_factor; on a
+        # full-system platform also a run that stopped committing, a trap
+        # with no handler) or the tick limit. That is the hang QEMU's
+        # icount cutoff reports: a timeout, never a completed run whose
+        # output is compared (gem5 exits 0 there and writes stats).
+        if exit_cause in HANG_EXIT_CAUSES:
             timed_out = True
         # A single-run image stopped at fim_exit: its exit code is a0
         # there (1 = the benchmark detected an error), as QEMU reads it at
@@ -1021,6 +1028,14 @@ class GEM5Controller:
             crashed = True
 
         error_message = None
+        # A run that timed out before the fault was written measured
+        # nothing about the fault: an infrastructure failure (excluded
+        # from a sampling rule's n), not a timeout.
+        if timed_out and not report:
+            timed_out = False
+            error_message = (
+                "infrastructure failure: the run timed out before any fault "
+                "was written; no injection_report.json")
         # Every injection path writes injection_report.json
         # at the instant the fault lands, so a run with no report is a
         # run in which NO fault was written. Whatever happened next
@@ -1029,7 +1044,9 @@ class GEM5Controller:
         # outcome, not a silicon verdict: it must not become "masked"
         # (clean exit) or "crash" (abort). Hand the classifier its
         # infrastructure-failure marker.
-        if not timed_out and not report:
+        if error_message:
+            pass
+        elif not timed_out and not report:
             error_message = self._no_report_message(
                 crashed, (result.stderr or "")[:500] if result else "")
         elif (result and result.returncode != 0 and not timed_out
