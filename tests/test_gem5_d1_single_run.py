@@ -1240,3 +1240,30 @@ def test_a_line_marker_never_spans_two_streams(tmp_path, monkeypatch):
                             "DMR ", "DMR ", extra=extra, golden_stderr="MISMATCH\r\n",
                             guest_stderr="MISMATCH\r\n")
             assert split == ["masked"] * 2, (marker, workers)
+
+
+def test_the_golden_text_and_its_streams_go_together():
+    """golden_streams are the bytes of golden_output: given without it, the
+    classifier refuses them. A classify_batch override of the golden's text
+    replaces its streams too (none given: a golden of text only, which a
+    run with streams is not compared with), and both come back after."""
+    import pytest
+    from fim.analysis.classifier import ClassifierError, OutcomeClassifier
+    from fim.campaigns.base_campaign import InjectionResult
+    with pytest.raises(ClassifierError, match="golden_output"):
+        OutcomeClassifier(detection_string="ERR", golden_streams=(b"ok",))
+
+    def row():
+        r = InjectionResult(1, 3, "register", "x5", 0, 1, 0)
+        r.uart_output, r.output_streams, r.completed = "ok", (b"ok",), True
+        return r
+
+    clf = OutcomeClassifier(golden_output="ok", golden_streams=(b"ok",))
+    assert clf.classify_batch([row()])[0].outcome == "masked"
+    assert clf.classify_batch([row()], golden_output="changed")[0].outcome == \
+        "infrastructure_failure"
+    assert clf.classify_batch([row()], golden_output="changed",
+                              golden_streams=(b"changed",))[0].outcome == "sdc"
+    assert (clf.golden_output, clf.golden_streams) == ("ok", (b"ok",))
+    with pytest.raises(ClassifierError, match="golden_output"):
+        clf.classify_batch([row()], golden_streams=(b"changed",))
