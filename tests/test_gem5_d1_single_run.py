@@ -231,7 +231,7 @@ _ERROR_RESPONSE = ("src/cpu/minor/execute.cc:370: fatal: Received error response
                    "packet for inst: 0/3681 pc: 0x40000698 (c_ld)\n")
 
 
-def _run_fatal(tmp_path, inject_config, report=True):
+def _run_fatal(tmp_path, inject_config, report=True, stderr=_ERROR_RESPONSE):
     controller = GEM5Controller(gem5_binary=str(tmp_path / "gem5.opt"),
                                 inject_config=inject_config,
                                 memory_size="256MB", timeout_seconds=60)
@@ -244,7 +244,7 @@ def _run_fatal(tmp_path, inject_config, report=True):
                 {"fault_mask": "0x10", "mask_source": "explicit", "instruction_count": 10}))
         # gem5 aborted: no stats, no state dump, no FIM_EXIT_CAUSE.
         return (SimpleNamespace(returncode=1, stdout="FIM Injection Run: x\n",
-                                stderr=_ERROR_RESPONSE), False, 0.1)
+                                stderr=stderr), False, 0.1)
 
     spec = FaultSpec(target_type="cache", target_name="l1i", fault_mask=0x10,
                      fault_model="bit_flip", instruction_count=10)
@@ -269,3 +269,10 @@ def test_an_error_response_before_the_fault_is_an_infrastructure_failure(tmp_pat
 def test_an_error_response_in_se_mode_stays_a_crash(tmp_path):
     run = _run_fatal(tmp_path, "/opt/x/fim_inject.py")
     assert run.crashed and not run.timed_out
+
+
+def test_an_error_response_in_the_cache_miss_path_is_a_hang_too(tmp_path):
+    stderr = ("gem5.opt: src/mem/cache/cache.cc:905: virtual void gem5::Cache::"
+              "serviceMSHRTargets(...): Assertion `!is_error' failed.\n")
+    run = _run_fatal(tmp_path, "/opt/x/fim_inject_d1.py", stderr=stderr)
+    assert run.timed_out and not run.crashed
