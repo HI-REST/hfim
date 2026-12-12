@@ -163,3 +163,95 @@ def _merge_one(tmp_path, monkeypatch, readable):
     else:
         _unreadable(d / "injections.csv", monkeypatch)
     consolidate(str(fleet), config={"num_injections": 1})
+
+
+def _fleet(root: Path, n: int, detail: str = "") -> Path:
+    for i in range(1, n + 1):
+        d = root / "injections" / f"{i:04d}"
+        d.mkdir(parents=True)
+        with (d / "injections.csv").open("w", newline="") as fh:
+            w = csv.writer(fh)
+            w.writerow(("injection_id", "outcome", "sdc_details"))
+            w.writerow((i, "sdc", detail) if detail and i == n else (i, "masked", ""))
+    return root
+
+
+def test_overlapping_merges_keep_each_others_limit(tmp_path, monkeypatch):
+    """Two merges of independent fleets in one process, overlapping: the
+    short one finishes while the long one has yet to read its 210 KB
+    sdc_details cell. The long one still reads it as an SDC with its full
+    detail, and the caller's limit is back when both are done."""
+    import glob as glob_module
+    import threading
+    import fim.analysis.consolidate as consolidate_module
+
+    detail = "result[0]: expected 2, got 9; " * 7000
+    assert len(detail) > 131072
+    short = _fleet(tmp_path / "short", 2)
+    long = _fleet(tmp_path / "long", 3, detail)
+
+    # Force the overlap at each merge's glob, inside its read scope: the
+    # short merge enters first, the long one enters while it is open, and
+    # the long one reads only after the short one has returned.
+    short_in, long_in, short_done = (threading.Event() for _ in range(3))
+    real_glob = glob_module.glob
+
+    def gated_glob(pattern, *args, **kwargs):
+        if pattern.startswith(str(short)):
+            short_in.set()
+            assert long_in.wait(30)
+        elif pattern.startswith(str(long)):
+            long_in.set()
+            assert short_done.wait(30)
+        return real_glob(pattern, *args, **kwargs)
+
+    monkeypatch.setattr(consolidate_module.glob, "glob", gated_glob)
+    results = {}
+
+    def merge(name, root, n):
+        try:
+            results[name] = consolidate(str(root), config={"num_injections": n})
+        finally:
+            if name == "short":
+                short_done.set()
+
+    previous = csv.field_size_limit(131072)  # Python's default
+    try:
+        first = threading.Thread(target=merge, args=("short", short, 2))
+        first.start()
+        assert short_in.wait(30)
+        second = threading.Thread(target=merge, args=("long", long, 3))
+        second.start()
+        first.join(60)
+        second.join(60)
+        assert not first.is_alive() and not second.is_alive()
+        assert csv.field_size_limit() == 131072
+    finally:
+        csv.field_size_limit(previous)
+
+    assert results["short"][1] == {"masked": 2}
+    out, tally, count = results["long"]
+    assert tally == {"masked": 2, "sdc": 1}
+    from fim.analysis.csv_io import injections_field_limit
+    with injections_field_limit(), open(out, newline="") as fh:
+        rows = list(csv.DictReader(fh))
+    assert rows[2]["outcome"] == "sdc" and rows[2]["sdc_details"] == detail
+
+
+def test_nested_and_failing_scopes_restore_the_callers_limit():
+    import fim.analysis.csv_io as csv_io
+    previous = csv.field_size_limit(131072)
+    try:
+        with csv_io.injections_field_limit():
+            with csv_io.injections_field_limit(1000):
+                # An inner scope never lowers what an outer one raised.
+                assert csv.field_size_limit() == csv_io.INJECTIONS_CSV_FIELD_LIMIT
+            assert csv.field_size_limit() == csv_io.INJECTIONS_CSV_FIELD_LIMIT
+        assert csv.field_size_limit() == 131072
+        for exc in (ValueError, KeyboardInterrupt):
+            with pytest.raises(exc):
+                with csv_io.injections_field_limit():
+                    raise exc()
+            assert csv.field_size_limit() == 131072
+    finally:
+        csv.field_size_limit(previous)
