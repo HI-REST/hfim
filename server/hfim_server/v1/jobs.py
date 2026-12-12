@@ -99,8 +99,12 @@ class Context:
         if release:
             machine["server_release"] = release
         env = {str(k): str(v) for k, v in (self.body.get("forwarded_env") or {}).items()}
+        # HFIM_STATION_WAIT: a Job whose hardware station another Job holds
+        # waits for it, instead of failing because the two were queued at
+        # once.
         env.update({"HFIM_WORKSPACE": str(self.store.workspace(self.sub["workspace"])),
                     "HFIM_CAMPAIGN_MACHINE": json.dumps(machine, sort_keys=True),
+                    "HFIM_STATION_WAIT": "1",
                     "FIM_ROOT": str(self.run), "PYTHONUNBUFFERED": "1"})
         return env
 

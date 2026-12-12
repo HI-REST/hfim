@@ -85,6 +85,8 @@ hardware:
         sudo udevadm control --reload-rules && sudo udevadm trigger
 ```
 
+One campaign at a time holds a station: a campaign takes a lock on it for its whole run. A second campaign on the same station stops with `station '<name>' is in use`. With `HFIM_STATION_WAIT=1` it waits for the lock instead and starts when the first ends. A Server sets this for its Jobs, so two queued campaigns on one station run one after the other.
+
 hfim never runs `sudo` and changes nothing on the station. A board that is not plugged in is a note, not a missing item, so a station can be prepared before its board arrives. On macOS the section says that a station is Linux: Docker Desktop cannot pass USB to a container, so a Mac builds the benchmarks but does not reach a board.
 
 ## Parameters

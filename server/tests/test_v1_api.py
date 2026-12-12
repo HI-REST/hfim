@@ -635,3 +635,64 @@ def test_a_campaign_job_reports_the_rows_it_wrote(gw, tmp_path):
     assert camp["job_shape"] == "campaign"
     p = camp["progress"]
     assert (p["completed"], p["outcomes"]) == (2, {"masked": 1, "sdc": 1}), p
+
+
+def test_two_hardware_campaigns_on_one_station_both_run(gw, tmp_path):
+    """Two campaigns of one Submission on the same station run as two
+    Campaign Jobs on two workers: the second waits for the station the
+    first holds (core's StationLock) instead of failing. (Reported by the
+    PR 13 review.)"""
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from hfim_server.worker.agent import WorkerAgent
+    files = dict(FILES)
+    files["campaigns/fib.yaml"] = (
+        b"benchmark: fibonacci\nsimulator_backend: hardware\nseed: 1\n"
+        b"num_injections: 1\nfault_model: single_bit_flip\n"
+        b"target_types: [register]\ntarget_registers: [a0]\ntimeout: 30\n")
+    held, release = tmp_path / "held", tmp_path / "release"
+    runner = tmp_path / "station.py"
+    runner.write_text(textwrap.dedent(f'''
+        import sys, time
+        from pathlib import Path
+        from fim.core.hardware_station import StationBusy, StationLock
+        try:
+            lock = StationLock("bench-1").acquire()
+        except StationBusy as exc:
+            print(exc)
+            raise SystemExit(1)
+        try:
+            if sys.argv[sys.argv.index("--campaign-id") + 1] == "hw_a":
+                Path({str(held)!r}).touch()
+                for _ in range(500):
+                    if Path({str(release)!r}).exists():
+                        break
+                    time.sleep(0.01)
+        finally:
+            lock.release()
+    '''))
+    mh = _snapshot(gw, files)
+    body = _body(mh, cids=("hw_a", "hw_b"))
+    sid = body["submission_id"]
+    assert gw.client.post("/v1/submissions", json=body,
+                          headers={"Idempotency-Key": sid}).status_code == 201
+
+    def worker(i):
+        return WorkerAgent(gw.r, worker_index=i, ledger=gw.ledger,
+                           runner_cmd=lambda cfg, *a: [sys.executable, str(runner)])
+    first, second = worker(0), worker(1)
+    assert first.run_once(block_ms=10) == 1          # the Preparation
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        a = pool.submit(first.run_once, block_ms=10)
+        for _ in range(300):
+            if held.exists():
+                break
+            time.sleep(0.01)
+        assert held.exists()
+        b = pool.submit(second.run_once, block_ms=10)
+        time.sleep(0.8)                              # hw_b waits on the station
+        release.touch()
+        a.result(timeout=10)
+        b.result(timeout=10)
+    view = gw.client.get(f"/v1/submissions/{sid}").json()
+    assert [c["state"] for c in view["campaigns"]] == ["succeeded", "succeeded"], view

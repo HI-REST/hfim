@@ -244,3 +244,32 @@ def test_golden_window_excludes_the_stop_report_latency(make_controller):
     assert g.trace["hardware_reported_seconds"] == pytest.approx(2.4, abs=0.05)
     assert g.trace["hardware_stop_latency_seconds"] == pytest.approx(0.4, abs=0.05)
     ctrl.cleanup()
+
+
+def test_a_queued_campaign_waits_for_its_station(make_controller, station, monkeypatch):
+    """With HFIM_STATION_WAIT=1 (a Server Job), a second campaign on a busy
+    station waits for the lock instead of failing, and starts once the
+    first campaign releases it. Without the setting it still refuses."""
+    import threading
+    import time
+    from fim.core.hardware_simulator import HardwareSimulatorController
+    ctrl, _, _ = make_controller()
+    monkeypatch.setenv("HFIM_STATION_WAIT", "1")
+    other = HardwareSimulatorController(session_factory=lambda *a: MagicMock())
+    done, errors = threading.Event(), []
+
+    def second():
+        try:
+            other.setup({"board_spec": station["board"], "elf_path": station["elf"],
+                         "golden_dir": station["golden"]})
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+        done.set()
+    t = threading.Thread(target=second)
+    t.start()
+    assert not done.wait(0.8), errors
+    ctrl.cleanup()
+    assert done.wait(5)
+    t.join()
+    assert errors == []
+    other.cleanup()

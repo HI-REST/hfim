@@ -47,12 +47,23 @@ class StationBusy(StationError):
 # Lock
 # ----------------------------------------------------------------------
 
+def station_wait() -> bool:
+    """True when a busy station is waited for instead of refused:
+    HFIM_STATION_WAIT=1, which a Server sets for its Jobs, so a queued
+    campaign starts when the campaign holding its station ends."""
+    return os.environ.get("HFIM_STATION_WAIT", "").strip().lower() in ("1", "true", "yes")
+
+
 class StationLock:
     """An exclusive lock on one station, held for a whole campaign.
 
     A file lock under $HFIM_HOME/stations, so it is released by the kernel
-    when the process dies and never needs cleaning up.
+    when the process dies and never needs cleaning up. A busy station is
+    refused (StationBusy), or waited for when `wait` (default:
+    station_wait()) is true.
     """
+
+    POLL_S = 0.5
 
     def __init__(self, station: str, home: Optional[str] = None):
         safe = re.sub(r"[^A-Za-z0-9._-]", "_", station) or "station"
@@ -61,20 +72,30 @@ class StationLock:
         self.station = station
         self._fh = None
 
-    def acquire(self) -> "StationLock":
+    def acquire(self, wait: Optional[bool] = None) -> "StationLock":
         import fcntl
+        if wait is None:
+            wait = station_wait()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         fh = open(self.path, "a+")
-        try:
-            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            fh.seek(0)
-            holder = fh.read().strip()
-            fh.close()
-            raise StationBusy(
-                f"station {self.station!r} is in use"
-                + (f" by {holder}" if holder else "")
-                + f" (lock {self.path})") from None
+        told = False
+        while True:
+            try:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                fh.seek(0)
+                holder = fh.read().strip()
+                busy = (f"station {self.station!r} is in use"
+                        + (f" by {holder}" if holder else "")
+                        + f" (lock {self.path})")
+                if not wait:
+                    fh.close()
+                    raise StationBusy(busy) from None
+                if not told:
+                    logger.info("%s; waiting for it", busy)
+                    told = True
+                time.sleep(self.POLL_S)
         fh.seek(0)
         fh.truncate()
         fh.write(f"pid {os.getpid()}\n")
