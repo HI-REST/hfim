@@ -102,14 +102,9 @@ class Gem5SimulatorController(SimulatorController):
     # and classifies a run stopped there (exit cause max_insts) as a
     # timeout. Neither is wired yet: the SE and Ruby inject scripts take
     # only --max-ticks, and the full-system wiring lands with the D1
-    # single-run work. The change that wires both sets this to True (or to
-    # a rule on the platform), and hang_icount_factor is then accepted.
-    FORWARDS_INSTRUCTION_BUDGET = False
-
-    @property
-    def enforces_instruction_budget(self) -> bool:
-        """See FORWARDS_INSTRUCTION_BUDGET. Read before setup()."""
-        return self.FORWARDS_INSTRUCTION_BUDGET
+    # single-run work. The change that wires both sets this to True, and
+    # hang_icount_factor is then accepted.
+    enforces_instruction_budget = False
 
     @property
     def launch(self):

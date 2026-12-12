@@ -58,6 +58,25 @@ def _require_l2(config: dict) -> None:
         )
 
 
+def controller_class(backend: str):
+    """The SimulatorController class of `backend`, imported only when asked,
+    so a capability it declares as a class attribute is read with no
+    controller built. None for an unknown backend."""
+    if backend == "qemu":
+        from fim.core.qemu_simulator import QEMUSimulatorController
+        return QEMUSimulatorController
+    if backend in ("gem5", "gem5-ruby"):
+        from fim.core.gem5_simulator import Gem5SimulatorController
+        return Gem5SimulatorController
+    if backend == "hardware":
+        from fim.core.hardware_simulator import HardwareSimulatorController
+        return HardwareSimulatorController
+    if backend == "ovp":
+        from fim.core.ovp_simulator import OVPSimulatorController
+        return OVPSimulatorController
+    return None
+
+
 def create_simulator_controller(config: dict) -> SimulatorController:
     """Backend dispatcher for fault-injection campaigns.
 
@@ -157,5 +176,6 @@ __all__ = [
     "VALID_BACKENDS",
     "JOB_GRANULARITY",
     "job_granularity",
+    "controller_class",
     "create_simulator_controller",
 ]

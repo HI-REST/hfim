@@ -7,7 +7,8 @@ The cutoff is the instruction-deterministic hang criterion: declare a run a
 hang once it executes more than factor x golden_icount instructions, mirroring
 SOFIA's FIM_HANG_THRESHOLD=0.5 (1.5x golden_icount). It is opt-in and
 backend-asymmetric: on QEMU it needs injection_mode: icount (the plugin is only
-loaded there); on gem5 it resolves to --max-insts natively.
+loaded there); OVP stops every replay there; gem5 is not handed it yet and is
+refused when the configuration loads.
 """
 
 import os
@@ -116,17 +117,13 @@ def test_qemu_icount_mode_ok():
         hang_icount_factor=1.5, injection_mode="icount"))
 
 
-def test_gem5_does_not_require_icount_mode():
-    # gem5 cuts by instructions natively (--max-insts); no icount-mode gate.
-    validate_config(_base_valid_config(
-        hang_icount_factor=1.5,
-        simulator_backend="gem5",
-        injection_mode="timer",
-    ))
-    validate_config(_base_valid_config(
-        hang_icount_factor=1.5,
-        simulator_backend="gem5",
-    ))
+@pytest.mark.parametrize("mode", ["timer", None])
+def test_gem5_is_refused_the_factor_in_any_mode(mode):
+    # This core does not hand gem5 the budget yet, so no mode makes it hold.
+    extra = {"injection_mode": mode} if mode else {}
+    with pytest.raises(ConfigValidationError, match="This gem5 campaign would run without"):
+        validate_config(_base_valid_config(
+            hang_icount_factor=1.5, simulator_backend="gem5", **extra))
 
 
 # ---------------------------------------------------------------------------

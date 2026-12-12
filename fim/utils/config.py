@@ -910,6 +910,25 @@ def _check_boot_mode(config: Dict[str, Any]) -> None:
             "without -cpu. Remove qemu_cpu.")
 
 
+def refuse_unenforced_budget(factor, backend: str) -> None:
+    """Refuse hang_icount_factor on a backend whose controller does not stop
+    a run at the instruction budget: it would run without the cutoff."""
+    if factor is None:
+        return
+    from fim.core import controller_class
+    try:
+        cls = controller_class(backend)
+    except ImportError:
+        cls = None  # the backend's own check names the missing package
+    if cls is None or cls.enforces_instruction_budget:
+        return
+    raise ConfigValidationError(
+        f"hang_icount_factor: {factor} needs a backend that stops a run at "
+        f"an instruction budget (QEMU in icount mode, OVP). This {backend} "
+        f"campaign would run without the cutoff. Remove hang_icount_factor; "
+        f"timeout still bounds every run.")
+
+
 def validate_config(config: Dict[str, Any]) -> None:
     """
     Validate campaign configuration.
@@ -1691,9 +1710,10 @@ def validate_config(config: Dict[str, Any]) -> None:
     #   - QEMU  : armed as a second icount-plugin target at factor x golden_icount;
     #             requires injection_mode == "icount" (the plugin is only loaded
     #             there). A hit is classified TIMEOUT (the SOFIA-Hang equivalent).
-    #   - gem5  : not passed to gem5 yet (Gem5SimulatorController
-    #             .FORWARDS_INSTRUCTION_BUDGET); refused at setup
-    #             (BaseCampaign._check_instruction_budget), as is hardware.
+    #   - others: the controller class says (enforces_instruction_budget).
+    #             OVP stops every replay there; gem5 is not passed it yet and
+    #             hardware has none, so both are refused here, before a
+    #             golden or a station lock, and again at campaign setup.
     # Unset => no icount cutoff; the run is bounded only by `timeout` seconds,
     # i.e. behaviour is byte-identical to today (rollback path).
     hang_icount_factor = config.get("hang_icount_factor")
@@ -1710,6 +1730,7 @@ def validate_config(config: Dict[str, Any]) -> None:
                 "icount mode). Set injection_mode: icount or remove "
                 "hang_icount_factor."
             )
+        refuse_unenforced_budget(hang_icount_factor, backend)
 
     # Validate log_level
     log_level = config.get("log_level", "INFO")

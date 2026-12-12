@@ -106,7 +106,7 @@ Backends column: **all** = QEMU, gem5 and hardware; **QEMU**, **gem5** = that ba
 | `timeout_factor` | number > 0 | `1.5` | all | `auto`: multiple of the golden run time | [Time limits](../manual/campaign-configuration.md#time-limits) |
 | `timeout_floor` | number > 0, seconds | `30` | all | `auto`: minimum limit | [Time limits](../manual/campaign-configuration.md#time-limits) |
 | `injection_timeout` | number > 0, seconds | none | all | exact limit; replaces `timeout` | [Time limits](../manual/campaign-configuration.md#time-limits) |
-| `hang_icount_factor` | number > 0 | none | QEMU (`icount` only), OVP | stop a run past this multiple of the golden instruction count; outcome `timeout` | [Time limits](../manual/campaign-configuration.md#time-limits) |
+| `hang_icount_factor` | number > 0 | none | QEMU (`icount` only), OVP (above 1.0, required) | stop a run past this multiple of the golden instruction count; outcome `timeout` | [Time limits](../manual/campaign-configuration.md#time-limits) |
 | `crash_patterns` | list of strings | none | all | console text that ends the run as `crash` | [Fault classification](../manual/fault-classification.md) |
 | `completion_patterns` | list of strings | derived from `observable_outputs` | all | console text that means the program has finished | |
 | `detection_string` | string | none | all | console text that ends the run as `detected` | [Fault classification](../manual/fault-classification.md) |
