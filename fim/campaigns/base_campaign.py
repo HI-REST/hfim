@@ -2958,6 +2958,20 @@ class BaseCampaign(ABC):
         if not path:
             return False
         fired = os.path.exists(path)
+        if not fired:
+            # The marker is one witness; the plugin also prints its cutoff
+            # on QEMU's stderr. A marker that could not be written must not
+            # turn a cutoff into a clean exit.
+            try:
+                reported = self.qemu.hang_cutoff_reported() if self.qemu else False
+            except Exception:
+                reported = False
+            if reported is True:
+                self.logger.warning(
+                    "Icount hang cutoff reported on QEMU stderr without its "
+                    "marker file (hang_trigger=%s)", path)
+                self._hang_trigger_path = None
+                return True
         if fired:
             # The plugin wrote the checkpoint-relative instruction count it cut
             # at into the marker before _exit(0). Read it before unlinking so the
