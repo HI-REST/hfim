@@ -1316,10 +1316,13 @@ class GEM5Controller:
         later): the option is passed (_guest_output_args) and the scripts
         write the program's stdout and stderr to their own files in the
         outdir, read in that order; a run without them has no output to
-        compare (False). A package without the declaration writes the
-        program's output into gem5's console, with gem5's banner, the config
-        script's lines and gem5's diagnostics: the console is then the
-        output, compared as before (None).
+        compare (False).
+
+        SE on a package without the declaration: main's order. A published
+        simout (a config script that sets Process(output="simout")) when it
+        holds anything, else gem5's console, which then carries the program's
+        output among gem5's banner, the config script's lines and gem5's
+        diagnostics (None: compared as text, as before).
 
         Without a guest stream the console is returned, so the run's
         markers are still read there."""
@@ -1333,7 +1336,8 @@ class GEM5Controller:
                 logger.warning("No guest output published at %s: %s", simout_path, exc)
             return console, False
         if not self.reads_guest_files:
-            return console, None
+            simout = self.get_uart_output(output_dir)
+            return (simout if simout else console), None
         names = self.guest_output_files
         try:
             parts = []
