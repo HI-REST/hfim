@@ -37,6 +37,8 @@ import re
 from collections import OrderedDict
 from pathlib import Path
 
+from fim.analysis.csv_io import ensure_injections_field_limit
+
 
 # Where campaign results live: hfim's own results location, the same rule
 # as `hfim report` and `hfim results list` (HFIM_RESULTS_DIR, else ./results
@@ -48,6 +50,7 @@ def _default_results_dir() -> Path:
 
 
 def _read_outcomes(camp: Path) -> dict:
+    ensure_injections_field_limit()
     rows = list(csv.DictReader((camp / "injections.csv").open()))
     counts: dict = {}
     for r in rows:
@@ -62,6 +65,7 @@ def _find_endurance_injection(camp: Path) -> Path | None:
     matter). Fall back to the largest stats file when no
     stuck_after_wear row exists.
     """
+    ensure_injections_field_limit()
     rows = list(csv.DictReader((camp / "injections.csv").open()))
     candidates = []
     for r in rows:

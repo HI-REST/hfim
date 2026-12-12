@@ -24,6 +24,7 @@ from typing import Dict, List, Optional
 
 # Derived from the Outcome enum (single source of truth).
 from fim.analysis.classifier import SILICON_OUTCOMES  # noqa: E402
+from fim.analysis.csv_io import ensure_injections_field_limit  # noqa: E402
 
 
 class BurstComparisonError(ValueError):
@@ -131,6 +132,7 @@ def load_campaign(campaign_dir: Path) -> tuple[List[dict], dict]:
     csv_path = campaign_dir / "injections.csv"
     if not csv_path.is_file():
         raise FileNotFoundError(f"no injections.csv in {campaign_dir}")
+    ensure_injections_field_limit()
     with csv_path.open() as fh:
         rows = list(csv.DictReader(fh))
 

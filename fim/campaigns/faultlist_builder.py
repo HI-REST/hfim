@@ -22,6 +22,7 @@ import os
 from datetime import datetime
 from typing import Callable, List, Optional, Tuple
 
+from fim.analysis.csv_io import ensure_injections_field_limit
 from fim.campaigns.base_campaign import CampaignSetupError, FaultSpec
 from fim.utils.config import INJECTION_MODE_DEFAULT, memory_word_bytes
 
@@ -476,6 +477,7 @@ class FaultlistBuilder:
             )
 
         try:
+            ensure_injections_field_limit()
             with open(csv_path, newline='') as f:
                 rows = list(csv.DictReader(f))
         except OSError as e:

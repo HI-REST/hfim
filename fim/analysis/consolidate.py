@@ -26,6 +26,7 @@ import time
 
 from fim.analysis.classifier import (CORE_OUTCOME_ORDER, NON_SILICON_OUTCOMES,
                                      outcome_statistics)
+from fim.analysis.csv_io import ensure_injections_field_limit
 from fim.analysis.results_txt import write_results_txt
 from typing import Optional, Tuple
 
@@ -151,14 +152,6 @@ def consolidate(out_dir: str,
     provided, populate metadata fields that aren't in the per-index rows
     (benchmark, seed, fault_model); they default sensibly when absent.
     """
-    from fim.analysis.csv_io import injections_field_limit
-    with injections_field_limit():
-        return _consolidate(out_dir, config, campaign_id, expected_count)
-
-
-def _consolidate(out_dir: str, config: Optional[dict],
-                 campaign_id: Optional[str],
-                 expected_count: Optional[int]) -> Tuple[str, dict, int]:
     pattern = os.path.join(out_dir, "injections", "*", "injections.csv")
     rows = []
     headers: list = []
@@ -166,6 +159,7 @@ def _consolidate(out_dir: str, config: Optional[dict],
     # is the same on every filesystem.
     for path in sorted(glob.glob(pattern)):
         try:
+            ensure_injections_field_limit()
             with open(path, newline="") as fh:
                 reader = csv.DictReader(fh)
                 names = list(reader.fieldnames) if reader.fieldnames else None
@@ -564,6 +558,7 @@ def _expected_ids(cfg: dict, expected_count: Optional[int] = None) -> Optional[l
     fl = plan.faultlist_csv
     if fl:
         try:
+            ensure_injections_field_limit()
             with open(fl, newline="") as fh:
                 ids = sorted(int(r["injection_id"]) for r in csv.DictReader(fh))
         except (OSError, csv.Error, KeyError, TypeError, ValueError):
