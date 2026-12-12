@@ -7,7 +7,8 @@ The factor is an instruction budget: a run that commits more than factor x
 the golden's instructions is a hang. A backend that cannot stop a run there
 (gem5, which this core does not hand the budget yet, and real hardware)
 would run without the cutoff, so a campaign that states the factor
-there is refused at setup. No gem5 starts.
+there is refused when its configuration loads, before a golden or a
+station lock, and again at setup. No gem5 starts.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from fim.campaigns.base_campaign import BaseCampaign, CampaignSetupError
 from fim.core.gem5_simulator import Gem5SimulatorController
 from fim.core.hardware_simulator import HardwareSimulatorController
 from fim.core.ovp_simulator import OVPSimulatorController
+from fim.core.qemu_simulator import QEMUSimulatorController
 
 
 class _Campaign(BaseCampaign):
@@ -68,11 +70,10 @@ def _campaign(tmp_path, monkeypatch, **extra):
 ])
 def test_a_gem5_se_campaign_with_the_factor_is_refused(tmp_path, monkeypatch,
                                                       fault_target, extra):
-    campaign = _campaign(tmp_path, monkeypatch, fault_target=fault_target,
-                         hang_icount_factor=2.0, **extra)
     with pytest.raises(CampaignSetupError,
                        match=r"hang_icount_factor: 2\.0 needs a backend that stops a run"):
-        campaign.setup()
+        _campaign(tmp_path, monkeypatch, fault_target=fault_target,
+                  hang_icount_factor=2.0, **extra)
 
 
 def test_a_gem5_se_campaign_without_the_factor_passes_the_check(tmp_path, monkeypatch):
@@ -91,8 +92,10 @@ def test_a_gem5_se_campaign_without_the_factor_passes_the_check(tmp_path, monkey
 
 
 def test_a_backend_without_a_budget_is_refused(tmp_path, monkeypatch):
-    """Hardware, or any staged backend that does not say it enforces a
-    budget, is refused the same way."""
+    """A controller that does not say it enforces a budget is refused at
+    setup too, whatever the configuration check let through."""
+    monkeypatch.setattr("fim.utils.config.refuse_unenforced_budget",
+                        lambda factor, backend: None)
     campaign = _campaign(tmp_path, monkeypatch, hang_icount_factor=1.5)
 
     class Controller:
@@ -109,8 +112,8 @@ def test_a_backend_without_a_budget_is_refused(tmp_path, monkeypatch):
 def test_which_backends_enforce_a_budget(tmp_path, monkeypatch):
     for var in ("FIM_GEM5_IMAGE", "FIM_GEM5_BINARY", "HFIM_RUNTIME", "HFIM_SIM_GEM5"):
         monkeypatch.delenv(var, raising=False)
-    assert HardwareSimulatorController.enforces_instruction_budget.fget(
-        HardwareSimulatorController.__new__(HardwareSimulatorController)) is False
+    assert HardwareSimulatorController.enforces_instruction_budget is False
+    assert QEMUSimulatorController.enforces_instruction_budget is True
     assert OVPSimulatorController.enforces_instruction_budget is True
 
     se = Gem5SimulatorController()
@@ -167,16 +170,17 @@ def test_a_full_system_campaign_with_the_factor_is_refused(tmp_path, monkeypatch
     }))
     monkeypatch.setattr(sys.modules[__name__], "_gem5_paths", lambda root: {})
     (tmp_path / "trace.json").write_text(json.dumps({"total_instructions": 1000}))
-    campaign = _campaign(tmp_path, monkeypatch, hang_icount_factor=2.0, gem5_platform="d1",
-                         simulator="hfim-sim-gem5@23.2.0", simulator_manifest=str(manifest),
-                         runtime="docker", num_workers=workers, num_injections=2)
     with pytest.raises(CampaignSetupError, match="hang_icount_factor: 2.0"):
-        campaign.setup()
+        _campaign(tmp_path, monkeypatch, hang_icount_factor=2.0, gem5_platform="d1",
+                  simulator="hfim-sim-gem5@23.2.0", simulator_manifest=str(manifest),
+                  runtime="docker", num_workers=workers, num_injections=2)
 
 
-def test_a_refused_hardware_campaign_leaves_the_station_free(tmp_path, monkeypatch):
-    """The check runs before the backend's setup, so a refused hardware
-    campaign never takes the station lock or connects the board."""
+@pytest.mark.parametrize("refused_at", ["load", "setup"])
+def test_a_refused_hardware_campaign_leaves_the_station_free(tmp_path, monkeypatch, refused_at):
+    """Both checks run before the backend's setup (the configuration check
+    first, the campaign's at setup), so a refused hardware campaign never
+    takes the station lock or connects the board."""
     from pathlib import Path
 
     from fim.campaigns.register_campaign import RegisterCampaign
@@ -202,14 +206,21 @@ def test_a_refused_hardware_campaign_leaves_the_station_free(tmp_path, monkeypat
                                              console_factory=lambda spec: NullConsole(),
                                              sleep=clock.sleep, clock=clock)
     monkeypatch.setattr(fim.core, "create_simulator_controller", lambda config: controller)
-    campaign = RegisterCampaign(str(path))
-    monkeypatch.setattr(campaign, "_bind_golden", lambda: None)
-    monkeypatch.setattr(campaign, "_golden_dir", lambda: fixture["golden"])
-    try:
+    if refused_at == "load":
         with pytest.raises(CampaignSetupError, match="hang_icount_factor"):
-            with campaign:
-                pass
-        with StationLock(station):
-            pass
-    finally:
-        campaign.teardown()
+            RegisterCampaign(str(path))
+    else:
+        monkeypatch.setattr("fim.utils.config.refuse_unenforced_budget",
+                            lambda factor, backend: None)
+        campaign = RegisterCampaign(str(path))
+        monkeypatch.setattr(campaign, "_bind_golden", lambda: None)
+        monkeypatch.setattr(campaign, "_golden_dir", lambda: fixture["golden"])
+        try:
+            with pytest.raises(CampaignSetupError, match="hang_icount_factor"):
+                with campaign:
+                    pass
+        finally:
+            campaign.teardown()
+    assert (board.log.count("connect"), board.log.count("load")) == (0, 0)
+    with StationLock(station):
+        pass
