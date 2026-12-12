@@ -1,0 +1,91 @@
+# SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
+# SPDX-License-Identifier: MIT
+
+"""What a run reads about its own QEMU launch belongs to that launch.
+
+- The output readers poll their pipes: select() refuses a descriptor at or
+  above FD_SETSIZE, which a worker with many open files hands QEMU, and the
+  reader then ended with nothing read while the run took the empty output
+  as complete. A reader that ends on an error now leaves the output
+  incomplete.
+- A hang cutoff is read from this launch's stderr, marker and stop witness,
+  never from a -D log: workers can share that file (one run took another's
+  cutoff), QEMU expands a %d in its name, and under Docker it can be
+  private to the container.
+- A resume is answered by the result record carrying its MI token: a late
+  ^running for an earlier fire-and-forget continue, read in the same batch
+  as a ^error for this one, no longer hides the rejection.
+"""
+
+import os
+import re
+import resource
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from fim.campaigns.base_campaign import CampaignExecutionError
+from fim.core.gdb_controller import GDBController, GDBError
+from fim.core.qemu_controller import QEMUController
+
+
+def _qemu(tmp_path, extra_args=()):
+    elf = tmp_path / "p.elf"
+    elf.write_bytes(b"\x7fELF")
+    q = QEMUController(elf_path=str(elf), qemu_binary="/opt/qemu/bin/qemu-system-riscv64",
+                       docker_image="img", plugin_path="/opt/qemu/lib/libicount_breakpoint.so",
+                       extra_args=list(extra_args), working_dir=str(tmp_path))
+    q._build_qemu_command()  # as start() does: it reads the -d and -D arguments
+    return q
+
+
+# ---- C1: descriptors above FD_SETSIZE -------------------------------------
+
+HIGH_FD = 1500
+
+
+@pytest.fixture
+def high_fd_limit():
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    want = HIGH_FD + 64
+    if hard != resource.RLIM_INFINITY and hard < want:
+        pytest.skip(f"RLIMIT_NOFILE hard limit {hard} is below {want}")
+    if soft == resource.RLIM_INFINITY or soft >= want:
+        yield
+        return
+    resource.setrlimit(resource.RLIMIT_NOFILE, (want, hard))
+    try:
+        yield
+    finally:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+
+
+def test_a_pipe_above_fd_setsize_is_read_to_its_end(tmp_path, high_fd_limit):
+    r, w = os.pipe()
+    os.dup2(r, HIGH_FD)
+    os.close(r)
+    os.write(w, b"ready\nDMR MISMATCH\n")
+    os.close(w)
+    q = _qemu(tmp_path)
+    sink = []
+    with os.fdopen(HIGH_FD, "rb", buffering=0) as stream:
+        q._pump_lines(stream, sink)
+    assert sink == ["ready\n", "DMR MISMATCH\n"]
+    assert q._reader_errors == []
+
+
+def test_a_reader_that_fails_leaves_the_output_incomplete(tmp_path):
+    q = _qemu(tmp_path)
+    q._reader_errors = []
+    r, w = os.pipe()
+    os.close(w)
+    stream = os.fdopen(r, "rb", buffering=0)
+    os.close(r)  # the descriptor is gone under the reader
+    try:
+        q._pump_lines(stream, [], wake_fd=None)
+    finally:
+        try:
+            stream.close()
+        except OSError:
+            pass
+    assert q._join_readers(deadline=0) is False
