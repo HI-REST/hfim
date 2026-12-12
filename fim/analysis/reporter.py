@@ -104,8 +104,18 @@ class CampaignReporter:
             self._load_metadata()
             self._load_injections()
 
-            # Extract statistics from metadata
-            self.statistics = self.metadata.get('statistics', {})
+            # The outcome counts come from injections.csv, the rows the
+            # report shows: metadata written by an older HFIM (or an older
+            # consolidator) lists only the outcomes it knew and stores
+            # percentages over every row. The other statistics (DMR
+            # effectiveness, sampling) stay as stored.
+            self.statistics = dict(self.metadata.get('statistics', {}))
+            if self.statistics and self.injections and 'outcome' in self.injections[0]:
+                from fim.analysis.classifier import outcome_statistics
+                recount = outcome_statistics(
+                    (row.get('outcome') or 'unknown').strip() for row in self.injections)
+                recount.pop('dmr_effectiveness', None)
+                self.statistics.update(recount)
 
             # Generate HTML report
             html_content = self._render_html()

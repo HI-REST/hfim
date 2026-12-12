@@ -64,3 +64,29 @@ def test_html_legacy_percentages_match_displayed_denominator(tmp_path):
     card = [line.strip() for line in html.splitlines() if "% of 1 valid" in line]
     print("legacy report silicon card:", card)
     assert "50.0% of 1 valid runs" not in html
+
+
+def test_legacy_qemu_fleet_report_displays_both_rows(tmp_path):
+    # These are the statistics and CSV columns emitted by the v1.2
+    # consolidator (8132673e) for these two QEMU register rows.
+    out = tmp_path / "fleet"
+    out.mkdir()
+    stats = {"total": 2, "masked": {"count": 1, "percentage": 50.0}}
+    for name in ("sdc", "detected", "crash", "timeout", "unknown"):
+        stats[name] = {"count": 0, "percentage": 0.0}
+    (out / "metadata.json").write_text(json.dumps({"campaign_id": "fleet", "statistics": stats}))
+    with (out / "injections.csv").open("w", newline="") as stream:
+        csv.writer(stream).writerows([
+            ["injection_id", "target_type", "target_name", "outcome"],
+            [1, "register", "x10", "masked"],
+            [2, "register", "x10", "infrastructure_failure"],
+        ])
+    report = Path(CampaignReporter("fleet", str(tmp_path)).generate_report()).read_text()
+    labels, values = (json.loads(re.search(rf"const chart{name} = (\[.*?\]);", report)[1])
+                      for name in ("Labels", "Values"))
+    chart = dict(zip(labels, values))
+    percentages = re.findall(r'class="stat-percentage">([^<]+)', report)
+    print("two archived QEMU rows, rendered chart and percentages:", chart, percentages)
+    assert chart == {"MASKED": 1, "INFRASTRUCTURE_FAILURE": 1}
+    assert any(re.fullmatch(r"100(?:\.0+)?% of 1 valid runs?", p) for p in percentages)
+    assert any(re.fullmatch(r"50(?:\.0+)?% of 2 runs", p) for p in percentages)
