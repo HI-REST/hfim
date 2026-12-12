@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, Mapping, Optional, Tuple
@@ -310,17 +311,22 @@ def _guest_output(simulator) -> Dict[str, Any]:
           option: --guest-output
           files: [guest_stdout.txt, guest_stderr.txt]
 
-    Nothing when the package declares none."""
+    Nothing when the package declares none (no guest_output key). Anything
+    else is a ValueError naming guest_output: null, an option that is not
+    a long option name (--guest-output, not --), files that are not a
+    non-empty list of distinct plain file names (not ".", "..", or a path)."""
     raw = getattr(simulator, "raw", None) or {}
-    declared = raw.get("guest_output")
-    if declared is None:
+    if "guest_output" not in raw:
         return {}
+    declared = raw["guest_output"]
     name = getattr(simulator, "name", "simulator")
     option = declared.get("option") if isinstance(declared, dict) else None
     files = declared.get("files") if isinstance(declared, dict) else None
-    if (not isinstance(option, str) or not option.startswith("--")
+    if (not isinstance(option, str) or not re.fullmatch(r"--[A-Za-z0-9][-A-Za-z0-9_]*", option)
             or not isinstance(files, list) or not files
-            or not all(isinstance(f, str) and f and "/" not in f for f in files)):
+            or len(set(map(repr, files))) != len(files)
+            or not all(isinstance(f, str) and f not in ("", ".", "..")
+                       and "/" not in f and "\\" not in f for f in files)):
         raise ValueError(
             f"{name} manifest: guest_output must be a mapping with option (a "
             f"command-line option, such as --guest-output) and files (a list of "
