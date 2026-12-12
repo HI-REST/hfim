@@ -592,6 +592,49 @@ def test_a_crash_pattern_in_a_run_without_a_fault_is_not_a_crash(tmp_path, monke
                             uart="fatal: input did not arrive\n")
         assert _classify(landed, rows) == ["crash"] * 2, workers
 
+def test_a_silent_image_matches_its_silent_golden(tmp_path, monkeypatch):
+    """An image that prints nothing: the golden's output and the run's are
+    both the empty UART, never gem5's own lines."""
+    for workers in (1, 2):
+        run_dir = tmp_path / f"w{workers}"
+        run_dir.mkdir()
+        rows, _ = _campaign(run_dir, monkeypatch, workers, uart="")
+        assert [r.uart_output for r in rows] == ["", ""]
+        assert _classify(run_dir, rows, golden_output="") == ["masked"] * 2, workers
+
+def test_the_se_route_compares_the_same_stream_in_golden_and_run(tmp_path):
+    """Without a simout, neither run has a guest output of its own: the
+    golden and the injection are compared alike, never the injection's
+    gem5 console against an empty golden."""
+    controller = GEM5Controller(gem5_binary=str(tmp_path / "gem5.opt"),
+                                inject_config="/tmp/fim_inject.py",
+                                golden_config="/tmp/fim_golden.py",
+                                memory_size="256MB", timeout_seconds=60)
+
+    def fake(self, config_script, outdir, extra_args, timeout, volume_mounts=None):
+        from pathlib import Path
+        Path(outdir).mkdir(parents=True, exist_ok=True)
+        (Path(outdir) / "stats.txt").write_text("simInsts 20\n")
+        if any(a.startswith("--fault-mask") for a in extra_args):
+            (Path(outdir) / "injection_report.json").write_text(json.dumps(
+                {"fault_mask": "0x1", "mask_source": "explicit", "instruction_count": 10}))
+        return SimpleNamespace(returncode=0, stdout="answer=42\n", stderr=""), False, 0.1
+
+    spec = FaultSpec(target_type="register", target_name="a0", fault_mask=1,
+                     fault_model="bit_flip", instruction_count=10)
+    with patch.object(GEM5Controller, "_run_subprocess", fake):
+        golden = controller.run_golden("/tmp/elf", 0, str(tmp_path / "golden"),
+                                       checkpoint_at_end=False)
+        run = controller.run_injection(benchmark_elf="/tmp/elf", checkpoint_dir="",
+                                       fault_spec=spec,
+                                       output_dir=str(tmp_path / "injection_0001"))
+    assert run.output == golden.output
+    from fim.analysis.classifier import OutcomeClassifier
+    outcome = OutcomeClassifier(golden_output=golden.output).classify(
+        run.timed_out, run.crashed, run.output, run.error_message, run.exit_code,
+        completed=run.completed)
+    assert outcome == Outcome.MASKED
+
 def test_a_budget_that_rounds_to_no_instruction_is_refused(tmp_path, monkeypatch):
     import pytest
     from fim.campaigns.base_campaign import CampaignSetupError

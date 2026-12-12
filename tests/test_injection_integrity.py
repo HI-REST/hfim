@@ -31,8 +31,9 @@ from fim.scripts.run_campaign import CampaignRunner
 
 def _fake_gem5(tmp_path: Path, *, icount_skew: int = 0, mask=None,
                exit_status: int = 0, output: str = "OK", stderr: str = "") -> Path:
-    """A gem5 stand-in: writes stats.txt and injection_report.json next to
-    --injection-report. Like FIMController, the fault lands at the first
+    """A gem5 stand-in: writes stats.txt, injection_report.json and the
+    guest's output (simout, the stream HFIM compares) next to
+    --injection-report; `output` also goes to gem5's console. Like FIMController, the fault lands at the first
     committed instruction at or after the requested one, never before the
     first instruction (1) or the warmup; icount_skew moves it further. The
     report echoes the requested mask (or `mask` when given). A memory fault's
@@ -48,6 +49,8 @@ if report:
     os.makedirs(out, exist_ok=True)
     with open(os.path.join(out, 'stats.txt'), 'w') as fh:
         fh.write('simInsts 20\\n')
+    with open(os.path.join(out, 'simout'), 'w') as fh:
+        fh.write({output!r})
     mask = {mask!r}
     if mask is None:
         mask = int(args['fault-mask'])
