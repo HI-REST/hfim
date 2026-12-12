@@ -412,6 +412,14 @@ class FaultlistBuilder:
         """The bytes [start, end) of the memory target that belong to
         target_core `core`, when the target splits into `slices` equal
         slices of whole accesses."""
+        lo, width = self._slice_geometry(slices)
+        start = lo + self._slice_of(core, slices) * width
+        return start, start + width
+
+    def _slice_geometry(self, slices: int) -> Tuple[int, int]:
+        """Where the slices of the memory target start and how wide each
+        is, refusing a target that does not split into `slices` equal
+        slices of whole accesses."""
         lo = getattr(self._campaign, '_memory_start', None)
         hi = getattr(self._campaign, '_memory_end', None)
         if lo is None or hi is None:
@@ -433,9 +441,7 @@ class FaultlistBuilder:
                 f"memory_per_core: the target is {size} bytes, which does not "
                 f"split into {slices} equal slices (one per hart) of whole "
                 f"{access}-byte accesses")
-        width = size // slices
-        start = lo + self._slice_of(core, slices) * width
-        return start, start + width
+        return lo, size // slices
 
     def _memory_slice_count(self) -> int:
         """How many per-hart slices a memory_per_core target splits into:
@@ -451,6 +457,40 @@ class FaultlistBuilder:
                 replace(board_settings(self._config), target_core=None)))
         except ValueError as e:
             raise CampaignSetupError(str(e)) from e
+
+    def _fault_slice(self, fault: FaultSpec, address: int,
+                     slices: int) -> Tuple[int, int, str]:
+        """The slice a memory_per_core fault must lie in, and its name.
+
+        The hart is the row's target_core or, left blank, the one the run
+        injects on (injection_core: the first the config allows). It must
+        be a hart of the cluster. Its slice follows the program's CPU-to-hart
+        map as the draw does. When the golden could not read that map
+        (cpu_harts_unread) a drawn fault is refused, but an explicit row
+        keeps its address, as on main: which slice is the hart's is not
+        known, so the access must lie inside one whole slice, never across
+        two."""
+        from fim.campaigns.base_campaign import injection_core
+        core = fault.target_core
+        if core is None:
+            try:
+                core = injection_core(self._config, None)
+            except ValueError as e:
+                raise CampaignSetupError(str(e)) from e
+        if not 0 <= int(core) < slices:
+            raise CampaignSetupError(
+                f"memory_per_core: target_core {core} is not a hart of the "
+                f"cluster, whose target splits into {slices} slices "
+                f"(target_core 0-{slices - 1})")
+        if getattr(self._campaign, 'cpu_harts_unread', None):
+            lo, width = self._slice_geometry(slices)
+            index = min(max((address - lo) // width, 0), slices - 1)
+            start = lo + index * width
+            return start, start + width, (
+                f"one slice of the target (slice {index}; the CPU-to-hart map "
+                f"was not read, so target_core {core}'s own slice is not known)")
+        lo, hi = self._core_slice(int(core), slices)
+        return lo, hi, f"the slice of target_core {core}"
 
     def check_memory_fault(self, fault: FaultSpec, where: str) -> None:
         """Refuse a memory fault the backends would write outside its target.
@@ -479,9 +519,8 @@ class FaultlistBuilder:
             return
         what = "the memory target"
         slices = self._memory_slice_count()
-        if slices and fault.target_core is not None:
-            lo, hi = self._core_slice(fault.target_core, slices)
-            what = f"the slice of target_core {fault.target_core}"
+        if slices:
+            lo, hi, what = self._fault_slice(fault, address, slices)
         if not (lo <= address and address + access <= hi):
             raise CampaignSetupError(
                 f"{where}: the {access}-byte memory fault at 0x{address:x} "
@@ -508,6 +547,10 @@ class FaultlistBuilder:
             raise CampaignSetupError(
                 f"memory_per_core: the program has {len(cpu_harts)} CPUs "
                 f"(fim_cpu_hart) but the target splits into {slices} slices")
+        if not 0 <= core < len(ids):
+            raise CampaignSetupError(
+                f"memory_per_core: target_core {core} is not a hart of cluster "
+                f"{self._plan.target_cluster}, which has {len(ids)}")
         if ids[core] not in cpu_harts:
             raise CampaignSetupError(
                 f"memory_per_core: hart {ids[core]} (target_core {core}) runs none "
