@@ -50,7 +50,7 @@ The `results:` block of the campaign controls the per-injection files:
 | `results.save_observable_state` | `true` | `state.json` for `sdc` injections |
 | `results.cleanup_injections` | `false` | delete `injections/` after `injections.csv` and `report.tsv` are written |
 
-These keys are read only under `results:`. Any other key in the block, and any of them at the top level of the campaign file, is refused before the campaign starts.
+These keys are read only under `results:`. Any other key in the block, except an annotation starting with `x_`, and any of them at the top level of the campaign file, is refused before the campaign starts.
 
 ## injections.csv
 
