@@ -286,11 +286,35 @@ def gem5_launch(config: Mapping[str, Any], simulator=None,
     )
 
 
+# The options that say which fault a gem5 run injects. HFIM sets them from
+# the fault itself (GEM5Controller.run_injection); one more in gem5_args
+# would come later on the command line and win, so the run would inject a
+# fault other than the one injections.csv records.
+FAULT_OPTIONS = (
+    "--fault-type", "--fault-target", "--fault-mask", "--fault-model",
+    "--fault-size", "--inject-at-instr", "--warmup-instr", "--injection-report",
+    "--cache-set", "--cache-way", "--cache-byte", "--cache-valid-pick",
+    "--dram-seed", "--ruby-target-addr",
+)
+
+
 def _gem5_args(config: Mapping[str, Any]) -> Tuple[str, ...]:
-    """The campaign's gem5_args: a list of strings, each one argument."""
+    """The campaign's gem5_args: a list of strings, each one argument, none
+    of them an option that defines the fault (FAULT_OPTIONS)."""
     value = config.get("gem5_args") or []
     if isinstance(value, str) or not all(isinstance(a, str) for a in value):
         raise ValueError("gem5_args must be a list of strings, one argument each")
+    for arg in value:
+        name = arg.split("=", 1)[0]
+        # argparse takes any unambiguous prefix of an option, so a prefix
+        # names the option too.
+        taken = [o for o in FAULT_OPTIONS
+                 if name.startswith("--") and len(name) > 2 and o.startswith(name)]
+        if taken:
+            raise ValueError(
+                f"gem5_args {arg!r} sets {taken[0]}, which HFIM sets from each "
+                "fault of the faultlist; state the fault in the campaign "
+                "(faultlist, memory_access_size, fault_model, ...) instead")
     return tuple(value)
 
 
