@@ -5082,8 +5082,8 @@ class BaseCampaign(ABC):
         "released" when the campaign released its hold in time or "expired"
         when the hold ran out (the vCPU ran on), and "overshot <n>" when an
         instruction after the one that fired started before the pause took
-        effect ("overshot pc_hit <n>" when the vCPU a PC-hit fired on reached
-        the PC again). A stop is good only on fired + released with neither of the
+        effect ("overshot pc_hit <n>" when the PC of a PC-hit was hit again,
+        on any vCPU, the hit count spanning them all). A stop is good only on fired + released with neither of the
         others: a missing record, a missing file or a record the plugin
         says it could not write is an unverified stop, never a good one.
         With precise stops off for this run (the HFIM_NO_ONE_INSN_PER_TB
@@ -5125,8 +5125,8 @@ class BaseCampaign(ABC):
             return
         at = overshot[-1] if len(overshot) > 1 else "?"
         if len(overshot) > 2 and overshot[1] == "pc_hit":
-            # The vCPU the PC-hit fired on reached the PC again: the pause
-            # came after the hit, not at a block end, whatever the
+            # The PC was hit again after the drawn hit, on any vCPU: the
+            # pause came after the hit, not at a block end, whatever the
             # precision setting.
             raise CampaignExecutionError(
                 f"infrastructure failure: stop off target at {what}: the "
