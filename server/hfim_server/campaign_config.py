@@ -37,9 +37,18 @@ def is_gem5(cfg: Mapping[str, Any]) -> bool:
 
 def job_granularity(cfg: Mapping[str, Any]) -> str:
     """"injections" when core runs one injection of this campaign's backend
-    per --inject-index, else "campaign" (one Job runs the whole campaign)."""
-    from fim.core import job_granularity as core_granularity  # noqa: PLC0415
-    return core_granularity(dict(cfg))
+    per --inject-index, else "campaign" (one Job runs the whole campaign).
+
+    A core whose JOB_GRANULARITY does not name "qemu" predates the table
+    that names every backend (1.18.2 and earlier): it defaulted unnamed
+    backends to "injections", while its run_single_index runs QEMU only.
+    With such a core, only QEMU gets Injection Jobs."""
+    import fim.core as core  # noqa: PLC0415
+    if "qemu" not in getattr(core, "JOB_GRANULARITY", {}):
+        from fim.campaigns.campaign_view import campaign_spec  # noqa: PLC0415
+        backend = campaign_spec(dict(cfg)).backend
+        return "injections" if backend == "qemu" else "campaign"
+    return core.job_granularity(dict(cfg))
 
 
 def is_sampled(cfg: Mapping[str, Any]) -> bool:
