@@ -285,7 +285,7 @@ def test_cache_set_and_way_are_checked_against_the_cache_gem5_is_given(repo):
     with pytest.raises(CampaignExecutionError, match=r"cache_set=200 .*n_sets=128"):
         _cache_campaign(repo, cache_set=200)
     # The campaign's own L1D is what gem5 builds, so it is what is checked.
-    _cache_campaign(repo, cache_set=200, cache_config={"l1d_size": "64kB"})
+    _cache_campaign(repo, cache_set=200, cache_way=0, cache_config={"l1d_size": "64kB"})
     with pytest.raises(CampaignExecutionError,
                        match=r"cache_way=3 .*the campaign's cache_config over board.yaml"):
         _cache_campaign(repo, cache_way=3, cache_config={"l1d_assoc": 2})
