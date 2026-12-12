@@ -101,3 +101,16 @@ def test_campaign_loop_hands_the_hit_instance_over(make_controller, station):
     assert [r.hit_instance for r in results] == [0, 3]
     assert all(r.completed for r in results)
     ctrl.cleanup()
+
+
+def test_a_row_pc_of_zero_is_not_replaced_by_the_configured_pc(make_controller, station):
+    """Only a row that names no PC takes inject_at_symbol / inject_at_addr;
+    an explicit 0 is the row's PC, not a missing one."""
+    ctrl, _, _ = _pc_controller(make_controller, station)
+    ctrl.prepare_injection(MagicMock(hit_instance=0))
+    ctrl.inject_register_fault("t6", 1 << 2, instruction_count=0)
+    assert ctrl.continue_and_wait(timeout=10).stats["injection_report"]["pc"] == "0x0"
+    ctrl.prepare_injection(MagicMock(hit_instance=0))
+    ctrl.inject_register_fault("t6", 1 << 2)
+    assert ctrl.continue_and_wait(timeout=10).stats["injection_report"]["pc"] == hex(LOOP)
+    ctrl.cleanup()

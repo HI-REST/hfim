@@ -327,3 +327,49 @@ def test_batch_reads_the_rejection_from_the_message_too(tmp_path, monkeypatch):
     runner.classifier = OutcomeClassifier(golden_output="OK")
     runner._apply_classification([r])
     assert r.outcome == "infrastructure_failure"
+
+
+# -- round 3 ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("workers", [1, 2], ids=["serial", "parallel"])
+def test_an_explicit_instant_zero_is_kept_on_a_memory_row(tmp_path, monkeypatch, workers):
+    """inject_at_instruction is the fallback for a row that names no instant.
+    A memory row that names 0 keeps 0 on every path, so serial and parallel
+    reach the same verdict (no fault lands before the first instruction)."""
+    campaign, path = _campaign(tmp_path, monkeypatch, workers=workers,
+                               fault_target="memory", icounts=(0, 5),
+                               extra={"inject_at_instruction": 7,
+                                      "memory_access_size": 1,
+                                      "target_types": ["memory"],
+                                      "memory_start": 0x80001000,
+                                      "memory_end": 0x80002000})
+    for fs, addr in zip(campaign.faultlist, ("0x80001000", "0x80001001")):
+        fs.target_name = addr
+    results = campaign._run_gem5_campaign()
+    assert _classify(path, campaign, results) == ["infrastructure_failure", "masked"]
+    assert "disagrees with the faultlist instruction_count 0" in results[0].error_message
+
+
+@pytest.mark.parametrize("stage", ["register", "memory", "cache", "ultra"])
+def test_only_a_missing_instant_takes_inject_at_instruction(tmp_path, monkeypatch, stage):
+    """The four gem5 staging calls: None (no instant given) takes the
+    configured inject_at_instruction, an explicit 0 stays 0."""
+    campaign, _ = _campaign(tmp_path, monkeypatch, workers=1,
+                            extra={"inject_at_instruction": 7})
+    sim = campaign._sim_controller
+
+    def staged(given):
+        if stage == "register":
+            sim.inject_register_fault("x10", 1, instruction_count=given)
+        elif stage == "memory":
+            sim.inject_memory_fault(0x1000, 1, size=1, instruction_count=given)
+        elif stage == "cache":
+            sim.inject_cache_fault("l1d", {"fault_mask": 1, "instruction_count": given})
+        else:
+            sim.inject_ultra_fault("rob", {"instruction_count": given})
+        return sim.pending_fault.instruction_count
+
+    assert staged(None) == 7
+    assert staged(0) == 0
+    assert staged(5) == 5
