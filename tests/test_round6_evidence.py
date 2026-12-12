@@ -154,6 +154,25 @@ def test_the_exact_path_budgets_for_every_hit(campaign, monkeypatch, exact):
         assert timeout < 200000 * EXACT_STOP_SECONDS_PER_HIT
 
 
+@pytest.mark.parametrize("pc_hit", (True, False))
+def test_a_machine_that_exits_during_the_pause_is_an_off_target_pc_hit_stop(
+        campaign, tmp_path, pc_hit):
+    # The plugin holds the hart that took hit K; another hart runs the
+    # program to its end and QEMU exits while the QMP stop is on its way.
+    trigger = tmp_path / "fim_pc_x.trigger"
+    trigger.write_text("pc_hit 12000\n")
+    campaign._pc_trigger_path = str(trigger) if pc_hit else None
+    campaign._stop_witness_path = None
+    campaign.qemu.pause_vm.side_effect = OSError("[Errno 104] Connection reset by peer")
+    campaign.qemu.get_exit_status.side_effect = [(False, None), (True, 0)]
+    with pytest.raises(CampaignExecutionError) as e:
+        campaign._run_to_plugin_trigger(str(trigger), 2, "hit 12000 of 0x800000a0")
+    if pc_hit:
+        assert "stop off target" in str(e.value) and "exited (code=0)" in str(e.value)
+    else:
+        assert str(e.value).startswith("Program exited (code=0) between trigger and pause")
+
+
 def test_an_empty_stop_path_column_is_pruned():
     from fim.analysis.consolidate import prune_empty_columns
     rows = [InjectionResult(1, 0, "register", "x1", 0, 1, 0).to_dict()]
