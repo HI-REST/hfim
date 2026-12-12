@@ -103,11 +103,11 @@ def _bits(fault):
 
 @pytest.mark.parametrize("backend", ["qemu", "gem5", "hardware"])
 @pytest.mark.parametrize("size", [1, 4])
-def test_a_wide_bit_width_draws_only_bits_of_the_access(tmp_path, backend, size):
-    campaign = _memory_campaign(tmp_path, backend, bit_width=64, memory_access_size=size)
-    faults = campaign.build_faultlist()
-    assert all(0 <= b < 8 * size for f in faults for b in _bits(f)), \
-        sorted({b for f in faults for b in _bits(f)})
+def test_a_wide_bit_width_is_refused_not_drawn(tmp_path, backend, size):
+    # A stated bit_width cannot widen a memory fault past its access: the
+    # campaign stops at load, it never draws (or records) such a width.
+    with pytest.raises(CampaignSetupError, match="wider than a memory fault"):
+        _memory_campaign(tmp_path, backend, bit_width=64, memory_access_size=size)
 
 
 def test_a_narrower_bit_width_still_narrows_the_memory_draw(tmp_path):
@@ -137,20 +137,16 @@ def test_a_gem5_write_outside_the_access_is_an_infrastructure_failure(tmp_path, 
     assert _report(tmp_path, pending, 0, 1 << 3) is None
 
 
-def test_the_loader_warning_says_what_a_wide_bit_width_does(tmp_path):
-    from fim.utils.config import load_config
+def test_the_loader_says_what_a_wide_bit_width_does(tmp_path):
+    from fim.utils.config import ConfigValidationError, load_config
     path = tmp_path / "c.yaml"
     path.write_text(yaml.safe_dump(dict(
         benchmark="example", seed=7, num_injections=5, timeout=5,
         fault_target="memory", fault_model="single_bit_flip",
         memory_start=4096, memory_end=8192, memory_access_size=4, bit_width=64)))
-    with warnings.catch_warnings(record=True) as seen:
-        warnings.simplefilter("always")
+    with pytest.raises(ConfigValidationError) as e:
         load_config(str(path))
-    text = " ".join(str(w.message) for w in seen if "bit_width" in str(w.message))
-    assert text, "no bit_width warning"
-    assert "dropped" not in text and "one-byte" not in text, text
-    assert "0-31" in text and "memory_access_size" in text, text
+    assert "0-31" in str(e.value) and "memory_access_size" in str(e.value), e.value
 
 
 def test_no_warning_when_bit_width_fits_the_access(tmp_path):
@@ -503,7 +499,8 @@ def test_an_injector_that_does_not_report_its_size_is_rejected(tmp_path, stub_ge
 
 @pytest.mark.parametrize("arg", ["--fault-size=8", "--fault-target=0x1008", "--fault-targ=0x1008",
                                  "--fault-mask=4", "--inject-at-instr=5", "--fault-model",
-                                 "--cache-byte=3", "--dram-seed=1"])
+                                 "--cache-byte=3", "--dram-seed=1",
+                                 "--fault-persistence=permanent"])
 def test_gem5_args_that_define_the_fault_are_refused(arg):
     from fim.core.gem5_launch import _gem5_args
     with pytest.raises(ValueError, match="HFIM sets from each fault"):
@@ -587,16 +584,14 @@ def test_an_empty_address_replays_only_where_the_fallback_is_asked_for(tmp_path)
 
 # -- Nits -------------------------------------------------------------------------
 
-def test_a_memory_campaign_bit_width_is_capped_at_the_access(tmp_path):
-    from fim.utils.config import ConfigValidationError, derived_bit_width, validate_config
-    config = dict(fault_target="memory", target_types=["memory"], memory_access_size=1,
-                  bit_width=64)
-    assert derived_bit_width(config) == 8
-    assert derived_bit_width(dict(config, target_types=["memory", "register"])) == 64
+def test_multi_bit_count_is_checked_against_the_access():
+    from fim.utils.config import ConfigValidationError, validate_config
+    config = dict(benchmark="example", seed=1, num_injections=1, timeout=5,
+                  fault_target="memory", target_types=["memory"], memory_access_size=1,
+                  memory_start=4096, memory_end=8192, fault_model="single_bit_flip",
+                  multi_bit_count=10)
     with pytest.raises(ConfigValidationError, match="multi_bit_count=10 exceeds"):
-        validate_config(dict(config, benchmark="example", seed=1, num_injections=1,
-                             timeout=5, memory_start=4096, memory_end=8192,
-                             fault_model="single_bit_flip", multi_bit_count=10))
+        validate_config(config)
 
 
 def test_a_register_fault_naming_a_bit_twice_is_not_injected(tmp_path):
@@ -649,3 +644,108 @@ def test_the_random_dram_snippet_of_the_manual_is_a_valid_campaign(tmp_path):
         validate_config(base)
     with pytest.raises(ConfigValidationError, match="memory_end is required"):
         validate_config(dict(base, memory_random_fallback=True, memory_start=4096))
+
+
+# == Round 3 =================================================================
+
+def _memory_config(**extra):
+    config = dict(benchmark="example", seed=1, num_injections=1, timeout=5,
+                  fault_target="memory", target_types=["memory"],
+                  fault_model="single_bit_flip", memory_start=4096, memory_end=8192)
+    config.update(extra)
+    return config
+
+
+# -- R2-CORE-1: an explicit bit_width is validated, never clamped --------------
+
+@pytest.mark.parametrize("width,size", [(12, 1), (48, 4), (128, 1), (999, 8)])
+def test_an_invalid_bit_width_is_refused_on_a_memory_campaign(tmp_path, width, size):
+    from fim.utils.config import ConfigValidationError, load_config, validate_config
+    config = _memory_config(bit_width=width, memory_access_size=size)
+    with pytest.raises(ConfigValidationError, match=r"bit_width must be one of \[8, 16, 32, 64\]"):
+        validate_config(config)
+    path = tmp_path / "c.yaml"
+    path.write_text(yaml.safe_dump(config))
+    with pytest.raises(ConfigValidationError, match="bit_width must be one of"):
+        load_config(str(path))
+
+
+@pytest.mark.parametrize("width,size", [(16, 1), (64, 1), (64, 4)])
+def test_a_bit_width_wider_than_a_memory_only_campaigns_access_is_refused(width, size):
+    from fim.utils.config import ConfigValidationError, validate_config
+    with pytest.raises(ConfigValidationError, match="wider than a memory fault"):
+        validate_config(_memory_config(bit_width=width, memory_access_size=size))
+
+
+def test_a_bit_width_inside_the_access_is_kept_as_written(tmp_path):
+    from fim.utils.config import derived_bit_width, load_config, validate_config
+    validate_config(_memory_config(bit_width=8, memory_access_size=4))
+    assert derived_bit_width(_memory_config(bit_width=8, memory_access_size=4)) == 8
+    assert derived_bit_width(_memory_config(memory_access_size=4)) == 32
+    path = tmp_path / "c.yaml"
+    path.write_text(yaml.safe_dump(_memory_config(bit_width=16, memory_access_size=2)))
+    assert load_config(str(path))["bit_width"] == 16
+
+
+# -- R2-CORE-2: the per-core slice of a replayed row ---------------------------
+
+@pytest.mark.parametrize("core,address", [(2, "0x1010"), (-1, "0xff8"), (5, "0x1000")])
+def test_a_replayed_row_naming_no_hart_of_the_cluster_is_refused(tmp_path, core, address):
+    csv_path = tmp_path / "faults.csv"
+    _write_faultlist(csv_path, [FaultSpec(0, 50, "memory", address, 3, target_core=core)])
+    campaign = _per_core(tmp_path, csv_path, 4096, 4112)
+    with pytest.raises(CampaignSetupError, match=f"target_core {core} is not a hart"):
+        campaign.build_faultlist()
+    campaign.cpu_harts = [0, 1]                    # a recorded map: no IndexError either
+    with pytest.raises(CampaignSetupError, match=f"target_core {core} is not a hart"):
+        campaign.build_faultlist()
+
+
+def test_an_unread_hart_map_keeps_an_explicit_replay_row(tmp_path):
+    # OVP: the program publishes fim_cpu_hart, the golden could not read it.
+    csv_path = tmp_path / "faults.csv"
+    lo = 0x800000e0
+    _write_faultlist(csv_path, [FaultSpec(0, 50, "memory", "0x800000f0", 3, target_core=0)])
+    campaign = _per_core(tmp_path, csv_path, lo, lo + 32)
+    campaign.cpu_harts, campaign.cpu_harts_unread = None, "short alias"
+    fault, = campaign.build_faultlist()
+    assert fault.target_name == "0x800000f0"
+    _write_faultlist(csv_path, [FaultSpec(0, 50, "memory", "0x80000100", 3, target_core=0)])
+    with pytest.raises(CampaignSetupError, match="outside one slice of the target"):
+        campaign.build_faultlist()
+
+
+def test_a_blank_target_core_takes_the_hart_the_run_injects_on(tmp_path):
+    csv_path = tmp_path / "faults.csv"
+    _write_faultlist(csv_path, [FaultSpec(0, 50, "memory", "0x1008", 3)])     # core 1's slice
+    campaign = _memory_campaign(tmp_path, memory_start=4096, memory_end=4112,
+                                memory_access_size=4, num_cores=2, target_core=0,
+                                memory_per_core=True, faultlist_csv=str(csv_path),
+                                num_injections=1)
+    with pytest.raises(CampaignSetupError, match="slice of target_core 0"):
+        campaign.build_faultlist()
+    _write_faultlist(csv_path, [FaultSpec(0, 50, "memory", "0x1004", 3)])
+    fault, = campaign.build_faultlist()
+    assert fault.target_name == "0x1004" and fault.target_core is None
+
+
+def test_a_blank_target_core_on_an_unaligned_object_is_refused(tmp_path):
+    csv_path = tmp_path / "faults.csv"
+    _write_faultlist(csv_path, [FaultSpec(0, 50, "memory", "0x1004", 3)])
+    with pytest.raises(CampaignSetupError, match="aligned"):
+        _per_core(tmp_path, csv_path, 4097, 4113).build_faultlist()
+
+
+# -- R2-CORE-3: only gem5 drops the memory range for the random fallback --------
+
+@pytest.mark.parametrize("backend", ["qemu", "hardware", None])
+def test_the_random_fallback_needs_a_range_on_a_backend_without_it(backend):
+    from fim.utils.config import ConfigValidationError, validate_config
+    config = _memory_config(memory_random_fallback=True)
+    del config["memory_start"], config["memory_end"]
+    if backend:
+        config["simulator_backend"] = backend
+    with pytest.raises(ConfigValidationError, match="memory_start is required"):
+        validate_config(config)
+    for gem5 in ("gem5", "gem5-ruby"):
+        validate_config(dict(config, simulator_backend=gem5))

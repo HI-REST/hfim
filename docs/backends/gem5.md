@@ -153,7 +153,7 @@ The keys below are read only by the gem5 backend. Keys common to every backend: 
 | `warmup_instructions` | committed instructions before the injection window opens | `0` |
 | `fault_persistence` | `transient`: written once; `permanent`: re-applied every cycle | `transient` |
 | `gem5_platform` | `se`, or a platform the package ships scripts for: `d1` | `se` |
-| `gem5_args` | list of strings appended last to every golden and injection command. An option that defines the fault (`--fault-type`, `--fault-target`, `--fault-mask`, `--fault-model`, `--fault-size`, `--inject-at-instr`, `--warmup-instr`, `--injection-report`, `--cache-set`, `--cache-way`, `--cache-byte`, `--cache-valid-pick`, `--dram-seed`, `--ruby-target-addr`), or a prefix of one, stops the campaign at setup: HFIM sets them from each fault | none |
+| `gem5_args` | list of strings appended last to every golden and injection command. An option that defines the fault (`--fault-type`, `--fault-target`, `--fault-mask`, `--fault-model`, `--fault-size`, `--inject-at-instr`, `--warmup-instr`, `--injection-report`, `--cache-set`, `--cache-way`, `--cache-byte`, `--cache-valid-pick`, `--dram-seed`, `--ruby-target-addr`, `--fault-persistence`), or a prefix of one, stops the campaign at setup: HFIM sets them from each fault | none |
 | `timeout` | wall-clock seconds per injection, or `auto`: `timeout_factor` (1.5) times the golden run's wall time, at least `timeout_floor` (30 s) | required |
 
 The golden run stops after the campaign's `timeout` when it is a number, and after 900 seconds when it is `auto`. Its wall time is recorded in `trace.json`, so `timeout: auto` scales from it as on QEMU.

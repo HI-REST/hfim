@@ -294,7 +294,7 @@ FAULT_OPTIONS = (
     "--fault-type", "--fault-target", "--fault-mask", "--fault-model",
     "--fault-size", "--inject-at-instr", "--warmup-instr", "--injection-report",
     "--cache-set", "--cache-way", "--cache-byte", "--cache-valid-pick",
-    "--dram-seed", "--ruby-target-addr",
+    "--dram-seed", "--ruby-target-addr", "--fault-persistence",
 )
 
 
