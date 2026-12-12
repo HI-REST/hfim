@@ -416,7 +416,17 @@ class FaultlistBuilder:
         if lo is None or hi is None:
             raise CampaignSetupError("memory_per_core needs a memory target with known bounds")
         size = hi - lo
-        access = self._plan.memory_access_size or 1
+        access = memory_word_bytes(self._config)
+        if lo % access:
+            # The address is drawn aligned to the access over the whole
+            # object; a slice that starts off that alignment ends inside an
+            # access, so a fault there would write past the slice (and past
+            # the object at its end).
+            raise CampaignSetupError(
+                f"memory_per_core: the target starts at 0x{lo:x}, which is not "
+                f"aligned to memory_access_size ({access}); each hart's slice "
+                f"must hold whole {access}-byte accesses. Align the object or "
+                f"lower memory_access_size")
         if size % slices or (size // slices) % access:
             raise CampaignSetupError(
                 f"memory_per_core: the target is {size} bytes, which does not "
