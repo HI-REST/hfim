@@ -878,6 +878,21 @@ def test_a_core_that_does_not_ask_gets_23_4_0s_output_from_23_5_0(tmp_path, monk
             assert outcomes["23.5.0"] == outcomes["23.4.0"] == [expected] * 2, (extra, workers)
 
 
+def test_an_undeclared_se_run_reads_a_published_simout_first(tmp_path, monkeypatch):
+    """A custom SE script that sets Process(output="simout") (no package
+    declaration): the golden and every injection read simout, as main did,
+    and gem5's console only when there is none."""
+    for extra, guest, expected in MARKERS + [({}, "answer=42\n", "masked"),
+                                             ({}, "answer=43\n", "sdc")]:
+        for workers in (1, 2):
+            outcomes, rows, golden, _ = _se(
+                tmp_path, monkeypatch, f"{expected}{guest.strip()[-2:]}{workers}", workers,
+                "answer=42\n", guest, extra=extra, sim="23.4.0", simout=True)
+            assert golden.output == "answer=42\n"
+            assert [r.uart_output for r in rows] == [guest] * 2
+            assert outcomes == [expected] * 2, (extra, guest, workers)
+
+
 def _declared_controller(tmp_path, **kwargs):
     return GEM5Controller(gem5_binary=str(tmp_path / "gem5.opt"),
                           inject_config="/tmp/fim_inject.py",
