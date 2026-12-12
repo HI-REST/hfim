@@ -609,6 +609,16 @@ def _cmd_sampling_combine(args: argparse.Namespace) -> int:
     for z in out["zones"]:
         print(f"  {z['zone']}: {z['successes']}/{z['n']}, size {z['space']} "
               f"(weight {w['weights'][z['zone']]:.4f})")
+    if out.get("groups"):
+        print("groups (subtotals weighted by size within the group; the total above "
+              "does not depend on them):")
+        for g, sub in out["groups"].items():
+            gci = sub["interval"]
+            print(f"  {g} ({', '.join(sub['zones'])}): {sub['estimate']:.5f} "
+                  f"[{gci['lower']:.5f}, {gci['upper']:.5f}], "
+                  f"weight {sub['weight_in_total']:.4f}")
+    for note in out.get("notes") or []:
+        print(f"Note: {note}")
     if "allocation" in out:
         a = out["allocation"]
         print(f"{a['method']} allocation for +/-{a['margin']}: {a['total']} injections")
@@ -2534,7 +2544,9 @@ def main(argv=None) -> int:
     q.add_argument("--confidence", type=float, default=0.95)
     q.add_argument("--interval", default="wilson", choices=("wilson", "clopper_pearson"))
     q.add_argument("--group", action="append", default=[], metavar="ZONE=NAME",
-                   help="report ZONE under NAME (e.g. .bss=data); groups, never sizes")
+                   help="add a subtotal NAME over ZONE and the other zones given that NAME, "
+                        "weighted by size within the group (e.g. .bss=data); the total "
+                        "does not change")
     q.add_argument("--allocate", choices=("proportional", "neyman"),
                    help="print the injections per zone a follow-up needs for --margin; "
                         "neyman uses these campaigns as the pilot")

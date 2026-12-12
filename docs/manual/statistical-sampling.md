@@ -77,7 +77,15 @@ $ hfim sampling combine results/* --group .data=data --group .bss=data
 $ hfim sampling combine results/* --allocate neyman --margin 0.005
 ```
 
-The combination is refused unless every campaign has the same binary hash, the same golden run, the same fault model, the same backend, the same `multi_bit_count` and the same injection window. Each campaign must be a single zone of known size. `--group` merges zones for the report only. `--allocate neyman` uses the combined campaigns as a pilot and prints how many injections each zone needs for the margin (Neyman allocation); `--allocate proportional` allocates by size alone.
+The combination is refused unless every campaign has the same binary hash, the same golden run, the same fault model, the same backend, the same `multi_bit_count` and the same injection window. Each campaign must be a single zone of known size. Two campaigns of the same zone (same name, range and size) add their injections to that zone; its size counts once.
+
+`--group` adds a subtotal for each group: the zones given the same name, each weighted by its size within the group. The total, its interval and `--allocate` stay on the original zones, so a total with `--group` is the same as without it. Adding the raw counts of the zones of a group instead would weight them by the injections each received, not by size.
+
+`--allocate neyman` uses the combined campaigns as a pilot and prints how many injections each zone needs for the margin (Neyman allocation); `--allocate proportional` allocates by size alone.
+
+## Finite-population correction
+
+A zone's weight is its size in bits. Its finite-population correction, 1 - n/N, uses a different number: N is the count of distinct faults the zone's draws are uniform over (its bits times its instants, `design_population` in the report). The correction applies only to a zone drawn with `sampling_with_replacement: false`; a draw with replacement gains nothing from a finite N. HFIM states that count for `injection_mode: icount` and for a breakpoint draw over the golden run's hit counts. When it cannot, for example for a `timer` window, a `cache_lines: valid` zone or a backend whose harts each have their own window, the zone gets no correction and the report says so in a note. Without the correction the variance is overstated, never understated. The stop rule, the campaign report and `hfim sampling combine` apply the same correction, zone by zone, so a combination of zones drawn with and without replacement corrects only the second kind.
 
 ## Example output
 
@@ -236,7 +244,7 @@ Every option that can meet `sampling:` has one of three decisions:
 | M44 | rerun with the same seed | supported | draws the same list and stops at the same index; there is no resume |
 | M45 | golden reuse | supported | `sampling` does not enter the golden or checkpoint keys |
 | M46 | `sampling_with_replacement: true` | supported | Leveugle's size without the finite-population correction |
-| M46 | `sampling_with_replacement: false` | supported | the finite-population correction applies |
+| M46 | `sampling_with_replacement: false` | supported | the finite-population correction applies to each zone whose draws are uniform over a known number of faults (bits x instants); see [Finite-population correction](#finite-population-correction) |
 | M47 | one zone with `strata: by_size` | supported | the estimate is the simple random sample's |
 | M48 | `hooks` | supported | |
 | M49 | `checkpoint` | supported | |
@@ -263,7 +271,7 @@ Every option that can meet `sampling:` has one of three decisions:
 - **Exact quantile.** HFIM uses the exact normal quantile and rounds up. At 99% that gives 16588 where the paper, with t = 2.5758, gives 16587.
 - **Half-width.** The stop compares (upper - lower) / 2 with the margin. Wilson and Clopper-Pearson intervals are not symmetric around p.
 - **Checkpoints.** The sequential rule looks only at fixed checkpoints, not after every injection. The tests measure the coverage of the stopped interval by simulation (at least 0.93 at a nominal 0.95 for margin 0.02).
-- **Stratified variance.** Cochran's unbiased estimator with n_h - 1; the interval of the total uses the effective sample size (Korn and Graubard).
+- **Stratified variance.** Cochran's unbiased estimator with n_h - 1; the interval of the total uses the effective sample size (Korn and Graubard). The weight W_h comes from the zone's size in bits and the correction f_h = n_h / N_h from its design population, which Cochran writes as the same N_h because his strata are weighted by their population.
 - **Neyman allocation** runs only across completed campaigns (`hfim sampling combine`), which serve as the pilot. A single campaign cannot allocate by an unknown variance.
 - **Breakpoint mode** draws a static instruction, then a hit of it, so its population is per static instruction, not per executed one.
 - **Queue dispatch.** With `sampling:`, parallel workers take injections one at a time from a shared queue so the prefix fills in order. Without it, the static split across workers is unchanged.

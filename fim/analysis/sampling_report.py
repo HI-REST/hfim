@@ -61,7 +61,11 @@ def _instants(campaign: Any, plan: Any) -> Dict[str, Any]:
         if plan.max_instructions is not None:
             hi = int(plan.max_instructions)
     if hi > lo:
-        return {"count": hi - lo + 1, "how": f"{mode}: instruction count uniform in [{lo}, {hi}]"}
+        # icount draws exactly this window (injection_point_selector.py). A
+        # timer or stepi window can come from the backend's probes instead,
+        # so it is not claimed to be the set the draws are uniform over.
+        return {"count": hi - lo + 1, "how": f"{mode}: instruction count uniform in [{lo}, {hi}]",
+                "uniform": mode == "icount"}
     return {"count": None, "how": f"{mode}: window not known before the run"}
 
 
@@ -83,8 +87,14 @@ def _fault_space(bits: int, k: int) -> int:
 
 def campaign_population(campaign: Any, config: Mapping[str, Any]) -> Dict[str, Any]:
     """{zones: {name: {sites, bits_per_site, faults_per_site, space,
-    population}}, instants, notes}. population = space x instants when
-    both are known (Leveugle's N), else None."""
+    population, design_population}}, instants, notes}. population = space x
+    instants when both are known (Leveugle's N), else None.
+    design_population is the number of distinct faults the zone's draws are
+    uniform over, when HFIM knows it: population, unless the instant draw is
+    not uniform over the counted instants, the zone is a conditioned
+    population (cache_lines: valid) or each hart has its own window. It is
+    what a finite population correction divides by; the zone's weight
+    stays its space."""
     from fim.campaigns.fault_plan import fault_plan
     plan = fault_plan(config)
     targets = plan.target_types if isinstance(plan.target_types, list) else [plan.target_types]
@@ -93,10 +103,16 @@ def campaign_population(campaign: Any, config: Mapping[str, Any]) -> Dict[str, A
     k = max(1, int(plan.multi_bit_count or 1))
     zones: Dict[str, Dict[str, Any]] = {}
     notes: List[str] = []
+    conditioned = False
     harts = 1
     if plan.num_cores > 1 and target != "memory":
         harts = len(getattr(campaign, "_drawn_cores", None) or []) or plan.num_cores
         notes.append(f"the hart is drawn among {harts}; every hart's copy of the target is a site")
+    # A backend whose harts each have their own window draws the instant in
+    # the drawn hart's window (fim/campaigns/faultlist_builder.py), so the
+    # faults are not uniform over sites x one window.
+    per_hart_windows = (plan.num_cores > 1 and callable(getattr(
+        getattr(campaign, "_sim_controller", None), "hart_windows", None)))
 
     if target == "register":
         regs = list(getattr(campaign, "_target_registers", None) or plan.target_registers or [])
@@ -137,6 +153,7 @@ def campaign_population(campaign: Any, config: Mapping[str, Any]) -> Dict[str, A
                 "what": f"{sets} sets x {ways} ways x {geom['line_size']} bytes"}
         lines = plan.cache_lines or "valid"
         if lines == "valid" and not (plan.cache_set is not None or plan.cache_way is not None):
+            conditioned = True
             notes.append("cache_lines: valid: every fault hits a line that holds data at the "
                          "injection, so the estimate refers to that conditioned population; "
                          "the size above is every cell, an upper bound on it")
@@ -152,6 +169,8 @@ def campaign_population(campaign: Any, config: Mapping[str, Any]) -> Dict[str, A
                       if z.get("sites") is not None and z.get("faults_per_site") else None)
         z["population"] = (z["space"] * instants["count"]
                            if z["space"] is not None and instants["count"] else None)
+        z["design_population"] = (z["population"] if instants.get("uniform")
+                                  and not conditioned and not per_hart_windows else None)
     if k > 1:
         notes.append(f"multi_bit_count={k}: a fault is a set of {k} distinct bits of one "
                      f"site, so a site holds C(bits, {k}) faults")
@@ -160,6 +179,26 @@ def campaign_population(campaign: Any, config: Mapping[str, Any]) -> Dict[str, A
                      "population excludes them")
     return {"zones": zones, "instants": instants, "notes": notes,
             "with_replacement": bool(plan.sampling_with_replacement)}
+
+
+def fault_populations(population: Mapping[str, Any]) -> tuple:
+    """({zone: N or None}, notes): what each zone's finite population
+    correction divides by. A zone gets one only when the campaign drew
+    without replacement and its design_population is known. A zone drawn
+    without replacement from a set HFIM cannot size gets None and a note:
+    its variance is then not corrected, which overstates it."""
+    zones = population.get("zones") or {}
+    if population.get("with_replacement", True):
+        return {name: None for name in zones}, []
+    out: Dict[str, Any] = {}
+    notes: List[str] = []
+    for name, z in zones.items():
+        out[name] = z.get("design_population") or None
+        if out[name] is None:
+            notes.append(f"zone {name} was drawn without replacement, but the set of faults "
+                         f"its draws are uniform over is not known, so its variance has no "
+                         f"finite population correction (it is overstated, not understated)")
+    return out, notes
 
 
 def zone_name(target_name: str, zones: Sequence[str]) -> str:
@@ -203,12 +242,12 @@ def sampling_report(record: Mapping[str, Any], outcomes: Sequence[str],
         "population": population,
         "leveugle_n_p05": leveugle_sample_size(rule["margin"], conf, 0.5),
     }
-    pops = [z.get("population") for z in zones.values()]
-    with_repl = population.get("with_replacement", True)
-    if not with_repl and len(zones) == 1 and pops[0]:
+    fpc, fpc_notes = fault_populations(population)
+    finite = [n for n in fpc.values() if n]
+    if len(zones) == 1 and finite:
         report["leveugle_n_p05_finite"] = leveugle_sample_size(
-            rule["margin"], conf, 0.5, population=int(pops[0]))
-    notes = list(population.get("notes") or [])
+            rule["margin"], conf, 0.5, population=int(finite[0]))
+    notes = list(population.get("notes") or []) + fpc_notes
     if len(zones) > 1:
         names = list(zones)
         sizes = {n: zones[n].get("space") for n in names}
@@ -221,9 +260,8 @@ def sampling_report(record: Mapping[str, Any], outcomes: Sequence[str],
                            if zone_name(z, names) == n]
                     c, v, _ = outcome_counts(sub)
                     x = v - c["masked"] if o == "failure" else c[o]
-                    strata.append(Stratum(n, sizes[n], x, v))
-                report["stratified"][o] = stratified_estimate(
-                    strata, conf, method, finite_population=not with_repl).as_dict()
+                    strata.append(Stratum(n, sizes[n], x, v, fpc.get(n)))
+                report["stratified"][o] = stratified_estimate(strata, conf, method).as_dict()
             notes.append("zones weighted by size in bits (strata: by_size); the totals "
                          "under `stratified` are the population estimates")
         else:
@@ -345,8 +383,12 @@ def combine(run_dirs: Sequence[str], outcome: str = "sdc", confidence: float = 0
     Refuses unless every campaign has the same binary hash, golden, fault
     model, backend, multi_bit_count and injection window: only then are the
     zones strata of one population and their sizes comparable weights.
-    `groups` maps a zone name to a report group (.data and .bss as "data");
-    it groups, it never sizes. `allocate` (proportional or neyman) with
+    `groups` maps a zone name to a report group (.data and .bss as "data"):
+    each group gets a subtotal weighted by size within the group, and the
+    total, its interval and any allocation stay on the original zones.
+    A zone drawn without replacement is corrected by its design population
+    (fault_populations()), never by its size in bits. `allocate`
+    (proportional or neyman) with
     `margin` prints the injections per zone a follow-up needs, Neyman with
     these campaigns as the pilot [C77 5.5, R23].
     """
@@ -367,11 +409,15 @@ def combine(run_dirs: Sequence[str], outcome: str = "sdc", confidence: float = 0
                 f"cannot combine: the campaigns differ in {key} "
                 f"({sorted(values)}). Zones are strata of one population only with the "
                 f"same binary, golden, fault model, backend and injection window")
-    strata: List[Stratum] = []
-    zones = []
+    # The strata are the zones themselves. A second campaign of the same
+    # zone (same name, range and size) adds draws to it; a zone of the same
+    # name but another range or size is another stratum.
+    atoms: Dict[Any, Dict[str, Any]] = {}
+    notes: List[str] = []
     for r in runs:
         samp = r["record"]
-        pzones = (samp.get("population") or {}).get("zones") or {}
+        population = samp.get("population") or {}
+        pzones = population.get("zones") or {}
         if len(pzones) != 1:
             raise CombineRefused(f"{r['dir']}: combine takes campaigns of one zone each; "
                                  f"this one has {len(pzones)}")
@@ -379,30 +425,59 @@ def combine(run_dirs: Sequence[str], outcome: str = "sdc", confidence: float = 0
         if not z.get("space"):
             raise CombineRefused(f"{r['dir']}: zone {name} has no known size; it cannot be "
                                  f"weighted")
-        name = (groups or {}).get(name, name)
+        fpc, fpc_notes = fault_populations(population)
         counts = samp.get("counts") or {}
         valid = int(samp.get("valid") or 0)
         x = valid - counts.get("masked", 0) if outcome == "failure" else int(counts.get(outcome, 0))
-        zones.append({"zone": name, "dir": r["dir"], "space": z["space"],
-                      "n": valid, "successes": x})
-    by_zone: Dict[str, Dict[str, Any]] = {}
-    for z in zones:
-        m = by_zone.setdefault(z["zone"], {"zone": z["zone"], "dirs": [], "space": 0,
-                                          "n": 0, "successes": 0})
-        m["dirs"].append(z["dir"])
-        m["space"] += z["space"]
-        m["n"] += z["n"]
-        m["successes"] += z["successes"]
-    strata = [Stratum(m["zone"], m["space"], m["successes"], m["n"]) for m in by_zone.values()]
-    with_repl = all(((r["record"].get("population") or {}).get("with_replacement", True))
-                    for r in runs)
-    est = stratified_estimate(strata, confidence, method, finite_population=not with_repl)
+        key = (name, z.get("what"), z["space"])
+        m = atoms.get(key)
+        if m is None:
+            label = name
+            used = {a["zone"] for a in atoms.values()}
+            if label in used and z.get("what"):
+                label = f"{name} ({z.get('what')})"
+            k = 2
+            while label in used:
+                label = f"{name} #{k}"
+                k += 1
+            m = atoms[key] = {"zone": label, "source_zone": name, "dirs": [],
+                              "space": z["space"], "n": 0, "successes": 0,
+                              "fault_population": fpc[name]}
+            notes.extend(n for n in fpc_notes if n not in notes)
+        elif m["fault_population"] or fpc[name]:
+            # Two separate draws without replacement can repeat a fault.
+            m["fault_population"] = None
+            notes.append(f"zone {name} combines several campaigns drawn separately, so "
+                         f"its variance has no finite population correction")
+        m["dirs"].append(r["dir"])
+        m["n"] += valid
+        m["successes"] += x
+    strata = [Stratum(m["zone"], m["space"], m["successes"], m["n"], m["fault_population"])
+              for m in atoms.values()]
+    est = stratified_estimate(strata, confidence, method)
     injection_weighted = interval(sum(s.successes for s in strata),
                                   sum(s.n for s in strata), confidence, method)
-    out = {"outcome": outcome, "zones": list(by_zone.values()),
+    # A group is a subtotal over its zones, weighted by size within the
+    # group. It is reported beside the total and never replaces its strata.
+    by_group: Dict[str, List[Stratum]] = {}
+    for m, st in zip(atoms.values(), strata):
+        g = (groups or {}).get(m["source_zone"])
+        if g is not None:
+            m["group"] = g
+            by_group.setdefault(g, []).append(st)
+    group_out: Dict[str, Any] = {}
+    for g, members in by_group.items():
+        sub = stratified_estimate(members, confidence, method).as_dict()
+        sub["zones"] = [st.name for st in members]
+        sub["weight_in_total"] = sum(est.weights[st.name] for st in members)
+        group_out[g] = sub
+    zones_out = [{k: v for k, v in m.items() if k != "source_zone"} for m in atoms.values()]
+    out = {"outcome": outcome, "zones": zones_out,
            "weighted": est.as_dict(),
            "injection_weighted": injection_weighted.as_dict(),
-           "identity": ids[0]}
+           "identity": ids[0], "notes": notes}
+    if group_out:
+        out["groups"] = group_out
     if allocate:
         if margin is None:
             raise CombineRefused("--allocate needs --margin")
