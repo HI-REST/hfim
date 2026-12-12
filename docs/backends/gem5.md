@@ -113,7 +113,7 @@ A board image usually has no `fim_init` and `fim_exit` and loops over its work. 
 | Argument | What it does |
 |---|---|
 | `--checkpoint-symbol=SYM` | the golden checkpoints at the first commit of `SYM`; every run starts there |
-| `--stop-at-fim-exit` | for a single-run image (`init(); fim_init(); test(); fim_exit(code)`): the run stops at the first commit of `fim_exit`, a0 is the exit code (1 = detected, above 1 = crash), and `observable_outputs` are read through the L1D; any other end is a timeout (`max_insts`, no commit for 1 ms, `max_ticks`) or a crash. hfim-sim-gem5 23.3.0 and later |
+| `--stop-at-fim-exit` | for a single-run image (`init(); fim_init(); test(); fim_exit(code)`): the run stops at the first commit of `fim_exit`, a0 is the exit code (1 = detected, above 1 = crash), and `observable_outputs` are read as a load reads them (the L1D's lines first). No fault lands and nothing is read after that commit. Every injection reads a0, with or without `observable_outputs`; a run stopped at `fim_exit` with no a0 is an infrastructure failure. Any other end is a timeout (`max_insts`, no commit for 1 ms, `max_ticks`) or a crash. Not with `--stop-after-lines`. hfim-sim-gem5 23.3.0 and later |
 | `--window-start=SYM`, `--window-end=SYM` | the first commit of each symbol after the checkpoint opens and closes the injection window |
 | `--poke=VAR=VALUE@PC[:SIZE]` | every commit of `PC` writes `VALUE` to `VAR` (symbols or numbers), for example to end the image's loop early |
 | `--stop-after-lines=N` | the run stops after `N` UART lines, counted from the checkpoint |
@@ -320,9 +320,11 @@ Outcome values beyond the five common ones:
 
 | Outcome | Target |
 |---|---|
-| `latent_clean`, `latent_dirty`, `ecc_false_correct` | cache with ECC |
+| `latent_clean`, `latent_dirty`, `ecc_false_correct` | cache with ECC; `latent_*` also for a `--stop-at-fim-exit` cache flip (below) |
 | `tag_false_hit`, `tag_false_miss`, `tag_latent` | `cache_tag_parity` |
 | `stuck_after_wear` | `mem_backend: nvmain` |
+
+With `--stop-at-fim-exit`, a masked row whose cache flip is still in the array at `fim_exit` is `latent_dirty` (its line is dirty there: a writeback would carry the flip to memory) or `latent_clean` (an eviction would drop it). Still in the array means the same line holds the flipped byte and nothing wrote that line after the flip: a store anywhere in it, a refill or an invalidation ends the latent class, because a store of the very value the flip left would leave no trace. The rule errs toward `masked`.
 
 Definitions: [Cache ECC check bits](../manual/fault-targets/cache-ecc.md#what-you-see-in-the-results). Every column: [Output files](../reference/output-files.md#injectionscsv).
 
