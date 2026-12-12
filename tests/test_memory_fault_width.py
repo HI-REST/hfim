@@ -246,6 +246,24 @@ def test_a_replayed_bit_outside_the_access_is_refused_on_every_backend(tmp_path)
 
 # -- A63-40: a per-core slice holds whole accesses ---------------------------
 
+def test_per_core_slices_of_an_unaligned_object_are_refused(tmp_path):
+    campaign = _memory_campaign(tmp_path, memory_start=4097, memory_end=4113,
+                                memory_access_size=4, num_cores=2, target_core=[0, 1],
+                                memory_per_core=True, num_injections=60)
+    with pytest.raises(CampaignSetupError, match="aligned"):
+        campaign.build_faultlist()
+
+
+def test_per_core_faults_of_an_aligned_object_stay_in_their_slice(tmp_path):
+    campaign = _memory_campaign(tmp_path, memory_start=4096, memory_end=4112,
+                                memory_access_size=4, num_cores=2, target_core=[0, 1],
+                                memory_per_core=True, num_injections=60)
+    for f in campaign.build_faultlist():
+        lo = 4096 + 8 * f.target_core
+        address = int(f.target_name, 0)
+        assert lo <= address and address + 4 <= lo + 8, (f.target_core, hex(address))
+
+
 # -- A63-16: one fault names each bit once -----------------------------------
 
 def test_a_row_naming_a_bit_twice_is_refused():
