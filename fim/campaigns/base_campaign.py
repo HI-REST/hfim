@@ -2917,10 +2917,16 @@ class BaseCampaign(ABC):
                 # FaultSpec expects target_name as the raw hex/decimal string;
                 # the C++ side parses it. Pass through as-is.
                 target_name = tn if isinstance(tn, str) else f"0x{int(tn):x}"
+                # The fault's width, as the sequential path stages it
+                # (Gem5SimulatorController.inject_memory_fault).
+                fault_size = memory_word_bytes(self.config)
+                check_fault_mask(mask, 8 * fault_size, memory_fault_width(fault_size))
             else:
                 target_type = "register"
                 target_name = fs.target_name
 
+            if target_type != "memory":
+                fault_size = None
             cell = {}
             if target_type == "cache":
                 # cache_level_sweep: the faultlist entry names its level.
@@ -2939,6 +2945,7 @@ class BaseCampaign(ABC):
                 warmup_instructions=view.warmup_instructions,
                 dram_seed=(_dram_seed(self.campaign_spec.seed or 0, injection_id)
                            if fault_target == "dram" else None),
+                fault_size=fault_size,
                 **cell,
             )
             specs.append(build_worker_spec(

@@ -105,6 +105,9 @@ class FaultSpec:
     dram_seed: Optional[int] = None
     # cache_lines: valid - the number gem5 takes modulo the valid lines
     cache_valid_pick: Optional[int] = None
+    # A memory fault: the bytes gem5 reads and writes at the address
+    # (memory_access_size), the width fault_mask lies in. None for others.
+    fault_size: Optional[int] = None
 
 
 class GEM5Controller:
@@ -803,6 +806,11 @@ class GEM5Controller:
             f"--warmup-instr={fault_spec.warmup_instructions}",
             f"--injection-report={injection_report}",
         ]
+        # A memory fault writes exactly its memory_access_size bytes, at the
+        # address or, with the random-DRAM fallback, at an address gem5
+        # draws aligned to them.
+        if getattr(fault_spec, "fault_size", None):
+            extra_args.append(f"--fault-size={int(fault_spec.fault_size)}")
 
         # Arm the icount hang cutoff natively. gem5 stops at
         # --max-insts and surfaces exit cause max_insts, which the campaign
