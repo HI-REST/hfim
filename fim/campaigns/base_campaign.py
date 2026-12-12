@@ -42,6 +42,9 @@ from fim.utils import board as _board
 # about 0.5 s a stop, so there the plugin counts every K > 0.
 PC_TRIGGER_MIN_HITS = 1000
 PC_TRIGGER_MIN_HITS_FIRMWARE = 1
+# Arrival budget per hit on the exact path (gdb's ignore count, one machine
+# stop per hit; about 1.3 ms a hit measured on a 2-hart virt machine).
+EXACT_STOP_SECONDS_PER_HIT = 0.005
 
 
 def _replay_backend(sim) -> bool:
@@ -192,6 +195,10 @@ class InjectionResult:
         # classify as TIMEOUT (matching SOFIA's hang detection); this flag records
         # WHICH mechanism fired, for cross-simulator provenance.
         self.hang_cutoff: bool = False
+        # How the injection point was reached when it was not the usual
+        # path: "gdb_ignore_count" when the plugin refused the PC-hit stop
+        # and the same fault ran on gdb's count of the hits. Empty otherwise.
+        self.stop_path: str = ""
         self.observed_state: Optional[Any] = None  # ObservableState (TYPE_CHECKING import to avoid circular dependency)
         self.sdc_details: Optional[str] = None  # Detailed SDC information from state comparison
         self.state_match: Optional[bool] = None  # True if observed_state matches golden, False on mismatch, None if not captured
@@ -302,6 +309,10 @@ class InjectionResult:
             # timeout). Distinguishes the icount hang cut from a real
             # wall-clock TIMEOUT so analysis can tell the two apart.
             'hang_cutoff': self.hang_cutoff,
+            # The exact fallback for a refused PC-hit stop (see
+            # BaseCampaign._EXACT_STOP_PATH); empty on the usual path, so
+            # the column is pruned from a run that never needed it.
+            'stop_path': self.stop_path,
             'sdc_details': self.sdc_details or '',
             'state_match': self.state_match if self.state_match is not None else '',
             # Cache-injection columns (blank for non-cache targets)
@@ -3533,8 +3544,12 @@ class BaseCampaign(ABC):
         bp_attempt = 0
         boot_attempt = 0
         retry_prng = None
+        # Set once the plugin's witness refused a PC-hit stop: the same fault
+        # then runs on gdb's own count of the hits (see _EXACT_STOP_PATH).
+        exact_stop = False
 
         while True:
+            self._exact_stop = exact_stop
             # No live-QEMU reuse: a completed guest kills the process via
             # fim_exit, and a non-completed one leaves a wedged QMP after
             # the wall timeout ("No command response"), so a live process at
@@ -3552,7 +3567,7 @@ class BaseCampaign(ABC):
                 self._start_qemu_for_injection(
                     injection_id=injection_id,
                     pc_hit=(instruction_count, hit_instance)
-                    if injection_mode == "breakpoint" else None,
+                    if injection_mode == "breakpoint" and not exact_stop else None,
                 )
 
             # Connect GDB to fresh QEMU. A connection that fails (QEMU slow
@@ -3614,6 +3629,7 @@ class BaseCampaign(ABC):
                 break  # Success - breakpoint was hit (or stepi/timer completed)
             except CampaignExecutionError as e:
                 error_str = str(e)
+                pc_hit_attempt = getattr(self, '_pc_trigger_path', None) is not None
 
                 # The machine never reached fim_init: the firmware hung
                 # booting (on PolarFire, the HSS stops in its own start-up
@@ -3627,6 +3643,39 @@ class BaseCampaign(ABC):
                         f"{BOOT_RETRIES})")
                     self._cleanup_injection()
                     continue
+
+                # The plugin refused a PC-hit stop. On a machine with several
+                # harts and no -icount, another hart can take the next hit
+                # while the one that fired is held, and a plain retry meets
+                # the same race again. Run the same fault (PC, K, hart,
+                # target, bit) once more on gdb's own count instead: every
+                # hit stops the whole machine, so the stop is on hit K+1
+                # whichever hart takes it. Nothing was injected yet. Not on
+                # a firmware boot: there gdb counts from reset, not from
+                # fim_init like the plugin (_execute_to_injection_point_
+                # breakpoint), so its count would not be the same hit.
+                if ("stop off target" in error_str and pc_hit_attempt
+                        and not exact_stop
+                        and not self.campaign_spec.firmware_path):
+                    exact_stop = True
+                    self._record_off_target(
+                        injection_id, error_str + "; running the same fault "
+                        f"on the exact path ({self._EXACT_STOP_PATH})")
+                    self.logger.warning(
+                        f"Injection {injection_id}: {error_str}; running it "
+                        f"again on gdb's count of the hits ({self._EXACT_STOP_PATH})")
+                    self._cleanup_injection()
+                    continue
+
+                # On the exact path the fault keeps its identity: a stop it
+                # cannot reach is an infrastructure failure, never a redraw.
+                if exact_stop:
+                    if error_str.startswith("infrastructure failure"):
+                        raise
+                    raise CampaignExecutionError(
+                        f"infrastructure failure: the exact stop path "
+                        f"({self._EXACT_STOP_PATH}) for hit {hit_instance} of "
+                        f"0x{instruction_count:x} failed: {error_str}") from e
 
                 # The plugin says the stop did not land on the drawn instant.
                 # Nothing was injected: run the same fault again on a fresh
@@ -3721,6 +3770,8 @@ class BaseCampaign(ABC):
             hit_instance=hit_instance,
         )
         self._stamp_target_core(result)  # record injected hart
+        if exact_stop:
+            result.stop_path = self._EXACT_STOP_PATH
 
         # Continue execution until fim_exit() or timeout
         observable_outputs = self.classification.observable_outputs
@@ -4426,6 +4477,12 @@ class BaseCampaign(ABC):
         else:
             arrival_floor = 30.0
         bp_arrival_timeout = max(arrival_floor, golden_t * 10.0)
+        # On the exact path (a refused PC-hit stop run again on gdb's count)
+        # every hit before the drawn one is a machine stop: budget for each.
+        if getattr(self, '_exact_stop', False):
+            bp_arrival_timeout = max(
+                bp_arrival_timeout,
+                arrival_floor + hit_instance * EXACT_STOP_SECONDS_PER_HIT)
 
         # K was drawn from the golden's per-PC hits between fim_init and
         # fim_exit (the plugin only counts inside that window), but GDB's
@@ -5074,6 +5131,11 @@ class BaseCampaign(ABC):
 
     # The line the plugin prints when a witness record could not be written.
     WITNESS_FAILED_LINE = "[icount] WITNESS write failed"
+
+    # How a row whose PC-hit stop the plugin refused reached its injection
+    # point: gdb's ignore count on the target PC, the path a hit instance
+    # below PC_TRIGGER_MIN_HITS always takes. Stamped in the row's stop_path.
+    _EXACT_STOP_PATH = "gdb_ignore_count"
 
     def _check_stop_witness(self, trigger_path: str, what: str) -> None:
         """Refuse a stop the icount plugin does not vouch for.
