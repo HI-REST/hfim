@@ -162,7 +162,7 @@ SECTIONS = (
             '`auto`: minimum limit', '[Time limits](../manual/campaign-configuration.md#time-limits)'),
         Row(('injection_timeout',), 'number > 0, seconds', 'none', 'all',
             'exact limit; replaces `timeout`', '[Time limits](../manual/campaign-configuration.md#time-limits)'),
-        Row(('hang_icount_factor',), 'number > 0', 'none', 'QEMU (`icount` only), OVP (above 1.0, required), gem5 full-system platform (hfim-sim-gem5 23.3.0 or later)',
+        Row(('hang_icount_factor',), 'number > 0', 'none', 'QEMU (`icount` only), OVP (above 1.0, required), gem5 full-system platform (hfim-sim-gem5 23.5.0 or later)',
             'stop a run past this multiple of the golden instruction count; outcome `timeout`', '[Time limits](../manual/campaign-configuration.md#time-limits)'),
         Row(('crash_patterns',), 'list of strings', 'none', 'all',
             'console text that ends the run as `crash`', '[Fault classification](../manual/fault-classification.md)'),

@@ -154,7 +154,7 @@ def test_which_backends_enforce_a_budget(tmp_path, monkeypatch):
 @pytest.mark.parametrize("workers", [1, 2])
 def test_a_full_system_campaign_with_the_factor_is_refused(tmp_path, monkeypatch, workers):
     """gem5_platform d1 on hfim-sim-gem5 23.2.0: its scripts predate the
-    budget (23.3.0), so the factor is refused, not run without the cutoff."""
+    budget (23.5.0), so the factor is refused, not run without the cutoff."""
     import json
     manifest = tmp_path / "manifest.yaml"
     manifest.write_text(yaml.safe_dump({

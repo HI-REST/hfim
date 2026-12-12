@@ -307,7 +307,7 @@ FAULT_OPTIONS = (
 
 # The first hfim-sim-gem5 whose full-system scripts take --max-insts and
 # report a run stopped there as max_insts.
-BUDGET_SINCE = "23.3.0"
+BUDGET_SINCE = "23.5.0"
 
 
 def platform_takes_instruction_budget(config: Mapping[str, Any]) -> bool:

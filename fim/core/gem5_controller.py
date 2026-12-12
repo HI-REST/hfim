@@ -67,7 +67,7 @@ EXIT_CAUSE_TIMEOUT = "timeout"
 EXIT_CAUSE_MAX_INSTS = "max_insts"
 EXIT_CAUSE_UNKNOWN = "unknown"
 # A full-system single-run image stopped at the first commit of fim_exit
-# (hfim-sim-gem5 >= 23.3.0, --stop-at-fim-exit); a0 there, in the state
+# (hfim-sim-gem5 >= 23.5.0, --stop-at-fim-exit); a0 there, in the state
 # dump's fim_exit_a0, is the image's exit code.
 EXIT_CAUSE_FIM_EXIT = "fim_exit"
 # The gem5_args flag of a single-run campaign.
@@ -1291,7 +1291,7 @@ class GEM5Controller:
     def explicit_exit_cause(text: str) -> Optional[str]:
         """The cause of the first FIM_EXIT_CAUSE line of text, or None.
         gem5's own wording of the instruction limit (a package older than
-        23.3.0 prints it as the cause) is max_insts."""
+        23.5.0 prints it as the cause) is max_insts."""
         for line in (text or "").splitlines():
             match = FIM_EXIT_CAUSE_PATTERN.search(line)
             if match:

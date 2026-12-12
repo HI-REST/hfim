@@ -125,7 +125,7 @@ The checks are the same on every backend: QEMU, gem5, OVP (the Open Virtual Plat
 
 | | QEMU | gem5 | OVP | Hardware |
 |---|---|---|---|---|
-| Instruction limit | an instruction-counting plugin inside QEMU; needs `injection_mode: icount` | on a full-system platform (`gem5_platform`, hfim-sim-gem5 23.3.0 or later) gem5 stops the run at `--max-insts`; SE and Ruby have none, so a campaign that sets `hang_icount_factor` there is refused | required: `hang_icount_factor` above 1.0; the driver stops the run at that budget | not available; a campaign that sets `hang_icount_factor` is refused |
+| Instruction limit | an instruction-counting plugin inside QEMU; needs `injection_mode: icount` | on a full-system platform (`gem5_platform`, hfim-sim-gem5 23.5.0 or later) gem5 stops the run at `--max-insts`; SE and Ruby have none, so a campaign that sets `hang_icount_factor` there is refused | required: `hang_icount_factor` above 1.0; the driver stops the run at that budget | not available; a campaign that sets `hang_icount_factor` is refused |
 | State read at `fim_exit` | through GDB (the GNU debugger) | written by HFIM's controller inside gem5 to `state_dump.json` | the bytes the OVP driver reads when the program exits | through GDB |
 | Crash evidence | exit code and debugger errors | exit code and abort messages; a run that completed is not a crash only because gem5 exits non-zero on teardown | a trap in the program, reported with its `mcause` (the RISC-V trap cause register) | a run that neither completed nor timed out, or a `crash_patterns` match |
 
