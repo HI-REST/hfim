@@ -280,7 +280,7 @@ Written by a campaign with a `sampling:` block, in the campaign directory and as
   "population": {
     "zones": {"registers": {"sites": 6, "bits_per_site": 64, "what": "x10, x11, x12, x13, x14, x15",
                             "faults_per_site": 64, "space": 384, "population": 340608,
-                            "design_population": 340608}},
+                            "design_population": 340608, "pinned": {}}},
     "instants": {"count": 887, "how": "icount: instruction count uniform in [275, 1161]",
                  "uniform": true},
     "notes": [], "with_replacement": true
@@ -309,8 +309,9 @@ Written by a campaign with a `sampling:` block, in the campaign directory and as
 | `n`, `valid`, `excluded_framework_rows` | rows in the results, [valid rows](glossary.md), and the `unknown`, `infrastructure_failure` and error rows left out of the rates |
 | `counts` | rows per outcome, over the valid rows |
 | `estimates` | per outcome (`masked`, `sdc`, `detected`, `crash`, `timeout`, `failure`, and every other outcome the campaign produced): `estimate`, `lower`, `upper`, `half_width`, `method`, `n`, `successes`; `rule_of_three_upper` when `successes` is 0 |
-| `population.zones` | per zone: `sites`, `bits_per_site`, `faults_per_site` (C(bits, k) for a k-bit fault), `space` (sites x faults per site), `population` (space x instants), `design_population` (the number of distinct faults the zone's draws are uniform over, the N of the [finite-population correction](../manual/statistical-sampling.md#finite-population-correction)), and `what` it measured. `sites`, `population` and `design_population` are `null` when HFIM cannot size them |
-| `population.instants` | `count`: how many injection instants the draw is over; `how`: the draw; `uniform`: `true` when every counted instant is equally likely. In breakpoint mode also `strategy`: `fixed_pc` (`inject_at_addr` or `inject_at_symbol`), `marker` (the executed `fim_breakpoint`), `histogram` (an executed instruction drawn by the golden hit counts, after `injection_pc_exclude`) or `aligned_address` (no hit counts: an aligned address of the window, `count` `null`) |
+| `population.zones` | per zone: `sites`, `bits_per_site`, `faults_per_site` (C(bits, k) for a k-bit fault), `space` (sites x faults per site), `population` (space x instants), `design_population` (the number of distinct faults the zone's draws are uniform over, the N of the [finite-population correction](../manual/statistical-sampling.md#finite-population-correction)), `what` it measured and `pinned`: the coordinates that choose part of the target (`harts` drawn among, `slice_bytes` of a `memory_per_core` slice, `cache_set`, `cache_way`), so `hfim sampling combine` keeps zones that differ in them apart. `sites`, `population` and `design_population` are `null` when HFIM cannot size them |
+| `population.instants` | `count`: how many injection instants the draw is over; `how`: the draw; `uniform`: `true` when every counted instant is equally likely. In breakpoint mode also `strategy`: `fixed_pc` (`inject_at_addr` or `inject_at_symbol`), `marker` (the executed `fim_breakpoint`), `histogram` (an executed instruction drawn by the golden hit counts, after `injection_pc_exclude`) or `aligned_address` (no hit counts: an aligned address of the window, `count` `null`); a fixed PC also has `source`, how the configuration named it (`how` names only the resolved PC, so the same PC named two ways is one window) |
+| `population.redraws_on_miss` | breakpoint mode: `true`, because a breakpoint that does not fire is retried with a new PC and hit that can repeat a fault already done, so the zone gets no finite-population correction |
 | `population.with_replacement` | `sampling_with_replacement` |
 | `leveugle_n_p05` | the Leveugle sample size for this margin and confidence at p = 0.5 |
 | `leveugle_n_p05_finite` | without replacement, one zone with a known `design_population`: the same with the finite-population correction |

@@ -22,7 +22,7 @@ from types import SimpleNamespace
 import pytest
 
 from fim.analysis import sampling as S
-from fim.analysis.sampling_report import campaign_population, combine, sampling_report
+from fim.analysis.sampling_report import CombineRefused, campaign_population, combine, sampling_report
 from fim.campaigns.faultlist_builder import FaultSpec
 
 IDENT = {"binary": "aa", "golden": "gg", "fault_model": "single_bit_flip",
@@ -100,7 +100,8 @@ def test_the_report_corrects_by_the_design_population():
             "l1i": {"n_sets": 128, "n_ways": 2, "line_size": 64}}
     camp = SimpleNamespace(fim_init_icount=0, total_instructions=10000, _cache_geometry=geom.get)
     config = {"benchmark": "b", "seed": 1, "num_injections": 1000, "timeout": 30,
-              "fault_model": "single_bit_flip", "injection_mode": "icount",
+              "fault_model": "single_bit_flip", "injection_mode": "timer",
+              "min_instructions": 1, "max_instructions": 10001,
               "target_types": ["cache_l1d", "cache_l1i"], "fault_target": "cache_l1d",
               "cache_level_sweep": ["l1d", "l1i"], "cache_lines": "all",
               "simulator_backend": "gem5", "sampling_with_replacement": False}
@@ -123,7 +124,8 @@ def test_a_conditioned_cache_population_has_no_design_population():
                                                           "line_size": 64})
     pop = campaign_population(camp, {
         "benchmark": "b", "seed": 1, "num_injections": 10, "timeout": 30,
-        "fault_model": "single_bit_flip", "injection_mode": "icount",
+        "fault_model": "single_bit_flip", "injection_mode": "timer",
+        "min_instructions": 1, "max_instructions": 10001,
         "target_types": ["cache_l1d"], "fault_target": "cache_l1d",
         "simulator_backend": "gem5", "cache_lines": "valid"})
     assert pop["zones"]["cache_l1d"]["design_population"] is None
@@ -140,12 +142,25 @@ def test_a_timer_window_is_not_claimed_as_the_design():
     assert z["population"] is not None and z["design_population"] is None
 
 
+def test_a_timer_window_with_both_bounds_stated_is_the_design():
+    # min_instructions and max_instructions both set: the selector draws
+    # exactly that window, whatever the backend's probes say.
+    pop = campaign_population(SimpleNamespace(fim_init_icount=5, total_instructions=10000), {
+        "benchmark": "b", "seed": 1, "num_injections": 10, "timeout": 30,
+        "fault_model": "single_bit_flip", "injection_mode": "timer",
+        "min_instructions": 100, "max_instructions": 199,
+        "target_types": ["register"], "fault_target": "register",
+        "target_registers": ["x10"], "bit_width": 64, "sampling_with_replacement": False})
+    assert pop["zones"]["registers"]["design_population"] == 64 * 100
+
+
 def _sweep_runner(geometry):
     from fim.scripts.run_campaign import CampaignRunner
     runner = CampaignRunner.__new__(CampaignRunner)
     runner.config = {
         "benchmark": "b", "seed": 1, "num_injections": 2000, "timeout": 30,
-        "fault_model": "single_bit_flip", "injection_mode": "icount",
+        "fault_model": "single_bit_flip", "injection_mode": "timer",
+        "min_instructions": 1, "max_instructions": 10001,
         "target_types": ["cache_l1d", "cache_l1i"], "fault_target": "cache_l1d",
         "cache_level_sweep": ["l1d", "l1i"], "cache_lines": "all",
         "simulator_backend": "gem5", "sampling_with_replacement": False,
@@ -249,7 +264,7 @@ def test_two_campaigns_of_the_same_zone_are_one_stratum(tmp_path):
     # A second campaign of the same zone (same name and range) adds draws to
     # that zone; it does not double its size.
     z = {"sites": 4, "bits_per_site": 8, "faults_per_site": 8, "space": 32,
-         "what": "0x10..0x14", "population": None}
+         "what": "0x10..0x14", "population": None, "pinned": {}}
     a = _run(tmp_path, "a", ".data", z, {"sdc": 5, "masked": 5})
     a2 = _run(tmp_path, "a2", ".data", z, {"sdc": 5, "masked": 5})
     r = _run(tmp_path, "r", "registers", {**z, "what": "x10"}, {"sdc": 0, "masked": 10})
@@ -258,6 +273,34 @@ def test_two_campaigns_of_the_same_zone_are_one_stratum(tmp_path):
     assert out["weighted"]["estimate"] == pytest.approx(0.25)
     zones = {z["zone"]: z for z in out["zones"]}
     assert zones[".data"]["n"] == 20 and zones[".data"]["space"] == 32
+
+
+def test_a_zone_recorded_without_its_coordinates_is_not_merged(tmp_path):
+    # A record from before zones named their pinned coordinates cannot tell
+    # a repeat of one zone from two disjoint cache sets of the same size.
+    z = {"sites": 4, "bits_per_site": 8, "faults_per_site": 8, "space": 32,
+         "what": "1 sets x 1 ways x 4 bytes", "population": None}
+    a = _run(tmp_path, "a", "cache_l1d", z, {"sdc": 5, "masked": 5})
+    b = _run(tmp_path, "b", "cache_l1d", {**z, "pinned": {}}, {"sdc": 5, "masked": 5})
+    with pytest.raises(CombineRefused, match="pinned harts, memory slice, cache set"):
+        combine([a, b])
+
+
+def test_an_older_breakpoint_record_is_named_as_the_reason(tmp_path):
+    # Records before this version described a breakpoint draw that did not
+    # run; combine refuses to mix them with current ones and says why.
+    z = {"sites": 4, "bits_per_site": 8, "faults_per_site": 8, "space": 32,
+         "what": "x10", "population": None, "pinned": {}}
+    a = _run(tmp_path, "a", "registers", z, {"sdc": 1, "masked": 9})
+    b = _run(tmp_path, "b", ".data", {**z, "what": "0x10..0x14"}, {"sdc": 1, "masked": 9})
+    rec = json.loads((tmp_path / "a" / "sampling.json").read_text())
+    rec["identity"] = {**rec["identity"], "injection_window":
+                       "breakpoint: a static PC of the window uniformly, then one of its hits "
+                       "uniformly; each PC weighs the same whatever its hit count, so the "
+                       "population is not sites x executed instructions"}
+    (tmp_path / "a" / "sampling.json").write_text(json.dumps(rec))
+    with pytest.raises(CombineRefused, match="written by an earlier version"):
+        combine([a, b])
 
 
 def test_zones_of_one_name_and_different_sizes_stay_apart(tmp_path):

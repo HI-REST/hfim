@@ -208,7 +208,13 @@ def check_sampling(config: Mapping[str, Any],
         warn("sampling with a fixed cache_set or cache_way estimates the rate of that "
              "slot only; the report names the restriction")
     for key in ("inject_at_addr", "inject_at_symbol", "inject_at_instruction"):
-        if config.get(key) is not None:
+        if config.get(key) is None:
+            continue
+        if config.get("injection_mode") == "breakpoint" and key != "inject_at_instruction":
+            warn(f"sampling with {key}: every fault is at one fixed PC, drawn among that "
+                 f"PC's golden executions, so the estimate is the rate at that instruction "
+                 f"only, not over the run")
+        else:
             warn(f"sampling with {key}: every fault is at one fixed instant, so the "
                  f"estimate is the rate at that instant only, not over the run")
     if config.get("memory_random_fallback") is True:

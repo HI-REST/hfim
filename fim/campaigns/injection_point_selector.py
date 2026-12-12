@@ -323,14 +323,18 @@ class InjectionPointSelector:
         hits = getattr(c, 'window_hits', None) or {}
 
         def fixed(addr, what, strategy):
+            # `how` is the draw's identity, so it names the resolved PC and
+            # its hits only: inject_at_addr 0x104 and inject_at_symbol
+            # kernel are the same draw when kernel is at 0x104. `source`
+            # says how the config named it.
             trips = int(hits.get(addr, 0) or 0)
             if trips > 1:
-                how = (f"breakpoint: the fixed PC 0x{addr:x} ({what}), then one of its "
+                how = (f"breakpoint: the fixed PC 0x{addr:x}, then one of its "
                        f"{trips} golden hits uniformly")
             else:
-                how = f"breakpoint: the fixed PC 0x{addr:x} ({what}), its first hit"
+                how = f"breakpoint: the fixed PC 0x{addr:x}, its first hit"
             return {"strategy": strategy, "count": max(trips, 1), "how": how,
-                    "uniform": True, "support": [addr]}
+                    "source": what, "uniform": True, "support": [addr]}
 
         def unknown(strategy, why):
             return {"strategy": strategy, "count": None, "how": f"breakpoint: {why}",
@@ -394,7 +398,7 @@ class InjectionPointSelector:
                         f"[0x{start:x}, 0x{end:x}] is drawn and its first hit taken; an "
                         f"address that is not an executed instruction never fires, so the "
                         f"draw is not over executed instructions"),
-                "uniform": False, "support": list(range(start, start + last + 1, 2))}
+                "uniform": False, "support": range(start, start + last + 1, 2)}
 
     def select_address(self) -> int:
         """
