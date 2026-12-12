@@ -302,6 +302,11 @@ class QEMUController:
         # and two runs must never name the same container.
         self._container_name = (
             f"hfim-qemu-{os.getpid()}-{self.qmp_port}-{uuid.uuid4().hex[:8]}")
+        # Containers this controller launched whose removal the daemon has
+        # not yet confirmed. stop() asks the daemon to kill only these, so a
+        # stop with nothing launched (the reset before every start) costs no
+        # daemon round trip, and a kill that failed is tried again later.
+        self._containers_pending: List[str] = []
         self._qmp_socket: Optional[socket.socket] = None
         # The -name of the QEMU this controller launched last (start()).
         self.launch_name: Optional[str] = None
@@ -638,6 +643,13 @@ class QEMUController:
         # Use unbuffered binary mode to capture early output like PTY path
         from fim.utils.coredump import disable_core_dumps
         disable_core_dumps()
+        # Register the container before spawning its client: an interrupt
+        # (SIGINT) between the spawn and any later statement must still
+        # leave the name for stop(). If the spawn itself fails, the kill of
+        # a container that never existed is answered "No such container"
+        # and the name is dropped.
+        if self.docker_image:
+            self._containers_pending.append(self._container_name)
         try:
             self._process = subprocess.Popen(
                 cmd,
@@ -1235,16 +1247,30 @@ class QEMUController:
             except OSError:
                 pass
 
-        # Killing the local `docker run` does not necessarily stop the
-        # container: SIGTERM is forwarded, SIGKILL is not, and a survivor
-        # keeps the gdb and qmp ports the next run needs. Ask the daemon
-        # directly, which works either way.
-        if self.docker_image:
+        self._remove_pending_containers()
+
+    def _remove_pending_containers(self) -> None:
+        """Ask the daemon to kill every container this controller launched
+        whose removal it has not confirmed yet.
+
+        Killing the local `docker run` does not necessarily stop the
+        container: SIGTERM is forwarded, SIGKILL is not, and a survivor
+        keeps the gdb and qmp ports the next run needs. Asking the daemon
+        works either way. A name leaves the list once the daemon confirms
+        the kill or that the container is gone; a kill that failed or timed
+        out keeps it for the next stop()."""
+        for name in list(self._containers_pending):
             try:
-                subprocess.run(["docker", "kill", self._container_name],
-                               capture_output=True, timeout=10)
+                r = subprocess.run(["docker", "kill", name],
+                                   capture_output=True, timeout=10)
             except Exception:
-                pass  # The container is usually already gone; that is fine.
+                continue  # daemon unreachable or slow: try again next stop
+            err = (r.stderr or b"")
+            if isinstance(err, bytes):
+                err = err.decode(errors="replace")
+            if (r.returncode == 0 or "No such container" in err
+                    or "is not running" in err):
+                self._containers_pending.remove(name)
 
     def is_running(self) -> bool:
         """
