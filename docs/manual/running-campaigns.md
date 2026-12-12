@@ -50,7 +50,7 @@ The hexadecimal value is the record key, explained in [The golden run](#the-gold
 | Option | Effect |
 |---|---|
 | `--workers N` | run N injections at once; overrides `num_workers` (see [Parallel workers](#parallel-workers)) |
-| `--inject-index I` | run only injection I, to reproduce one row of `injections.csv` |
+| `--inject-index I` | run only the faultlist entry at 0-based position I, in `injection_id` order, to reproduce one row of `injections.csv`: for a drawn faultlist, the row with `injection_id` I+1 (`--inject-index 0` reproduces the first row). A `faultlist_csv` replay keeps the IDs of its file, so position I is its (I+1)-th row by `injection_id`, whatever that ID is. QEMU only |
 | `--campaign-id CID` | name the results directory instead of generating the name |
 | `--no-build` | never build the benchmark, even when no ELF exists |
 | `--no-golden` | never run the golden run; refuse when it is missing or stale |
@@ -379,7 +379,7 @@ hfim run --explain campaigns/fibonacci/register.yaml   # prints the choice and i
 fibonacci_20261127_165328_734175: 8 injections, at most 1 at a time (1 harts per injection), Golden 9405de63bf505fbc
 ```
 
-A gem5 campaign has no per-injection entry point, so the server runs it as a single job on one worker.
+A gem5, OVP or hardware campaign has no per-injection entry point, so the server runs it as a single job on one worker. A campaign with `sampling:` also runs as a single job, so its stop rule sees the outcomes in faultlist order and the job writes `sampling.json` (see [Statistical sampling](statistical-sampling.md)).
 
 ### Follow, fetch and clean
 

@@ -343,7 +343,7 @@ The v1 root is `FIM_V1_ROOT`, else `<User Base>/v1`.
 |---|---|---|
 | `prepare` | Submission | `hfim prepare --json` per campaign (`--build-only` for `hfim build --on`) |
 | `inject` | injection | `run_campaign --inject-index I` |
-| `campaign` | campaign | the whole campaign, for a backend without an inject-index path (gem5) |
+| `campaign` | campaign | the whole campaign, for a backend without an inject-index path (gem5, OVP, hardware) or a campaign with `sampling:` |
 
 Every Job runs with `HFIM_WORKSPACE` (Builds and Goldens shared by Record Key), `HFIM_CAMPAIGN_MACHINE` (neutral provenance entries such as the Server Release) and the Submission's forwarded environment. A cancelled Submission starts no Job; a running Job is killed with its process group.
 

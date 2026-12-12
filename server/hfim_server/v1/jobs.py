@@ -13,7 +13,8 @@
               CID --golden-key K` in the Run Tree; the Job that closes the
               campaign's count consolidates it (the existing fan-in)
     campaign  a whole campaign in one Job, for a backend that has no
-              --inject-index path (gem5)
+              --inject-index path (gem5, OVP, hardware) or a campaign with
+              `sampling:`
 
 Every Job runs with HFIM_WORKSPACE (Builds and Goldens shared by Record
 Key), HFIM_CAMPAIGN_MACHINE (the Neutral Provenance entries) and the
@@ -98,8 +99,12 @@ class Context:
         if release:
             machine["server_release"] = release
         env = {str(k): str(v) for k, v in (self.body.get("forwarded_env") or {}).items()}
+        # HFIM_STATION_WAIT: a Job whose hardware station another Job holds
+        # waits for it, instead of failing because the two were queued at
+        # once.
         env.update({"HFIM_WORKSPACE": str(self.store.workspace(self.sub["workspace"])),
                     "HFIM_CAMPAIGN_MACHINE": json.dumps(machine, sort_keys=True),
+                    "HFIM_STATION_WAIT": "1",
                     "FIM_ROOT": str(self.run), "PYTHONUNBUFFERED": "1"})
         return env
 
@@ -210,34 +215,42 @@ def run_streamed(argv: List[str], env: Dict[str, str], cwd: Path,
 
 def process(agent, msg_id, job: Dict, redelivered: bool = False) -> None:
     from hfim_server.worker.agent import GROUP, JOBS_STREAM  # noqa: PLC0415
-    ledger, store = V1Ledger.from_env(), Store()
-    sid = job.get("submission_id", "")
     try:
-        if ledger.submission(sid) is None:
-            log.error("job for unknown Submission %s dropped", sid)
-            return
-        ctx = Context(ledger, store, sid)
-        ctx.legacy = agent.ledger
-        kind = job.get("v1")
-        try:
-            if kind == "prepare":
-                prepare(agent, ctx)
-            elif kind == "inject":
-                inject(agent, ctx, job, redelivered)
-            elif kind == "campaign":
-                whole_campaign(agent, ctx, job)
-            else:
-                log.error("unknown v1 job kind %r", kind)
-        except Exception as exc:  # noqa: BLE001
-            log.exception("v1 job %s of %s failed", kind, sid)
-            cid = job.get("campaign_id")
-            targets = [c["campaign_id"] for c in ledger.campaigns(sid)
-                       if c["state"] not in TERMINAL] if kind == "prepare" else [cid]
-            for c in targets:
-                fail_campaign(ctx, c, 1, f"infrastructure failure: {exc!r}")
-            maybe_finish(ctx)
+        # The delivery is renewed for the whole handler: Preparation, the
+        # run and the fan-in, so no other worker reclaims a Job that is
+        # still alive and runs it a second time.
+        with agent.heartbeat(msg_id):
+            _process(agent, job, redelivered)
     finally:
         agent.r.xack(JOBS_STREAM, GROUP, msg_id)
+
+
+def _process(agent, job: Dict, redelivered: bool) -> None:
+    ledger, store = V1Ledger.from_env(), Store()
+    sid = job.get("submission_id", "")
+    if ledger.submission(sid) is None:
+        log.error("job for unknown Submission %s dropped", sid)
+        return
+    ctx = Context(ledger, store, sid)
+    ctx.legacy = agent.ledger
+    kind = job.get("v1")
+    try:
+        if kind == "prepare":
+            prepare(agent, ctx)
+        elif kind == "inject":
+            inject(agent, ctx, job, redelivered)
+        elif kind == "campaign":
+            whole_campaign(agent, ctx, job)
+        else:
+            log.error("unknown v1 job kind %r", kind)
+    except Exception as exc:  # noqa: BLE001
+        log.exception("v1 job %s of %s failed", kind, sid)
+        cid = job.get("campaign_id")
+        targets = [c["campaign_id"] for c in ledger.campaigns(sid)
+                   if c["state"] not in TERMINAL] if kind == "prepare" else [cid]
+        for c in targets:
+            fail_campaign(ctx, c, 1, f"infrastructure failure: {exc!r}")
+        maybe_finish(ctx)
 
 
 def _flags(options: Dict) -> List[str]:
@@ -390,6 +403,27 @@ def inject(agent, ctx: Context, job: Dict, redelivered: bool = False) -> None:
     maybe_finish(ctx)
 
 
+def _record_campaign_rows(ctx: Context, camp: Dict) -> None:
+    """The progress of a Campaign Job from the injections.csv it wrote: its
+    rows are what ran (a sampled campaign stops before its cap)."""
+    import csv  # noqa: PLC0415
+    cid = camp["campaign_id"]
+    path = ctx.run / camp["output_dir"] / cid / "injections.csv"
+    outcomes: Dict[str, int] = {}
+    try:
+        with open(path, newline="") as fh:
+            for row in csv.DictReader(fh):
+                outcome = (row.get("outcome") or "").strip() or "unknown"
+                outcomes[outcome] = outcomes.get(outcome, 0) + 1
+    except OSError:
+        return          # no rows written: the failure reason says why
+    completed = sum(outcomes.values())
+    ctx.ledger.set_campaign(cid, completed=completed, outcomes_json=json.dumps(outcomes))
+    ctx.ledger.event(ctx.sid, "progress", {
+        "campaign_id": cid, "completed": completed, "total": camp["injections"],
+        "outcomes": outcomes})
+
+
 def whole_campaign(agent, ctx: Context, job: Dict) -> None:
     cid = job["campaign_id"]
     camp = ctx.ledger.campaign(cid)
@@ -398,8 +432,8 @@ def whole_campaign(agent, ctx: Context, job: Dict) -> None:
     if not ctx.ledger.job_start(f"{cid}-campaign", ctx.sid, cid, "campaign", None):
         return
     legacy = _legacy_job(ctx, camp, None)
-    ctx.log_line(f"{cid}: one Campaign Job (this backend has no per-injection path): "
-                 + " ".join(legacy["extra_args"]))
+    ctx.log_line(f"{cid}: one Campaign Job (no per-injection path for this backend, "
+                 "or a sampled campaign): " + " ".join(legacy["extra_args"]))
     tail: List[str] = []
 
     def line(text):
@@ -410,6 +444,7 @@ def whole_campaign(agent, ctx: Context, job: Dict) -> None:
     ctx.ledger.job_end(f"{cid}-campaign", f"exit {rc}")
     if ctx.cancelled():
         return
+    _record_campaign_rows(ctx, camp)
     state = "succeeded" if rc == 0 else "failed"
     if ctx.ledger.finish_campaign(cid, state, rc, None if rc == 0 else "\n".join(tail[-6:])):
         ctx.state(state, cid, exit_code=rc)

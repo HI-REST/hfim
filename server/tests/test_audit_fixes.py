@@ -522,3 +522,21 @@ def test_gateway_runs_a_sampled_campaign_as_one_job(client, tmp_path, monkeypatc
     assert sampled.status_code == 200, sampled.text
     body = sampled.json()
     assert "expanded" not in body and not body.get("parallel")
+
+
+@pytest.mark.parametrize("backend", ["hardware", "gem5"])
+def test_gateway_runs_a_campaign_granularity_backend_as_one_job(
+        client, tmp_path, monkeypatch, backend):
+    """A backend whose core has no --inject-index path is never fanned out:
+    each per-injection job would be refused by run_campaign."""
+    from fastapi.testclient import TestClient
+
+    import hfim_server.api.server as server
+
+    _prime(server, client, tmp_path, monkeypatch)
+    app = TestClient(server.app)
+    resp = app.post("/v1/campaigns", json={"config_path": str(_cfg(
+        tmp_path, f"simulator_backend: {backend}\n"))})
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert "expanded" not in body and not body.get("parallel")

@@ -395,6 +395,16 @@ class CampaignRunner:
         into N separate trees so the consolidator only ever sees its own one
         row (3 indices land in 3 dirs and the tally comes back 1/3).
         """
+        # Only a backend whose scheduling capability is one Job per
+        # injection has a single-spec path; refuse the others before any
+        # setup, naming the capability a Server schedules by.
+        from fim.core import job_granularity
+        if job_granularity(self.config) != "injections":
+            raise CampaignRunnerError(
+                f"--inject-index runs one injection of a QEMU campaign; the "
+                f"{self.campaign_spec.backend} backend runs as one Job for the whole "
+                f"campaign (job granularity 'campaign'), so run it without "
+                f"--inject-index")
         # Lifecycle v1 is inline-sequential
         # only; under fleet dispatch the keys are LOUDLY ignored.
         from fim.core.lifecycle import strip_for_fleet
@@ -438,16 +448,6 @@ class CampaignRunner:
         fault_spec = self.campaign.faultlist[index]
         injection_id = fault_spec.index + 1
 
-        if self.campaign_spec.backend != 'qemu':
-            # The gem5 per-injection logic is inlined in _run_gem5_campaign's
-            # loop (base_campaign.py ~1357), not yet a reusable single-spec
-            # method. The distributed path is QEMU-first; factoring out a
-            # gem5 single-injection runner is separate work. Fail loud
-            # rather than call a phantom.
-            raise CampaignRunnerError(
-                "run_single_index is QEMU-only today; gem5 per-injection "
-                "extraction from _run_gem5_campaign is not yet implemented"
-            )
         try:
             results = [self.campaign._run_single_injection_from_spec(fault_spec)]
         except Exception as e:  # match the sequential loop's tolerance
@@ -1411,9 +1411,13 @@ Examples:
         type=int,
         default=None,
         metavar='I',
-        help='Run ONLY injection index I from the faultlist (the '
-             'distributed worker entrypoint). Writes a one-row '
-             'injections.csv under <out>/injections/<I>/.'
+        help='Run ONLY the faultlist entry at 0-based position I, in '
+             'injection_id order (the distributed worker entrypoint; QEMU '
+             'only). For a drawn faultlist that is the row with '
+             'injection_id I+1; a faultlist_csv replay keeps the IDs of '
+             'its file, so position I is the (I+1)-th row by injection_id. '
+             'Writes a one-row injections.csv under '
+             '<out>/injections/<injection_id:04d>/.'
     )
 
     parser.add_argument(

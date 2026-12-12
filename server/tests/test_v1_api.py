@@ -411,3 +411,288 @@ def test_goldens_of_a_workspace(gw, monkeypatch):
     monkeypatch.setenv("FIM_QUEUE_NS", "bob")
     other = gw.client.get("/v1/workspaces/ws-1/goldens").json()
     assert all(g["campaigns"] == [] for g in other["goldens"])
+
+
+def _one_campaign_job(gw, yaml_text: bytes):
+    """Submit one campaign, run every Job with a runner that succeeds, and
+    return (the Submission view, the extra runner arguments of each Job)."""
+    files = dict(FILES)
+    files["campaigns/fib.yaml"] = yaml_text
+    mh = _snapshot(gw, files)
+    body = _body(mh)
+    gw.client.post("/v1/submissions", json=body,
+                   headers={"Idempotency-Key": body["submission_id"]})
+    seen = []
+    from hfim_server.worker.agent import WorkerAgent
+    w = WorkerAgent(gw.r, worker_index=0, ledger=gw.ledger,
+                    runner_cmd=lambda cfg, *a: seen.append(a) or ["true"])
+    for _ in range(10):
+        if not w.run_once(block_ms=10):
+            break
+    return gw.client.get(f"/v1/submissions/{body['submission_id']}").json(), seen
+
+
+def test_a_sampled_campaign_is_one_campaign_job(gw):
+    """A campaign with sampling: stops on the outcomes of a contiguous
+    prefix, which only one runner sees: it runs as one Campaign Job, never
+    as one Injection Job per index of the cap."""
+    view, seen = _one_campaign_job(gw, (
+        b"benchmark: fibonacci\nseed: 1\nnum_injections: 40\n"
+        b"fault_model: single_bit_flip\ntarget_types: [register]\n"
+        b"target_registers: [a0]\ntimeout: 30\n"
+        b"sampling: {margin: 0.05, min_injections: 10, batch: 10}\n"))
+    assert view["campaigns"][0]["job_shape"] == "campaign"
+    assert [j["kind"] for j in view["jobs"]] == ["prepare", "campaign"]
+    assert seen == [()] and view["state"] == "succeeded"
+
+
+def test_a_hardware_campaign_is_one_campaign_job(gw):
+    """A backend whose core has no --inject-index path (hardware) runs as
+    one Campaign Job; an Injection Job would be refused by run_campaign."""
+    view, seen = _one_campaign_job(gw, (
+        b"benchmark: fibonacci\nsimulator_backend: hardware\nseed: 1\n"
+        b"num_injections: 3\nfault_model: single_bit_flip\n"
+        b"target_types: [register]\ntarget_registers: [a0]\ntimeout: 30\n"))
+    assert view["campaigns"][0]["job_shape"] == "campaign"
+    assert [j["kind"] for j in view["jobs"]] == ["prepare", "campaign"]
+    assert seen == [()] and view["state"] == "succeeded"
+
+
+def _pending_idle(r):
+    """{message id: idle ms} of every pending entry of the jobs stream."""
+    from hfim_server.worker.agent import GROUP, JOBS_STREAM
+    rows = r.xpending_range(JOBS_STREAM, GROUP, min="-", max="+", count=100)
+    return {row["message_id"]: row["time_since_delivered"] for row in rows}
+
+
+def test_a_long_preparation_keeps_its_delivery(gw, monkeypatch):
+    """While a v1 Job runs, its worker renews the delivery, so another
+    worker never reclaims a long but healthy Preparation as abandoned and
+    prepares the campaign a second time."""
+    import time
+    from hfim_server.v1 import jobs
+    from hfim_server.worker import agent as agent_mod
+    monkeypatch.setattr(agent_mod, "_HEARTBEAT_S", 0.1)
+    stolen, calls = [], []
+
+    def slow_prepare(argv, env, cwd, on_line, cancelled):
+        calls.append(argv)
+        time.sleep(1.0)
+        # Another worker looks for entries idle longer than 0.5 s.
+        res = gw.r.xautoclaim(agent_mod.JOBS_STREAM, agent_mod.GROUP, "worker-9",
+                              min_idle_time=500, start_id="0-0", count=10)
+        stolen.extend(res[1])
+        return 0, json.dumps({"ok": True, "injections": 0, "harts": 1,
+                              "keys": {"build": "b1", "golden": "g1"}})
+    monkeypatch.setattr(jobs, "run_streamed", slow_prepare)
+    mh = _snapshot(gw, FILES)
+    body = _body(mh)
+    gw.client.post("/v1/submissions", json=body,
+                   headers={"Idempotency-Key": body["submission_id"]})
+    drain(gw)
+    assert stolen == [] and len(calls) == 1
+    assert gw.client.get(f"/v1/submissions/{body['submission_id']}").json()["state"] \
+        == "succeeded"
+
+
+def test_a_long_injection_keeps_its_delivery(gw, monkeypatch):
+    """The same renewal covers an Injection Job from its start to its
+    acknowledgement."""
+    import threading
+    import time
+    from hfim_server.worker import agent as agent_mod
+    monkeypatch.setattr(agent_mod, "_HEARTBEAT_S", 0.1)
+    monkeypatch.setenv("FAKE_SLEEP", "1.0")
+    gw.reports["fib.yaml"] = {"ok": True, "injections": 1, "harts": 1,
+                              "keys": {"build": "b1", "golden": "g1"}}
+    mh = _snapshot(gw, FILES)
+    body = _body(mh)
+    gw.client.post("/v1/submissions", json=body,
+                   headers={"Idempotency-Key": body["submission_id"]})
+    worst, done = [0], threading.Event()
+
+    def sample():
+        while not done.wait(0.05):
+            worst[0] = max([worst[0], *_pending_idle(gw.r).values()])
+    t = threading.Thread(target=sample)
+    t.start()
+    try:
+        drain(gw)
+    finally:
+        done.set()
+        t.join()
+    assert gw.client.get(f"/v1/submissions/{body['submission_id']}").json()["state"] \
+        == "succeeded"
+    assert worst[0] < 500, worst[0]
+
+
+def test_a_stopped_owner_stops_renewing(gw, monkeypatch):
+    """When its owner stops, a delivery goes idle and another worker can
+    reclaim it."""
+    import time
+    from hfim_server.worker import agent as agent_mod
+    monkeypatch.setattr(agent_mod, "_HEARTBEAT_S", 0.05)
+    w = gw.worker(0)
+    gw.r.xadd(agent_mod.JOBS_STREAM, {"job": "{}"})
+    (_s, [(msg_id, _f)]), = gw.r.xreadgroup(agent_mod.GROUP, w.consumer,
+                                            {agent_mod.JOBS_STREAM: ">"}, count=1)
+    with w.heartbeat(msg_id):
+        time.sleep(0.4)
+        assert _pending_idle(gw.r)[msg_id] < 200
+    time.sleep(0.4)
+    assert _pending_idle(gw.r)[msg_id] >= 300
+    res = gw.r.xautoclaim(agent_mod.JOBS_STREAM, agent_mod.GROUP, "worker-9",
+                          min_idle_time=300, start_id="0-0", count=10)
+    assert [m for m, _ in res[1]] == [msg_id]
+
+
+def test_a_restarted_worker_takes_its_pending_entries_one_at_a_time(gw, monkeypatch):
+    """A worker that died holding two deliveries restarts and prepares the
+    first. Its peer reclaims the idle second one meanwhile. The restarted
+    worker must not run its stale copy of the second as well: each Job has
+    one live owner. (Reported by the PR 13 review.)"""
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from hfim_server.v1 import jobs
+    from hfim_server.worker import agent as agent_mod
+    mh = _snapshot(gw, FILES)
+    sids = ["repo-20261212T000000-aaaaaa", "repo-20261212T000001-bbbbbb"]
+    for i, sid in enumerate(sids):
+        body = _body(mh, sid=sid, cids=(f"c_{i}",), command="build")
+        assert gw.client.post("/v1/submissions", json=body,
+                              headers={"Idempotency-Key": sid}).status_code == 201
+    dead = gw.worker(0)
+    # The first life of worker-0 read both deliveries and died.
+    gw.r.xreadgroup(agent_mod.GROUP, dead.consumer, {agent_mod.JOBS_STREAM: ">"}, count=2)
+    assert gw.r.xpending(agent_mod.JOBS_STREAM, agent_mod.GROUP)["pending"] == 2
+    monkeypatch.setattr(agent_mod, "_HEARTBEAT_S", 0.03)
+    first_started, second_started = threading.Event(), threading.Event()
+    seen = []
+
+    def prepare(argv, env, cwd, on_line, cancelled):
+        sid = Path(cwd).name
+        seen.append(sid)
+        if sid == sids[0]:
+            first_started.set()
+            second_started.wait(3)
+            time.sleep(0.2)
+        elif not second_started.is_set():
+            second_started.set()
+            time.sleep(1.0)     # the peer is still preparing it
+        return 0, json.dumps({"ok": True, "injections": 0, "harts": 1,
+                              "keys": {"build": "b1"}})
+    monkeypatch.setattr(jobs, "run_streamed", prepare)
+    restarted, peer = gw.worker(0), gw.worker(1)
+    peer.reclaim_idle_ms = 300
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        a = pool.submit(restarted.run_once, block_ms=10)
+        assert first_started.wait(3)
+        time.sleep(0.5)
+        b = pool.submit(peer.reclaim_abandoned, limit=1)
+        a.result(timeout=10)
+        b.result(timeout=10)
+    assert sorted(seen) == sorted(sids), seen
+
+
+def test_a_campaign_job_reports_the_rows_it_wrote(gw, tmp_path):
+    """A Campaign Job (here a sampled campaign that stopped at 2 of its cap
+    of 4) closes with the count and tally of its injections.csv, as
+    `hfim runs show` reads them. (Reported by the PR 13 review.)"""
+    runner = tmp_path / "sampled.py"
+    runner.write_text(textwrap.dedent(r'''
+        import json, sys
+        from pathlib import Path
+        cid = sys.argv[sys.argv.index("--campaign-id") + 1]
+        out = Path("results") / cid
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "injections.csv").write_text(
+            "injection_id,outcome\n1,masked\n2,sdc\n")
+        (out / "sampling.json").write_text(json.dumps({"stop_reason": "margin_reached"}))
+        print("Results: " + str(out / "injections.csv"))
+    '''))
+    files = dict(FILES)
+    files["campaigns/fib.yaml"] = (
+        b"benchmark: fibonacci\nseed: 1\nnum_injections: 4\n"
+        b"fault_model: single_bit_flip\ntarget_types: [register]\n"
+        b"target_registers: [a0]\ntimeout: 30\n"
+        b"sampling: {margin: 0.49, min_injections: 2, batch: 2}\n")
+    gw.reports["fib.yaml"] = {"ok": True, "injections": 4, "harts": 1,
+                              "keys": {"build": "b1", "golden": "g1"}}
+    mh = _snapshot(gw, files)
+    body = _body(mh)
+    gw.client.post("/v1/submissions", json=body,
+                   headers={"Idempotency-Key": body["submission_id"]})
+    from hfim_server.worker.agent import WorkerAgent
+    w = WorkerAgent(gw.r, worker_index=0, ledger=gw.ledger,
+                    runner_cmd=lambda cfg, *a: [sys.executable, str(runner)])
+    for _ in range(10):
+        if not w.run_once(block_ms=10):
+            break
+    view = gw.client.get(f"/v1/submissions/{body['submission_id']}").json()
+    assert view["state"] == "succeeded", view
+    camp = view["campaigns"][0]
+    assert camp["job_shape"] == "campaign"
+    p = camp["progress"]
+    assert (p["completed"], p["outcomes"]) == (2, {"masked": 1, "sdc": 1}), p
+
+
+def test_two_hardware_campaigns_on_one_station_both_run(gw, tmp_path):
+    """Two campaigns of one Submission on the same station run as two
+    Campaign Jobs on two workers: the second waits for the station the
+    first holds (core's StationLock) instead of failing. (Reported by the
+    PR 13 review.)"""
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from hfim_server.worker.agent import WorkerAgent
+    files = dict(FILES)
+    files["campaigns/fib.yaml"] = (
+        b"benchmark: fibonacci\nsimulator_backend: hardware\nseed: 1\n"
+        b"num_injections: 1\nfault_model: single_bit_flip\n"
+        b"target_types: [register]\ntarget_registers: [a0]\ntimeout: 30\n")
+    held, release = tmp_path / "held", tmp_path / "release"
+    runner = tmp_path / "station.py"
+    runner.write_text(textwrap.dedent(f'''
+        import sys, time
+        from pathlib import Path
+        from fim.core.hardware_station import StationBusy, StationLock
+        try:
+            lock = StationLock("bench-1").acquire()
+        except StationBusy as exc:
+            print(exc)
+            raise SystemExit(1)
+        try:
+            if sys.argv[sys.argv.index("--campaign-id") + 1] == "hw_a":
+                Path({str(held)!r}).touch()
+                for _ in range(500):
+                    if Path({str(release)!r}).exists():
+                        break
+                    time.sleep(0.01)
+        finally:
+            lock.release()
+    '''))
+    mh = _snapshot(gw, files)
+    body = _body(mh, cids=("hw_a", "hw_b"))
+    sid = body["submission_id"]
+    assert gw.client.post("/v1/submissions", json=body,
+                          headers={"Idempotency-Key": sid}).status_code == 201
+
+    def worker(i):
+        return WorkerAgent(gw.r, worker_index=i, ledger=gw.ledger,
+                           runner_cmd=lambda cfg, *a: [sys.executable, str(runner)])
+    first, second = worker(0), worker(1)
+    assert first.run_once(block_ms=10) == 1          # the Preparation
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        a = pool.submit(first.run_once, block_ms=10)
+        for _ in range(300):
+            if held.exists():
+                break
+            time.sleep(0.01)
+        assert held.exists()
+        b = pool.submit(second.run_once, block_ms=10)
+        time.sleep(0.8)                              # hw_b waits on the station
+        release.touch()
+        a.result(timeout=10)
+        b.result(timeout=10)
+    view = gw.client.get(f"/v1/submissions/{sid}").json()
+    assert [c["state"] for c in view["campaigns"]] == ["succeeded", "succeeded"], view

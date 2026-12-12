@@ -36,6 +36,7 @@ server. Production builds the client from FIM_REDIS_URL.
 decode_responses=False is assumed (bytes keys/values) to match the
 appendix-D sketch and real redis-py defaults; we decode explicitly.
 """
+import contextlib
 import json
 import logging
 import os
@@ -45,7 +46,7 @@ import sys
 import tempfile
 import threading
 import time
-from typing import Callable, Optional
+from typing import Callable, Iterator, Optional
 
 log = logging.getLogger("hfim_server.worker.agent")
 
@@ -529,23 +530,35 @@ class WorkerAgent:
         return processed
 
     def _drain_own_pending(self) -> int:
-        """Re-run entries delivered to this consumer name but never acked."""
-        try:
-            msgs = self.r.xreadgroup(
-                GROUP, self.consumer, {JOBS_STREAM: "0"}, count=100)
-        except Exception:  # noqa: BLE001
-            log.exception("reading own pending entries failed")
-            return 0
+        """Re-run entries delivered to this consumer name but never acked.
+
+        One entry at a time, read just before it runs: only the running
+        entry is heartbeated, so a batch read up front would hold stale
+        copies of the others. A peer may reclaim one of them while an
+        earlier one runs; re-reading finds it gone and never runs it a
+        second time."""
         n = 0
-        for _stream, entries in msgs or []:
-            for msg_id, fields in entries:
-                if not fields:
-                    # Entry was trimmed/deleted; nothing to run.
-                    self.r.xack(JOBS_STREAM, GROUP, msg_id)
-                    continue
-                self._process(msg_id, fields, redelivered=True)
-                n += 1
-        return n
+        last = "0"
+        while True:
+            try:
+                msgs = self.r.xreadgroup(
+                    GROUP, self.consumer, {JOBS_STREAM: last}, count=1)
+            except Exception:  # noqa: BLE001
+                log.exception("reading own pending entries failed")
+                return n
+            entries = [e for _stream, es in msgs or [] for e in es]
+            if not entries:
+                return n
+            msg_id, fields = entries[0]
+            # The next read starts after this entry, so one left pending
+            # (its outcome could not be recorded) is not taken again here.
+            last = msg_id
+            if not fields:
+                # Entry was trimmed/deleted; nothing to run.
+                self.r.xack(JOBS_STREAM, GROUP, msg_id)
+                continue
+            self._process(msg_id, fields, redelivered=True)
+            n += 1
 
     def reclaim_abandoned(self, limit: int = 100) -> int:
         """XAUTOCLAIM entries idle longer than reclaim_idle_ms, one at a time,
@@ -573,6 +586,33 @@ class WorkerAgent:
                 self._process(msg_id, fields, redelivered=True)
                 n += 1
         return n
+
+    @contextlib.contextmanager
+    def heartbeat(self, msg_id) -> Iterator[None]:
+        """Renew this consumer's delivery of msg_id every _HEARTBEAT_S for
+        as long as the block runs, so a long but healthy job is never
+        XAUTOCLAIMed as abandoned. The renewal stops with the block, and with
+        the process if the worker dies, so a stopped owner's entry goes idle
+        and is reclaimed."""
+        stop = threading.Event()
+
+        def beat() -> None:
+            while not stop.wait(max(0.01, float(_HEARTBEAT_S))):
+                try:
+                    # JUSTID: resets the idle time without bumping the
+                    # delivery count.
+                    self.r.xclaim(JOBS_STREAM, GROUP, self.consumer,
+                                  min_idle_time=0, message_ids=[msg_id],
+                                  justid=True)
+                except Exception:  # noqa: BLE001
+                    pass
+        t = threading.Thread(target=beat, daemon=True)
+        t.start()
+        try:
+            yield
+        finally:
+            stop.set()
+            t.join(timeout=5)
 
     def _times_delivered(self, msg_id) -> Optional[int]:
         try:

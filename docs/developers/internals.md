@@ -104,7 +104,7 @@ flowchart TB
 6. The classifier compares each run with the golden run and assigns one outcome (`fim/analysis/classifier.py`).
 7. The campaign writes `injections.csv`, `results.txt`, `metadata.json` and `provenance.json` under `results/<campaign_id>/`.
 
-On a Server the same steps run as Jobs: one Preparation Job runs `hfim prepare`, then one Injection Job per index runs `run_campaign --inject-index I`. A gem5 campaign runs as one Campaign Job. See [Server administration](server-administration.md#how-a-submission-runs).
+On a Server the same steps run as Jobs: one Preparation Job runs `hfim prepare`, then one Injection Job per index runs `run_campaign --inject-index I`. A campaign whose backend has no `--inject-index` path (gem5, OVP, hardware; `job_granularity` in `fim.core`) runs as one Campaign Job. See [Server administration](server-administration.md#how-a-submission-runs).
 
 ### Golden directory
 

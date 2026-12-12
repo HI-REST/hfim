@@ -35,3 +35,23 @@ def test_gem5_campaign_is_seen_as_gem5(tmp_path):
     cfg = resolve_campaign(str(_repo(
         tmp_path, CAMPAIGN + "num_injections: 3\nsimulator_backend: gem5\n")))
     assert is_gem5(cfg)
+
+
+def test_job_granularity_with_a_core_that_predates_the_capability_table(monkeypatch):
+    """Core 1.18.2, which server/pyproject.toml still admits, defaults every
+    backend its table does not name to Injection Jobs, while its
+    run_single_index refuses all but QEMU. The Server schedules by what that
+    core can run, not by its table. (Reported by the PR 13 review.)"""
+    import fim.core as core
+    from hfim_server.campaign_config import job_granularity
+    old_table = {"gem5": "campaign", "gem5-ruby": "campaign", "ovp": "campaign"}
+
+    def old_granularity(config):
+        from fim.campaigns.campaign_view import campaign_spec
+        return old_table.get(campaign_spec(config or {}).backend, "injections")
+    monkeypatch.setattr(core, "JOB_GRANULARITY", old_table)
+    monkeypatch.setattr(core, "job_granularity", old_granularity)
+    assert job_granularity({"simulator_backend": "hardware"}) == "campaign"
+    assert job_granularity({"simulator_backend": "gem5"}) == "campaign"
+    assert job_granularity({"simulator_backend": "qemu"}) == "injections"
+    assert job_granularity({}) == "injections"
