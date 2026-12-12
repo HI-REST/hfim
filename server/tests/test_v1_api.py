@@ -593,3 +593,45 @@ def test_a_restarted_worker_takes_its_pending_entries_one_at_a_time(gw, monkeypa
         a.result(timeout=10)
         b.result(timeout=10)
     assert sorted(seen) == sorted(sids), seen
+
+
+def test_a_campaign_job_reports_the_rows_it_wrote(gw, tmp_path):
+    """A Campaign Job (here a sampled campaign that stopped at 2 of its cap
+    of 4) closes with the count and tally of its injections.csv, as
+    `hfim runs show` reads them. (Reported by the PR 13 review.)"""
+    runner = tmp_path / "sampled.py"
+    runner.write_text(textwrap.dedent(r'''
+        import json, sys
+        from pathlib import Path
+        cid = sys.argv[sys.argv.index("--campaign-id") + 1]
+        out = Path("results") / cid
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "injections.csv").write_text(
+            "injection_id,outcome\n1,masked\n2,sdc\n")
+        (out / "sampling.json").write_text(json.dumps({"stop_reason": "margin_reached"}))
+        print("Results: " + str(out / "injections.csv"))
+    '''))
+    files = dict(FILES)
+    files["campaigns/fib.yaml"] = (
+        b"benchmark: fibonacci\nseed: 1\nnum_injections: 4\n"
+        b"fault_model: single_bit_flip\ntarget_types: [register]\n"
+        b"target_registers: [a0]\ntimeout: 30\n"
+        b"sampling: {margin: 0.49, min_injections: 2, batch: 2}\n")
+    gw.reports["fib.yaml"] = {"ok": True, "injections": 4, "harts": 1,
+                              "keys": {"build": "b1", "golden": "g1"}}
+    mh = _snapshot(gw, files)
+    body = _body(mh)
+    gw.client.post("/v1/submissions", json=body,
+                   headers={"Idempotency-Key": body["submission_id"]})
+    from hfim_server.worker.agent import WorkerAgent
+    w = WorkerAgent(gw.r, worker_index=0, ledger=gw.ledger,
+                    runner_cmd=lambda cfg, *a: [sys.executable, str(runner)])
+    for _ in range(10):
+        if not w.run_once(block_ms=10):
+            break
+    view = gw.client.get(f"/v1/submissions/{body['submission_id']}").json()
+    assert view["state"] == "succeeded", view
+    camp = view["campaigns"][0]
+    assert camp["job_shape"] == "campaign"
+    p = camp["progress"]
+    assert (p["completed"], p["outcomes"]) == (2, {"masked": 1, "sdc": 1}), p
