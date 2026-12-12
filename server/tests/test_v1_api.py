@@ -696,3 +696,132 @@ def test_two_hardware_campaigns_on_one_station_both_run(gw, tmp_path):
         b.result(timeout=10)
     view = gw.client.get(f"/v1/submissions/{sid}").json()
     assert [c["state"] for c in view["campaigns"]] == ["succeeded", "succeeded"], view
+
+
+def test_a_cancelled_preparation_gets_sigterm_first(tmp_path):
+    """Cancel stops a Preparation with SIGTERM and a grace period before
+    SIGKILL, so the child can stop what it started (a container, a
+    simulator) instead of leaving it behind."""
+    from hfim_server.v1.jobs import run_streamed
+    marker = tmp_path / "terminated"
+    child = textwrap.dedent(f'''
+        import signal, sys, time
+        def term(*_):
+            open({str(marker)!r}, "w").write("cleaned up")
+            sys.exit(0)
+        signal.signal(signal.SIGTERM, term)
+        print("ready", file=sys.stderr, flush=True)
+        time.sleep(60)
+    ''')
+    seen = []
+    rc, _ = run_streamed([sys.executable, "-c", child], {}, tmp_path,
+                         seen.append, lambda: "ready" in seen)
+    assert rc == 130
+    assert marker.read_text() == "cleaned up"
+
+
+def test_a_job_whose_ledger_write_fails_stays_pending(gw, monkeypatch):
+    """A v1 Job is acknowledged only once its outcome is in the Ledger: a
+    Ledger failure leaves the delivery pending for another attempt."""
+    import sqlite3
+    from hfim_server.v1.ledger import V1Ledger
+    from hfim_server.worker.agent import GROUP, JOBS_STREAM
+    mh = _snapshot(gw, FILES)
+    body = _body(mh)
+    gw.client.post("/v1/submissions", json=body,
+                   headers={"Idempotency-Key": body["submission_id"]})
+
+    def locked(self, *a, **k):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(V1Ledger, "set_campaign", locked)
+    monkeypatch.setattr(V1Ledger, "finish_campaign", locked)
+    try:
+        gw.worker(0).run_once(block_ms=10)
+    except sqlite3.OperationalError:
+        pass            # the worker loop logs it and goes on
+    assert gw.r.xpending(JOBS_STREAM, GROUP)["pending"] == 1
+    monkeypatch.undo()
+
+
+class _Crash(BaseException):
+    """The worker process dies here: no handler and no finally of the
+    worker's own code runs after it in a real crash."""
+
+
+@pytest.mark.parametrize("crash_at", [1, 2])
+def test_a_redelivered_injection_completes_the_v1_progress(gw, monkeypatch, crash_at):
+    """A worker that recorded the run in the campaign ledger and died
+    before the v1 progress update (of the first injection, or of the last
+    one, which had closed and consolidated the campaign): the redelivery
+    counts the injection once, from the recorded run, and the Submission
+    ends."""
+    from hfim_server.v1.ledger import V1Ledger
+    gw.reports["fib.yaml"] = {"ok": True, "injections": 2, "harts": 1,
+                              "keys": {"build": "b1", "golden": "g1"}}
+    mh = _snapshot(gw, FILES)
+    body = _body(mh)
+    sid = body["submission_id"]
+    gw.client.post("/v1/submissions", json=body, headers={"Idempotency-Key": sid})
+    real = V1Ledger.injection_done
+    calls = []
+
+    def crash_once(self, cid, outcome, *a, **k):
+        calls.append(cid)
+        if len(calls) == crash_at:
+            raise _Crash()
+        return real(self, cid, outcome, *a, **k)
+    monkeypatch.setattr(V1Ledger, "injection_done", crash_once)
+    w = gw.worker(0)
+    with pytest.raises(_Crash):
+        for _ in range(10):
+            w.run_once(block_ms=10)
+    # The worker restarts under the same name and takes its own pending
+    # entries first.
+    for _ in range(10):
+        if not gw.worker(0).run_once(block_ms=10):
+            break
+    view = gw.client.get(f"/v1/submissions/{sid}").json()
+    assert view["state"] == "succeeded", view
+    camp = view["campaigns"][0]
+    assert camp["progress"]["completed"] == 2
+    assert len(gw.ledger.list_runs("fib_1", "ana")) == 2
+
+
+def test_a_redelivered_campaign_job_is_not_run_again(gw, monkeypatch):
+    """A Campaign Job whose run ended and whose worker died before the
+    campaign's terminal state: the redelivery finishes the campaign from
+    the recorded exit code instead of running the whole campaign again."""
+    from hfim_server.v1.ledger import V1Ledger
+    from hfim_server.worker.agent import WorkerAgent
+    files = dict(FILES)
+    files["campaigns/fib.yaml"] = (b"benchmark: fibonacci\nsimulator_backend: gem5\nseed: 1\n"
+                                   b"num_injections: 3\nfault_model: single_bit_flip\n"
+                                   b"target_types: [register]\ntarget_registers: [a0]\n"
+                                   b"timeout: 30\n")
+    mh = _snapshot(gw, files)
+    body = _body(mh)
+    sid = body["submission_id"]
+    gw.client.post("/v1/submissions", json=body, headers={"Idempotency-Key": sid})
+    real = V1Ledger.finish_campaign
+    calls = []
+
+    def crash_once(self, cid, state, *a, **k):
+        calls.append(state)
+        if len(calls) == 1:
+            raise _Crash()
+        return real(self, cid, state, *a, **k)
+    monkeypatch.setattr(V1Ledger, "finish_campaign", crash_once)
+    runs = []
+
+    def worker():
+        return WorkerAgent(gw.r, worker_index=0, ledger=gw.ledger,
+                           runner_cmd=lambda cfg, *a: runs.append(a) or ["true"])
+    with pytest.raises(_Crash):
+        for _ in range(10):
+            worker().run_once(block_ms=10)
+    for _ in range(10):
+        if not worker().run_once(block_ms=10):
+            break
+    view = gw.client.get(f"/v1/submissions/{sid}").json()
+    assert view["state"] == "succeeded", view
+    assert len(runs) == 1
