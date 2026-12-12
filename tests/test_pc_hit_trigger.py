@@ -18,11 +18,13 @@ def _campaign(plugin="/q/plugins/libicount_breakpoint.so", fim_init=0x80000444, 
     elf = MagicMock()
     elf.has_symbol.side_effect = lambda s: s == "fim_init" and fim_init is not None
     elf.get_symbol_address.return_value = fim_init
-    return SimpleNamespace(
+    c = SimpleNamespace(
         config=config or {},
         qemu=SimpleNamespace(plugin_path="stale", plugin_args="stale"),
         elf_parser=elf, logger=MagicMock(),
         _pc_trigger_plugin=plugin, _pc_trigger_path="stale")
+    c._trigger_file = lambda prefix, suffix: BaseCampaign._trigger_file(c, prefix, suffix)
+    return c
 
 
 def test_small_hit_instance_stays_with_gdb():
