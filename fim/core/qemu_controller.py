@@ -320,6 +320,11 @@ class QEMUController:
         self._stderr_reader_thread: Optional[threading.Thread] = None
         self._stderr_lines: List[str] = []
         self._stop_reader = threading.Event()
+        # Per launch: a pipe whose write end tells the readers the child has
+        # ended (see _pump_lines), and whether they finished reading.
+        self._reader_wake: Optional[Tuple[int, int]] = None
+        self._plugin_log_file: Optional[str] = None
+        self.output_complete: bool = True
         self._exit_code: Optional[int] = None  # Exit code if QEMU exited
         self._serial_pty_path: Optional[str] = None
         self._serial_pty_ready = threading.Event()
@@ -682,14 +687,20 @@ class QEMUController:
         # Each reader keeps its own launch's pipe and buffer until it reaches
         # EOF, so a reader still draining one boot never writes into the
         # next boot's buffer.
+        self._close_reader_wake()
+        self._reader_wake = os.pipe()
+        self.output_complete = True
+        wake_fd = self._reader_wake[0]
         self._reader_thread = threading.Thread(
             target=self._read_output_thread,
-            args=(self._process.stdout, self._uart_output), daemon=True)
+            args=(self._process.stdout, self._uart_output),
+            kwargs={"wake_fd": wake_fd}, daemon=True)
         self._reader_thread.start()
 
         self._stderr_reader_thread = threading.Thread(
             target=self._read_stderr_thread,
-            args=(self._process.stderr, self._stderr_lines), daemon=True)
+            args=(self._process.stderr, self._stderr_lines),
+            kwargs={"wake_fd": wake_fd}, daemon=True)
         self._stderr_reader_thread.start()
 
         # Readiness is QMP answering with this launch's name
@@ -1031,13 +1042,68 @@ class QEMUController:
         except Exception as e:
             raise QMPError(f"Failed to restore snapshot '{name}': {e}") from e
 
-    def _read_output_thread(self, stream=None, sink: Optional[List[str]] = None) -> None:
-        """Read QEMU stdout until EOF.
+    def _pump_lines(self, stream, sink: List[str], on_line=None, wake_fd=None) -> None:
+        """Copy a child's pipe into sink, one line at a time, until EOF or
+        until stop() says the child has ended and the pipe is empty.
 
-        It reads through EOF rather than until stop() asks: what QEMU wrote
-        before it ended is still in the pipe when it is stopped, and the run
-        reads its final output after the stop.
+        A complete line goes into sink as it arrives; a last line with no
+        newline goes in when the reading ends, as readline() handed it over
+        at EOF. The reading does not depend on EOF to end: another process
+        that inherited the pipe (a launcher's helper) can keep it open long
+        after QEMU has gone. Once the child is reaped, everything it wrote
+        is already in the pipe, so wake_fd (written by _request_drain)
+        switches the reader to taking what is there and stopping at the
+        first moment the pipe is empty.
         """
+        import select
+        if wake_fd is None:
+            wake_fd = self._reader_wake[0] if self._reader_wake else None
+        fd = stream.fileno()
+        pending = b""
+
+        def emit(raw: bytes) -> None:
+            text = raw.decode('utf-8', errors='replace')
+            sink.append(text)
+            if on_line is not None:
+                on_line(text)
+
+        draining = False
+        drain_until = 0.0
+        try:
+            while True:
+                if draining:
+                    ready, _, _ = select.select([fd], [], [], 0)
+                    # Empty with the child reaped: all of QEMU's output has
+                    # been read. A holder that keeps writing is not QEMU,
+                    # and the bound keeps it from holding the run.
+                    if not ready or time.monotonic() > drain_until:
+                        break
+                else:
+                    watch = [fd] if wake_fd is None else [fd, wake_fd]
+                    ready, _, _ = select.select(watch, [], [])
+                    if fd not in ready:
+                        draining = True
+                        drain_until = time.monotonic() + self.DRAIN_DEADLINE_S
+                        continue
+                data = os.read(fd, 65536)
+                if not data:
+                    break  # EOF: every writer of the pipe has closed it
+                pending += data
+                while True:
+                    nl = pending.find(b"\n")
+                    if nl < 0:
+                        break
+                    emit(pending[:nl + 1])
+                    pending = pending[nl + 1:]
+        except (OSError, ValueError):
+            pass
+        finally:
+            if pending:
+                emit(pending)
+
+    def _read_output_thread(self, stream=None, sink: Optional[List[str]] = None,
+                            wake_fd=None) -> None:
+        """Read QEMU stdout (the guest's UART) into sink; see _pump_lines."""
         import re
         if stream is None:
             if self._process is None or self._process.stdout is None:
@@ -1046,25 +1112,19 @@ class QEMUController:
         if sink is None:
             sink = self._uart_output
 
-        while True:
-            try:
-                line = stream.readline()
-                if not line:
-                    break  # EOF: every writer of the pipe has closed it
-                # Decode bytes to string (lossy for binary UART data)
-                text = line.decode('utf-8', errors='replace')
-                sink.append(text)
-                # QEMU prints PTY path to stdout (with -nographic -monitor none)
-                if self.serial_pty and self._serial_pty_path is None:
-                    match = re.search(r'/dev/pts/\d+', text)
-                    if match:
-                        self._serial_pty_path = match.group(0)
-                        self._serial_pty_ready.set()
-            except Exception:
-                break
+        def on_line(text: str) -> None:
+            # QEMU prints PTY path to stdout (with -nographic -monitor none)
+            if self.serial_pty and self._serial_pty_path is None:
+                match = re.search(r'/dev/pts/\d+', text)
+                if match:
+                    self._serial_pty_path = match.group(0)
+                    self._serial_pty_ready.set()
 
-    def _read_stderr_thread(self, stream=None, sink: Optional[List[str]] = None) -> None:
-        """Read QEMU stderr until EOF and detect the serial PTY path."""
+        self._pump_lines(stream, sink, on_line, wake_fd)
+
+    def _read_stderr_thread(self, stream=None, sink: Optional[List[str]] = None,
+                            wake_fd=None) -> None:
+        """Read QEMU stderr into sink and detect the serial PTY path."""
         import re
         if stream is None:
             if self._process is None or self._process.stderr is None:
@@ -1073,27 +1133,42 @@ class QEMUController:
         if sink is None:
             sink = self._stderr_lines
 
-        while True:
+        def on_line(text: str) -> None:
+            # QEMU prints: "char device redirected to /dev/pts/N (label serial0)"
+            match = re.search(r'/dev/pts/\d+', text)
+            if match:
+                self._serial_pty_path = match.group(0)
+                self._serial_pty_ready.set()
+
+        self._pump_lines(stream, sink, on_line, wake_fd)
+
+    def _request_drain(self) -> None:
+        """Tell this launch's readers the child has ended: read what is in
+        the pipes and stop, without waiting for an EOF that a process which
+        inherited them may hold back."""
+        wake = self._reader_wake
+        if wake is not None:
             try:
-                line = stream.readline()
-                if not line:
-                    break
-                text = line.decode('utf-8', errors='replace')
-                sink.append(text)
-                # QEMU prints: "char device redirected to /dev/pts/N (label serial0)"
-                match = re.search(r'/dev/pts/\d+', text)
-                if match:
-                    self._serial_pty_path = match.group(0)
-                    self._serial_pty_ready.set()
-            except Exception:
-                break
+                os.write(wake[1], b"x")
+            except OSError:
+                pass
+
+    def _close_reader_wake(self) -> None:
+        wake, self._reader_wake = self._reader_wake, None
+        if wake is not None:
+            for fd in wake:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
 
     def _join_readers(self, deadline: float = 2.0) -> bool:
-        """Wait, at most deadline seconds, for both readers to reach EOF.
+        """Wait, at most deadline seconds, for both readers to finish.
 
-        True when both finished. A reader reaches EOF once the child and
-        anything that inherited its pipes have exited, so this is called
-        only for a child that has exited or is being stopped."""
+        True when both finished. Called only for a child that has exited:
+        the readers are told so first (_request_drain), and then end as
+        soon as they have read what is in the pipes."""
+        self._request_drain()
         end = time.monotonic() + deadline
         done = True
         for t in (self._reader_thread, self._stderr_reader_thread):
@@ -1241,17 +1316,25 @@ class QEMUController:
                 out += fh.read()
         return out
 
-    # How long stop() lets QEMU exit after SIGTERM before it sends SIGKILL,
-    # and then how long it waits for the readers to reach EOF.
+    # How long stop() lets QEMU exit after SIGTERM before it sends SIGKILL.
     TERMINATE_GRACE_S = 3.0
+    # How long a reader keeps taking bytes after the child has ended, for a
+    # pipe some other process keeps writing to (QEMU's own bytes are read
+    # at once: they are already in the pipe).
     DRAIN_DEADLINE_S = 2.0
+    # How long stop() waits for the readers to finish. Reading what is in
+    # a pipe does not block, so this is a guard against a reader that is
+    # stuck, not a budget the bytes have to fit in; a reader that misses it
+    # leaves output_complete False instead of a shorter output.
+    READER_JOIN_S = 30.0
 
     def _drain_if_exited(self) -> bool:
-        """True when the child has exited; its readers are then joined
-        through EOF (bounded), so the buffers hold all it wrote."""
+        """True when the child has exited; its readers are then finished
+        (they read what is in the pipes), so the buffers hold all it wrote."""
         if self._process is None or self._process.poll() is None:
             return False
-        self._join_readers(deadline=self.DRAIN_DEADLINE_S)
+        if not self._join_readers(deadline=self.READER_JOIN_S):
+            self.output_complete = False
         return True
 
     def stop(self) -> None:
@@ -1261,9 +1344,11 @@ class QEMUController:
         Order matters for what the run reads afterwards. The child is asked
         to end first (SIGTERM, which QEMU handles as a clean shutdown: a
         plugin's atexit output is written), then reaped, escalating to
-        SIGKILL after TERMINATE_GRACE_S. Only then are the readers joined:
-        they read through EOF, so stdout, stderr and the guest console hold
-        everything QEMU wrote before get_uart_output() is asked for them.
+        SIGKILL after TERMINATE_GRACE_S. Only then are the readers told to
+        finish: they read what is in the pipes, so stdout, stderr and the
+        guest console hold everything QEMU wrote before get_uart_output() is
+        asked for them. A reader that could not finish leaves
+        output_complete False; the run must not take that output as final.
         """
         process = self._process
 
@@ -1287,13 +1372,30 @@ class QEMUController:
                     process.wait(timeout=self.TERMINATE_GRACE_S)
             except Exception:
                 pass  # Ignore errors during cleanup
-            self._join_readers(deadline=self.DRAIN_DEADLINE_S)
+            if process.poll() is None:
+                # Not even SIGKILL ended it: it may still be writing.
+                self.output_complete = False
+            # The child is reaped (or could not be): whatever it wrote is in
+            # the pipes. The readers take it and stop; they never wait on a
+            # process that inherited the pipes and keeps them open.
+            if not self._join_readers(deadline=self.READER_JOIN_S):
+                self.output_complete = False
+            readers_done = all(
+                t is None or not t.is_alive()
+                for t in (self._reader_thread, self._stderr_reader_thread))
             for stream in (process.stdin, process.stdout, process.stderr):
+                # A reader still inside a read keeps its pipe open: closing
+                # the descriptor under it could hand the number to another
+                # file. It is closed when the stream is collected.
+                if stream is not None and stream is not process.stdin and not readers_done:
+                    continue
                 try:
                     if stream is not None:
                         stream.close()
                 except Exception:
                     pass
+            if readers_done:
+                self._close_reader_wake()
             self._process = None
         self._reader_thread = None
         self._stderr_reader_thread = None
