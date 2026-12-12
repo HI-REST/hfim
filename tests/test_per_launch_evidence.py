@@ -307,6 +307,22 @@ def test_an_image_built_with_the_witness_plugin_is_asked_for_one(campaign, fake_
     assert "stop_witness" in campaign._package_plugin_features(_package("hfim-sim-qemu:9.2.4"))
 
 
+@pytest.mark.parametrize("image_manifest,counted", [
+    (NEW_IMAGE_MANIFEST, False),                          # witness, no count
+    (NEW_IMAGE_MANIFEST + "  - pc_hit_count\n", True),
+])
+def test_an_image_is_asked_for_a_counted_stop_only_if_its_plugin_has_it(
+        campaign, fake_docker, image_manifest, counted):
+    """Round 7: target_pc_last= is new; an image whose own manifest does
+    not list pc_hit_count is not sent it, whatever the checkout lists."""
+    fake_docker("hfim-sim-qemu:9.2.4", image_manifest)
+    package = _package("hfim-sim-qemu:9.2.4")
+    package.raw["plugin_features"].append("pc_hit_count")
+    features = campaign._package_plugin_features(package)
+    assert "stop_witness" in features
+    assert ("pc_hit_count" in features) is counted
+
+
 def test_an_image_that_is_not_here_is_not_trusted_with_the_witness(campaign, fake_docker):
     assert "stop_witness" not in campaign._package_plugin_features(_package("absent:1"))
 
