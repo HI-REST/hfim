@@ -45,6 +45,11 @@ PC_TRIGGER_MIN_HITS_FIRMWARE = 1
 # Arrival budget per hit on the exact path (gdb's ignore count, one machine
 # stop per hit; about 1.3 ms a hit measured on a 2-hart virt machine).
 EXACT_STOP_SECONDS_PER_HIT = 0.005
+# A counted PC-hit stop (plugin feature pc_hit_count) fires the plugin this
+# many hits before the drawn one and lets gdb count the rest, each hit
+# recorded in the witness. It covers the hits other harts take between the
+# fire and the pause; see BaseCampaign._COUNTED_STOP_PATH.
+PC_HIT_COUNT_MARGIN = 16
 
 
 def _replay_backend(sim) -> bool:
@@ -309,9 +314,10 @@ class InjectionResult:
             # timeout). Distinguishes the icount hang cut from a real
             # wall-clock TIMEOUT so analysis can tell the two apart.
             'hang_cutoff': self.hang_cutoff,
-            # The exact fallback for a refused PC-hit stop (see
-            # BaseCampaign._EXACT_STOP_PATH); empty on the usual path, so
-            # the column is pruned from a run that never needed it.
+            # How a hit instance counted in the plugin reached its stop
+            # (BaseCampaign._COUNTED_STOP_PATH, or _EXACT_STOP_PATH for the
+            # fallback); empty otherwise, so the column is pruned from a run
+            # that never used either.
             'stop_path': self.stop_path,
             'sdc_details': self.sdc_details or '',
             'state_match': self.state_match if self.state_match is not None else '',
@@ -3547,6 +3553,7 @@ class BaseCampaign(ABC):
         # Set once the plugin's witness refused a PC-hit stop: the same fault
         # then runs on gdb's own count of the hits (see _EXACT_STOP_PATH).
         exact_stop = False
+        counted_retries = 0
 
         while True:
             self._exact_stop = exact_stop
@@ -3654,6 +3661,22 @@ class BaseCampaign(ABC):
                 # a firmware boot: there gdb counts from reset, not from
                 # fim_init like the plugin (_execute_to_injection_point_
                 # breakpoint), so its count would not be the same hit.
+                # A counted stop (_COUNTED_STOP_PATH) the plugin's record does
+                # not certify is run again the same way on a fresh boot first:
+                # the hits other harts take before the pause vary run to run.
+                if ("stop off target" in error_str and not exact_stop
+                        and getattr(self, '_pc_hit_count', None) is not None
+                        and counted_retries < BOOT_RETRIES):
+                    counted_retries += 1
+                    self._record_off_target(
+                        injection_id, error_str + "; running the same fault "
+                        f"again ({self._COUNTED_STOP_PATH}, attempt "
+                        f"{counted_retries}/{BOOT_RETRIES})")
+                    self.logger.warning(
+                        f"Injection {injection_id}: {error_str}; running it "
+                        f"again (attempt {counted_retries}/{BOOT_RETRIES})")
+                    self._cleanup_injection()
+                    continue
                 if ("stop off target" in error_str and pc_hit_attempt
                         and not exact_stop
                         and not self.campaign_spec.firmware_path):
@@ -3772,6 +3795,8 @@ class BaseCampaign(ABC):
         self._stamp_target_core(result)  # record injected hart
         if exact_stop:
             result.stop_path = self._EXACT_STOP_PATH
+        elif getattr(self, '_pc_hit_count', None) is not None:
+            result.stop_path = self._COUNTED_STOP_PATH
 
         # Continue execution until fim_exit() or timeout
         observable_outputs = self.classification.observable_outputs
@@ -4512,12 +4537,47 @@ class BaseCampaign(ABC):
         # A large hit instance was armed in the plugin when QEMU started:
         # it counts the hits and holds the machine on the K-th, so gdb only
         # has to take the next one, the (K+1)th, as an ignore count of K
-        # would.
+        # would. A counted stop (_COUNTED_STOP_PATH) fires a few hits early
+        # and gdb counts the rest from the exact count the plugin recorded.
+        counted = getattr(self, '_pc_hit_count', None)
         if self._pc_trigger_path:
+            what = f"hit {counted[1] if counted else hit_instance} of 0x{target_address:x}"
             self._run_to_plugin_trigger(
-                self._pc_trigger_path, bp_arrival_timeout,
-                f"hit {hit_instance} of 0x{target_address:x}")
+                self._pc_trigger_path, bp_arrival_timeout, what)
             hit_instance = 0
+            if counted:
+                hits = counted[1]
+                done, _over = self._witness_pc_hits()
+                try:
+                    pc_now = self.gdb.get_pc()
+                except GDBError as e:
+                    raise CampaignExecutionError(
+                        f"infrastructure failure: stop at {what} unverified: "
+                        f"no PC at the pause: {e}") from e
+                if done == hits and pc_now == target_address:
+                    # The pause is the stop before hit K+1 itself.
+                    self._certify_pc_hit_count(target_address, pc_now, what)
+                    self._last_actual_pc = pc_now
+                    return
+                # gdb steps the thread it resumes over a breakpoint at its
+                # own PC without reporting it: that hit runs uncounted.
+                hit_instance = hits - done - (1 if pc_now == target_address else 0)
+                if hit_instance < 0:
+                    raise CampaignExecutionError(
+                        f"infrastructure failure: stop off target at {what}: "
+                        f"the plugin counted {done} hits at the pause")
+            else:
+                # The pause can land with the hart on the target itself (a
+                # loop head, at the end of a block): hit K is done and K+1
+                # is next, so this is the stop. gdb would step this hart
+                # over a breakpoint here without counting it, a hit late.
+                try:
+                    pc_now = self.gdb.get_pc()
+                except GDBError:
+                    pc_now = None
+                if pc_now == target_address:
+                    self._last_actual_pc = pc_now
+                    return
 
         # Set GDB breakpoint at random address. ignore_count=hit_instance makes
         # GDB skip the first K hits and stop on the (K+1)th, spreading the
@@ -4645,6 +4705,18 @@ class BaseCampaign(ABC):
                 f"PC deviation: expected 0x{target_address:x}, got "
                 f"0x{actual_pc:x} (diff={actual_pc - target_address} bytes); "
                 f"not injecting at the wrong instruction")
+
+        if counted:
+            try:
+                self._certify_pc_hit_count(
+                    target_address, actual_pc,
+                    f"hit {counted[1]} of 0x{target_address:x}")
+            except CampaignExecutionError:
+                try:
+                    self.gdb.delete_breakpoint(bp_num)
+                except GDBError:
+                    pass
+                raise
 
         # Remove breakpoint to avoid interfering with post-injection execution
         try:
@@ -4852,6 +4924,7 @@ class BaseCampaign(ABC):
         """
         self._pc_trigger_path = None
         self._stop_witness_path = None
+        self._pc_hit_count = None
         self.qemu.plugin_path = None
         self.qemu.plugin_args = ""
         min_hits = (PC_TRIGGER_MIN_HITS_FIRMWARE if _board.multi_cluster(self.config)
@@ -4868,10 +4941,19 @@ class BaseCampaign(ABC):
                 self._pc_trigger_path = tempfile.mktemp(
                     suffix=".trigger", prefix="fim_pc_")
                 self.qemu.plugin_path = self._pc_trigger_plugin
+                witness = self._stop_witness_arg(self._pc_trigger_path)
+                fire = hits
+                # A counted stop: fire PC_HIT_COUNT_MARGIN hits early with
+                # every hit up to K recorded, gdb counting the rest. Not on
+                # a firmware boot, where gdb counts from reset.
+                if (witness and 'pc_hit_count' in getattr(self, '_plugin_features', set())
+                        and not self.campaign_spec.firmware_path):
+                    fire = max(1, hits - PC_HIT_COUNT_MARGIN)
+                    self._pc_hit_count = (fire, hits)
+                    witness += f",target_pc_last={hits}"
                 self.qemu.plugin_args = (
-                    f"target_pc=0x{pc:x},target_pc_hits={hits},"
-                    f"trigger={self._pc_trigger_path}"
-                    + self._stop_witness_arg(self._pc_trigger_path))
+                    f"target_pc=0x{pc:x},target_pc_hits={fire},"
+                    f"trigger={self._pc_trigger_path}" + witness)
                 # K was drawn from the golden's [fim_init, fim_exit)
                 # histogram: count from fim_init too. fim_exit lets the
                 # plugin say the program ended before the K-th hit.
@@ -5150,6 +5232,41 @@ class BaseCampaign(ABC):
     # point: gdb's ignore count on the target PC, the path a hit instance
     # below PC_TRIGGER_MIN_HITS always takes. Stamped in the row's stop_path.
     _EXACT_STOP_PATH = "gdb_ignore_count"
+    # A hit instance counted in the plugin up to a few hits before K, gdb
+    # counting the rest, and the stop certified from the plugin's record of
+    # every hit: exactly K hits on all harts and the PC on the target.
+    _COUNTED_STOP_PATH = "pc_hit_counted"
+
+    def _witness_pc_hits(self) -> Tuple[int, bool]:
+        """The highest PC hit the plugin's witness records (fired, hit or
+        overshot) and whether it records an overshoot; (0, False) without
+        a readable witness."""
+        path = getattr(self, '_stop_witness_path', None)
+        try:
+            with open(path) as fh:
+                lines = fh.read().splitlines()
+        except (OSError, TypeError):
+            return 0, False
+        top, over = 0, False
+        for line in lines:
+            r = line.split()
+            if len(r) == 3 and r[1] == "pc_hit" and r[2].isdigit():
+                top = max(top, int(r[2]))
+                over = over or r[0] == "overshot"
+        return top, over
+
+    def _certify_pc_hit_count(self, target_address: int, pc, what: str) -> None:
+        """Inject on a counted stop only where the plugin's record says the
+        drawn hit is exact: K hits taken on all harts, none past it, and
+        the stopped PC the target."""
+        hits = self._pc_hit_count[1]
+        done, over = self._witness_pc_hits()
+        if done != hits or over or pc != target_address:
+            pc_s = f"0x{pc:x}" if isinstance(pc, int) else "unknown"
+            raise CampaignExecutionError(
+                f"infrastructure failure: stop off target at {what}: the "
+                f"plugin counted {done} hits{' and an overshoot' if over else ''} "
+                f"at the stop, PC {pc_s}; not injecting")
 
     def _check_stop_witness(self, trigger_path: str, what: str) -> None:
         """Refuse a stop the icount plugin does not vouch for.

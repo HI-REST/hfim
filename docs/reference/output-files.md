@@ -75,7 +75,7 @@ One row per injection, sorted by `injection_id`. The header is the union of ever
 | `exit_code` | all | the program's exit code; empty when the run did not end (timeout, crash pattern) |
 | `timed_out` | all | `True` when the run was stopped by a time or instruction limit |
 | `hang_cutoff` | QEMU | `True` when the instruction limit (`hang_icount_factor`) stopped the run, `False` otherwise |
-| `stop_path` | QEMU | `gdb_ignore_count` when the plugin refused the PC-hit stop and the same fault reached its hit on gdb's count of the hits; empty (and the column pruned) otherwise |
+| `stop_path` | QEMU | `pc_hit_counted` when the plugin counted the hits to a few before the drawn one, gdb the rest, and the plugin's record certified the stop; `gdb_ignore_count` when the plugin refused the PC-hit stop and the same fault reached its hit on gdb's count of the hits; empty (and the column pruned) otherwise |
 | `sdc_details` | classifier | for `sdc`: which observable differed, for example `result[6]: expected 8, got 24` |
 | `state_match` | classifier | `True` when the observables equal the golden run, `False` when not, empty when no state was compared |
 
