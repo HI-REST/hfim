@@ -213,7 +213,7 @@ Binds the result to the exact inputs and tools that produced it. Two campaigns w
 | `toolchain.python` | version and interpreter |
 | `parameters` | `seed`, `num_injections`, `fault_model`, `injection_mode`, `target_types`, `target_registers`, `bit_width`, `timeout`, and when set `campaign_name`, `description`, `memory_start`, `memory_end`, `board_spec`, `board_qemu_clock` |
 | `environment` | `platform`, `arch`, `kernel`, `hostname_sha256` |
-| `execution` | `started_at`, `completed_at`, `injections_completed`, `injections_failed` |
+| `execution` | `started_at`, `completed_at`, `injections_completed` (the [valid rows](glossary.md)), `injections_failed` (the `infrastructure_failure` and `unknown` rows, as counted in `injections.csv`) |
 | `outputs` | path and SHA-256 of `injections.csv`, `report.tsv`, `faultlist.json` |
 | `artifacts` | the build, golden-run and campaign records the result was made from, with their keys |
 | `campaign_machine` | server campaigns: `machine`, `core_identity`, `server_release`, `submission_id`, `snapshot_identity`, `transport` |

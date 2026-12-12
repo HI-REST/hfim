@@ -131,6 +131,18 @@ SILICON_OUTCOMES = frozenset(
     o.value for o in Outcome if o.value not in NON_SILICON_OUTCOMES
 )
 
+
+
+def is_framework_row(outcome: Optional[str]) -> bool:
+    """True for a row that measured nothing about the chip: every outcome
+    outside SILICON_OUTCOMES (infrastructure_failure, unknown, and a row
+    never classified). The one predicate behind provenance's
+    injections_failed, so it is the complement of the VALID count of
+    results.txt and metadata.json on every path a campaign ends by. A
+    diagnostic in error_message does not make a measured row a failure."""
+    return (outcome or Outcome.UNKNOWN.value).strip() not in SILICON_OUTCOMES
+
+
 # Module-level set for fast "is this a valid outcome class?" checks
 # Used by the outcome registration contract.
 OUTCOME_CLASSES = frozenset(o.value for o in Outcome)

@@ -317,7 +317,8 @@ class CampaignRunner:
 
             # Finalize and save provenance manifest
             self.logger.info("Finalizing provenance manifest...")
-            num_failed = sum(1 for r in results if r.outcome == 'error' or r.error_message)
+            from fim.analysis.classifier import is_framework_row
+            num_failed = sum(1 for r in results if is_framework_row(r.outcome))
             self.provenance.record_simulator(
                 getattr(self.campaign, 'resolved_simulator', None))
             self.provenance.finalize(
@@ -498,7 +499,8 @@ class CampaignRunner:
         # the ELF, config, golden or core that produced it. Best effort: a
         # provenance failure must not lose the injection row.
         try:
-            failed = 1 if results[0].outcome == 'infrastructure_failure' else 0
+            from fim.analysis.classifier import is_framework_row
+            failed = 1 if is_framework_row(results[0].outcome) else 0
             self.provenance.record_simulator(
                 getattr(self.campaign, 'resolved_simulator', None))
             self.provenance.finalize(results_csv_path=csv_path,
