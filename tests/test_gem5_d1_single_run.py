@@ -431,9 +431,11 @@ def test_a_failed_single_run_golden_is_refused_although_it_left_stats(tmp_path):
 # --- a whole campaign, sequential and with workers (CampaignRunner) ---
 
 def _campaign(tmp_path, monkeypatch, workers, extra=None, gem5_args=("--stop-at-fim-exit",),
-              cause="fim_exit", a0=0):
+              cause="fim_exit", a0=0, report=True, uart="done\n", rc=0, dump=None):
     """Set up and run a two-injection D1 campaign; gem5 is replaced by the
-    files the scripts write. Returns (rows, the gem5 argument lists)."""
+    files the scripts write (cause None: no FIM_EXIT_CAUSE line; dump: the
+    state dump's fields, else only fim_exit_a0). Returns (rows, the gem5
+    argument lists)."""
     import subprocess
     from pathlib import Path
     import yaml
@@ -467,14 +469,17 @@ def _campaign(tmp_path, monkeypatch, workers, extra=None, gem5_args=("--stop-at-
         out = Path(outdir)
         out.mkdir(parents=True, exist_ok=True)
         args = dict(a.split("=", 1) for a in extra_args if "=" in a)
-        (out / "injection_report.json").write_text(json.dumps(
-            {"fault_mask": args["--fault-mask"], "mask_source": "explicit",
-             "instruction_count": int(args["--inject-at-instr"])}))
-        (out / "simout").write_text("done\n")
+        if report:
+            (out / "injection_report.json").write_text(json.dumps(
+                {"fault_mask": args["--fault-mask"], "mask_source": "explicit",
+                 "instruction_count": int(args["--inject-at-instr"])}))
+        (out / "simout").write_text(uart)
         (out / "stats.txt").write_text("simInsts 10\n")
         if "--state-dump" in args:
-            Path(args["--state-dump"]).write_text(json.dumps({"fim_exit_a0": a0}))
-        return subprocess.CompletedProcess([], 0, "FIM_EXIT_CAUSE: %s\n" % cause, ""), False, 0.1
+            Path(args["--state-dump"]).write_text(json.dumps(
+                dump if dump is not None else {"fim_exit_a0": a0}))
+        stdout = "Exiting @ tick 77 because %s\nFIM_EXIT_CAUSE: %s\n" % (cause, cause) if cause else ""
+        return subprocess.CompletedProcess([], rc, stdout, ""), False, 0.1
 
     # The worker body runs in this process, so the fake applies to it too.
     monkeypatch.setattr(gem5_parallel_runner.GEM5ParallelExecutor, "run",
@@ -554,3 +559,34 @@ def test_the_configuration_check_takes_the_factor_on_a_full_system_platform():
         {"gem5_platform": "d1", "simulator": "hfim-sim-gem5@23.2.0"})
     assert C.enforces_instruction_budget_for(
         {"gem5_platform": "d1", "simulator": "hfim-sim-gem5"})
+
+
+def _classify(tmp_path, rows, golden_output="done\n"):
+    """Classify rows as the runner does, with the campaign's own
+    classification settings (crash_patterns included)."""
+    from fim.scripts.run_campaign import CampaignRunner
+    (tmp_path / "expected_output.txt").write_text(golden_output)
+    runner = CampaignRunner(str(tmp_path / "campaign.yaml"))
+    runner.run_context.golden_dir = str(tmp_path)
+    runner._load_golden_data()
+    runner._apply_classification(rows)
+    return [r.outcome for r in rows]
+
+
+# --- round 3 ---
+def test_a_crash_pattern_in_a_run_without_a_fault_is_not_a_crash(tmp_path, monkeypatch):
+    """No fault was written (no report): the guest's own crash report is
+    not the fault's doing, so the row stays out of the sample."""
+    pattern = {"crash_patterns": ["fatal: input did not arrive"]}
+    for workers in (1, 2):
+        run_dir = tmp_path / f"w{workers}"
+        run_dir.mkdir()
+        rows, _ = _campaign(run_dir, monkeypatch, workers, extra=pattern, cause="max_ticks",
+                            report=False, uart="fatal: input did not arrive\n")
+        assert _classify(run_dir, rows) == ["infrastructure_failure"] * 2, workers
+        # With the fault written, the guest's crash report counts.
+        landed = tmp_path / f"landed{workers}"
+        landed.mkdir()
+        rows, _ = _campaign(landed, monkeypatch, workers, extra=pattern, cause="max_ticks",
+                            uart="fatal: input did not arrive\n")
+        assert _classify(landed, rows) == ["crash"] * 2, workers
