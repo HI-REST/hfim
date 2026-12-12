@@ -930,6 +930,7 @@ class BaseCampaign(ABC):
             self._check_instruction_budget()
             self._sim_controller.setup(sim_config)
             self._check_simulator(getattr(self._sim_controller, "simulator", None))
+            self._check_instruction_budget(getattr(self._sim_controller, "launch", None))
             # What runs, for provenance: the package, and the machine gem5
             # builds with who chose each part of it, as the
             # QEMU path records its machine and CPU.
@@ -1538,6 +1539,23 @@ class BaseCampaign(ABC):
             raise
         except Exception as e:
             raise CampaignSetupError(f"Failed to load instruction counts: {e}")
+
+    def _check_instruction_budget(self, launch) -> None:
+        """Refuse a hang_icount_factor a full-system gem5 platform cannot
+        enforce (Gem5Launch.enforces_instruction_budget): its package
+        predates --max-insts, so the runs would go on without the cutoff
+        the campaign asked for. The SE scripts take no budget and run
+        without it, as before."""
+        platform = getattr(launch, "gem5_platform", "") or ""
+        if (not platform or self.clock.hang_icount_factor is None
+                or getattr(launch, "enforces_instruction_budget", False) is True):
+            return
+        package = getattr(getattr(self._sim_controller, "simulator", None), "version", None)
+        raise CampaignSetupError(
+            f"hang_icount_factor: gem5_platform {platform!r} on hfim-sim-gem5 "
+            f"{package or '(unknown)'} cannot stop a run at an instruction budget "
+            f"(hfim-sim-gem5 23.3.0 or newer can); pin a newer package or remove "
+            f"hang_icount_factor")
 
     def _resolve_hang_icount(self) -> None:
         """Resolve hang_icount_factor into an absolute instruction-count cutoff.
@@ -2400,14 +2418,11 @@ class BaseCampaign(ABC):
         # budget (--max-insts) and the run is a hang, a timeout, as the
         # QEMU icount cutoff makes it. Only a full-system platform's
         # scripts on a package that declares it take --max-insts
-        # (Gem5SimulatorController.enforces_instruction_budget_for); the SE
-        # fim_inject.py does not, so an SE campaign keeps running without
-        # the cutoff, as before.
-        enforces = getattr(type(sim), "enforces_instruction_budget_for", None)
+        # (Gem5Launch.enforces_instruction_budget; setup refused a platform
+        # campaign whose package cannot). The SE fim_inject.py takes no
+        # budget, so an SE campaign keeps running without the cutoff.
         if (getattr(self, "_hang_icount", None) and hasattr(sim, "set_instruction_budget")
-                and callable(enforces)
-                and enforces({"gem5_platform": platform},
-                             getattr(sim, "simulator", None)) is True):
+                and getattr(launch, "enforces_instruction_budget", False) is True):
             sim.set_instruction_budget(self._hang_icount)
             self.logger.info("gem5 hang cutoff: %d instructions", self._hang_icount)
 

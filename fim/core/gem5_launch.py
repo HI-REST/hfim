@@ -115,6 +115,11 @@ class Gem5Launch:
     # The platform the image runs on (gem5_platform): "" for SE, else a
     # full-system board whose golden counts from its own checkpoint.
     gem5_platform: str = ""
+    # Whether this campaign's runs stop at the instruction budget
+    # (hang_icount_factor, --max-insts): a full-system platform on a package
+    # that declares it (BUDGET_SINCE or newer). The SE and Ruby scripts take
+    # only --max-ticks.
+    enforces_instruction_budget: bool = False
 
     def controller_kwargs(self, **overrides: Any) -> Dict[str, Any]:
         """Keyword arguments for GEM5Controller(...)."""
@@ -284,6 +289,7 @@ def gem5_launch(config: Mapping[str, Any], simulator=None,
         cpu_model_reason=reason,
         gem5_args=_gem5_args(config),
         gem5_platform="" if platform == "se" else platform,
+        enforces_instruction_budget=_enforces_instruction_budget(platform, simulator),
     )
 
 
@@ -297,6 +303,23 @@ FAULT_OPTIONS = (
     "--cache-set", "--cache-way", "--cache-byte", "--cache-valid-pick",
     "--dram-seed", "--ruby-target-addr", "--fault-persistence",
 )
+
+
+# The first hfim-sim-gem5 whose full-system scripts take --max-insts and
+# report a run stopped there as max_insts.
+BUDGET_SINCE = "23.3.0"
+
+
+def _enforces_instruction_budget(platform: str, simulator) -> bool:
+    """True on a full-system platform whose package is BUDGET_SINCE or
+    newer. An explicit gem5 path names no version and is taken at its word,
+    as cache_lines: valid is."""
+    if not platform or platform == "se":
+        return False
+    if simulator is None or getattr(simulator, "name", "") != "hfim-sim-gem5":
+        return True
+    from fim.core.simulator_manifest import core_in_range
+    return core_in_range(f">={BUDGET_SINCE}", simulator.version)
 
 
 def _gem5_args(config: Mapping[str, Any]) -> Tuple[str, ...]:

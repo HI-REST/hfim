@@ -869,12 +869,6 @@ class GEM5Controller:
         if getattr(fault_spec, "fault_size", None):
             extra_args.append(f"--fault-size={int(fault_spec.fault_size)}")
 
-        # Arm the icount hang cutoff natively. gem5 stops at
-        # --max-insts and surfaces exit cause max_insts, which the campaign
-        # maps to the TIMEOUT outcome, matching SOFIA's hang detection.
-        if hang_max_insts > 0:
-            extra_args.append(f"--max-insts={hang_max_insts}")
-
         # A single-run image's verdict is a0 at fim_exit, which only the
         # state dump carries: ask for it whether or not the campaign
         # observes any variable.
@@ -1014,6 +1008,14 @@ class GEM5Controller:
             volume_mounts[abs_out] = abs_out
 
         extra_args.extend(self.extra_args)
+        # Arm the icount hang cutoff natively: gem5 stops at --max-insts and
+        # reports max_insts, a TIMEOUT, matching SOFIA's hang detection.
+        # The budget comes after the campaign's gem5_args: the
+        # config script keeps the last --max-insts, so a --max-insts there
+        # (0, or any other value) cannot lift the cutoff hang_icount_factor
+        # asked for.
+        if hang_max_insts > 0:
+            extra_args.append(f"--max-insts={hang_max_insts}")
 
         result, timed_out, elapsed = self._run_subprocess(
             config_script=self.inject_config,
