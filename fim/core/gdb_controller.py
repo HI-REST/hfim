@@ -1636,6 +1636,17 @@ class GDBController:
                 payload = msg.get("payload", {})
                 return payload.get("reason", "stopped")
 
+        # GDB answered the resume with an error: the target was never
+        # resumed, so no stop will come. Waiting for one would turn the
+        # rejection into a guest timeout after the full run budget.
+        for msg in response:
+            if msg.get("type") == "result" and msg.get("message") == "error":
+                payload = msg.get("payload") or {}
+                detail = payload.get("msg", payload) if isinstance(payload, dict) else payload
+                raise GDBError(
+                    f"infrastructure failure: GDB rejected the resume "
+                    f"(-exec-continue): {detail}")
+
         # No immediate stop in the response: the target is running (whether or
         # not the "running" record was in this batch). Wait for the real stop.
         stop_response = self._wait_for_stop(timeout=cmd_timeout, uart_patterns=uart_patterns,
