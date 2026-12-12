@@ -93,34 +93,32 @@ def _base_valid(**extra):
 
 
 def test_bit_width_wider_than_access_warns():
-    """It warns rather than aborting: an over-wide bit_width only means the
-    draw can pick positions the injector will not apply, and refusing the
-    campaign would break legitimate configs (the DRAM models, which
-    describe a device-level upset rather than a bit inside one access)."""
+    """It warns rather than aborting: a memory fault draws from its access
+    whatever bit_width says, and bit_width still bounds the register faults
+    of a campaign that targets both."""
     import warnings as _w
     with _w.catch_warnings(record=True) as caught:
         _w.simplefilter("always")
         validate_config(_base_valid(memory_access_size=1, bit_width=32))
-    assert any("exceeds" in str(x.message) for x in caught)
+    assert any("wider than a memory fault" in str(x.message) for x in caught)
 
 
-def test_wide_access_size_does_not_widen_the_flippable_bits():
-    """A larger memory_access_size widens address ALIGNMENT, not the injection.
-    The write stays a one-byte read-modify-write, so bit_width=32 draws
-    positions the injector drops no matter how wide the access is."""
+def test_wide_access_size_widens_the_flippable_bits():
+    """memory_access_size is the width of a memory fault: every backend
+    writes those bytes, so bit_width=32 fits a 4-byte access."""
     import warnings as _w
     with _w.catch_warnings(record=True) as caught:
         _w.simplefilter("always")
         validate_config(_base_valid(memory_access_size=4, bit_width=32))
-    assert any("one-byte" in str(x.message) for x in caught)
+    assert not [x for x in caught if "bit_width" in str(x.message)]
 
 
-def test_bit_width_within_one_byte_is_fine():
+def test_bit_width_within_the_access_is_fine():
     import warnings as _w
     with _w.catch_warnings(record=True) as caught:
         _w.simplefilter("always")
         validate_config(_base_valid(memory_access_size=4, bit_width=8))
-    assert not [x for x in caught if "one-byte" in str(x.message)]
+    assert not [x for x in caught if "bit_width" in str(x.message)]
 
 
 def test_multi_bit_count_bounded_by_derived_width():

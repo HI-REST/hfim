@@ -202,7 +202,7 @@ cache_set: 17
 | `dram_error_model` | `none`, `single_bit`, `multi_bit`, `row`, `retention` | `none` |
 | `dram_multi_bit_count` | bits flipped by `multi_bit` | `2` |
 | `dram_row_size` | row size in bytes for `row` | `8192` |
-| `memory_random_fallback` | `true`: a `memory` fault picks any DRAM byte | `false` |
+| `memory_random_fallback` | `true`: a `memory` fault picks any DRAM word of `memory_access_size` bytes | `false` |
 
 ### Memory backend
 

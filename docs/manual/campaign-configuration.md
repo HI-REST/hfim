@@ -137,7 +137,7 @@ section: .bss                # a whole ELF section
 # or
 memory_start: 0x80000000     # an address range; either end also takes a section name
 memory_end:   0x80000200
-memory_access_size: 1        # alignment of the drawn address: 1, 2, 4 or 8
+memory_access_size: 1        # bytes one memory fault writes: 1, 2, 4 or 8
 ```
 
 Every target, with its rules: [Fault targets](fault-targets/README.md). Every fault model, multi-bit and persistent faults: [Fault models](fault-models/README.md).

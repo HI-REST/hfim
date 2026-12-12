@@ -15,16 +15,17 @@ The figure uses the template's Fibonacci benchmark, where `result[64]` (64 eight
 
 For each injection, the campaign seed draws three things: the instant, an address inside the window, and the bit or bits to change. At the instant, HFIM stops the program, reads the memory at that address, changes the drawn bits with the fault model, writes the value back and lets the program continue. Nothing else changes, so the fault matters only if the program reads that byte before it overwrites it.
 
-The drawn address is aligned to `memory_access_size` (default `1`, so any byte). How much memory one fault touches depends on the backend:
+A memory fault is an address, a width of `memory_access_size` bytes (default `1`, so one byte) and the bits it changes inside those bytes. The same rule holds on every backend:
 
-| Backend | Width read and written | Bits that can flip |
-|---|---|---|
-| QEMU | `memory_access_size` bytes, through the debugger | 0 to `8 * memory_access_size - 1` |
-| hardware | the whole `memory_access_size` word | 0 to `8 * memory_access_size - 1` |
-| OVP | the whole `memory_access_size` word (1, 2, 4 or 8 bytes) | 0 to `8 * memory_access_size - 1` |
-| gem5 | 8 bytes from the drawn address; `original_value` and `faulty_value` hold that 8-byte word | 0 to 7 with the default `memory_access_size: 1`, so only the drawn byte changes |
+- The drawn address is aligned to `memory_access_size`.
+- The bits are drawn from 0 to `8 * memory_access_size - 1`. A [`bit_width`](../../reference/configuration-keys.md#fault-model) below that narrows the draw. A wider `bit_width` does not widen it: it still bounds the register faults of the campaign, and the loader warns. To fault a wider word, raise `memory_access_size`.
+- Each bit is named once. A [faultlist replay](../running-campaigns.md#replaying-exact-faults) refuses a row with a bit outside the access or a bit named twice.
+- QEMU, hardware, OVP and gem5 read and write exactly those bytes. `original_value` and `faulty_value` hold that word.
+- When the value written is not the fault, for example a flip that changed no bit or a change outside the access, the run is `infrastructure_failure`, never `masked`. QEMU and hardware compute the value themselves and check the write before it is made. gem5 writes it in the simulator, and HFIM checks the values gem5 reports. A stuck-at fault whose bit already holds the stuck value changes nothing, and that is the fault.
 
-The word is little-endian, as on RISC-V: bit 0 is the low bit of the byte at the drawn address. With the default size, every fault is a change inside one byte on every backend. Keep `memory_access_size` the same across campaigns you compare, because it changes the draw.
+The word is little-endian, as on RISC-V: bit 0 is the low bit of the byte at the drawn address. Keep `memory_access_size` the same across campaigns you compare, because it changes the draw.
+
+On gem5 the width reaches the simulator as `--fault-size`, which hfim-sim-gem5 23.4.0 and newer take. A gem5 memory campaign on an older package stops at setup and names the version it needs.
 
 ### One variable
 
@@ -110,7 +111,7 @@ fault: memory
 memory_random_fallback: true
 ```
 
-gem5 only. Instead of a window, the gem5 injector picks one byte anywhere in the simulated DRAM (dynamic random-access memory, the main memory) for each injection and applies the fault model to bits 0 to 7 of that byte. The rows carry an empty `target_name`, so you cannot tell from the results which variable was hit.
+gem5 only. Instead of a window, the gem5 injector picks one word of `memory_access_size` bytes anywhere in the simulated DRAM (dynamic random-access memory, the main memory) for each injection, aligned to its size, and applies the fault model to the drawn bits of that word. The rows carry an empty `target_name`, so you cannot tell from the results which variable was hit.
 
 ## A campaign
 
@@ -161,8 +162,8 @@ In this program the outcome depends on timing. A flip in an element the loop has
 | `target_symbol` | a data symbol name; also accepted as `target_variable` | |
 | `section` | a section name, `.stack` or `.stack-live`; fills `memory_start` and `memory_end` | |
 | `memory_start`, `memory_end` | an address or a section name | required unless `target_symbol` or `section` is set |
-| `memory_access_size` | `1`, `2`, `4`, `8`: alignment of the drawn address in bytes; on QEMU, hardware and OVP also the width written | `1` |
-| `memory_random_fallback` | `true`: one byte anywhere in DRAM (gem5 only) | `false` |
+| `memory_access_size` | `1`, `2`, `4`, `8`: the width of a memory fault in bytes; the address is aligned to it and every backend writes it | `1` |
+| `memory_random_fallback` | `true`: one word anywhere in DRAM (gem5 only) | `false` |
 | `memory_per_core` | `true`: one slice of the window per hart (hardware thread), see [Multicore](../multicore.md#memory-per-core) | `false` |
 
 When `target_symbol` is set, it decides the window and `memory_start` and `memory_end` are not used. A memory campaign takes no `target_registers`: one campaign has one target family, and a key of another family is rejected at load.
@@ -170,7 +171,7 @@ When `target_symbol` is set, it decides the window and `memory_start` and `memor
 ## Limits
 
 - A memory fault is applied once. The program can overwrite it right away, and then the run is `masked` even though the bit did flip. A fault held in place is a property of the fault model, not of the target: see [Stuck-at](../fault-models/stuck-at.md).
-- On gem5, keep `memory_access_size: 1`. A gem5 faultlist replay rejects any memory row whose bit is above 7.
+- With `memory_per_core`, the memory target must start at an address aligned to `memory_access_size`, so that each slice holds whole accesses. Otherwise the campaign stops before it runs.
 - `.stack-live` in `icount` or `timer` mode needs the stack envelope from the golden run. OVP always records it. For such a campaign, a QEMU golden run first runs the program once with a breakpoint after every instruction that lowers the stack pointer and keeps the lowest value, which is exact. That run is not timed: the golden run after it runs without probes, so `timeout: auto` is unaffected. `hfim run` does this by itself and publishes the result as the golden run's envelope, `golden/<benchmark>/<golden key>/envelopes/<key>/envelope.json`. The golden run itself is the same one the other campaigns of the binary use, so a `.stack-live` campaign combines with them in `hfim sampling combine`. `hfim golden --sp-envelope` measures the envelope by hand. Every call that lowers the stack pointer is one probe stop. When GDB has Python, as the simulator images do, GDB handles each stop itself; otherwise hfim does, which is much slower. The probe run stops with an error after `--sp-probe-budget` seconds (default 1800, 30 minutes) and names the ways out: `breakpoint` mode, a smaller input, or a larger budget given to `hfim golden <benchmark> --config <campaign> --sp-probe-budget <seconds>`, whose envelope `hfim run` then reuses. A golden run without the exact envelope is refused at setup. A golden of core 1.18.0 or older that carries the envelope in its `trace.json` is still read. The gem5 and hardware golden runs do not, and such a campaign stops at setup with a message that `stack_sp_min` and `stack_sp_initial` are missing.
 - `.stack-live` in `breakpoint` mode stops the injection when the stack pointer at the stop lies outside the reservation, which happens when the breakpoint fires before the startup code has set up the stack.
 - An ELF with no `.stack` header and none of the symbol pairs above cannot use `.stack` or `.stack-live`; give the range with `memory_start` and `memory_end`.

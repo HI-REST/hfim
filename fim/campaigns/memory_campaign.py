@@ -14,8 +14,9 @@ import os
 from typing import List, Optional, Tuple
 
 from fim.campaigns.base_campaign import BaseCampaign, CampaignExecutionError, CampaignSetupError
-from fim.core.fault_models import FaultModel
+from fim.core.fault_models import FaultModel, FaultWidthError, check_fault_bits, memory_fault_width
 from fim.core.gdb_controller import GDBError
+from fim.core.simulator_manifest import core_in_range
 from fim.utils.elf_parser import ELFParser, ELFParserError, ELFSectionNotFoundError, ELFSymbolNotFoundError, demangle_rust_symbol
 
 
@@ -91,9 +92,10 @@ class MemoryCampaign(BaseCampaign):
         memory_end:   End address of target memory range (same formats as
                       memory_start). When a section name is used for both
                       start and end, the same section's end address is used.
-        memory_access_size: Address alignment in bytes (1, 2, 4, or 8;
-            default: 1). The injection itself is always a one-byte
-            read-modify-write, so only bits 0-7 can flip whatever this is.
+        memory_access_size: The width of a memory fault in bytes (1, 2, 4,
+            or 8; default: 1). The drawn address is aligned to it, the bits
+            are drawn below 8 * memory_access_size, and every backend reads
+            and writes exactly these bytes.
 
     Example:
         >>> campaign = MemoryCampaign("config.yaml")
@@ -629,8 +631,23 @@ class MemoryCampaign(BaseCampaign):
             Tuple of (original_value, faulty_value, bit_position).
 
         Raises:
-            CampaignExecutionError: If memory read/write fails.
+            CampaignExecutionError: If memory read/write fails, or the bits
+                are not one fault of the access (a bit outside its
+                memory_access_size bytes, or one named twice, which a
+                bit-by-bit flip would cancel).
         """
+        # The fault is the memory_access_size bytes at the address: every
+        # bit inside them, each once (fault_models.check_fault_bits). The
+        # faultlist draws and loads only such bits; a caller that hands
+        # others gets an error, never a truncated or cancelled flip.
+        access_bits = self._memory_access_size * 8
+        if bit_position is not None or bit_positions:
+            try:
+                check_fault_bits(bit_positions or [bit_position], access_bits,
+                                 memory_fault_width(self._memory_access_size))
+            except FaultWidthError as e:
+                raise CampaignExecutionError(
+                    f"Memory fault at {target} not injected (infrastructure failure): {e}")
         try:
             # On a multicore campaign, scope memory access to
             # target_core's context before reading/writing (no-op
@@ -651,9 +668,9 @@ class MemoryCampaign(BaseCampaign):
             original_value = int.from_bytes(memory_bytes, byteorder='little')
             self.logger.debug(f"Memory at {target} = 0x{original_value:0{self._memory_access_size*2}x}")
 
-            # Apply fault model (use pre-specified bit_position if provided)
-            bit_width = (self.fault_plan.bit_width if self.fault_plan.bit_width_stated
-                         else self._memory_access_size * 8)
+            # Apply fault model (use pre-specified bit_position if provided).
+            # A bit the model draws itself comes from the access too.
+            bit_width = access_bits
             faulty_value = original_value
             applied_first = None
             # Multi-bit: every drawn bit lands in the one read-modify-write.

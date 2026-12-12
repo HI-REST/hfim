@@ -150,7 +150,7 @@ def test_empty_bit_positions_treated_as_single_bit():
 # ---------------------------------------------------------------------------
 
 def test_memory_bit_position_over_8_rejected():
-    with pytest.raises(ValueError, match=r"injected byte"):
+    with pytest.raises(ValueError, match=r"outside the 1-byte access"):
         FaultSpec.from_csv_row({
             "injection_id": "1", "instruction_count": "100",
             "target_type": "memory", "target_name": "0x80001000",
@@ -159,7 +159,7 @@ def test_memory_bit_position_over_8_rejected():
 
 
 def test_memory_bit_positions_over_8_rejected():
-    with pytest.raises(ValueError, match=r"injected byte"):
+    with pytest.raises(ValueError, match=r"outside the 1-byte access"):
         FaultSpec.from_csv_row({
             "injection_id": "1", "instruction_count": "100",
             "target_type": "memory", "target_name": "0x80001000",
