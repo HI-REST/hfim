@@ -314,7 +314,8 @@ def _guest_output(simulator) -> Dict[str, Any]:
     Nothing when the package declares none (no guest_output key). Anything
     else is a ValueError naming guest_output: null, an option that is not
     a long option name (--guest-output, not --), files that are not a
-    non-empty list of distinct plain file names (not ".", "..", or a path)."""
+    non-empty list of distinct plain file names (not ".", "..", a path, or
+    a name with a NUL byte)."""
     raw = getattr(simulator, "raw", None) or {}
     if "guest_output" not in raw:
         return {}
@@ -326,7 +327,8 @@ def _guest_output(simulator) -> Dict[str, Any]:
             or not isinstance(files, list) or not files
             or len(set(map(repr, files))) != len(files)
             or not all(isinstance(f, str) and f not in ("", ".", "..")
-                       and "/" not in f and "\\" not in f for f in files)):
+                       and "/" not in f and "\\" not in f and "\0" not in f
+                       for f in files)):
         raise ValueError(
             f"{name} manifest: guest_output must be a mapping with option (a "
             f"command-line option, such as --guest-output) and files (a list of "
