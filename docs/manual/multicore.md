@@ -95,7 +95,7 @@ memory_per_core: true
 2. Each injection draws its hart by the `target_core` rules.
 3. The fault lands in the slice of the CPU that runs the drawn hart.
 
-The target must split into equal slices of whole accesses, or the campaign stops before it runs. `memory_per_core` needs `num_cores` above 1 and `fault: memory`. With it, memory rows count in the per-hart table of `results.txt`.
+The target must start at an address aligned to `memory_access_size` and split into equal slices of whole accesses, or the campaign stops before it runs. A replayed row with a `target_core` must lie, with all its bytes, in that hart's slice; it is refused, never moved. `memory_per_core` needs `num_cores` above 1 and `fault: memory`. With it, memory rows count in the per-hart table of `results.txt`.
 
 The slices are in the operating system's CPU order, which can differ from hart order. In Zephyr, CPU 0 is the hart it booted on (`CONFIG_RV_BOOT_HART`), and the other CPUs follow the devicetree. A benchmark publishes the mapping in a 32-bit array named `fim_cpu_hart`, where entry i is the hart CPU i runs on:
 

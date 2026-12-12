@@ -73,7 +73,7 @@ SECTIONS = (
         Row(('memory_access_size',), '`1`, `2`, `4`, `8`', '`1`', 'all',
             'bytes one memory fault writes; the address is aligned to it', '[Memory](../manual/fault-targets/memory.md#how-hfim-applies-the-fault)'),
         Row(('memory_random_fallback',), 'boolean', '`false`', 'gem5',
-            'draw a random word of the whole DRAM instead of a window', '[Memory, random DRAM byte](../manual/fault-targets/memory.md#random-dram-byte)'),
+            'draw a random word of the whole DRAM instead of a window', '[Memory, random DRAM word](../manual/fault-targets/memory.md#random-dram-word)'),
     ), notes=()),
     Section('Fault model', None, (
         Row(('multi_bit_count',), 'integer >= 1, at most the bit width', '`1`', 'all',

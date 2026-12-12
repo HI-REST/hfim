@@ -59,6 +59,8 @@ simulator_backend: gem5
 simulator: hfim-sim-gem5@23.2.0
 ```
 
+A memory campaign needs `hfim-sim-gem5@23.4.0` or newer: it tells gem5 how many bytes the fault reads and writes (`--fault-size`). With an older pin the campaign stops at setup and names the version it needs; move the pin to 23.4.0 and install it (`hfim sim install gem5`). HFIM also checks every run: an injector that does not report the size it wrote makes the row `infrastructure_failure`, whatever its version says.
+
 A `fault` value starting with `ruby_` selects the Ruby binary also when `simulator_backend` is `gem5`. The SDK builds a separate gem5 ELF of the benchmark (`<benchmark>_<arch>_gem5.elf`), and a gem5 campaign runs that ELF even when a bare-metal one lies beside it.
 
 <details>
@@ -151,7 +153,7 @@ The keys below are read only by the gem5 backend. Keys common to every backend: 
 | `warmup_instructions` | committed instructions before the injection window opens | `0` |
 | `fault_persistence` | `transient`: written once; `permanent`: re-applied every cycle | `transient` |
 | `gem5_platform` | `se`, or a platform the package ships scripts for: `d1` | `se` |
-| `gem5_args` | list of strings appended last to every golden and injection command | none |
+| `gem5_args` | list of strings appended last to every golden and injection command. An option that defines the fault (`--fault-type`, `--fault-target`, `--fault-mask`, `--fault-model`, `--fault-size`, `--inject-at-instr`, `--warmup-instr`, `--injection-report`, `--cache-set`, `--cache-way`, `--cache-byte`, `--cache-valid-pick`, `--dram-seed`, `--ruby-target-addr`), or a prefix of one, stops the campaign at setup: HFIM sets them from each fault | none |
 | `timeout` | wall-clock seconds per injection, or `auto`: `timeout_factor` (1.5) times the golden run's wall time, at least `timeout_floor` (30 s) | required |
 
 The golden run stops after the campaign's `timeout` when it is a number, and after 900 seconds when it is `auto`. Its wall time is recorded in `trace.json`, so `timeout: auto` scales from it as on QEMU.
@@ -284,7 +286,7 @@ McPAT fills the power columns of `injections.csv`. `power_model` names the model
 | Ruby coherence | `ruby_mshr`, `ruby_tbe`, `ruby_directory`, `ruby_message_buffer` | `gem5-ruby` |
 
 > [!IMPORTANT]
-> Memory and cache-data faults are byte-granular on gem5: one byte is read, modified and written, so only bits 0 to 7 flip.
+> A memory fault reads and writes the `memory_access_size` bytes at its address, so bits 0 to `8 * memory_access_size - 1` can flip (hfim-sim-gem5 23.4.0 or newer). A cache-data fault is byte-granular: one byte of the line is read, modified and written, so only bits 0 to 7 flip.
 
 What each target corrupts, its keys and the bits that can flip: [Fault targets](../manual/fault-targets/README.md).
 

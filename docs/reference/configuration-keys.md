@@ -45,7 +45,7 @@ Backends column: **all** = QEMU, gem5 and hardware; **QEMU**, **gem5** = that ba
 | `memory_start` | address or section name | required for `memory` without `target_symbol` / `section` | all | start of the memory window | [Memory, address range](../manual/fault-targets/memory.md#address-range) |
 | `memory_end` | address or section name | required with `memory_start` | all | end of the memory window; a section name means its end | [Memory, address range](../manual/fault-targets/memory.md#address-range) |
 | `memory_access_size` | `1`, `2`, `4`, `8` | `1` | all | bytes one memory fault writes; the address is aligned to it | [Memory](../manual/fault-targets/memory.md#how-hfim-applies-the-fault) |
-| `memory_random_fallback` | boolean | `false` | gem5 | draw a random word of the whole DRAM instead of a window | [Memory, random DRAM byte](../manual/fault-targets/memory.md#random-dram-byte) |
+| `memory_random_fallback` | boolean | `false` | gem5 | draw a random word of the whole DRAM instead of a window | [Memory, random DRAM word](../manual/fault-targets/memory.md#random-dram-word) |
 
 ## Fault model
 

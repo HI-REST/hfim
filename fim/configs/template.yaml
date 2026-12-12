@@ -121,11 +121,11 @@ memory_start: null
 # Format same as memory_start
 memory_end: null
 
-# memory_access_size: Alignment of the drawn address, in bytes
+# memory_access_size: The bytes a memory fault reads and writes
 # (optional, default: 1). Valid values: 1, 2, 4, 8
-# The injection is always a one-byte read-modify-write, so only bits 0-7
-# ever flip whatever this is set to. What it changes is which addresses
-# the seed picks: with 4, only multiples of 4 are targeted.
+# The drawn address is aligned to it, and the fault's bits are drawn from
+# 0 to 8 * memory_access_size - 1 on every backend. With 4, the seed picks
+# multiples of 4 and flips bits 0-31 of the 4-byte word there.
 memory_access_size: 1
 
 # Multicore (num_cores > 1). Harts are numbered within target_cluster.
@@ -161,8 +161,8 @@ fault_model: "single_bit_flip"
 # bit_width: Width in bits of the target value (optional)
 # Valid values: 8, 16, 32, 64
 # For registers, typically 32 or 64 depending on architecture
-# For memory, leave it unset: injection is a one-byte read-modify-write,
-# so a width above 8 draws bit positions the injector will not apply.
+# For memory, leave it unset: the access (memory_access_size) sets the
+# width. A smaller bit_width narrows the draw; a larger one does not widen it.
 bit_width: 32
 
 

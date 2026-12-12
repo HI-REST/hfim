@@ -25,7 +25,7 @@ A memory fault is an address, a width of `memory_access_size` bytes (default `1`
 
 The word is little-endian, as on RISC-V: bit 0 is the low bit of the byte at the drawn address. Keep `memory_access_size` the same across campaigns you compare, because it changes the draw.
 
-On gem5 the width reaches the simulator as `--fault-size`, which hfim-sim-gem5 23.4.0 and newer take. A gem5 memory campaign on an older package stops at setup and names the version it needs.
+On gem5 the width reaches the simulator as `--fault-size`, which hfim-sim-gem5 23.4.0 and newer take. A gem5 memory campaign on an older package stops at setup and names the version it needs. Every run is checked as well: gem5 reports the size, the address and the values it wrote, and a run whose report does not state that size (an older image), names another address or another size, or shows a write that is not the fault is `infrastructure_failure`, also when gem5 exits with its teardown signal after a finished run.
 
 ### One variable
 
@@ -103,7 +103,7 @@ The stack grows down from `__stack_top`, so the part in use runs from the stack 
 
 In `icount` and `timer` mode `sp_min` is exact: a probe run of the program reads the stack pointer after every instruction that lowers it (see [Limits](#limits)), and the result is kept beside the golden run as its envelope. In `breakpoint` mode the address is drawn over the whole reservation first and moved into the live window at the stop, so each injection still gets its own address from the seed.
 
-### Random DRAM byte
+### Random DRAM word
 
 ```yaml
 simulator_backend: gem5
@@ -111,7 +111,7 @@ fault: memory
 memory_random_fallback: true
 ```
 
-gem5 only. Instead of a window, the gem5 injector picks one word of `memory_access_size` bytes anywhere in the simulated DRAM (dynamic random-access memory, the main memory) for each injection, aligned to its size, and applies the fault model to the drawn bits of that word. The rows carry an empty `target_name`, so you cannot tell from the results which variable was hit.
+gem5 only. Instead of a window, the gem5 injector picks one word of `memory_access_size` bytes anywhere in the simulated DRAM (dynamic random-access memory, the main memory) for each injection, aligned to its size, and applies the fault model to the drawn bits of that word. No `memory_start`, `memory_end`, `section` or `target_variable` is needed. The rows carry an empty `target_name`, so you cannot tell from the results which variable was hit. Such a row replays only in a campaign that sets `memory_random_fallback: true`; anywhere else the empty address stops the replay at load time.
 
 ## A campaign
 

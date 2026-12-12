@@ -483,7 +483,7 @@ HFIM reads the columns in this table and ignores every other column, so the resu
 | `injection_id` | yes | integer; sets the order of the runs and the id of the result row. The ids do not need to run from 1 to N |
 | `instruction_count` | yes | the instant: a retired-instruction count in `icount` mode, the program counter (in decimal) in `breakpoint` mode, a committed-instruction count on gem5 |
 | `target_type` | yes | `register` or `memory` |
-| `target_name` | yes | a register name (`x14`) or a memory address (`0x80000210`) |
+| `target_name` | yes | a register name (`x14`) or a memory address, `0x`-prefixed hex (`0x80000210`) or decimal (`2147484176`). Every backend reads it the same way. Empty only for a `memory` row of a [random DRAM](fault-targets/memory.md#random-dram-word) campaign |
 | `bit_position` | yes | the bit to change |
 | `bit_positions` | no | the bits of a multi-bit fault, separated by `;` (`3;17;40`) |
 | `hit_instance` | no | `breakpoint` mode: which execution of the address the fault fires on, `0` for the first. Empty means `0` |
@@ -506,6 +506,7 @@ HFIM checks the fault list against the program before any injection runs. A faul
 - **No provenance.** A CSV with no `provenance.json` beside it, such as one you wrote by hand, runs unchecked, with the warning `faultlist <path> names no Build (no provenance.json beside it); replaying it unchecked`.
 - **Every row.** A missing required column, a value that is not an integer, a negative `hit_instance` or an unknown `target_type` stops the campaign with `Invalid row in faultlist_csv <path>: ...` and the reason.
 - **Memory bits.** A memory row must name bits inside the `memory_access_size` bytes every backend writes, bits 0 to `8 * memory_access_size - 1`, as the draw does. A bit outside that range is refused at load time.
+- **Memory addresses.** A memory row's whole access, `memory_access_size` bytes from its address, must lie inside the campaign's memory target, and with `memory_per_core` inside the slice of the row's `target_core`. A row outside is refused at load time; HFIM never moves a replayed address. An address that is neither `0x` hex nor decimal is refused too.
 - **Each bit once.** A row that names a bit twice in `bit_positions`, or whose `bit_position` is not one of its `bit_positions`, is refused at load time. A flip applied twice cancels, so such a row has no single meaning.
 - **One row per `injection_id`.** Each `injection_id` names one run, its `injection_NNNN` directory and its row in `injections.csv`. A CSV that repeats an `injection_id` stops the campaign with `faultlist_csv <path> repeats injection_id <n> (<k> rows)`, whatever `sampling_with_replacement` says.
 
