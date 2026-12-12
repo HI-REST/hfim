@@ -262,8 +262,12 @@ GOLDEN_FILES = {
 }
 
 
-def _golden_dir_to_verify(manifest: Dict[str, Any]) -> str:
-    """Where verify reads the Golden a manifest recorded."""
+def _golden_dir_to_verify(manifest: Dict[str, Any]) -> Optional[str]:
+    """Where verify reads the Golden a manifest recorded: the directory the
+    run recorded, else the keyed directory of its Golden in the store. A
+    manifest that names neither (written before HFIM recorded them) reads
+    the unkeyed golden/<benchmark>. None when the named Golden is not
+    reachable: another Golden of the benchmark is not the one recorded."""
     inputs = manifest.get('inputs') or {}
     recorded = (inputs.get('golden_run') or {}).get('path')
     if recorded and os.path.isdir(recorded):
@@ -272,6 +276,8 @@ def _golden_dir_to_verify(manifest: Dict[str, Any]) -> str:
     key = (manifest.get('artifacts') or {}).get('golden_key')
     if key and os.path.isdir(os.path.join('golden', benchmark, key)):
         return os.path.join('golden', benchmark, key)
+    if recorded or key:
+        return None
     return os.path.join('golden', benchmark)
 
 
@@ -784,9 +790,14 @@ class CampaignProvenance:
         # unkeyed golden/<benchmark>.
         golden = inputs.get('golden_run', {})
         golden_dir = _golden_dir_to_verify(manifest)
+        if golden_dir is None and any(k in GOLDEN_FILES for k in golden):
+            warnings.append(
+                'Golden run not reachable: neither the recorded directory '
+                f"{golden.get('path') or '(none)'} nor its keyed directory "
+                'in golden/ exists here')
         for artifact_key, recorded_hash in golden.items():
             filename = GOLDEN_FILES.get(artifact_key)
-            if filename is None:
+            if filename is None or golden_dir is None:
                 continue
             golden_path = os.path.join(golden_dir, filename)
             if os.path.isfile(golden_path):

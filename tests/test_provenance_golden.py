@@ -17,6 +17,8 @@ from fim.scripts.run_campaign import CampaignRunner
 from fim.utils.provenance import CampaignProvenance
 
 from tests.test_run_campaign import mock_config_path, temp_dir  # noqa: F401
+import shutil
+from fim.scripts import run_campaign
 
 KEY = "g-0123456789ab"
 
@@ -99,3 +101,26 @@ def test_single_index_records_the_bound_golden(mock_config_path, temp_dir):  # n
         assert manifest["inputs"]["golden_run"]["trace_json"] == _sha(gdir / "trace.json")
     finally:
         os.chdir(cwd)
+
+
+def test_keyed_manifest_never_verifies_an_unrelated_legacy_golden(
+        mock_config_path,temp_dir,monkeypatch):
+    from tests.test_provenance_golden import _keyed_golden, _run
+    monkeypatch.chdir(temp_dir)
+    root = Path(temp_dir)
+    import fim
+    shutil.copyfile(Path(fim.__file__).parent.parent/"tests/rb/fixtures/checksum_riscv64_a.elf",
+                    root/"missing.elf")
+    gdir = _keyed_golden(temp_dir)
+    output = root/"results"/"c1"
+    output.mkdir(parents=True)
+    _run(run_campaign.CampaignRunner(mock_config_path),gdir,output)
+    # Archive from another host: the Golden named by the manifest cannot
+    # be reached, while a pre-record-era Golden for the same benchmark exists.
+    gdir.rename(root/"away")
+    unrelated = gdir.parent/"trace.json"
+    unrelated.write_text('{"total_instructions": 9}')
+    report = CampaignProvenance.verify(str(output/"provenance.json"))
+    checks=[c for c in report["checks"] if c["name"]=="golden_trace_json"]
+    print("keyed directory unavailable, unrelated legacy trace present:", checks)
+    assert not checks
