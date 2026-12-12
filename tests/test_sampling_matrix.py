@@ -231,8 +231,11 @@ def test_M14_combine_groups_zones_and_allocates(tmp_path):
     r3 = _fake_run(tmp_path, "r", "registers", 2048, {"sdc": 1, "masked": 199}, IDENT)
     out = combine([r1, r2, r3], groups={".data": "data", ".bss": "data"},
                   allocate="neyman", margin=0.01)
+    # The group is a subtotal; the zones stay the strata of the total.
     zones = {z["zone"]: z for z in out["zones"]}
-    assert zones["data"]["space"] == 4000 and zones["data"]["n"] == 400
+    assert set(zones) == {".data", ".bss", "registers"}
+    assert zones[".data"]["group"] == zones[".bss"]["group"] == "data"
+    assert out["groups"]["data"]["zones"] == [".data", ".bss"]
     a = out["allocation"]
     assert a["method"] == "neyman" and sum(a["per_zone"].values()) == a["total"]
 
@@ -354,7 +357,7 @@ def test_M31_bit_width_sets_bits_per_site():
 def test_M32_injection_modes():
     supported(cfg(injection_mode="icount"))
     supported(cfg(injection_mode="timer"))
-    warned(cfg(injection_mode="breakpoint"), "per static instruction")
+    warned(cfg(injection_mode="breakpoint"), "names the draw that ran")
     assert _population(injection_mode="icount")["instants"]["count"] == 1000
     assert _population(injection_mode="breakpoint")["instants"]["count"] is None
 

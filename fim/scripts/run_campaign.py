@@ -753,12 +753,16 @@ class CampaignRunner:
                 self.logger.warning(
                     "sampling: the size of a zone is not known (%s); the stop check "
                     "pools the zones", {k: v for k, v in sizes.items() if not v})
-        finite = (self.fault_plan.sampling_with_replacement is False
-                  and all(z.get("population") for z in zones.values()))
+        # The zones are weighted by their size in bits; a zone drawn without
+        # replacement is corrected by the faults its draws are uniform over.
+        from fim.analysis.sampling_report import fault_populations
+        fpc, fpc_notes = fault_populations(population)
+        for note in fpc_notes:
+            self.logger.info("sampling: %s", note)
         self.logger.info(describe(rule))
         return SamplingController(
             rule, classify_copy(self._apply_classification), zone_of,
-            sizes if zone_of else None, finite_population=finite)
+            sizes if zone_of else None, fault_populations=fpc if zone_of else None)
 
     def _sampled_results(self, sampler, results: List) -> List:
         """Close the sampled campaign and keep the rows of its prefix

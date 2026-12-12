@@ -301,12 +301,24 @@ def rule_of_three(n: int, confidence: float = 0.95) -> float:
 
 @dataclass(frozen=True)
 class Stratum:
-    """One zone: its population (fault sites in bits x instants, or bits
-    when every zone shares the same instants), and what was observed."""
+    """One zone and what was observed in it.
+
+    `population` is the zone's size for weighting: W_h = population_h /
+    sum(population). Any measure proportional to the zone's share of the
+    fault space works, for example its size in bits when every zone shares
+    the same instants.
+
+    `fault_population` is the number of distinct faults the zone's draws
+    are uniform over, used only for the finite population correction
+    (1 - n_h / N_h). Give it only when the zone was drawn uniformly WITHOUT
+    replacement from that set. None (drawn with replacement, or the set is
+    not known) applies no correction, which can only overstate the
+    variance."""
     name: str
     population: float
     successes: int
     n: int
+    fault_population: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -337,10 +349,12 @@ def stratified_estimate(strata: Sequence[Stratum], confidence: float = 0.95,
     """p_st = sum W_h p_h with v = sum W_h^2 (1 - f_h) p_h q_h / (n_h - 1)
     [C77 eq. 5.48], and a [KG98] interval through n_eff = p q / v.
 
-    `finite_population` False drops (1 - f_h), the correct choice when each
-    stratum was drawn with replacement. A stratum with n_h = 1 has no
-    variance estimate; it contributes p_h q_h / n_h (zero for p_h in {0, 1})
-    and the result carries a note.
+    W_h comes from each stratum's `population`; f_h = n_h / N_h from its
+    `fault_population`, and is 0 for a stratum without one (drawn with
+    replacement or from an unknown set). `finite_population` False drops
+    every correction. A stratum with n_h = 1 has no variance estimate; it
+    contributes p_h q_h / n_h (zero for p_h in {0, 1}) and the result
+    carries a note.
     """
     if not strata:
         raise ValueError("no strata")
@@ -366,8 +380,13 @@ def stratified_estimate(strata: Sequence[Stratum], confidence: float = 0.95,
             continue
         p_h = s.successes / s.n
         p_st += w * p_h
-        f_h = (s.n / s.population) if finite_population else 0.0
-        f_h = min(f_h, 1.0)
+        f_h = 0.0
+        if finite_population and s.fault_population:
+            if s.n > s.fault_population:
+                raise ValueError(
+                    f"stratum {s.name}: {s.n} distinct faults drawn, more than its "
+                    f"fault_population {s.fault_population}")
+            f_h = s.n / s.fault_population
         if s.n >= 2:
             var += w * w * (1.0 - f_h) * p_h * (1.0 - p_h) / (s.n - 1)
         else:
@@ -531,7 +550,8 @@ class StopDecision:
 def evaluate(rule: SamplingRule, outcomes: Sequence[str],
              strata_of: Optional[Sequence[str]] = None,
              stratum_populations: Optional[Mapping[str, float]] = None,
-             finite_population: bool = False) -> StopDecision:
+             fault_populations: Optional[Mapping[str, Optional[float]]] = None
+             ) -> StopDecision:
     """Decide on the CONTIGUOUS prefix `outcomes` (entries 0..k-1, in index
     order). The caller must never pass a prefix with a gap: crashes and
     timeouts finish last, so 'the first k that finished' over-represents
@@ -539,6 +559,8 @@ def evaluate(rule: SamplingRule, outcomes: Sequence[str],
 
     With `strata_of` (the zone of each entry) and the zone populations, the
     interval is the stratified one [C77, KG98]; otherwise the simple one.
+    `stratum_populations` weights the zones; `fault_populations` gives the
+    zones drawn without replacement their correction (see Stratum).
     The rule stops when every monitored outcome's half-width <= margin.
     """
     k = len(outcomes)
@@ -552,9 +574,10 @@ def evaluate(rule: SamplingRule, outcomes: Sequence[str],
             for name, pop in stratum_populations.items():
                 sub = [out for out, z in zip(outcomes, strata_of) if z == name]
                 c, v, _ = outcome_counts(sub)
-                strata.append(Stratum(name, pop, _successes(c, o, v), v))
+                strata.append(Stratum(name, pop, _successes(c, o, v), v,
+                                      (fault_populations or {}).get(name)))
             intervals[o] = stratified_estimate(
-                strata, rule.confidence, rule.interval, finite_population).interval
+                strata, rule.confidence, rule.interval).interval
         else:
             intervals[o] = interval(_successes(counts, o, valid), valid,
                                     rule.confidence, rule.interval)
