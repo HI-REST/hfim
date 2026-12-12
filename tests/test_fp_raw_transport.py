@@ -213,3 +213,43 @@ class TestSubnormalRoundTripLogic:
             "{float = 0x10000000000, double = 0x10000000000}")
         assert parsed_back == intended != old_flushed
         assert token.endswith('"')
+
+
+_ABI_FP_NAMES = (
+    [f"ft{i}" for i in range(8)] + ["fs0", "fs1"]
+    + [f"fa{i}" for i in range(8)] + [f"fs{i}" for i in range(2, 12)]
+    + [f"ft{i}" for i in range(8, 12)]
+)
+
+
+class _AbiNamedTarget(_RawTransportFake):
+    """A target description that spells every FP register by its ABI
+    name, in architectural order (f0..f31), as QEMU's RISC-V one does."""
+
+    def _execute_command(self, command, timeout=None):
+        if command == "-data-list-register-names":
+            self.sent.append(command)
+            return [{"type": "result", "message": "done", "payload": {
+                "register-names": [f"x{i}" for i in range(32)] + ["pc"]
+                + list(_ABI_FP_NAMES)}}]
+        return super()._execute_command(command, timeout)
+
+
+class TestRiscvFPAliases:
+    """Every canonical fN resolves to the register its ABI name spells,
+    and every ABI name to its own fN."""
+
+    @pytest.mark.parametrize("n", range(32))
+    def test_canonical_name_reaches_its_abi_register(self, n):
+        g = _AbiNamedTarget()
+        g.write_register(f"f{n}", 0x4000000000000000 + n)
+        abi = _ABI_FP_NAMES[n]
+        rmap = g._regnum_maps[g._current_inferior]
+        assert rmap[f"f{n}"] == rmap[abi] == 33 + n
+        assert g.regs[33 + n] == 0x4000000000000000 + n
+
+    def test_alias_table_matches_the_campaign_alias_table(self):
+        from fim.campaigns.register_campaign import ARCH_REGISTERS
+        fp = {a: c for a, c in ARCH_REGISTERS["riscv64"]["aliases"].items()
+              if c.startswith("f") and a != "fp"}
+        assert dict(GDBController._FP_ALIAS_PAIRS) == fp
