@@ -357,7 +357,7 @@ def test_M31_bit_width_sets_bits_per_site():
 def test_M32_injection_modes():
     supported(cfg(injection_mode="icount"))
     supported(cfg(injection_mode="timer"))
-    warned(cfg(injection_mode="breakpoint"), "per static instruction")
+    warned(cfg(injection_mode="breakpoint"), "names the draw that ran")
     assert _population(injection_mode="icount")["instants"]["count"] == 1000
     assert _population(injection_mode="breakpoint")["instants"]["count"] is None
 

@@ -224,10 +224,12 @@ def check_sampling(config: Mapping[str, Any],
              "is not fixed by the seed; the stopped prefix still matches a fixed run "
              "in every faultlist field")
     if mode == "breakpoint" and not live_stack:
-        warn("sampling in breakpoint mode: the instant is a static PC of the window drawn "
-             "uniformly, then one of its hits; each PC weighs the same whatever its hit "
-             "count, so the estimate is per static instruction, not per executed one. "
-             "Use injection_mode: icount for a rate over the executed instructions")
+        warn("sampling in breakpoint mode: with the golden run's hit counts the instant "
+             "is an executed instruction of the window drawn uniformly (a PC by its hit "
+             "count, then one of its hits); a fixed PC or an executed fim_breakpoint "
+             "marker limits it to that PC's hits, and without hit counts it is a 2-byte "
+             "aligned address of the window, which is not a draw over executed "
+             "instructions. The report names the draw that ran")
     num_cores = int(config.get("num_cores") or 1)
     if num_cores > 1 and backend == "qemu":
         warn("sampling on multicore QEMU: QEMU SMP is not bit-exact across runs, so a "

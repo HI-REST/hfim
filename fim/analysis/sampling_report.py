@@ -46,13 +46,18 @@ def _reported(counts: Mapping[str, int], rule_outcome: Optional[str] = None) -> 
 def _instants(campaign: Any, plan: Any) -> Dict[str, Any]:
     """How many instants the injection point is drawn from, and how."""
     mode = plan.injection_mode
+    if mode == "breakpoint":
+        # The selector that draws the instant says what it draws from.
+        from fim.campaigns.injection_point_selector import InjectionPointSelector
+        try:
+            draw = InjectionPointSelector(campaign, plan).describe_breakpoint_draw()
+        except Exception as e:
+            return {"count": None, "how": f"breakpoint: the draw could not be resolved ({e})",
+                    "uniform": False, "strategy": None}
+        draw.pop("support", None)
+        return draw
     if plan.inject_at_addr is not None or plan.inject_at_symbol is not None:
         return {"count": 1, "how": "one fixed instant (inject_at_addr / inject_at_symbol)"}
-    if mode == "breakpoint":
-        return {"count": None,
-                "how": "breakpoint: a static PC of the window uniformly, then one of its "
-                       "hits uniformly; each PC weighs the same whatever its hit count, "
-                       "so the population is not sites x executed instructions"}
     lo = int(getattr(campaign, "fim_init_icount", 0) or 0)
     hi = int(getattr(campaign, "total_instructions", 0) or 0)
     if mode != "icount":
@@ -133,9 +138,21 @@ def campaign_population(campaign: Any, config: Mapping[str, Any]) -> Dict[str, A
             a1 = end // access * access
             zones[str(name)] = {"sites": max(0, (a1 - a0) // access), "bits_per_site": width,
                                 "what": f"0x{start:x}..0x{end:x}, {access}-byte words"}
-            if plan.section == ".stack-live":
-                notes.append(".stack-live: the size is the deepest stack the golden saw; "
-                             "at an instant only the live part of it can be hit")
+            if plan.section == ".stack-live" and plan.injection_mode == "breakpoint":
+                # The address is redrawn in [sp, stack top) when the fault
+                # fires, so the zone's size changes with the instant. The
+                # range known at setup is the whole static reservation.
+                zones[str(name)] = {
+                    "sites": None, "bits_per_site": width,
+                    "what": (f"the live stack [sp at the injection, 0x{end:x}), "
+                             f"{access}-byte words; its size changes with the instant "
+                             f"(static reservation 0x{start:x}..0x{end:x}, "
+                             f"{end - start} bytes)")}
+                notes.append(".stack-live in breakpoint mode: each fault lands in the stack "
+                             "that is live when it fires, so the zone has no single size")
+            elif plan.section == ".stack-live":
+                notes.append(".stack-live: the size is the golden run's stack pointer "
+                             "envelope; at an instant only the live part of it can be hit")
     elif target in ("cache_l1d", "cache_l1i", "cache_l2") or str(target).startswith("ecc_parity_"):
         levels = list(plan.cache_level_sweep or []) or [str(target).split("_")[-1]]
         width = _bit_width(campaign, plan, "cache", 8)
@@ -174,9 +191,9 @@ def campaign_population(campaign: Any, config: Mapping[str, Any]) -> Dict[str, A
     if k > 1:
         notes.append(f"multi_bit_count={k}: a fault is a set of {k} distinct bits of one "
                      f"site, so a site holds C(bits, {k}) faults")
-    if plan.injection_pc_exclude:
-        notes.append("injection_pc_exclude removes PCs from the breakpoint draw; the "
-                     "population excludes them")
+    if plan.injection_pc_exclude and plan.injection_mode != "breakpoint":
+        notes.append(f"injection_pc_exclude has no effect in {plan.injection_mode} mode; "
+                     f"it only filters the breakpoint draw")
     return {"zones": zones, "instants": instants, "notes": notes,
             "with_replacement": bool(plan.sampling_with_replacement)}
 

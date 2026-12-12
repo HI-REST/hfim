@@ -267,3 +267,92 @@ def test_zones_of_one_name_and_different_sizes_stay_apart(tmp_path):
     out = combine([a, b])
     assert out["weighted"]["weights"] == pytest.approx({"memory": 0.25, "memory #2": 0.75})
     assert out["weighted"]["estimate"] == pytest.approx(0.1)
+
+
+# ---------------------------------------------------------------------------
+# The report names the instant draw that actually ran
+# ---------------------------------------------------------------------------
+
+class _Elf:
+    def __init__(self, symbols):
+        self.symbols = symbols
+
+    def get_symbol_address(self, name):
+        if name not in self.symbols:
+            raise KeyError(name)
+        return self.symbols[name]
+
+
+BP = {"benchmark": "b", "seed": 1, "num_injections": 10, "timeout": 30,
+      "fault_model": "single_bit_flip", "injection_mode": "breakpoint",
+      "target_types": ["register"], "fault_target": "register",
+      "target_registers": ["x10", "x11"], "bit_width": 64}
+HITS = {0x100: 10, 0x104: 1, 0x108: 5}
+
+
+def _bp_campaign(hits=HITS, symbols=None):
+    return SimpleNamespace(fim_init_icount=0, total_instructions=10000, window_hits=dict(hits),
+                           elf_parser=_Elf(symbols or {"fim_init": 0x100, "fim_exit": 0x200}))
+
+
+def test_breakpoint_with_a_histogram_draws_an_executed_instruction():
+    pop = campaign_population(_bp_campaign(), BP)
+    inst = pop["instants"]
+    assert inst["count"] == 16 and inst["strategy"] == "histogram"
+    assert "static" not in inst["how"]
+    z = pop["zones"]["registers"]
+    assert z["population"] == 2 * 64 * 16 == z["design_population"]
+
+
+def test_breakpoint_exclusions_come_from_the_selector():
+    pop = campaign_population(_bp_campaign(), {**BP, "injection_pc_exclude": ["0x108-0x10b"]})
+    assert pop["instants"]["count"] == 11
+    assert "0x108" in pop["instants"]["how"]
+
+
+def test_breakpoint_with_a_fixed_pc_draws_among_its_hits():
+    pop = campaign_population(_bp_campaign(), {**BP, "inject_at_addr": 0x100})
+    assert pop["instants"]["count"] == 10 and pop["instants"]["strategy"] == "fixed_pc"
+    marker = campaign_population(
+        _bp_campaign(symbols={"fim_init": 0x100, "fim_exit": 0x200, "fim_breakpoint": 0x108}),
+        BP)
+    assert marker["instants"]["count"] == 5 and marker["instants"]["strategy"] == "marker"
+
+
+def test_breakpoint_without_a_histogram_is_an_address_draw():
+    pop = campaign_population(_bp_campaign(hits={}), BP)
+    inst = pop["instants"]
+    assert inst["strategy"] == "aligned_address" and inst["count"] is None
+    assert pop["zones"]["registers"]["design_population"] is None
+
+
+@pytest.mark.parametrize("extra,hits", [({}, HITS), ({"inject_at_addr": 0x104}, HITS),
+                                        ({"injection_pc_exclude": ["0x100-0x103"]}, HITS),
+                                        ({}, {})])
+def test_the_described_draw_is_the_selectors_draw(extra, hits):
+    # Whatever the report says the support is, select_address draws inside it.
+    from fim.campaigns.injection_point_selector import InjectionPointSelector
+    from fim.utils.prng import SeededPRNG
+    from fim.campaigns.fault_plan import fault_plan
+    config = {**BP, **extra}
+    camp = _bp_campaign(hits=hits)
+    camp.config, camp.prng = config, SeededPRNG(seed=3)
+    camp.fault_plan = fault_plan(config)
+    camp.logger = SimpleNamespace(debug=lambda *a, **k: None, info=lambda *a, **k: None,
+                                  warning=lambda *a, **k: None)
+    sel = InjectionPointSelector(camp)
+    desc = sel.describe_breakpoint_draw()
+    drawn = {sel.select_address() for _ in range(200)}
+    assert drawn <= set(desc["support"])
+    if desc["count"] is not None:
+        assert desc["count"] == sum(max(hits.get(pc, 0), 1) for pc in desc["support"])
+
+
+def test_breakpoint_stack_live_has_no_fixed_size():
+    camp = _bp_campaign()
+    camp._memory_start, camp._memory_end = 0x8000, 0x18000
+    pop = campaign_population(camp, {**BP, "target_types": ["memory"],
+                                     "fault_target": "memory", "section": ".stack-live"})
+    z = pop["zones"][".stack-live"]
+    assert z["sites"] is None and z["space"] is None
+    assert "65536" in z["what"]
