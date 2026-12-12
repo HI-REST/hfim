@@ -312,7 +312,7 @@ def test_a_csv_row_replays_the_cell():
            "cache_way": "1", "cache_byte": "40", "cache_valid_pick": ""}
     spec = Entry.from_csv_row(row)
     assert (spec.cache_set, spec.cache_way, spec.cache_byte, spec.cache_valid_pick) == (17, 1, 40, None)
-    with pytest.raises(ValueError, match="outside the injected byte"):
+    with pytest.raises(ValueError, match="outside the cache byte"):
         Entry.from_csv_row(dict(row, bit_position="9"))
     with pytest.raises(ValueError, match="non-integer cache_way"):
         Entry.from_csv_row(dict(row, cache_way="x"))

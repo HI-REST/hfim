@@ -66,7 +66,8 @@ def _instants(campaign: Any, plan: Any) -> Dict[str, Any]:
 
 
 def _bit_width(campaign: Any, plan: Any, target_type: str, default: int) -> int:
-    width = plan.bit_width if plan.bit_width_stated else default
+    """The width the fault list draws from (the builder's own rule)."""
+    from fim.campaigns.faultlist_builder import fault_draw_width
     cap = None
     capper = getattr(campaign, "_backend_bit_width_cap", None)
     if callable(capper):
@@ -74,7 +75,8 @@ def _bit_width(campaign: Any, plan: Any, target_type: str, default: int) -> int:
             cap = capper(target_type)
         except Exception:
             cap = None
-    return min(width, cap) if cap else width
+    return fault_draw_width(plan, target_type, int(plan.memory_access_size or 1),
+                            cap=cap or None, default=default)
 
 
 def _fault_space(bits: int, k: int) -> int:

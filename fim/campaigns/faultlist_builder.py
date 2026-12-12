@@ -31,6 +31,29 @@ from fim.utils.config import INJECTION_MODE_DEFAULT, memory_word_bytes
 MAX_DUPLICATE_REJECTIONS = 1000
 
 
+def fault_draw_width(plan, target_type: str, memory_bytes: int,
+                     cap: Optional[int] = None, default: int = 64) -> int:
+    """The bits a fault of `target_type` is drawn from.
+
+    A memory fault is the memory_access_size bytes at its address on every
+    backend, so its bits lie below 8 * memory_bytes. A stated bit_width can
+    narrow that draw but never widen it: a memory word wider than the
+    access is a larger memory_access_size. Other targets draw below the
+    stated bit_width, else `default` (64 for registers). `cap` is the
+    backend's own limit for the target (bit_width_cap), when it has one.
+    """
+    stated = plan.bit_width if plan.bit_width_stated else None
+    if isinstance(target_type, str) and target_type == 'memory':
+        width = 8 * int(memory_bytes)
+        if stated is not None:
+            width = min(width, int(stated))
+    else:
+        width = int(stated) if stated is not None else default
+    if cap is not None:
+        width = min(width, cap)
+    return width
+
+
 def fault_identity(fault: FaultSpec, arch: Optional[str]) -> Tuple:
     """The canonical identity of one complete fault: target, bit set,
     instruction count, hit and the hart or cache cell it lands on."""
@@ -275,30 +298,14 @@ class FaultlistBuilder:
             # pick N distinct bits and OR them into the mask. The
             # primary bit_position is the first picked (preserves the
             # CSV's bit_position column shape for single-bit campaigns).
-            # The default width must match what the injector can
-            # actually flip, not a fixed 64. A memory campaign flips
-            # memory_access_size bytes, so drawing bit 47 of a 4-byte
-            # access would give a bit_position the injector can never
-            # apply (the QEMU-side twin of the gem5 cache cap below).
-            # An explicit bit_width still wins.
-            bit_width = self._plan.bit_width if self._plan.bit_width_stated else None
-            if bit_width is None:
-                if isinstance(target_type, str) and target_type == 'memory':
-                    bit_width = memory_word_bytes(self._config) * 8
-                else:
-                    bit_width = 64   # registers really are 64 bits wide
-            # gem5's FIMController::injectCacheFault does a
-            # single-byte RMW on the cache block (fim_controller.cc:483-486)
-            # because cache lines are bytes and SEUs hit individual cells.
-            # Picking bit >= 8 gives mask & 0xFF == 0, the C++ falls
-            # through to a random PRNG bit pick, and the CSV's
-            # bit_position column names a different bit than the one
-            # actually flipped, breaking stuck_at_0/1 semantics. Cap at 8
-            # for cache targets on the gem5 backend; the backend answers
-            # for its own granularity.
-            _cap = self._backend_bit_width_cap(target_type)
-            if _cap is not None:
-                bit_width = min(bit_width, _cap)
+            # The width is what the fault can touch (fault_draw_width):
+            # the memory_access_size bytes of a memory fault, which every
+            # backend writes and a replay accepts, 64 bits for a register,
+            # narrowed by a stated bit_width and by the backend's own limit
+            # (gem5 writes one byte of a cache line).
+            bit_width = fault_draw_width(
+                self._plan, target_type, memory_word_bytes(self._config),
+                cap=self._backend_bit_width_cap(target_type))
             multi_bit_count = self._plan.multi_bit_count
             if multi_bit_count < 1:
                 raise CampaignSetupError(
@@ -491,12 +498,9 @@ class FaultlistBuilder:
             )
 
         try:
-            # gem5 flips one byte; QEMU writes the whole memory access.
-            backend = self._plan.simulator_backend
-            if backend.startswith('gem5'):
-                memory_bits = 8
-            else:
-                memory_bits = 8 * (self._plan.memory_access_size or 1)
+            # A memory fault is the memory_access_size bytes at its address
+            # on every backend, the width the draw uses (fault_draw_width).
+            memory_bits = 8 * memory_word_bytes(self._config)
             faultlist = [FaultSpec.from_csv_row(r, memory_bits) for r in rows]
         except ValueError as e:
             raise CampaignSetupError(

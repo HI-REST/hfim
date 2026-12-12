@@ -78,7 +78,7 @@ def test_memory_plan_refusals(tmp_path, monkeypatch):
                                      memory_start=hex(SRC), memory_end=hex(SRC + 8)))
     assert rng.memory_region() == (SRC, SRC + 8)
 
-    with pytest.raises(ValueError, match="outside the injected"):
+    with pytest.raises(ValueError, match="outside the 1-byte access"):
         _specs([(1, 7, SRC, 8, "")], size=1)                        # the shared parser's cap
     for over, needle in (({"memory_random_fallback": True}, "memory_random_fallback"),
                          # QEMU's rule: memory_per_core with one hart is refused

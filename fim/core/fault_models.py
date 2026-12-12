@@ -13,7 +13,7 @@ All fault models use a seeded PRNG for reproducibility.
 
 from abc import ABC, abstractmethod
 from enum import Enum
-from typing import Optional, Tuple
+from typing import Iterable, List, Optional, Tuple
 
 from fim.utils.prng import SeededPRNG
 
@@ -259,3 +259,81 @@ def apply_fault_mask(fault_model: str, original_value: int, mask: int) -> int:
     if name in ("stuck_at_1", "stuck_at1", "stuckat1"):
         return original_value | mask
     raise ValueError(f"unknown fault_model {fault_model!r}")
+
+
+# ----------------------------------------------------------------------
+# The width of a fault. A fault is a target, a width and the bits it
+# touches inside that width: for memory, an address and the
+# memory_access_size bytes from it; for a register, the register. Every
+# backend writes exactly that width, and every fault is checked against it
+# once, when the fault list is drawn or loaded, and again against what the
+# backend says it wrote.
+# ----------------------------------------------------------------------
+
+class FaultWidthError(ValueError):
+    """Bits that do not describe one fault of the given width."""
+
+
+def check_fault_bits(bits: Iterable[int], width_bits: Optional[int],
+                     what: str = "the target") -> List[int]:
+    """The bits of one fault, checked: each in [0, width_bits), none twice.
+    width_bits None checks only that the bits are distinct and not negative
+    (a register row, whose width the backend answers for).
+
+    A bit named twice is refused rather than merged: a flip applied twice
+    cancels, so the same row would mean two different faults depending on
+    whether a backend applies bits one by one or as one mask."""
+    bits = [int(b) for b in bits]
+    if not bits:
+        raise FaultWidthError("a fault names no bit")
+    repeated = sorted({b for b in bits if bits.count(b) > 1})
+    if repeated:
+        raise FaultWidthError(f"bit position(s) {repeated} named more than once")
+    outside = [b for b in bits if b < 0 or (width_bits is not None and b >= width_bits)]
+    if outside:
+        span = f" (bits 0-{width_bits - 1})" if width_bits is not None else ""
+        raise FaultWidthError(f"bit position(s) {outside} outside {what}{span}")
+    return bits
+
+
+def memory_fault_width(size_bytes: int) -> str:
+    """How errors name the bytes a memory fault writes."""
+    return f"the {int(size_bytes)}-byte access"
+
+
+def check_fault_mask(mask: int, width_bits: int, what: str = "the target") -> int:
+    """A backend's mask, checked: nonzero and inside [0, width_bits)."""
+    mask = int(mask)
+    if mask <= 0:
+        raise FaultWidthError(f"fault mask {mask:#x} names no bit")
+    if mask >> width_bits:
+        outside = [b for b in range(width_bits, mask.bit_length()) if mask >> b & 1]
+        raise FaultWidthError(
+            f"bit position(s) {outside} outside {what} (bits 0-{width_bits - 1})")
+    return mask
+
+
+def written_fault_error(fault_model: str, original: int, written: int, mask: int,
+                        width_bits: Optional[int] = None) -> Optional[str]:
+    """Why `written` is not the fault `mask` declares on `original`, or None.
+
+    A backend that writes the fault itself (gem5) reports the value before
+    and after. That pair must be exactly the fault: every bit of the mask
+    has the model's value, and no other bit, inside or outside the width,
+    changed. A flip that changed nothing fails here. A stuck-at whose bits
+    already held the stuck value legitimately changes nothing."""
+    if width_bits is not None:
+        try:
+            check_fault_mask(mask, width_bits)
+        except FaultWidthError as e:
+            return str(e)
+    changed = original ^ written
+    if changed & ~mask:
+        stray = [b for b in range(changed.bit_length()) if (changed & ~mask) >> b & 1]
+        return f"bit(s) {stray} outside the fault mask {mask:#x} changed"
+    expected = apply_fault_mask(fault_model, original, mask)
+    if written != expected:
+        missing = [b for b in range(mask.bit_length()) if (written ^ expected) >> b & 1]
+        return (f"bit(s) {missing} of the fault mask {mask:#x} do not hold the "
+                f"{fault_model} value (wrote {written:#x} over {original:#x})")
+    return None

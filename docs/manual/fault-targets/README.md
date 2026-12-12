@@ -59,7 +59,7 @@ The campaign seed draws the bit positions for most targets. A few gem5 targets c
 |---|---|---|
 | `register` | 0 to 63 on a 64-bit hart; 0 to 31 with `xlen: 32` on QEMU and hardware; float registers always 0 to 63 | campaign seed |
 | `csr` | 0 to 63 | the fault list row |
-| `memory` | 0 to `8 * memory_access_size - 1` on QEMU, OVP and hardware; on gem5, 0 to 7 with the default `memory_access_size: 1` | campaign seed |
+| `memory` | 0 to `8 * memory_access_size - 1` on every backend; a wider `bit_width` does not widen it | campaign seed |
 | `cache_l1d`, `cache_l1i`, `cache_l2` | 0 to 7 of one byte; the campaign seed also picks the byte, gem5 picks the line | campaign seed |
 | `cache_tag`, `cache_tag_parity` | tag bits 0 to 7; gem5 picks the line | campaign seed |
 | `ecc_parity_*` | 0 to 7 of the check-bit mask of one byte; the campaign seed also picks the byte, gem5 picks the line | campaign seed |

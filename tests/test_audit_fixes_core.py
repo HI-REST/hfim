@@ -422,7 +422,7 @@ def test_wide_memory_access_row_replays_on_qemu():
     row = {'injection_id': 1, 'instruction_count': 10, 'target_type': 'memory',
            'target_name': '0x80001000', 'bit_position': 12}
     assert FaultSpec.from_csv_row(row, memory_bits=32).bit_position == 12
-    with pytest.raises(ValueError, match="injected byte"):
+    with pytest.raises(ValueError, match="outside the 1-byte access"):
         FaultSpec.from_csv_row(row)
 
 

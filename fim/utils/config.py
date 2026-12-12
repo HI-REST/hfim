@@ -1221,20 +1221,21 @@ def validate_config(config: Dict[str, Any]) -> None:
                 f"memory_access_size must be one of {sorted(VALID_MEMORY_SIZES)}"
             )
 
-        # A bit_width above 8 lets the draw pick
-        # bit positions the injector will not apply, because injection is a
-        # one-byte read-modify-write on every backend. That is worth saying
-        # out loud, but it is NOT a reason to refuse the campaign: DRAM
-        # physics models describe an upset in the device (a row, a retention
-        # failure) rather than a bit inside one CPU access, and older configs
-        # carry a 64-bit default. Warn, do not abort.
+        # A memory fault is the memory_access_size bytes at its address on
+        # every backend, so its bits lie below 8 * memory_access_size
+        # (faultlist_builder.fault_draw_width). A wider bit_width does not
+        # widen it: memory faults draw from the access and bit_width still
+        # bounds the register draw of the same campaign. Say so, do not
+        # refuse: configs that fault registers and memory carry bit_width: 64.
         explicit_bw = config.get("bit_width")
-        if explicit_bw is not None and int(explicit_bw) > 8:
+        access_bits = 8 * int(memory_access_size)
+        if explicit_bw is not None and int(explicit_bw) > access_bits:
             warnings.warn(
-                f"bit_width={explicit_bw} exceeds what a memory injection can "
-                f"flip. The injection is a one-byte read-modify-write, so only "
-                f"bits 0-7 apply however memory_access_size is set; wider draws "
-                f"are dropped from the faultlist. Lower bit_width to 8.",
+                f"bit_width={explicit_bw} is wider than a memory fault: with "
+                f"memory_access_size={memory_access_size} a memory fault is "
+                f"{memory_access_size} byte(s) and draws bits 0-{access_bits - 1}. "
+                f"bit_width still bounds register faults. To fault a wider "
+                f"memory word, raise memory_access_size.",
                 stacklevel=2,
             )
 

@@ -31,7 +31,10 @@ from fim.core.clock_view import AUTO_TIMEOUT_FLOOR_S
 from fim.core.configuration.run_context import RunContext
 from fim.core.gdb_controller import GDBController, GDBError
 from fim.core.checkpoint import CheckpointManager, CheckpointError
-from fim.core.fault_models import FaultModel, SingleBitFlip, StuckAt, StuckAtType
+from fim.core.fault_models import (
+    FaultModel, FaultWidthError, SingleBitFlip, StuckAt, StuckAtType, check_fault_bits,
+    check_fault_mask, memory_fault_width,
+)
 from fim.utils.prng import SeededPRNG
 from fim.utils.logger import get_logger
 from fim.utils.config import load_config, memory_word_bytes
@@ -519,8 +522,9 @@ class FaultSpec:
         own format; no foreign report convention is interpreted here.
 
         Raises ValueError on a missing required column, a bad target_type,
-        or a memory target whose bit lands outside the injected byte
-        (the byte-granular cap).
+        a bit named twice, or a memory or cache bit outside the bytes the
+        fault writes: memory_bits (8 * memory_access_size) for memory, one
+        byte for a cache fault.
         """
         missing = [c for c in cls.CSV_REQUIRED_COLUMNS
                    if row.get(c) in (None, '')]
@@ -583,24 +587,28 @@ class FaultSpec:
                         f"negative {key}: {cache_cell[key]}"
                     )
 
-        # Memory cap: the widest bit the injector actually writes.
-        # memory_bits is 8 on gem5 (a 1-byte RMW, where a bit >= 8 would AND
-        # to 0 and silently flip nothing) and 8 * memory_access_size on QEMU,
-        # which reads and writes the whole access. Reject out-of-range bits
-        # at load time rather than miscompare later. A cache fault flips
-        # bits of one byte of the line, as gem5 memory does.
-        if target_type in ('memory', 'cache'):
-            if target_type == 'cache':
-                memory_bits = 8
-            bits_to_check = bit_positions if bit_positions else [bit_position]
-            bad = [b for b in bits_to_check if b < 0 or b >= memory_bits]
-            if bad:
-                raise ValueError(
-                    f"{target_type} faultlist row (injection_id={injection_id}) has "
-                    f"bit position(s) outside the injected "
-                    f"{'byte' if memory_bits == 8 else 'access'} "
-                    f"[0,{memory_bits - 1}]: {bad}"
-                )
+        # The width of the fault (fault_models.check_fault_bits). A memory
+        # fault is the memory_access_size bytes at its address on every
+        # backend (memory_bits = 8 * memory_access_size); a cache fault is
+        # one byte of the line. Every bit is inside that width and named
+        # once, so the row means the same fault to a backend that applies
+        # bits one by one (QEMU) and to one that applies the OR mask.
+        bits_to_check = bit_positions if bit_positions else [bit_position]
+        if bit_positions and bit_position not in bit_positions:
+            raise ValueError(
+                f"faultlist row (injection_id={injection_id}) has bit_position "
+                f"{bit_position}, which is not one of its bit_positions {bit_positions}")
+        if target_type == 'memory':
+            width, what = memory_bits, memory_fault_width(memory_bits // 8)
+        elif target_type == 'cache':
+            width, what = 8, "the cache byte"
+        else:
+            width, what = None, "the register"
+        try:
+            check_fault_bits(bits_to_check, width, what)
+        except FaultWidthError as e:
+            raise ValueError(
+                f"{target_type} faultlist row (injection_id={injection_id}): {e}")
 
         # Optional breakpoint hit-instance column. Absent/blank -> 0 (first
         # hit), so faultlists written before this column still load.
