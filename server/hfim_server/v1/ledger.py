@@ -275,8 +275,23 @@ class V1Ledger:
         self._x("UPDATE v1_jobs SET ended_at = ?, outcome = ? WHERE job_id = ?",
                 (_now(), outcome, job_id))
 
-    def injection_done(self, cid: str, outcome: str) -> Dict[str, Any]:
+    def job(self, job_id: str) -> Optional[Dict[str, Any]]:
+        rows = self._q("SELECT * FROM v1_jobs WHERE job_id = ?", (job_id,))
+        return dict(rows[0]) if rows else None
+
+    def injection_done(self, cid: str, outcome: str,
+                       job_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        """Count one injection of a campaign. With job_id, the Job's end and
+        the count are one transaction, and a Job that ended already is not
+        counted again (None)."""
         with self._tx() as c:
+            if job_id is not None:
+                ended = c.execute("SELECT ended_at FROM v1_jobs WHERE job_id = ?",
+                                  (job_id,)).fetchone()
+                if ended is not None and ended["ended_at"] is not None:
+                    return None
+                c.execute("UPDATE v1_jobs SET ended_at = ?, outcome = ? WHERE job_id = ?",
+                          (_now(), outcome, job_id))
             row = c.execute("SELECT outcomes_json, completed, inflight FROM v1_campaigns "
                             "WHERE campaign_id = ?", (cid,)).fetchone()
             outcomes = json.loads(row["outcomes_json"] or "{}")

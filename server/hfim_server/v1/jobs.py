@@ -19,12 +19,14 @@
 Every Job runs with HFIM_WORKSPACE (Builds and Goldens shared by Record
 Key), HFIM_CAMPAIGN_MACHINE (the Neutral Provenance entries) and the
 Forwarded Environment of the Submission. A cancelled Submission starts no
-Job, and a running one is killed with its process group.
+Job, and a running one's process group gets SIGTERM, then SIGKILL after a
+grace period. A Job is acknowledged once the Ledger holds its outcome; a
+redelivered one reconciles what its dead worker recorded instead of
+running again.
 """
 import json
 import logging
 import os
-import signal
 import subprocess
 import sys
 import threading
@@ -39,6 +41,9 @@ from hfim_server.v1.store import Store
 log = logging.getLogger("hfim_server.v1.jobs")
 
 LOG_TAIL = 12
+# Seconds between SIGTERM and SIGKILL when a cancel stops a Job's process
+# group.
+CANCEL_GRACE_S = 5.0
 
 
 # -- enqueue (the Gateway and the workers) ---------------------------------------
@@ -174,7 +179,9 @@ def fail_campaign(ctx: Context, cid: str, code: int, reason: str) -> None:
 def run_streamed(argv: List[str], env: Dict[str, str], cwd: Path,
                  on_line: Callable[[str], None], cancelled: Callable[[], bool]):
     """(exit code, stdout). stderr lines go to on_line as they come; a
-    cancel kills the process group within a second."""
+    cancel stops the process group within a second: SIGTERM, then SIGKILL
+    after a grace period, so the child can stop what it started."""
+    from hfim_server.worker.agent import kill_process_group  # noqa: PLC0415
     full = dict(os.environ)
     full.update(env)
     proc = subprocess.Popen(argv, cwd=str(cwd), env=full, stdout=subprocess.PIPE,
@@ -193,10 +200,7 @@ def run_streamed(argv: List[str], env: Dict[str, str], cwd: Path,
                 stop = False
             if stop:
                 killed.set()
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except OSError:
-                    pass
+                kill_process_group(proc.pid, grace_s=CANCEL_GRACE_S)
                 return
             time.sleep(1.0)
     threading.Thread(target=watch, daemon=True).start()
@@ -204,10 +208,8 @@ def run_streamed(argv: List[str], env: Dict[str, str], cwd: Path,
         on_line(raw.rstrip("\n"))
     rc = proc.wait()
     t.join(timeout=10)
-    try:
-        os.killpg(proc.pid, signal.SIGKILL)
-    except OSError:
-        pass
+    # Whatever the child left in its group goes too.
+    kill_process_group(proc.pid, grace_s=CANCEL_GRACE_S)
     return (130 if killed.is_set() else rc), "".join(out)
 
 
@@ -221,8 +223,14 @@ def process(agent, msg_id, job: Dict, redelivered: bool = False) -> None:
         # still alive and runs it a second time.
         with agent.heartbeat(msg_id):
             _process(agent, job, redelivered)
-    finally:
-        agent.r.xack(JOBS_STREAM, GROUP, msg_id)
+    except Exception:  # noqa: BLE001
+        # The outcome is not in the Ledger (it could not be written): the
+        # delivery stays pending, is redelivered and reconciled then.
+        log.exception("v1 job %s of %s not recorded; left pending",
+                      job.get("v1"), job.get("submission_id"))
+        return
+    # Acknowledged last, once the Ledger holds the outcome.
+    agent.r.xack(JOBS_STREAM, GROUP, msg_id)
 
 
 def _process(agent, job: Dict, redelivered: bool) -> None:
@@ -367,7 +375,10 @@ def inject(agent, ctx: Context, job: Dict, redelivered: bool = False) -> None:
     if camp is None or camp["state"] != "running":
         return
     if redelivered and agent.ledger is not None and agent.ledger.has_run(job_id):
-        return          # a worker died after recording it: never counted twice
+        # A worker died after recording the run: never run or counted
+        # twice, but finish what it left undone.
+        _reconcile_injection(agent, ctx, camp, idx, job_id)
+        return
     if not ctx.ledger.job_start(job_id, ctx.sid, cid, "inject", idx):
         return
     legacy = _legacy_job(ctx, camp, idx)
@@ -388,12 +399,9 @@ def inject(agent, ctx: Context, job: Dict, redelivered: bool = False) -> None:
     last, final_rc, info = (False, rc, None)
     if agent.ledger is not None:
         last, final_rc, info = agent._finish_parallel_job(legacy, cid, rc)
-    ctx.ledger.job_end(job_id, outcome)
-    camp = ctx.ledger.injection_done(cid, outcome)
-    ctx.log_line(f"{cid}: injection {idx + 1}/{camp['injections']}: {outcome}")
-    ctx.ledger.event(ctx.sid, "progress", {
-        "campaign_id": cid, "completed": camp["completed"], "total": camp["injections"],
-        "outcomes": json.loads(camp["outcomes_json"] or "{}")})
+    counted = ctx.ledger.injection_done(cid, outcome, job_id=job_id)
+    if counted is not None:
+        _progress(ctx, counted, idx, outcome)
     if last:
         state = "succeeded" if final_rc == 0 else "failed"
         reason = None if final_rc == 0 else "\n".join(lines[-6:])
@@ -424,10 +432,50 @@ def _record_campaign_rows(ctx: Context, camp: Dict) -> None:
         "outcomes": outcomes})
 
 
+def _progress(ctx: Context, camp: Dict, idx: int, outcome: str) -> None:
+    cid = camp["campaign_id"]
+    ctx.log_line(f"{cid}: injection {idx + 1}/{camp['injections']}: {outcome}")
+    ctx.ledger.event(ctx.sid, "progress", {
+        "campaign_id": cid, "completed": camp["completed"], "total": camp["injections"],
+        "outcomes": json.loads(camp["outcomes_json"] or "{}")})
+
+
+def _reconcile_injection(agent, ctx: Context, camp: Dict, idx: int, job_id: str) -> None:
+    """The redelivery of an Injection Job whose run row the campaign ledger
+    already holds: count it in the v1 progress unless it was counted, close
+    the campaign the fan-in closed (consolidating it if the dead worker had
+    not), then release and finish as the original Job would have."""
+    cid = camp["campaign_id"]
+    job = ctx.ledger.job(job_id)
+    if job is None or job.get("ended_at") is None:
+        outcome = agent.ledger.run_outcome(job_id) or "infrastructure_failure"
+        counted = ctx.ledger.injection_done(cid, outcome, job_id=job_id)
+        if counted is not None:
+            _progress(ctx, counted, idx, outcome)
+    agent._finalize_if_stalled(_legacy_job(ctx, camp, idx), cid)
+    status = (agent.ledger.campaign_progress(cid) or {}).get("status")
+    if status in ("done", "failed"):
+        state, rc = ("succeeded", 0) if status == "done" else ("failed", 1)
+        if ctx.ledger.finish_campaign(cid, state, rc):
+            ctx.state(state, cid, exit_code=rc)
+    release(agent.r, ctx.ledger, ctx.sid)
+    maybe_finish(ctx)
+
+
 def whole_campaign(agent, ctx: Context, job: Dict) -> None:
     cid = job["campaign_id"]
     camp = ctx.ledger.campaign(cid)
     if camp is None or camp["state"] != "running":
+        return
+    ended = ctx.ledger.job(f"{cid}-campaign") or {}
+    if ended.get("ended_at") is not None and str(ended.get("outcome")).startswith("exit "):
+        # A redelivery after the run ended: the campaign is finished from
+        # the recorded exit code, never run a second time.
+        rc = int(str(ended["outcome"])[5:])
+        state = "succeeded" if rc == 0 else "failed"
+        if ctx.ledger.finish_campaign(cid, state, rc):
+            ctx.state(state, cid, exit_code=rc)
+        maybe_finish(ctx)
         return
     if not ctx.ledger.job_start(f"{cid}-campaign", ctx.sid, cid, "campaign", None):
         return

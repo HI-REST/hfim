@@ -345,6 +345,16 @@ class Ledger:
             ).fetchone()
         return row is not None
 
+    def run_outcome(self, job_id: str) -> Optional[str]:
+        """The outcome recorded for job_id, or None without a run row."""
+        if self._conn is None:
+            return None
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT outcome FROM runs WHERE job_id = ?", (job_id,)
+            ).fetchone()
+        return row["outcome"] if row is not None else None
+
     def campaign_progress(self, campaign_id: str) -> dict:
         """{status, submitted, completed} for a campaign, not user-scoped.
         Worker-internal (fan-in bookkeeping); never exposed over the API.

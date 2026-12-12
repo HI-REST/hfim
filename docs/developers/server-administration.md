@@ -345,7 +345,7 @@ The v1 root is `FIM_V1_ROOT`, else `<User Base>/v1`.
 | `inject` | injection | `run_campaign --inject-index I` |
 | `campaign` | campaign | the whole campaign, for a backend without an inject-index path (gem5, OVP, hardware) or a campaign with `sampling:` |
 
-Every Job runs with `HFIM_WORKSPACE` (Builds and Goldens shared by Record Key), `HFIM_CAMPAIGN_MACHINE` (neutral provenance entries such as the Server Release) and the Submission's forwarded environment. A cancelled Submission starts no Job; a running Job is killed with its process group.
+Every Job runs with `HFIM_WORKSPACE` (Builds and Goldens shared by Record Key), `HFIM_CAMPAIGN_MACHINE` (neutral provenance entries such as the Server Release) and the Submission's forwarded environment. A cancelled Submission starts no Job; a running Job's process group receives SIGTERM, then SIGKILL after a grace period, so a simulator or container it started can stop first. A worker acknowledges a Job only after the Ledger records its outcome; a Job whose worker dies is delivered again, counted once and never run twice when its run is already recorded.
 
 ### Concurrency
 
