@@ -200,6 +200,13 @@ class InjectionResult:
         self.set: Optional[int] = None  # cache set index
         self.way: Optional[int] = None  # cache way index
         self.block_offset: Optional[int] = None  # byte offset within cache line
+        # The cell the faultlist drew for a cache fault (CACHE_CELL_KEYS),
+        # so a replay of this row runs the same fault. Blank where the
+        # draw left that part to the campaign's setting or to gem5.
+        self.cache_set: Optional[int] = None
+        self.cache_way: Optional[int] = None
+        self.cache_byte: Optional[int] = None
+        self.cache_valid_pick: Optional[int] = None
         # DRAMsim3 per-access energy (populated only when mem_backend=dramsim3)
         self.dram_energy_J: Optional[float] = None
         # McPAT power/area (populated by post-processor on gem5 campaigns)
@@ -309,6 +316,9 @@ class InjectionResult:
             'set': self.set if self.set is not None else '',
             'way': self.way if self.way is not None else '',
             'block_offset': self.block_offset if self.block_offset is not None else '',
+            # The drawn cell, as the faultlist CSV reads it back.
+            **{key: getattr(self, key) if getattr(self, key) is not None else ''
+               for key in CACHE_CELL_KEYS},
             # DRAMsim3 per-access energy
             'dram_energy_J': self.dram_energy_J if self.dram_energy_J is not None else '',
             # McPAT power/area
@@ -373,6 +383,20 @@ def injection_core(config: Dict[str, Any], drawn: Optional[int]) -> int:
 
 # The FaultSpec keys naming the cache cell of a fault.
 CACHE_CELL_KEYS = ('cache_set', 'cache_way', 'cache_byte', 'cache_valid_pick')
+CACHE_LEVELS = ('l1d', 'l1i', 'l2')
+# The fault families whose faultlist rows name a cache cell: data
+# (cache_<level>) and check bits (ecc_parity_<level>).
+CACHE_ROW_FAMILIES = ('cache', 'ecc_parity')
+
+
+def cache_row_family(target_type: Optional[str]) -> Optional[str]:
+    """'cache' for cache_l1d/l1i/l2, 'ecc_parity' for ecc_parity_<level>,
+    else None (tags, coherence and the other gem5 targets included)."""
+    for family in CACHE_ROW_FAMILIES:
+        prefix = family + '_'
+        if (target_type or '').startswith(prefix) and target_type[len(prefix):] in CACHE_LEVELS:
+            return family
+    return None
 
 
 class FaultSpec:
@@ -528,12 +552,32 @@ class FaultSpec:
             )
 
         target_type = str(row['target_type']).strip()
+        target_name = str(row['target_name']).strip()
+        # A gem5 cache campaign's injections.csv names the fault family
+        # (cache_l1d, ecc_parity_l2, ...) and the level in target_name. The
+        # row replays only with the cell it was drawn with: without its
+        # byte, gem5 would pick one and the replay would be another fault.
+        if cache_row_family(target_type):
+            if target_name not in CACHE_LEVELS:
+                raise ValueError(
+                    f"{target_type} row (injection_id={row['injection_id']}) "
+                    f"names cache level {target_name!r}, not one of "
+                    f"{', '.join(CACHE_LEVELS)}")
+            if row.get('cache_byte') in (None, ''):
+                raise ValueError(
+                    f"{target_type} row (injection_id={row['injection_id']}) "
+                    f"names no cache_byte: it comes from an injections.csv "
+                    f"written before HFIM recorded the cache cell, or from a "
+                    f"campaign that left the cell to gem5, and cannot replay "
+                    f"the same fault")
+            target_type = 'cache'
         if target_type not in ('register', 'memory', 'cache', 'csr'):
             raise ValueError(
                 f"faultlist row target_type must be 'register', 'memory', "
-                f"'cache' or 'csr' (OVP only), got {target_type!r}"
+                f"'cache', a cache data or check-bit fault "
+                f"(cache_<level>, ecc_parity_<level>) or 'csr' (OVP only), "
+                f"got {target_type!r}"
             )
-        target_name = str(row['target_name']).strip()
 
         # Optional multi-bit column: ';'-separated, same convention as
         # to_dict()/the injections.csv writer.
@@ -2463,6 +2507,8 @@ class BaseCampaign(ABC):
                         result.set = int(cs)
                     if cw is not None:
                         result.way = int(cw)
+                    for key in CACHE_CELL_KEYS:
+                        setattr(result, key, getattr(fault_spec, key, None))
                 result.uart_output = injection_run.output
                 result.execution_time = injection_run.execution_time
                 result.timed_out = injection_run.timed_out

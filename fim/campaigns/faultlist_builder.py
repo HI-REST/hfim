@@ -22,7 +22,7 @@ import os
 from datetime import datetime
 from typing import Callable, List, Optional, Tuple
 
-from fim.campaigns.base_campaign import CampaignSetupError, FaultSpec
+from fim.campaigns.base_campaign import CampaignSetupError, FaultSpec, cache_row_family
 from fim.utils.config import INJECTION_MODE_DEFAULT, memory_word_bytes
 
 # Duplicate candidates tolerated for one entry when sampling without
@@ -500,6 +500,7 @@ class FaultlistBuilder:
             raise CampaignSetupError(
                 f"Invalid row in faultlist_csv {csv_path}: {e}"
             )
+        self._check_cache_family(csv_path, rows)
 
         # Authoritative order is injection_id; the file may be unsorted.
         faultlist.sort(key=lambda fs: fs.index)
@@ -528,6 +529,25 @@ class FaultlistBuilder:
             len(faultlist), csv_path,
         )
         return faultlist
+
+    def _check_cache_family(self, csv_path: str, rows) -> None:
+        """A cache data row and a check-bit row are different faults: a row
+        written by a cache_<level> campaign replays only in one, and an
+        ecc_parity_<level> row only in an ecc_parity campaign."""
+        target = self._plan.fault_target
+        if not target:
+            types = self._plan.target_types
+            target = types[0] if isinstance(types, (list, tuple)) and types else types
+        wanted = cache_row_family(target if isinstance(target, str) else None)
+        for row in rows:
+            family = cache_row_family(str(row.get('target_type') or '').strip())
+            if family and family != wanted:
+                raise CampaignSetupError(
+                    f"faultlist_csv {csv_path}: injection_id {row['injection_id']} "
+                    f"is a {row['target_type']} row and this is a {target} "
+                    f"campaign; a cache data fault and a check-bit fault are "
+                    f"different faults, so replay it in a campaign of its own "
+                    f"family")
 
     def save(self, faultlist: List[FaultSpec], campaign_id: Optional[str] = None) -> None:
         """

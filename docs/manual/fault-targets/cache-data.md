@@ -94,6 +94,7 @@ Each run adds one row to [`injections.csv`](../../reference/output-files.md#inje
 | `original_value`, `faulty_value` | the byte before and after the fault, as gem5 read and wrote it |
 | `bit_position`, `bit_positions` | the bit that changed, or the `;`-separated bits of a multi-bit fault |
 | `set`, `way` | the values of `cache_set` and `cache_way` when you set them, empty otherwise |
+| `cache_set`, `cache_way`, `cache_byte`, `cache_valid_pick` | the cell the campaign seed drew: set and way with `cache_lines: all`, the byte always, the valid-line pick with `cache_lines: valid`. A replay of the file runs the same cells ([Replaying exact faults](../running-campaigns.md#replaying-exact-faults)) |
 | `outcome` | what the run ended as |
 
 The line and byte gem5 picked are recorded in the run's own folder, `injection_NNNN/injection_report.json`. Its `target` field reads `cache[set=S,way=W,off=B]`: the set, the way and the byte offset of the fault. With `cache_lines: valid` it ends `,valid=K/LINES`, the number of valid lines at the injection out of all the lines of the cache. With `cache_lines: all` a fault in an invalid line ends `,invalid`. The `block_offset` column is not filled for this target, so read the offset there.
