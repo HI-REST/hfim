@@ -236,7 +236,7 @@ def gem5_launch(config: Mapping[str, Any], simulator=None,
     # Ruby dispatch: any one of three signals is enough. Without the swap
     # the classic fim_inject.py boots a non-Ruby system and silently ignores
     # the ruby target.
-    is_ruby = ruby_route(config, gem5_binary)
+    is_ruby = ruby_route(config, gem5_binary, inject_config)
     if is_ruby and not platform and inject_config and str(inject_config).endswith("fim_inject.py"):
         ruby_inject = str(inject_config)[:-len("fim_inject.py")] + "fim_inject_ruby.py"
         if exists(ruby_inject):
@@ -375,14 +375,29 @@ def _gem5_args(config: Mapping[str, Any]) -> Tuple[str, ...]:
     return tuple(value)
 
 
-def ruby_route(config: Mapping[str, Any], gem5_binary: Any = None) -> bool:
+# The package's Ruby injection script: it builds the Ruby memory system and
+# stops only at --max-ticks (it takes no --max-insts).
+RUBY_INJECT_SCRIPT = "fim_inject_ruby.py"
+
+
+def is_ruby_script(path: Any) -> bool:
+    """Whether a config script is the package's Ruby injection script."""
+    return os.path.basename(str(path or "")) == RUBY_INJECT_SCRIPT
+
+
+def ruby_route(config: Mapping[str, Any], gem5_binary: Any = None,
+               inject_config: Any = None) -> bool:
     """Whether the campaign runs on the Ruby memory system: the backend
-    says gem5-ruby, the target is a ruby_ structure, or the binary is a
-    Ruby (MESI_Two_Level) build. gem5_launch routes by this, and every
-    check of what the launched scripts take reads the same decision."""
+    says gem5-ruby, the target is a ruby_ structure, the binary is a Ruby
+    (MESI_Two_Level) build, or the injection script is the Ruby one
+    (inject_config, else the campaign's), whatever the binary is called.
+    gem5_launch routes by this, and every check of what the launched
+    scripts take reads the same decision."""
+    script = inject_config if inject_config is not None else config.get("inject_config")
     return (str(config.get("simulator_backend") or "") == "gem5-ruby"
             or _fault_target(config).startswith("ruby_")
-            or "MESI_Two_Level" in str(gem5_binary or ""))
+            or "MESI_Two_Level" in str(gem5_binary or "")
+            or is_ruby_script(script))
 
 
 def _is_ruby(config: Mapping[str, Any]) -> bool:
