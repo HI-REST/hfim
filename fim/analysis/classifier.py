@@ -112,10 +112,13 @@ CORE_OUTCOME_ORDER = [
     Outcome.INFRASTRUCTURE_FAILURE.value,
 ]
 
-# Report ordering: most severe first (reporter.py bar charts).
+# Report ordering: most severe first (reporter.py charts), then the
+# framework rows, so a report that draws every populated outcome in this
+# order reconciles with the total.
 REPORT_OUTCOME_ORDER = [
     Outcome.SDC.value, Outcome.CRASH.value, Outcome.TIMEOUT.value,
     Outcome.DETECTED.value, Outcome.MASKED.value, Outcome.UNKNOWN.value,
+    Outcome.INFRASTRUCTURE_FAILURE.value,
 ]
 
 # Outcomes that describe the simulated silicon (a fault was written and
@@ -127,6 +130,18 @@ NON_SILICON_OUTCOMES = frozenset({
 SILICON_OUTCOMES = frozenset(
     o.value for o in Outcome if o.value not in NON_SILICON_OUTCOMES
 )
+
+
+
+def is_framework_row(outcome: Optional[str]) -> bool:
+    """True for a row that measured nothing about the chip: every outcome
+    outside SILICON_OUTCOMES (infrastructure_failure, unknown, and a row
+    never classified). The one predicate behind provenance's
+    injections_failed, so it is the complement of the VALID count of
+    results.txt and metadata.json on every path a campaign ends by. A
+    diagnostic in error_message does not make a measured row a failure."""
+    return (outcome or Outcome.UNKNOWN.value).strip() not in SILICON_OUTCOMES
+
 
 # Module-level set for fast "is this a valid outcome class?" checks
 # Used by the outcome registration contract.
@@ -774,7 +789,8 @@ class OutcomeClassifier:
                 # turns "GDB MI response timeout" into a silicon TIMEOUT
                 # and a KeyError into a CRASH, so these rows are framework
                 # failures and never reach classify().
-                if getattr(result, 'target_type', None) == 'error':
+                if (getattr(result, 'harness_failure', False)
+                        or getattr(result, 'target_type', None) == 'error'):
                     result.outcome = Outcome.INFRASTRUCTURE_FAILURE.value
                     result.state_match = None
                     continue

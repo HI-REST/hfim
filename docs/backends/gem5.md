@@ -217,7 +217,7 @@ mem_backend: dramsim3
 dramsim3_ini: /path/to/DDR4_8Gb_x8_2400.ini
 ```
 
-Use an absolute path to the device configuration on the machine running the campaign.
+Use an absolute path to the device configuration on the machine running the campaign. The golden run's key follows the content of the file, so editing it in place measures the golden run again.
 
 `dramsim3` adds DRAM timing and per-access energy (`dram_energy_J`). The shipped files are DDR3 and DDR4 devices under `fim/configs/dramsim3/`.
 

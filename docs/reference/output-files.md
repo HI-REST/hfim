@@ -65,13 +65,13 @@ One row per injection, sorted by `injection_id`. The header is the union of ever
 | `instruction_count` | all | `icount` mode: the retired-instruction count at which the fault was applied. `breakpoint` mode: the drawn program counter, in decimal. gem5: committed-instruction count |
 | `target_type` | all | `register`, `memory`, or a gem5 target such as `cache`, `dram`, `phys_reg` |
 | `target_name` | all | register name (`x14`, `fa0`), byte address (`0x80000210`), or gem5 structure (`cache_l1d`) |
-| `original_value` | all | value read before the fault, hex |
-| `faulty_value` | all | value written after the fault, hex |
+| `original_value` | all | value read before the fault, hex; empty when the run never read it (`infrastructure_failure`) |
+| `faulty_value` | all | value written after the fault, hex; empty when the run never wrote it (`infrastructure_failure`) |
 | `bit_position` | all | the bit that was flipped or forced; the first one for a multi-bit fault |
 | `hit_instance` | all | `breakpoint` mode: which execution of the drawn address the fault fired on, 0 = first. `0` in other modes |
 | `actual_pc` | QEMU | address where execution stopped. QEMU honours a pending stop only at the end of a translation block, so in a tight loop it can differ from the requested point. Empty for a backend that reports no stop address |
 | `outcome` | classifier | `masked`, `sdc`, `detected`, `crash`, `timeout`, or one of the [other outcomes](#other-outcome-values) |
-| `execution_time` | all | wall-clock seconds of the run |
+| `execution_time` | all | wall-clock seconds of the run, or of the failed attempt (also the injection running when a lifecycle abort stopped the campaign); `0.000` for an injection that never started |
 | `exit_code` | all | the program's exit code; empty when the run did not end (timeout, crash pattern) |
 | `timed_out` | all | `True` when the run was stopped by a time or instruction limit |
 | `hang_cutoff` | QEMU | `True` when the instruction limit (`hang_icount_factor`) stopped the run, `False` otherwise |
@@ -93,6 +93,7 @@ One row per injection, sorted by `injection_id`. The header is the union of ever
 | `set` | gem5 | cache set index |
 | `way` | gem5 | cache way index |
 | `block_offset` | gem5 | byte offset in the cache line |
+| `cache_set`, `cache_way`, `cache_byte`, `cache_valid_pick` | gem5 | the planned cache cell of an `infrastructure_failure` row of a cache fault, so the row replays the same fault; blank when the cell was left to gem5. Absent from a campaign with no such row |
 | `cache_ecc_corrected` | gem5 | `True` when the cache ECC model undid the fault |
 | `cache_ecc_detected_bits` | gem5 | number of flipped bits the ECC model saw when it detected but did not correct |
 | `cache_ecc_engaged` | gem5 | `True` when the faulty line was read while the fault was present |
@@ -203,7 +204,7 @@ Binds the result to the exact inputs and tools that produced it. Two campaigns w
 | `schema_version` | `fim/provenance/v1` |
 | `campaign_id` | the campaign ID |
 | `inputs.benchmark` | `name`, `elf_path`, `elf_sha256`, `elf_size_bytes`, `section_hashes`, `entry_point`, `embedded_provenance` |
-| `inputs.golden_run` | SHA-256 of the golden run's `trace.json`, `expected_output.txt`, `observable_state.json` |
+| `inputs.golden_run` | `path` of the Golden directory the campaign was bound to (in the artifact store, the directory named by the Golden key) and the SHA-256 of its `trace.json`, `expected_output.txt`, `observable_state.json`. `hfim provenance verify` re-hashes the files in that directory, else in `golden/<benchmark>/<golden_key>`. When neither exists it warns and checks no Golden file: another Golden of the benchmark is not the one recorded |
 | `inputs.config` | path and SHA-256 of the campaign file |
 | `inputs.included_files` | every file of the campaign's include chain, in the order it was read: path and SHA-256 of the content the run used |
 | `inputs.qemu_plugin` | `icount` mode: path and SHA-256 of the icount plugin |
@@ -213,7 +214,7 @@ Binds the result to the exact inputs and tools that produced it. Two campaigns w
 | `toolchain.python` | version and interpreter |
 | `parameters` | `seed`, `num_injections`, `fault_model`, `injection_mode`, `target_types`, `target_registers`, `bit_width`, `timeout`, and when set `campaign_name`, `description`, `memory_start`, `memory_end`, `board_spec`, `board_qemu_clock` |
 | `environment` | `platform`, `arch`, `kernel`, `hostname_sha256` |
-| `execution` | `started_at`, `completed_at`, `injections_completed`, `injections_failed` |
+| `execution` | `started_at`, `completed_at`, `injections_completed` (the [valid rows](glossary.md)), `injections_failed` (the `infrastructure_failure` and `unknown` rows, as counted in `injections.csv`) |
 | `outputs` | path and SHA-256 of `injections.csv`, `report.tsv`, `faultlist.json` |
 | `artifacts` | the build, golden-run and campaign records the result was made from, with their keys |
 | `campaign_machine` | server campaigns: `machine`, `core_identity`, `server_release`, `submission_id`, `snapshot_identity`, `transport` |
@@ -224,6 +225,10 @@ Binds the result to the exact inputs and tools that produced it. Two campaigns w
 `board_spec` and `board_qemu_clock` record the board description and the QEMU clock arguments it asked for. Both change what the guest does without appearing in the campaign file.
 
 `fleet.consistent` is `false` when the per-injection provenance files disagree, for example after a rebuild or a new golden run during the campaign. `differing_indices` lists those injections.
+
+A parallel or server campaign merges the per-injection files into one `provenance.json` with the same sections as a local campaign. `execution` counts the merged rows and spans the earliest start to the latest end. `environment` is the one environment every injection ran in; when the workers differ, it lists each environment under `workers` with its injections. `outputs` hashes the merged `injections.csv`, `report.tsv` and `faultlist.json`, and `integrity` is computed last, so `hfim provenance verify` checks the merged result.
+
+`hfim provenance verify` hashes the output files beside the `provenance.json` it is given, so a copied or downloaded campaign directory is checked as it is. Only a manifest kept apart from its outputs reads the recorded path. An output found in neither place fails the check.
 
 ## report.tsv
 
@@ -242,12 +247,12 @@ Sections, in order:
 | Section | Contents |
 |---|---|
 | header | benchmark, architecture, fault model, injection mode, seed, total, duration, average time per injection |
-| `OUTCOME DISTRIBUTION` | count and percentage per outcome, `VALID` and `TOTAL` |
+| `OUTCOME DISTRIBUTION` | count and percentage per outcome, `VALID` and `TOTAL`; `VALID` shows `n/a` instead of a percentage when no row is valid |
 | DMR effectiveness | when the campaign has `detected` rows: `detected / (detected + sdc + crash)` |
 | `PER-REGISTER BREAKDOWN` | outcome counts per `target_name` |
 | `PER-HART BREAKDOWN (target_core)` | multicore: outcome counts per hart, named as in `board.yaml` |
 | `STATISTICAL CONFIDENCE` | sample size, error margin at 95 % and 99 %, injections needed for ±1 % |
-| `PROVENANCE` | campaign ID, date, benchmark, ELF, seed, fault model, targets; what ran: the simulator package with its form and image, the QEMU binary with its machine and CPU (on the hardware backend, the probe), and the GDB; injection mode and timeout |
+| `PROVENANCE` | campaign ID, date, benchmark, the ELF the campaign resolved (also when a Build or the benchmark directory supplied it), seed, fault model, targets; what ran: the simulator package with its form and image, the QEMU binary with its machine and CPU (on the hardware backend, the probe), and the GDB; injection mode and timeout |
 | `STATISTICAL SAMPLING` | campaigns with a `sampling:` block: the rule, the stop index and reason, the [valid rows](glossary.md) and the excluded ones, each outcome's rate and interval, the zones and their sizes, notes. See [sampling.json](#samplingjson) |
 
 ## sampling.json

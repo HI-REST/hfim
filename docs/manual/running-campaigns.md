@@ -51,7 +51,7 @@ The hexadecimal value is the record key, explained in [The golden run](#the-gold
 |---|---|
 | `--workers N` | run N injections at once; overrides `num_workers` (see [Parallel workers](#parallel-workers)) |
 | `--inject-index I` | run only injection I, to reproduce one row of `injections.csv` |
-| `--campaign-id CID` | name the results directory instead of generating the name |
+| `--campaign-id CID` | name the results directory instead of generating the name. A directory that already holds a campaign's results, or that another running campaign is writing, is refused, and nothing in it is changed. A directory holding only the `faultlist.json` of a run that stopped before its first injection is accepted, so a retried server job finishes |
 | `--no-build` | never build the benchmark, even when no ELF exists |
 | `--no-golden` | never run the golden run; refuse when it is missing or stale |
 | `--allow-stale` | use the closest golden run when the matching one is missing, and record the difference in `provenance.json` |
@@ -423,6 +423,8 @@ hfim report <campaign_id>      # HTML report of a named campaign
 
 Both read results only and work on a machine that cannot run a campaign. Both take `--results-dir` (default `$HFIM_RESULTS_DIR`, else `results`); `hfim report` takes `--output` for the path of the HTML (HyperText Markup Language) page it writes.
 
+The report shows every outcome that occurred, including unknown and infrastructure failure rows, so the counts add up to the total. Outcome rates are over the valid runs; the unknown and infrastructure failure rows are shown as a share of all runs. The report computes each percentage from the counts, so a campaign written by an older HFIM shows the same rates.
+
 ```text
 results/<campaign_id>/
 ├── injections.csv      one row per injection: target, bit, value before and after, outcome
@@ -453,7 +455,7 @@ Replay is how you run the same faults twice. For example, you inject the faults 
 
 ### Replay an earlier campaign
 
-The `injections.csv` of any campaign is a valid fault list. This campaign file replays one campaign's faults with the settings of `register.yaml`:
+The `injections.csv` of any campaign is a valid fault list. An `infrastructure_failure` row keeps the instant, target and bit the campaign planned for it, so a replay runs those faults again. This campaign file replays one campaign's faults with the settings of `register.yaml`:
 
 ```yaml
 # campaigns/fibonacci/replay.yaml

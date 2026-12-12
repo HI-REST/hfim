@@ -187,9 +187,10 @@ def consolidate(out_dir: str,
 
     _write_report_tsv(out_dir, rows, tally, config, campaign_id)
     _write_metadata(out_dir, rows, tally, config, campaign_id, expected_count)
-    _write_fleet_provenance(out_dir)
+    _write_fleet_provenance(out_dir, rows)
     _write_results_summary(out_dir, rows, config, campaign_id, expected_count)
     _snapshot_source(out_dir, config)
+    _seal_fleet_provenance(out_dir)
 
     return consolidated, tally, len(rows)
 
@@ -214,7 +215,10 @@ def _provenance_identity(manifest: dict) -> dict:
     return {
         "elf_image_sha256": bench.get("elf_image_sha256") or bench.get("elf_sha256"),
         "config_sha256": _file_hash(inputs.get("config")),
-        "golden": inputs.get("golden_run"),
+        # The Golden's files by content; where each worker found them is
+        # its own path.
+        "golden": {k: v for k, v in (inputs.get("golden_run") or {}).items()
+                   if k != "path"},
         "included_files": [(f.get("path"), f.get("sha256"))
                            for f in inputs.get("included_files") or []],
         "core_version": (tool.get("fim") or {}).get("version"),
@@ -224,7 +228,73 @@ def _provenance_identity(manifest: dict) -> dict:
     }
 
 
-def _write_fleet_provenance(out_dir: str) -> None:
+def _fleet_environment(manifests: dict) -> dict:
+    """The environment of a fleet campaign: the one every index ran in, or,
+    when the workers differ, each distinct environment with its indices."""
+    distinct: list = []
+    for idx in sorted(manifests):
+        env = manifests[idx].get("environment") or {}
+        for entry in distinct:
+            if entry["environment"] == env:
+                entry["indices"].append(idx)
+                break
+        else:
+            distinct.append({"environment": env, "indices": [idx]})
+    if len(distinct) == 1:
+        return distinct[0]["environment"]
+    return {"workers": distinct}
+
+
+def _fleet_execution(manifests: dict, rows: list) -> dict:
+    """When the indices ran and how the merged rows divide: the same
+    counts a local campaign records, from the merged injections.csv."""
+    from fim.analysis.classifier import is_framework_row
+    started = [m.get("execution", {}).get("started_at") for m in manifests.values()]
+    completed = [m.get("execution", {}).get("completed_at") for m in manifests.values()]
+    failed = sum(1 for r in rows if is_framework_row(r.get("outcome")))
+    return {
+        "started_at": min((t for t in started if t), default=None),
+        "completed_at": max((t for t in completed if t), default=None),
+        "injections_completed": len(rows) - failed,
+        "injections_failed": failed,
+    }
+
+
+def _seal_fleet_provenance(out_dir: str) -> None:
+    """Hash the merged outputs into the fleet provenance.json and compute
+    its integrity block last, after every field (the source snapshot's
+    included) is written, as a local campaign's finalize() does."""
+    from fim.utils.provenance import (_compute_content_hash, _compute_record_hash,
+                                      _sha256_file)
+    prov_path = os.path.join(out_dir, "provenance.json")
+    try:
+        with open(prov_path) as f:
+            manifest = json.load(f)
+    except (OSError, ValueError):
+        return
+    if not isinstance(manifest, dict) or "fleet" not in manifest:
+        return
+    outputs = {}
+    for label, name in (("injections_csv", "injections.csv"),
+                        ("report_tsv", "report.tsv"),
+                        ("faultlist_json", "faultlist.json")):
+        path = os.path.join(out_dir, name)
+        if os.path.isfile(path):
+            outputs[label] = {"path": path, "sha256": _sha256_file(path)}
+    manifest["outputs"] = outputs
+    manifest.pop("integrity", None)
+    manifest["integrity"] = {
+        "content_hash": _compute_content_hash(manifest),
+        "record_hash": _compute_record_hash(manifest),
+    }
+    try:
+        with open(prov_path, "w") as f:
+            json.dump(manifest, f, indent=2)
+    except OSError:
+        pass
+
+
+def _write_fleet_provenance(out_dir: str, rows: Optional[list] = None) -> None:
     """Merge the per-index provenance.json files into the campaign's.
 
     Each fleet job fingerprints its own inputs. They should all agree; when
@@ -252,6 +322,8 @@ def _write_fleet_provenance(out_dir: str) -> None:
         "inputs": base.get("inputs"),
         "toolchain": base.get("toolchain"),
         "parameters": base.get("parameters"),
+        "environment": _fleet_environment(manifests),
+        "execution": _fleet_execution(manifests, rows or []),
         # The Records the result was made from and, on a Server,
         # the Campaign Machine: the same for every index.
         "artifacts": base.get("artifacts") or {},
@@ -280,16 +352,22 @@ def _write_results_summary(out_dir: str, rows: list, config: Optional[dict],
     already merged."""
     try:
         ran = None
+        elf_path = None
         try:
             with open(os.path.join(out_dir, "provenance.json")) as fh:
-                ran = (json.load(fh).get("toolchain") or {}).get("qemu_resolved")
-        except (OSError, ValueError):
+                manifest = json.load(fh)
+            ran = (manifest.get("toolchain") or {}).get("qemu_resolved")
+            inputs = manifest.get("inputs") or {}
+            bench = inputs.get("benchmark") or {}
+            elf_path = bench.get("elf_path")
+        except (OSError, ValueError, AttributeError):
             pass
         expected_ids = _expected_ids(config or {}, expected_count)
         write_results_txt(
             out_dir, campaign_id or os.path.basename(os.path.normpath(out_dir)), config, rows,
             outcome_statistics((r.get("outcome") or "unknown").strip() for r in rows),
-            ran, len(expected_ids) if expected_ids is not None else None)
+            ran, len(expected_ids) if expected_ids is not None else None,
+            elf_path=elf_path)
     except Exception:  # noqa: BLE001
         logger.warning("results.txt not written for %s", out_dir, exc_info=True)
 

@@ -62,12 +62,15 @@ def what_ran(spec: Any, ran: Optional[Dict[str, Any]]) -> List[str]:
 def write_results_txt(out_dir: str, campaign_id: str, config: Optional[Mapping],
                       rows: Iterable[Any], stats: dict,
                       ran: Optional[Dict[str, Any]] = None,
-                      expected: Optional[int] = None) -> str:
+                      expected: Optional[int] = None,
+                      elf_path: Optional[str] = None) -> str:
     """Write <out_dir>/results.txt and return its path.
 
     `stats` is the outcome distribution (classifier.outcome_statistics),
-    `ran` the simulator the campaign resolved, and `expected` the injections
-    submitted, for a fleet campaign that may have come back short.
+    `ran` the simulator the campaign resolved, `expected` the injections
+    submitted, for a fleet campaign that may have come back short, and
+    `elf_path` the ELF the campaign resolved when the configuration names
+    none (a Build or the benchmark directory supplied it).
     """
     from fim.campaigns.campaign_view import campaign_spec
     from fim.core.clock_view import injection_clock
@@ -145,7 +148,9 @@ def write_results_txt(out_dir: str, campaign_id: str, config: Optional[Mapping],
         f.write(f"  {'─'*14} {'─'*6} {'─'*10}\n")
         # Silicon percentages are over the valid rows, so they sum to 100
         # there; framework rows are shown as a share of everything.
-        f.write(f"  {'VALID':<14s} {stats.get('valid_total', stats['total']):>6d} {'100.0':>9s}%\n")
+        valid_total = stats.get('valid_total', stats['total'])
+        share = f"{'100.0':>9s}%" if valid_total > 0 else f"{'n/a':>10s}"
+        f.write(f"  {'VALID':<14s} {valid_total:>6d} {share}\n")
         f.write(f"  {'TOTAL':<14s} {stats['total']:>6d}\n")
         f.write("\n")
 
@@ -216,7 +221,8 @@ def write_results_txt(out_dir: str, campaign_id: str, config: Optional[Mapping],
         f.write(f"  Campaign ID:     {campaign_id}\n")
         f.write(f"  Date:            {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
         f.write(f"  Benchmark:       {spec.benchmark}\n")
-        f.write(f"  ELF:             {os.path.basename(spec.elf_path or 'unknown')}\n")
+        elf = elf_path or spec.elf_path
+        f.write(f"  ELF:             {os.path.basename(elf) if elf else 'not recorded'}\n")
         f.write(f"  Seed:            {spec.seed}\n")
         f.write(f"  Fault model:     {spec.fault_model}\n")
         f.write(f"  Targets:         {', '.join(spec.target_types or ['register'])}\n")

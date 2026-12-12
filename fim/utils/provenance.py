@@ -253,6 +253,34 @@ def _compute_content_hash(manifest: Dict[str, Any]) -> str:
     return _canonical_hash(content_view(manifest))
 
 
+# The Golden files a manifest fingerprints, by their key in
+# inputs.golden_run.
+GOLDEN_FILES = {
+    'trace_json': 'trace.json',
+    'expected_output_txt': 'expected_output.txt',
+    'observable_state_json': 'observable_state.json',
+}
+
+
+def _golden_dir_to_verify(manifest: Dict[str, Any]) -> Optional[str]:
+    """Where verify reads the Golden a manifest recorded: the directory the
+    run recorded, else the keyed directory of its Golden in the store. A
+    manifest that names neither (written before HFIM recorded them) reads
+    the unkeyed golden/<benchmark>. None when the named Golden is not
+    reachable: another Golden of the benchmark is not the one recorded."""
+    inputs = manifest.get('inputs') or {}
+    recorded = (inputs.get('golden_run') or {}).get('path')
+    if recorded and os.path.isdir(recorded):
+        return recorded
+    benchmark = (inputs.get('benchmark') or {}).get('name', '')
+    key = (manifest.get('artifacts') or {}).get('golden_key')
+    if key and os.path.isdir(os.path.join('golden', benchmark, key)):
+        return os.path.join('golden', benchmark, key)
+    if recorded or key:
+        return None
+    return os.path.join('golden', benchmark)
+
+
 class CampaignProvenance:
     """
     Generates and verifies provenance manifests for fault injection campaigns.
@@ -290,6 +318,7 @@ class CampaignProvenance:
         config: Dict[str, Any],
         config_path: str,
         elf_path: str,
+        golden_dir: Optional[str] = None,
     ):
         """
         Initialize provenance collection. Fingerprints all inputs immediately.
@@ -299,6 +328,8 @@ class CampaignProvenance:
             config: Parsed campaign configuration dict.
             config_path: Path to the YAML config file.
             elf_path: Path to the benchmark ELF binary.
+            golden_dir: The Golden directory the run is bound to (the
+                keyed directory of the artifact store), a Run Fact.
         """
         self.campaign_id = campaign_id
         self.config = config
@@ -314,6 +345,7 @@ class CampaignProvenance:
         self._results = results_spec(config)
         self.config_path = config_path
         self.elf_path = elf_path
+        self.golden_dir = golden_dir
         self.started_at = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
         self.manifest: Optional[Dict[str, Any]] = None
 
@@ -348,13 +380,13 @@ class CampaignProvenance:
         # Golden run artifacts
         # The golden the campaign actually compares against (golden_dir can
         # point elsewhere, e.g. a per-campaign snapshot on the server).
-        golden_dir = self._results.golden_dir_for()
+        golden_dir = self._results.golden_dir_for(self.golden_dir)
         if os.path.isdir(golden_dir):
-            golden = {}
-            for name in ('trace.json', 'expected_output.txt', 'observable_state.json'):
+            golden = {'path': golden_dir}
+            for key, name in GOLDEN_FILES.items():
                 path = os.path.join(golden_dir, name)
                 if os.path.isfile(path):
-                    golden[name.replace('.', '_')] = _sha256_file(path)
+                    golden[key] = _sha256_file(path)
             inputs['golden_run'] = golden
 
         # Config file
@@ -753,12 +785,21 @@ class CampaignProvenance:
                 ),
             })
 
-        # Golden run
+        # Golden run: the directory the run recorded, else the keyed
+        # directory of its Golden in the store, else (older manifests) the
+        # unkeyed golden/<benchmark>.
         golden = inputs.get('golden_run', {})
+        golden_dir = _golden_dir_to_verify(manifest)
+        if golden_dir is None and any(k in GOLDEN_FILES for k in golden):
+            warnings.append(
+                'Golden run not reachable: neither the recorded directory '
+                f"{golden.get('path') or '(none)'} nor its keyed directory "
+                'in golden/ exists here')
         for artifact_key, recorded_hash in golden.items():
-            filename = artifact_key.replace('_', '.')
-            benchmark_name = manifest.get('inputs', {}).get('benchmark', {}).get('name', '')
-            golden_path = os.path.join('golden', benchmark_name, filename)
+            filename = GOLDEN_FILES.get(artifact_key)
+            if filename is None or golden_dir is None:
+                continue
+            golden_path = os.path.join(golden_dir, filename)
             if os.path.isfile(golden_path):
                 current_hash = _sha256_file(golden_path)
                 passed = current_hash == recorded_hash
@@ -810,24 +851,32 @@ class CampaignProvenance:
                 ),
             })
 
-        # 4. Output integrity
+        # 4. Output integrity. A run writes provenance.json next to its
+        # outputs, so the outputs checked are the ones beside the manifest
+        # being verified (a copied or fetched campaign directory included),
+        # not the producer's files at the recorded path. Only a manifest
+        # kept apart from its outputs reads the recorded path. An output
+        # found in neither place fails: the manifest cannot vouch for it.
         outputs = manifest.get('outputs', {})
+        here = os.path.dirname(os.path.abspath(manifest_path))
         for artifact_name, artifact_info in outputs.items():
-            out_path = artifact_info.get('path', '')
+            recorded_path = artifact_info.get('path', '')
             recorded_hash = artifact_info.get('sha256', '')
-            if out_path and os.path.isfile(out_path):
-                current_hash = _sha256_file(out_path)
-                passed = current_hash == recorded_hash
-                checks.append({
-                    'name': f'output_{artifact_name}',
-                    'passed': passed,
-                    'detail': (
-                        f'{artifact_name}: matches' if passed
-                        else f'{artifact_name}: MISMATCH (result file was modified)'
-                    ),
-                })
-            elif out_path:
-                warnings.append(f'Output file not found: {out_path}')
+            if not recorded_path:
+                continue
+            out_path = os.path.join(here, os.path.basename(recorded_path))
+            if not os.path.isfile(out_path) and os.path.isfile(recorded_path):
+                out_path = recorded_path
+            if os.path.isfile(out_path):
+                passed = _sha256_file(out_path) == recorded_hash
+                detail = (f'{artifact_name}: matches' if passed
+                          else f'{artifact_name}: MISMATCH (result file was modified)')
+            else:
+                passed = False
+                detail = (f'{artifact_name}: MISSING (not beside the manifest, '
+                          f'nor at {recorded_path})')
+            checks.append({'name': f'output_{artifact_name}', 'passed': passed,
+                           'detail': detail})
 
         all_passed = all(c['passed'] for c in checks)
         return {

@@ -197,7 +197,7 @@ SECTIONS = (
         Row(('num_workers',), 'integer >= 1', '`1`', 'QEMU, gem5',
             'injections run at once; `hfim run --workers N`', '[Workers](../manual/campaign-configuration.md#workers)'),
         Row(('continue_on_error',), 'boolean', '`true`', 'all',
-            'continue the campaign after an injection that fails to run <!-- VERIFY: continue_on_error meaning inferred from run_campaign.py -->', ''),
+            '`true`: an injection that fails to run becomes an `infrastructure_failure` row and the campaign goes on. `false`: the first such injection stops the campaign, which exits non-zero, also with `num_workers` above 1; the injections that finished are written to `injections.csv`', ''),
         Row(('log_level',), '`DEBUG`, `INFO`, `WARNING`, `ERROR`', '`INFO`', 'all',
             'campaign log verbosity', ''),
     ), notes=()),

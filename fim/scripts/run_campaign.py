@@ -30,7 +30,8 @@ from typing import List, Dict, Any, Optional, Tuple
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from fim.campaigns import RegisterCampaign, MemoryCampaign
-from fim.campaigns.base_campaign import BaseCampaign, CampaignExecutionError, CampaignSetupError
+from fim.campaigns.base_campaign import (BaseCampaign, CampaignExecutionError, CampaignSetupError,
+                                         _aborted_row_message)
 from fim.campaigns.campaign_view import campaign_spec
 from fim.analysis import OutcomeClassifier, GoldenComparator, StateComparator
 from fim.analysis.classifier import CORE_OUTCOME_ORDER
@@ -129,6 +130,14 @@ class CampaignRunner:
                 self.campaign._shared_output_dir = results_spec(
                     self.config).campaign_dir(shared_campaign_id)
             self.campaign_id = self.campaign.campaign_id
+            # A full run writes a whole campaign: a directory that already
+            # holds one would keep the earlier run's files next to the new
+            # ones. Claim the directory for this run (a second run under the
+            # same id is refused while this one holds it), then refuse it if
+            # an earlier run left results. Nothing is deleted.
+            self._claim = _claim_campaign_dir(
+                results_spec(self.config).campaign_dir(
+                    shared_campaign_id or self.campaign_id))
 
             # Setup campaign to create output directory (setup is idempotent)
             self.campaign.setup()
@@ -145,6 +154,7 @@ class CampaignRunner:
                 config=self.config,
                 config_path=self.config_path,
                 elf_path=self.campaign.elf_path,
+                golden_dir=self.run_context.golden_dir,
             )
             self._record_artifacts()
 
@@ -228,6 +238,7 @@ class CampaignRunner:
                     injection_id = fault_spec.index + 1
                     if sampler is not None and sampler.stopped:
                         break
+                    attempt_started = time.time()
                     try:
                         result = self.campaign._run_single_injection_from_spec(fault_spec)
                         results.append(result)
@@ -244,13 +255,17 @@ class CampaignRunner:
                             rid = rest.index + 1
                             if rid >= injection_id:
                                 results.append(self.campaign._create_error_result(
-                                    rid, f"not run (campaign aborted: {e})",
-                                    outcome='infrastructure_failure'))
+                                    rid, _aborted_row_message(rid == injection_id, e),
+                                    outcome='infrastructure_failure', fault_spec=rest,
+                                    elapsed_s=(time.time() - attempt_started
+                                               if rid == injection_id else 0.0)))
                         break
                     except Exception as e:
                         if results_spec(self.config).continue_on_error:
                             self.logger.warning(f"Injection {injection_id} failed: {e}")
-                            results.append(self.campaign._create_error_result(injection_id, str(e)))
+                            results.append(self.campaign._create_error_result(
+                                injection_id, str(e), fault_spec=fault_spec,
+                                elapsed_s=time.time() - attempt_started))
                             self.campaign._cleanup_injection()
                             if sampler is not None:
                                 sampler.record(fault_spec.index, results[-1])
@@ -314,7 +329,8 @@ class CampaignRunner:
 
             # Finalize and save provenance manifest
             self.logger.info("Finalizing provenance manifest...")
-            num_failed = sum(1 for r in results if r.outcome == 'error' or r.error_message)
+            from fim.analysis.classifier import is_framework_row
+            num_failed = sum(1 for r in results if is_framework_row(r.outcome))
             self.provenance.record_simulator(
                 getattr(self.campaign, 'resolved_simulator', None))
             self.provenance.finalize(
@@ -366,10 +382,14 @@ class CampaignRunner:
 
         except Exception as e:
             self.logger.error(f"Campaign runner failed: {e}", exc_info=True)
+            self._keep_finished_rows()
             raise CampaignRunnerError(f"Campaign execution failed: {e}")
         finally:
             if self.campaign is not None:
                 self.campaign.teardown()
+            claim, self._claim = getattr(self, "_claim", None), None
+            if claim is not None:
+                os.close(claim)  # closing the descriptor releases the lock
 
     def run_single_index(self, index: int,
                          shared_campaign_id: Optional[str] = None) -> str:
@@ -422,6 +442,7 @@ class CampaignRunner:
             config=self.config,
             config_path=self.config_path,
             elf_path=self.campaign.elf_path,
+            golden_dir=self.run_context.golden_dir,
         )
         self._record_artifacts()
         self._load_golden_data()
@@ -448,12 +469,15 @@ class CampaignRunner:
                 "run_single_index is QEMU-only today; gem5 per-injection "
                 "extraction from _run_gem5_campaign is not yet implemented"
             )
+        attempt_started = time.time()
         try:
             results = [self.campaign._run_single_injection_from_spec(fault_spec)]
         except Exception as e:  # match the sequential loop's tolerance
             if results_spec(self.config).continue_on_error:
                 self.logger.warning("Injection %d failed: %s", injection_id, e)
-                results = [self.campaign._create_error_result(injection_id, str(e))]
+                results = [self.campaign._create_error_result(
+                    injection_id, str(e), fault_spec=fault_spec,
+                    elapsed_s=time.time() - attempt_started)]
                 self.campaign._cleanup_injection()
             else:
                 raise
@@ -492,7 +516,8 @@ class CampaignRunner:
         # the ELF, config, golden or core that produced it. Best effort: a
         # provenance failure must not lose the injection row.
         try:
-            failed = 1 if results[0].outcome == 'infrastructure_failure' else 0
+            from fim.analysis.classifier import is_framework_row
+            failed = 1 if is_framework_row(results[0].outcome) else 0
             self.provenance.record_simulator(
                 getattr(self.campaign, 'resolved_simulator', None))
             self.provenance.finalize(results_csv_path=csv_path,
@@ -887,6 +912,24 @@ class CampaignRunner:
         except OSError:
             pass  # the results are the deliverable; the log is a convenience
 
+    def _keep_finished_rows(self) -> None:
+        """A run that fails after injections finished (an injection failed
+        under continue_on_error: false, a worker stopped the parallel run)
+        still writes those rows, as an interrupt does: they are real
+        measurements. Only while this run holds its directory's claim, so
+        it never writes into a directory it did not claim."""
+        if getattr(self, "_claim", None) is None or not getattr(self, "output_dir", None):
+            return
+        try:
+            saved = self.save_partial()
+        except Exception as exc:  # the rescue must not hide the failure
+            self.logger.error("could not save the finished injections: %s", exc)
+            return
+        if saved:
+            self.logger.error("saved %d finished injections to %s; the campaign did "
+                              "not complete", saved,
+                              os.path.join(self.output_dir, "injections.csv"))
+
     def save_partial(self) -> int:
         """Write whatever injections finished, and report how many.
 
@@ -1179,8 +1222,8 @@ class CampaignRunner:
                         result.target_name,
                         str(result.instruction_count),
                         str(result.bit_position),
-                        f"0x{result.original_value:x}",
-                        f"0x{result.faulty_value:x}",
+                        '' if result.original_value is None else f"0x{result.original_value:x}",
+                        '' if result.faulty_value is None else f"0x{result.faulty_value:x}",
                         result.outcome or 'unknown',
                         str(result.exit_code) if result.exit_code is not None else '',
                         f"{result.execution_time:.3f}",
@@ -1343,9 +1386,12 @@ class CampaignRunner:
     def _save_results_txt(self, results: List) -> None:
         """Generate a human-readable results.txt with table, stats, and provenance."""
         from fim.analysis.results_txt import write_results_txt
-        ran = getattr(getattr(self, "campaign", None), "resolved_simulator", None)
+        campaign = getattr(self, "campaign", None)
+        ran = getattr(campaign, "resolved_simulator", None)
+        elf_path = getattr(campaign, "elf_path", None)
         txt_path = write_results_txt(self.output_dir, self.campaign_id, self.config, results,
-                                     self.classifier.get_statistics(results), ran)
+                                     self.classifier.get_statistics(results), ran,
+                                     elf_path=elf_path if isinstance(elf_path, str) else None)
         sampling_path = os.path.join(self.output_dir, "sampling.json")
         if getattr(getattr(self, "campaign", None), "_sampling_controller", None) is not None \
                 and os.path.isfile(sampling_path):
@@ -1355,6 +1401,55 @@ class CampaignRunner:
             with open(txt_path, "a") as f:
                 f.write(section)
         self.logger.info(f"Results summary saved to: {txt_path}")
+
+
+# Files only a campaign run writes into its results directory.
+_RUN_OUTPUTS = ("injections.csv", "metadata.json", "provenance.json", "results.txt",
+                "report.tsv", "sampling.json")
+
+# The lock a full run holds on its results directory while it runs.
+CLAIM_FILE = ".hfim-run.lock"
+
+
+def _claim_campaign_dir(campaign_dir: str) -> int:
+    """Claim campaign_dir for one full run and return the descriptor that
+    holds the claim; closing it (or the process ending) releases it.
+
+    The claim is an exclusive lock on CLAIM_FILE, taken before the run
+    writes anything. A second run under the same id while the first holds
+    it is refused, so two runs never write the same injections.csv. The
+    kernel drops the lock with a dead process, so a retry of a run that
+    died is not blocked by it.
+
+    Holding the claim, the directory is then refused when an earlier run
+    left results in it: one of its output files, or anything under
+    injections/. A faultlist.json alone is a plan with no measurement (a
+    run that stopped before its first injection) and is written again by
+    this run from the same seed. An empty tree (a server prepares
+    results/<id>/injections/ before the run) is free. Nothing is deleted.
+    """
+    import fcntl
+    os.makedirs(campaign_dir, exist_ok=True)
+    fd = os.open(os.path.join(campaign_dir, CLAIM_FILE), os.O_CREAT | os.O_RDWR, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        raise CampaignRunnerError(
+            f"another run is writing {campaign_dir}. Choose another --campaign-id, "
+            f"or wait for that run to finish")
+    held = [name for name in _RUN_OUTPUTS
+            if os.path.exists(os.path.join(campaign_dir, name))]
+    injections = os.path.join(campaign_dir, "injections")
+    if os.path.isdir(injections) and os.listdir(injections):
+        held.append("injections/")
+    if held:
+        os.close(fd)
+        raise CampaignRunnerError(
+            f"{campaign_dir} already holds a campaign ({', '.join(held)}). "
+            f"Choose another --campaign-id, or move or remove that directory "
+            f"to run again under this one")
+    return fd
 
 
 def main():
