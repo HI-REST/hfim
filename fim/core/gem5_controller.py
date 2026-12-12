@@ -113,6 +113,13 @@ from fim.core.gem5_launch import (DEFAULT_CACHE_CONFIG, cache_args,  # noqa: E40
 from fim.core.machine_binding import gem5_machine  # noqa: E402
 
 
+
+def _exit_a0(dump: Dict) -> Optional[int]:
+    """fim_exit_a0 of a state dump: an integer, never a JSON boolean (true
+    is not exit code 1); None when absent."""
+    value = dump.get("fim_exit_a0")
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
 @dataclass
 class FaultSpec:
     """Specification for a single fault injection in gem5."""
@@ -1213,8 +1220,7 @@ class GEM5Controller:
             dump = {}
         if not isinstance(dump, dict):
             dump = {}
-        a0 = dump.get("fim_exit_a0")
-        a0 = a0 if isinstance(a0, int) and not isinstance(a0, bool) else None
+        a0 = _exit_a0(dump)
         icount = dump.get("fim_exit_icount")
         reached = (isinstance(icount, int) and not isinstance(icount, bool)
                    and icount != ICOUNT_UNSET)
@@ -1228,10 +1234,10 @@ class GEM5Controller:
         fim_exit), or None when the dump or the value is missing."""
         try:
             with open(state_dump_path) as fh:
-                value = json.load(fh).get("fim_exit_a0")
+                dump = json.load(fh)
         except (OSError, ValueError):
             return None
-        return int(value) if isinstance(value, int) else None
+        return _exit_a0(dump) if isinstance(dump, dict) else None
 
     def parse_stats(self, stats_file: str) -> Dict[str, str]:
         """Parse gem5 stats.txt into a dictionary.
