@@ -423,6 +423,8 @@ hfim report <campaign_id>      # HTML report of a named campaign
 
 Both read results only and work on a machine that cannot run a campaign. Both take `--results-dir` (default `$HFIM_RESULTS_DIR`, else `results`); `hfim report` takes `--output` for the path of the HTML (HyperText Markup Language) page it writes.
 
+The report shows every outcome that occurred, including unknown and infrastructure failure rows, so the counts add up to the total. Outcome rates are over the valid runs; the unknown and infrastructure failure rows are shown as a share of all runs.
+
 ```text
 results/<campaign_id>/
 ├── injections.csv      one row per injection: target, bit, value before and after, outcome

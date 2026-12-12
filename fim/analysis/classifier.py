@@ -112,10 +112,13 @@ CORE_OUTCOME_ORDER = [
     Outcome.INFRASTRUCTURE_FAILURE.value,
 ]
 
-# Report ordering: most severe first (reporter.py bar charts).
+# Report ordering: most severe first (reporter.py charts), then the
+# framework rows, so a report that draws every populated outcome in this
+# order reconciles with the total.
 REPORT_OUTCOME_ORDER = [
     Outcome.SDC.value, Outcome.CRASH.value, Outcome.TIMEOUT.value,
     Outcome.DETECTED.value, Outcome.MASKED.value, Outcome.UNKNOWN.value,
+    Outcome.INFRASTRUCTURE_FAILURE.value,
 ]
 
 # Outcomes that describe the simulated silicon (a fault was written and
