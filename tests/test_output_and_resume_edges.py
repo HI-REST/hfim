@@ -40,10 +40,22 @@ ERROR = {"type": "result", "message": "error",
          "payload": {"msg": "Cannot execute this command while the target is running."}}
 
 
+def _echo(batches):
+    """A write that answers like GDB: each result record carries the token
+    of the command it answers."""
+    it = iter(batches)
+
+    def write(cmd, *args, **kwargs):
+        tok = cmd.split("-", 1)[0]
+        return [dict(r, token=int(tok)) if r.get("type") == "result" and tok.isdigit() else r
+                for r in next(it)]
+    return write
+
+
 def _mi(batches):
     gdb = GDBController(gdb_binary="/usr/bin/gdb", timeout=0.1)
     gdb._gdbmi = MagicMock()
-    gdb._gdbmi.write.side_effect = batches
+    gdb._gdbmi.write.side_effect = _echo(batches)
     gdb._gdbmi.get_gdb_response.return_value = []
     gdb._connected = True
     return gdb
@@ -356,7 +368,7 @@ def test_a_stopped_before_the_error_is_not_a_stop():
     c = GDBController(gdb_binary="/usr/bin/gdb", timeout=2)
     c._gdbmi = Mock()
     c._connected = True
-    c._gdbmi.write.return_value = [STOP, ERROR]
+    c._gdbmi.write.side_effect = _echo([[STOP, ERROR]])
     with pytest.raises(GDBError, match="rejected the resume"):
         c.continue_execution(timeout=2)
 
@@ -365,7 +377,7 @@ def test_an_accepted_resume_still_returns_its_stop():
     c = GDBController(gdb_binary="/usr/bin/gdb", timeout=2)
     c._gdbmi = Mock()
     c._connected = True
-    c._gdbmi.write.return_value = [RUN, STOP]
+    c._gdbmi.write.side_effect = _echo([[RUN, STOP]])
     assert c.continue_execution(timeout=2) == "breakpoint-hit"
 
 

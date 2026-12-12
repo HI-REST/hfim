@@ -26,7 +26,11 @@ REJECTED = [{"type": "result", "message": "error", "token": None,
 def _connected_gdb(responses):
     c = GDBController(gdb_binary="/usr/bin/gdb", timeout=2)
     c._gdbmi = MagicMock()
-    c._gdbmi.write.return_value = responses
+    # GDB echoes the command's token on its result records.
+    c._gdbmi.write.side_effect = lambda cmd, *a, **k: [
+        dict(r, token=int(cmd.split("-", 1)[0]))
+        if r.get("type") == "result" and cmd.split("-", 1)[0].isdigit() else r
+        for r in responses]
     c._gdbmi.get_gdb_response.return_value = []
     c._connected = True
     return c

@@ -66,7 +66,8 @@ def test_program_ending_before_the_hit_is_a_retryable_miss(tmp_path):
     trigger = tmp_path / "t.trigger"
     trigger.write_text("fim_exit 218\n")
     c = SimpleNamespace(
-        gdb=SimpleNamespace(_execute_command=lambda *a, **k: None),
+        gdb=SimpleNamespace(start_resume=lambda *a, **k: [],
+                            pending_resume_rejection=lambda: None),
         qemu=SimpleNamespace(get_exit_status=lambda: (False, None)),
         logger=MagicMock())
     with pytest.raises(CampaignExecutionError, match="without hitting breakpoint"):
