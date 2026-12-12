@@ -906,7 +906,9 @@ class CampaignRunner:
             except Exception:
                 return 0
         try:
-            self.classifier.classify_batch(results)
+            # The classification a completed campaign gives the same rows:
+            # the classifier and the outcome overrides, in one step.
+            self._apply_classification(results)
         except Exception:
             pass  # outcomes already on the rows are what get written
         sampler = getattr(campaign, "_sampling_controller", None)
