@@ -148,7 +148,7 @@ injection_id,timestamp,instruction_count,target_type,target_name,original_value,
 
 - [`target_name`](../../reference/output-files.md#injectionscsv) `0x80000210` is the drawn address: 48 bytes into `result`, the low byte of `result[6]`.
 - `original_value` `0x8` and `faulty_value` `0x18` are the byte before and after. `bit_position` `4` is the bit that flipped: `0x8 XOR (1 << 4) = 0x18`.
-- `instruction_count` `942` is the instant: the fault was applied after 942 retired instructions.
+- `instruction_count` `942` is the instant: the fault was applied after 942 instructions.
 - `outcome` `sdc` (silent data corruption) means the program finished normally but its result differs from the golden run. Here `sdc_details` reads `result[6]: expected 8, got 24`.
 
 In this program the outcome depends on timing. A flip in an element the loop has not written yet is overwritten when the loop reaches it, so the run is `masked`: the result matches the golden run. A flip in an element already written either feeds the following numbers or, for the last ones, stays in `result` until the end; both give `sdc`. `result` holds data, not addresses or code, so a flip in it does not redirect the program. The five outcomes and how HFIM decides between them: [Fault classification](../fault-classification.md).

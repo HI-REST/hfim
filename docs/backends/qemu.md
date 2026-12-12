@@ -17,7 +17,7 @@ flowchart LR
   end
   run -- "GDB/MI commands" --> gdb
   gdb -- "RSP over TCP" --> stub
-  guest -- "retired instructions" --> plugin
+  guest -- "executed instructions" --> plugin
   plugin -- "stop at instruction N" --> stub
   stub -- "write flipped value" --> guest
 ```

@@ -2965,3 +2965,49 @@ def test_qemu_start_exhaustion_raises_infrastructure_marked_error(
 
 if __name__ == '__main__':
     pytest.main([__file__, '-v'])
+
+
+@pytest.mark.parametrize("num_vcpus,refused", [(2, True), (1, False), (None, False)])
+def test_icount_refused_when_the_golden_ran_on_several_vcpus(
+        temp_config_file, concrete_campaign_class, tmp_path, monkeypatch, num_vcpus, refused):
+    """The icount plugin's counts sum every vCPU while a target ordinal is
+    one vCPU's own count. A golden whose plugin saw more than one vCPU
+    (a machine that boots several harts whatever num_cores says) cannot
+    time an icount injection. A golden without the field (an older
+    plugin) is read as before."""
+    import json
+    from fim.campaigns.base_campaign import CampaignSetupError
+
+    golden_dir = tmp_path / "golden" / "test_benchmark"
+    golden_dir.mkdir(parents=True, exist_ok=True)
+    trace = {"benchmark": "test_benchmark", "total_instructions": 1000,
+             "fim_init_icount": 10}
+    if num_vcpus is not None:
+        trace["num_vcpus"] = num_vcpus
+    (golden_dir / "trace.json").write_text(json.dumps(trace))
+    monkeypatch.chdir(tmp_path)
+
+    campaign = concrete_campaign_class(temp_config_file)
+    campaign.config = with_changes(campaign.config, injection_mode='icount',
+                                   benchmark='test_benchmark')
+    if refused:
+        with pytest.raises(CampaignSetupError, match="2 vCPUs"):
+            campaign._load_instruction_counts()
+    else:
+        campaign._load_instruction_counts()
+        assert campaign.total_instructions == 1000
+
+
+def test_breakpoint_mode_reads_a_several_vcpu_golden(
+        temp_config_file, concrete_campaign_class, tmp_path, monkeypatch):
+    import json
+    golden_dir = tmp_path / "golden" / "test_benchmark"
+    golden_dir.mkdir(parents=True, exist_ok=True)
+    (golden_dir / "trace.json").write_text(json.dumps(
+        {"total_instructions": 1000, "fim_init_icount": 10, "num_vcpus": 5}))
+    monkeypatch.chdir(tmp_path)
+    campaign = concrete_campaign_class(temp_config_file)
+    campaign.config = with_changes(campaign.config, injection_mode='breakpoint',
+                                   benchmark='test_benchmark')
+    campaign._load_instruction_counts()
+    assert campaign.total_instructions == 1000

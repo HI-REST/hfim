@@ -483,6 +483,30 @@ class TestGoldenRunner(unittest.TestCase):
     @patch('fim.scripts.run_golden.CheckpointManager')
     @patch('fim.scripts.run_golden.ELFParser')
     @patch('os.path.isfile')
+    def test_save_trace_records_the_plugins_vcpu_count(self, mock_isfile, mock_elf,
+                                                       mock_checkpoint, mock_gdb, mock_qemu):
+        """The vCPUs the icount plugin saw reach trace.json, so an icount
+        campaign can refuse a golden that ran on several harts; an older
+        plugin's output gives None."""
+        mock_isfile.return_value = True
+        for plugin, expected in (({"num_vcpus": 2}, 2), ({}, None)):
+            runner = GoldenRunner(benchmark="test_bench", elf_path=self.elf_path,
+                                  output_dir=self.output_dir,
+                                  qemu_binary=self.qemu_binary, gdb_binary=self.gdb_binary)
+            runner._setup_directories()
+            runner.icount_json_path.write_text(json.dumps(dict(
+                plugin, total_instructions=223, fim_init_icount=5, window_hits={})))
+            runner._save_trace()
+            with open(runner.trace_path) as f:
+                trace_data = json.load(f)
+            self.assertEqual(trace_data["num_vcpus"], expected)
+            self.assertEqual(trace_data["total_instructions"], 223)
+
+    @patch('fim.scripts.run_golden.QEMUController')
+    @patch('fim.scripts.run_golden.GDBController')
+    @patch('fim.scripts.run_golden.CheckpointManager')
+    @patch('fim.scripts.run_golden.ELFParser')
+    @patch('os.path.isfile')
     def test_save_output(self, mock_isfile, mock_elf, mock_checkpoint, mock_gdb, mock_qemu_class):
         """Test UART output saving."""
         mock_isfile.return_value = True

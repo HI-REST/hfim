@@ -1469,9 +1469,22 @@ class BaseCampaign(ABC):
                 + (f", exec_time={self.golden_execution_time:.3f}s" if self.golden_execution_time else "")
             )
 
+            # How many vCPUs the golden's icount plugin saw (None: a plugin
+            # that predates the field).
+            self.golden_num_vcpus = trace_data.get('num_vcpus')
+
             # Validate for icount mode
             injection_mode = self.clock.injection_mode
             if injection_mode == "icount":
+                if isinstance(self.golden_num_vcpus, int) and self.golden_num_vcpus > 1:
+                    raise CampaignSetupError(
+                        f"injection_mode=icount needs a machine with one hart, but "
+                        f"the golden run's QEMU started {self.golden_num_vcpus} vCPUs "
+                        f"(the machine's own hart count, or an -smp in qemu_args). "
+                        f"The icount plugin compares a target with one hart's count "
+                        f"while the golden's counts sum every hart, so a drawn "
+                        f"instruction would not name the same instant. Use "
+                        f"injection_mode=breakpoint for multicore QEMU campaigns.")
                 if self.total_instructions == 0:
                     raise CampaignSetupError(
                         f"Icount mode requires non-zero total_instructions. "

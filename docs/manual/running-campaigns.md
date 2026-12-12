@@ -229,7 +229,7 @@ checkpoint:
 
 Rules enforced when the campaign loads:
 
-- `injection_mode` must be `breakpoint`. A restore resets the instruction counter of the icount plugin (the QEMU plugin that counts retired instructions), so an instruction number from the golden run does not name the same instant after a restore. A program counter does.
+- `injection_mode` must be `breakpoint`. A restore resets the instruction counter of the icount plugin (the QEMU plugin that counts executed instructions), so an instruction number from the golden run does not name the same instant after a restore. A program counter does.
 - `simulator_backend` must be `qemu`.
 - `breakpoint_kind: soft` is rejected.
 - A hex-address anchor is accepted with a warning: it is wrong after any recompile. Prefer a symbol, with `offset` if needed.
@@ -485,7 +485,7 @@ HFIM reads the columns in this table and ignores every other column, so the resu
 | Column | Required | Meaning |
 |---|---|---|
 | `injection_id` | yes | integer; sets the order of the runs and the id of the result row. The ids do not need to run from 1 to N |
-| `instruction_count` | yes | the instant: a retired-instruction count in `icount` mode, the program counter (in decimal) in `breakpoint` mode, a committed-instruction count on gem5 |
+| `instruction_count` | yes | the instant: an executed-instruction count in `icount` mode, the program counter (in decimal) in `breakpoint` mode, a committed-instruction count on gem5 |
 | `target_type` | yes | `register` or `memory` |
 | `target_name` | yes | a register name (`x14`) or a memory address (`0x80000210`) |
 | `bit_position` | yes | the bit to change |
@@ -493,7 +493,7 @@ HFIM reads the columns in this table and ignores every other column, so the resu
 | `hit_instance` | no | `breakpoint` mode: which execution of the address the fault fires on, `0` for the first. Empty means `0` |
 | `target_core` | no | multicore: the hart that takes the fault. Empty means the campaign's `target_core` decides |
 
-A fault list that you write by hand needs only the five required columns. This one holds a single register fault, taken from a real `fibonacci` campaign in `icount` mode: flip bit 12 of `x10` after 108 retired instructions.
+A fault list that you write by hand needs only the five required columns. This one holds a single register fault, taken from a real `fibonacci` campaign in `icount` mode: flip bit 12 of `x10` after 108 instructions.
 
 ```text
 injection_id,instruction_count,target_type,target_name,bit_position

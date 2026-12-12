@@ -148,7 +148,7 @@ Every target, with its rules: [Fault targets](fault-targets/README.md). Every fa
 
 | Mode | Instant named by | Reproducible | Speed | Use when |
 |---|---|---|---|---|
-| `icount` (QEMU default) | the N-th retired instruction | yes, on any machine | fast | the instruction count is stable between runs |
+| `icount` (QEMU default) | the N-th executed instruction; an instruction that traps is counted | yes, on a machine with one hart | fast | the instruction count is stable between runs |
 | `breakpoint` | a program counter and the K-th hit of it | yes, per address | fast | the instruction count varies (serial feeder, multicore QEMU, checkpoints, hardware) |
 | `timer` | a wall-clock delay | no | fast | the icount plugin cannot follow the workload |
 | `stepi` | single-stepping N instructions | yes | very slow | not recommended; `icount` reaches the same instant |
