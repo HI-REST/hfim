@@ -276,3 +276,18 @@ def test_an_error_response_in_the_cache_miss_path_is_a_hang_too(tmp_path):
               "serviceMSHRTargets(...): Assertion `!is_error' failed.\n")
     run = _run_fatal(tmp_path, "/opt/x/fim_inject_d1.py", stderr=stderr)
     assert run.timed_out and not run.crashed
+
+
+# --- which gem5 campaigns get the instruction budget ---
+
+def test_the_budget_needs_a_full_system_platform_and_a_capable_package():
+    from fim.core.gem5_simulator import Gem5SimulatorController as C
+    pkg = lambda v: SimpleNamespace(name="hfim-sim-gem5", version=v)
+    assert C.enforces_instruction_budget is False          # the class default (SE, Ruby)
+    assert not C.enforces_instruction_budget_for({})
+    assert not C.enforces_instruction_budget_for({"gem5_platform": "se"}, pkg("23.3.0"))
+    assert C.enforces_instruction_budget_for({"gem5_platform": "d1"}, pkg("23.3.0"))
+    assert C.enforces_instruction_budget_for({"gem5_platform": "d1"}, pkg("23.4.1"))
+    assert not C.enforces_instruction_budget_for({"gem5_platform": "d1"}, pkg("23.2.0"))
+    # An explicit gem5 path names no version and is taken at its word.
+    assert C.enforces_instruction_budget_for({"gem5_platform": "d1"}, None)

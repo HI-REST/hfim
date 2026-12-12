@@ -23,6 +23,10 @@ from fim.core.simulator_controller import SimulatorController, GoldenResult, Inj
 from fim.core.gem5_controller import GEM5Controller, FaultSpec
 from fim.core.gem5_launch import ultra_fault_target
 
+# The package version whose full-system scripts take --max-insts and print
+# the cause of a run stopped there (max_insts, max_ticks, the 1 ms stall).
+BUDGET_SINCE = "23.3.0"
+
 logger = logging.getLogger(__name__)
 
 # Register, cache and memory all supported by FIMController (fim_controller.cc).
@@ -89,6 +93,28 @@ class Gem5SimulatorController(SimulatorController):
             from fim.core.gem5_launch import gem5_view
             self._view = gem5_view(self._config, self._simulator)
         return self._view
+
+    # Whether every gem5 campaign stops a run at an instruction budget: no.
+    # The SE and Ruby inject scripts take only --max-ticks. A full-system
+    # platform's scripts take --max-insts and report a run stopped there
+    # (hfim-sim-gem5 BUDGET_SINCE); enforces_instruction_budget_for says
+    # which campaigns get the cutoff.
+    enforces_instruction_budget = False
+
+    @staticmethod
+    def enforces_instruction_budget_for(config, simulator=None) -> bool:
+        """True when this campaign's runs stop at hang_icount_factor x the
+        golden's instruction count: a full-system platform (gem5_platform
+        set, not se) on a package that declares the capability (version
+        BUDGET_SINCE or newer). An explicit gem5 path names no version and
+        is taken at its word, as cache_lines: valid does."""
+        platform = str((config or {}).get("gem5_platform") or "").strip().lower()
+        if not platform or platform == "se":
+            return False
+        if simulator is None or getattr(simulator, "name", "") != "hfim-sim-gem5":
+            return True
+        from fim.core.simulator_manifest import core_in_range
+        return core_in_range(f">={BUDGET_SINCE}", simulator.version)
 
     @property
     def simulator(self):

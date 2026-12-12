@@ -2399,9 +2399,15 @@ class BaseCampaign(ABC):
         # hang_icount_factor: gem5 stops an injection at the instruction
         # budget (--max-insts) and the run is a hang, a timeout, as the
         # QEMU icount cutoff makes it. Only a full-system platform's
-        # scripts take --max-insts; the SE fim_inject.py does not, so an
-        # SE campaign keeps running without the cutoff, as before.
-        if platform and getattr(self, "_hang_icount", None) and hasattr(sim, "set_instruction_budget"):
+        # scripts on a package that declares it take --max-insts
+        # (Gem5SimulatorController.enforces_instruction_budget_for); the SE
+        # fim_inject.py does not, so an SE campaign keeps running without
+        # the cutoff, as before.
+        enforces = getattr(type(sim), "enforces_instruction_budget_for", None)
+        if (getattr(self, "_hang_icount", None) and hasattr(sim, "set_instruction_budget")
+                and callable(enforces)
+                and enforces({"gem5_platform": platform},
+                             getattr(sim, "simulator", None)) is True):
             sim.set_instruction_budget(self._hang_icount)
             self.logger.info("gem5 hang cutoff: %d instructions", self._hang_icount)
 
