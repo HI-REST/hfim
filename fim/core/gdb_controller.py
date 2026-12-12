@@ -442,11 +442,14 @@ class GDBController:
             disable_core_dumps()
             self._gdbmi = GdbController(command=self._gdb_command())
 
-            # Wait for GDB to be ready. Starting a container costs more
-            # than exec'ing a local binary, and pygdbmi's first command
-            # against a not-yet-listening process fails without raising,
-            # which surfaces much later as "Not connected to GDB server".
-            time.sleep(3.0 if self.docker_image else 0.5)
+            # Wait for a containerised GDB to be up: `docker run -i` may
+            # not forward what is written before the container runs. A
+            # local gdb reads its stdin pipe once it starts, so nothing
+            # written earlier is lost, and every command below reads until
+            # its result record arrives (_execute_command): the attach
+            # answering is the readiness check, with no fixed wait.
+            if self.docker_image:
+                time.sleep(3.0)
 
             # mi-async must be enabled BEFORE the target is
             # connected (gdb rejects "set mi-async on" while an inferior
