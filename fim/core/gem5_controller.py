@@ -76,6 +76,12 @@ EXIT_CAUSE_FIM_EXIT = "fim_exit"
 # its end, so it is a hang, never an output to compare.
 EXIT_CAUSE_MAX_TICKS = "max_ticks"
 HANG_EXIT_CAUSES = (EXIT_CAUSE_MAX_INSTS, EXIT_CAUSE_MAX_TICKS)
+# MinorCPU ends gem5 with this fatal when a load or store gets an error
+# response (an address nothing answers). On a full-system board that access
+# is an access fault into the image's trap handler; the single-run images
+# set none (no mtvec), so on the board, on QEMU, and for every other trap
+# on gem5's D1 board (a fetch from PC 0 that never commits) the run hangs.
+MINOR_ERROR_RESPONSE_FATAL = "Received error response packet"
 
 # Pattern for FIM_EXIT_CAUSE printed by FIMController SimObject
 FIM_EXIT_CAUSE_PATTERN = re.compile(r"FIM_EXIT_CAUSE:\s*(.+)")
@@ -1004,6 +1010,18 @@ class GEM5Controller:
         # output is compared (gem5 exits 0 there and writes stats).
         if exit_cause in HANG_EXIT_CAUSES:
             timed_out = True
+        # A full-system platform's load or store that nothing answers: the
+        # access fault the board takes into a missing handler, a hang (see
+        # MINOR_ERROR_RESPONSE_FATAL), not a crash of the image. Only after
+        # the fault was written; the SE route keeps its crash.
+        access_fault = (
+            self._is_platform_script()
+            and result is not None
+            and MINOR_ERROR_RESPONSE_FATAL in (result.stderr or "")
+            and "FIM_EXIT_CAUSE" not in (result.stdout or ""))
+        if access_fault:
+            timed_out = True
+            exit_cause = "access_fault"
         # A single-run image stopped at fim_exit: its exit code is a0
         # there (1 = the benchmark detected an error), as QEMU reads it at
         # the fim_exit breakpoint, not gem5's process status.
@@ -1020,7 +1038,8 @@ class GEM5Controller:
         # older "Exiting @ tick" stdout check is unreliable - Py segfaults
         # before the print() reaches stdout.
         completed = bool(stats) and bool(report)
-        crashed = self._is_crash(exit_cause, exit_code, completed=completed)
+        crashed = (not access_fault) and self._is_crash(
+            exit_cause, exit_code, completed=completed)
         # fim_exit(code > 1) is the image's own crash code; QEMU counts it a
         # crash (classifier: exit_code > 1), and a completed gem5 run
         # would otherwise hide it.
@@ -1079,6 +1098,14 @@ class GEM5Controller:
             completed=completed,
             rejected=rejected,
         )
+
+    def _is_platform_script(self) -> bool:
+        """True when the injection script is a full-system platform's
+        (fim_inject_<platform>.py, e.g. fim_inject_d1.py), not the SE
+        fim_inject.py or its Ruby variant."""
+        name = os.path.basename(self.inject_config or "")
+        return (name.startswith("fim_inject_") and name.endswith(".py")
+                and name != "fim_inject_ruby.py")
 
     @staticmethod
     def _read_fim_exit_a0(state_dump_path: str) -> Optional[int]:
