@@ -127,6 +127,8 @@ The fault is written through GDB on the target hart and read back; a write that 
 
 With `num_cores` above 1, every hart of the cluster halts at the injection point and the fault goes to the hart `target_core` names. Harts outside the cluster, such as the PolarFire E51 that runs the boot monitor, are never halted.
 
+If the console already shows a string from `crash_patterns` when the board halts for the write, the board crashed without the fault. HFIM does not write it, and the row is `infrastructure_failure`, with `crash_before_fault: true` in its `injection_report.json`. A crash printed after the write is the fault's `crash`.
+
 ## Results
 
 Same files as [QEMU](qemu.md#results). In `results.txt` the `PROVENANCE` block names the probe, `Probe: hfim-probe-openocd@0.12.0`, instead of a QEMU binary. `hfim run` names it before it starts:

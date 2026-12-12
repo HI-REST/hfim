@@ -244,3 +244,60 @@ def test_golden_window_excludes_the_stop_report_latency(make_controller):
     assert g.trace["hardware_reported_seconds"] == pytest.approx(2.4, abs=0.05)
     assert g.trace["hardware_stop_latency_seconds"] == pytest.approx(0.4, abs=0.05)
     ctrl.cleanup()
+
+
+class _CrashConsole:
+    """A console that prints a crash report `at` seconds after the run's
+    console was cleared (the reset before fim_init)."""
+
+    def __init__(self, clock, at, text="FATAL EXCEPTION: load access fault\n"):
+        from fim.core.hardware_station import NullConsole
+
+        class Console(NullConsole):
+            def clear(inner):
+                super().clear()
+                inner.cleared_at = clock()
+
+            def text(inner):
+                due = getattr(inner, "cleared_at", None)
+                return text if due is not None and clock() - due >= at else ""
+
+        self.console = Console()
+
+
+def _with_console(make_controller, at):
+    ctrl, board, clock = make_controller(crash_patterns=["FATAL EXCEPTION"])
+    ctrl.console = _CrashConsole(clock, at).console
+    return ctrl, board, clock
+
+
+def _outcome(ctrl, run):
+    from fim.analysis.classifier import OutcomeClassifier
+    return OutcomeClassifier(detection_string="DMR MISMATCH",
+                             crash_patterns=list(ctrl.view.crash_patterns)).classify(
+        run.timed_out, run.crashed, run.output, run.error_message, run.exit_code,
+        None, run.completed)
+
+
+def test_a_crash_before_the_timed_write_is_not_the_faults(make_controller):
+    """The board boots (0.5 s), reaches fim_init and is halted 1.0 s later
+    for the write. A crash report printed in between happened without the
+    fault: no write, and the row is an infrastructure failure, not a crash."""
+    from fim.analysis.classifier import Outcome
+    ctrl, board, _ = _with_console(make_controller, at=0.9)
+    run = _run(ctrl, icount=6000)
+    assert board.writes == []
+    assert run.error_message.startswith("infrastructure failure:")
+    assert "before the fault was written" in run.error_message
+    assert run.stats["injection_report"]["crash_before_fault"] is True
+    assert _outcome(ctrl, run) is Outcome.INFRASTRUCTURE_FAILURE
+    ctrl.cleanup()
+
+
+def test_a_crash_after_the_write_is_the_faults(make_controller):
+    from fim.analysis.classifier import Outcome
+    ctrl, board, _ = _with_console(make_controller, at=1.8)
+    run = _run(ctrl, icount=6000)
+    assert board.writes and run.error_message is None and run.crashed
+    assert _outcome(ctrl, run) is Outcome.CRASH
+    ctrl.cleanup()

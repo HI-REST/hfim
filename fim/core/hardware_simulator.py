@@ -778,6 +778,14 @@ class HardwareSimulatorController(SimulatorController):
             report["halt_spread_s"] = round(self.session.halt_spread_s, 6)
             report["counter"] = self.spec.counter_name
             report["harts_at_halt"] = self._snapshot()
+            # A crash the board reported (crash_patterns) between fim_init
+            # and this halt happened without the fault: writing it now would
+            # charge that crash to the fault.
+            if self.console is not None and self._crash_in(self.console.text()):
+                report["crash_before_fault"] = True
+                raise HardwareRunError(
+                    "the board reported a crash (crash_patterns) before the fault was "
+                    "written")
             original, faulty = self._write_fault(pending)
             report["original_value"] = hex(original)
             report["faulty_value"] = hex(faulty)

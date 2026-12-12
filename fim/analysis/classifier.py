@@ -583,9 +583,11 @@ class OutcomeClassifier:
         self._last_observed_state = None
 
         # Priority 0: the guest printed its own crash report. A halted OS
-        # then runs into the timeout, so this has to come first.
-        if self.crash_patterns and output and any(
-                p in output for p in self.crash_patterns):
+        # then runs into the timeout, so this has to come first. Not when
+        # the fault was never written: a crash before the write (a board
+        # that crashed before the injection) is not the fault's.
+        if self.crash_patterns and output and not is_infrastructure_message(
+                error_message) and any(p in output for p in self.crash_patterns):
             return Outcome.CRASH
 
         # Priority 1: TIMEOUT
