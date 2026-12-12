@@ -540,13 +540,9 @@ class QEMUController:
                 plugin_spec = f"{self.plugin_path},{self.plugin_args}"
             else:
                 plugin_spec = self.plugin_path
-            # QEMU prints a plugin's messages (qemu_plugin_outs) only under
-            # -d plugin. They are evidence the run reads from stderr: the
-            # icount plugin's hang cutoff and fim_init lines. Before
-            # extra_args, so a campaign's own -d still decides.
-            cmd.extend(["-plugin", plugin_spec, "-d", "plugin"])
+            cmd.extend(["-plugin", plugin_spec])
 
-        cmd += self.extra_args
+        cmd += self._args_with_plugin_log(self.extra_args)
         return cmd
 
     def _build_firmware_boot_command(self) -> List[str]:
@@ -618,9 +614,39 @@ class QEMUController:
         if self.plugin_path:
             plugin_spec = (f"{self.plugin_path},{self.plugin_args}"
                            if self.plugin_args else self.plugin_path)
-            cmd += ["-plugin", plugin_spec, "-d", "plugin"]
-        cmd += self.extra_args
+            cmd += ["-plugin", plugin_spec]
+        cmd += self._args_with_plugin_log(self.extra_args)
         return cmd
+
+    def _args_with_plugin_log(self, extra_args: List[str]) -> List[str]:
+        """extra_args, with the plugin's messages kept in QEMU's log.
+
+        QEMU prints a plugin's messages (qemu_plugin_outs) only when its log
+        mask has `plugin`, and they are evidence the run reads: the icount
+        plugin's hang cutoff and witness lines. QEMU keeps only the last -d
+        it is given, so a campaign's own -d is not overridden but extended
+        with `plugin`; without one, `-d plugin` is added. A -D sends the log
+        to a file instead of stderr; that file is remembered and read too
+        (plugin_log_text)."""
+        args = list(extra_args)
+        self._plugin_log_file = None
+        if not self.plugin_path:
+            return args
+        has_mask = False
+        for i, arg in enumerate(args[:-1]):
+            if arg == "-d":
+                has_mask = True
+                items = args[i + 1].split(",")
+                if "plugin" not in items:
+                    args[i + 1] = args[i + 1] + ",plugin"
+            elif arg == "-D":
+                path = args[i + 1]
+                if not os.path.isabs(path) and self.working_dir:
+                    path = os.path.join(self.working_dir, path)
+                self._plugin_log_file = path
+        if not has_mask:
+            args = ["-d", "plugin"] + args
+        return args
 
     def start(self) -> None:
         """
@@ -1302,13 +1328,26 @@ class QEMUController:
     # The line the icount plugin prints when its hang cutoff ends the run.
     HANG_CUTOFF_LINE = "[icount] HANG cutoff at instruction"
 
+    def plugin_log_text(self) -> str:
+        """This boot's plugin messages: QEMU's stderr, plus the log file a
+        campaign's -D sent them to."""
+        self._drain_if_exited()
+        text = "".join(self._stderr_lines)
+        path = getattr(self, "_plugin_log_file", None)
+        if path and os.path.isfile(path):
+            try:
+                with open(path, encoding="utf-8", errors="replace") as fh:
+                    text += fh.read()
+            except OSError:
+                pass
+        return text
+
     def hang_cutoff_reported(self) -> bool:
-        """True when this boot's stderr carries the icount plugin's hang
+        """True when this boot's plugin log carries the icount plugin's hang
         cutoff line. The plugin also writes a marker file; this is the
         second witness for a cutoff whose marker could not be written, which
         would otherwise look like a clean exit."""
-        self._drain_if_exited()
-        return any(self.HANG_CUTOFF_LINE in line for line in self._stderr_lines)
+        return self.HANG_CUTOFF_LINE in self.plugin_log_text()
 
     def get_uart_output(self, wait_time: float = 0.5) -> str:
         """
