@@ -145,6 +145,7 @@ class CampaignRunner:
                 config=self.config,
                 config_path=self.config_path,
                 elf_path=self.campaign.elf_path,
+                golden_dir=self.run_context.golden_dir,
             )
             self._record_artifacts()
 
@@ -422,6 +423,7 @@ class CampaignRunner:
             config=self.config,
             config_path=self.config_path,
             elf_path=self.campaign.elf_path,
+            golden_dir=self.run_context.golden_dir,
         )
         self._record_artifacts()
         self._load_golden_data()

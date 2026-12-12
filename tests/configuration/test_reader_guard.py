@@ -87,7 +87,6 @@ NOT_CONFIGURATION = {
     ("fim/scripts/run_campaign.py", "metadata"),
     ("fim/analysis/consolidate.py", "inputs"), ("fim/analysis/consolidate.py", "bench"),
     ("fim/utils/provenance.py", "inputs"),
-    ("fim/utils/provenance.py", "manifest.get('inputs', {})"),
     ("fim/utils/provenance.py", "benchmark"), ("fim/utils/provenance.py", "parameters"),
     ("fim/scripts/run_golden.py", "trace_data"), ("fim/core/gem5_simulator.py", "report"),
     ("fim/core/artifacts/staleness.py", "plan.records"),
