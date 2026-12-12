@@ -4,11 +4,14 @@
 """A trigger stop that did not land on the drawn instruction is refused.
 
 The icount plugin holds the vCPU for at most 2 s while the campaign pauses
-the machine, and the pause lands where the vCPU next checks for it. The
-plugin (feature stop_witness) writes <trigger>.expired when the hold ran
-out and <trigger>.overshot when a later instruction started before the
-pause took effect. The campaign used to accept any stop; it now refuses
-those, records them and runs the same fault again on a fresh boot.
+the machine, and the pause lands where the vCPU next checks for it. Asked
+with witness=<path> (feature stop_witness), the plugin records "fired",
+then "released" or "expired", and "overshot <n>" when a later instruction
+started before the pause took effect. The campaign used to accept any stop;
+it now accepts one only on fired + released, refuses the rest (a missing
+witness included), records refused stops and runs the same fault again on
+a fresh boot. A plugin without the feature is not asked and its stops are
+taken as before.
 """
 
 from unittest.mock import MagicMock, Mock, patch
@@ -56,15 +59,16 @@ output_dir: "results"
 
 
 class _PluginQEMU:
-    """Pauses like QEMU and leaves the witness files the plugin would."""
+    """Pauses like QEMU, leaving the witness records the plugin would."""
 
-    def __init__(self, trigger, witnesses, precise=True):
-        self.trigger, self.witnesses, self.precise = trigger, witnesses, precise
+    def __init__(self, witness, records, precise=True, log=""):
+        self.witness, self.records = witness, records
+        self.precise, self.log = precise, log
 
     def pause_vm(self, release=None, settle_s=0.1):
-        for suffix, text in self.witnesses.items():
-            with open(self.trigger + suffix, "w") as fh:
-                fh.write(text)
+        if self.records is not None:
+            with open(self.witness, "w") as fh:
+                fh.write("".join(r + "\n" for r in self.records))
         if release:
             release()
 
@@ -74,39 +78,67 @@ class _PluginQEMU:
     def _icount_targeted(self):
         return self.precise
 
+    def plugin_log_text(self):
+        return self.log
 
-def _stop(campaign, tmp_path, witnesses, precise=True):
+
+def _stop(campaign, tmp_path, records, precise=True, log="", features=("stop_witness",)):
+    campaign._plugin_features = set(features)
     trigger = str(tmp_path / "fim_x.trigger")
+    arg = campaign._stop_witness_arg(trigger)
     with open(trigger, "w") as fh:
         fh.write("instruction 100\n")
-    campaign.qemu = _PluginQEMU(trigger, witnesses, precise)
+    campaign.qemu = _PluginQEMU(trigger + ".witness", records, precise, log)
     campaign.gdb = MagicMock()
     campaign.gdb.interrupt_execution.return_value = "signal-received"
     campaign._run_to_plugin_trigger(trigger, 2, "instruction 100")
-    return trigger
+    return arg
+
+
+GOOD = ["fired instruction 100", "released"]
 
 
 def test_a_stop_on_the_fired_instruction_is_accepted(campaign, tmp_path):
-    _stop(campaign, tmp_path, {})
+    assert _stop(campaign, tmp_path, GOOD) == f",witness={tmp_path}/fim_x.trigger.witness"
 
 
 def test_an_expired_hold_is_refused(campaign, tmp_path):
     with pytest.raises(CampaignExecutionError, match="stop off target"):
-        _stop(campaign, tmp_path, {".expired": "instruction 100\n"})
+        _stop(campaign, tmp_path, ["fired instruction 100", "expired"])
 
 
 def test_an_overshoot_with_precise_stops_is_refused(campaign, tmp_path):
     with pytest.raises(CampaignExecutionError) as exc:
-        _stop(campaign, tmp_path, {".overshot": "instruction 101\n"})
+        _stop(campaign, tmp_path, GOOD + ["overshot 101"])
     assert "stop off target" in str(exc.value)
     assert "infrastructure failure" in str(exc.value)
     assert "101" in str(exc.value)
 
 
 def test_an_overshoot_without_precise_stops_is_the_documented_trade(campaign, tmp_path):
-    trigger = _stop(campaign, tmp_path, {".overshot": "instruction 107\n"}, precise=False)
-    import os
-    assert not os.path.exists(trigger + ".overshot")
+    _stop(campaign, tmp_path, GOOD + ["overshot 107"], precise=False)
+
+
+def test_a_missing_witness_is_not_a_good_stop(campaign, tmp_path):
+    # The plugin could not record (the judge's unwritable directory): no
+    # witness at all must not read as a stop on the fired instruction.
+    with pytest.raises(CampaignExecutionError, match="infrastructure failure.*unverified"):
+        _stop(campaign, tmp_path, None)
+
+
+def test_a_stop_without_a_release_record_is_not_a_good_stop(campaign, tmp_path):
+    with pytest.raises(CampaignExecutionError, match="infrastructure failure.*unverified"):
+        _stop(campaign, tmp_path, ["fired instruction 100"])
+
+
+def test_a_witness_the_plugin_could_not_write_is_not_a_good_stop(campaign, tmp_path):
+    with pytest.raises(CampaignExecutionError, match="infrastructure failure.*unverified"):
+        _stop(campaign, tmp_path, GOOD,
+              log="[icount] WITNESS write failed: overshot 101\n")
+
+
+def test_a_plugin_without_the_feature_is_not_asked_and_not_checked(campaign, tmp_path):
+    assert _stop(campaign, tmp_path, None, features=()) == ""
 
 
 def test_a_refused_stop_runs_the_same_fault_again(campaign, tmp_path, monkeypatch):
