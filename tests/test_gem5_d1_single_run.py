@@ -566,13 +566,19 @@ def test_the_configuration_check_takes_the_factor_on_a_full_system_platform():
         {"gem5_platform": "d1", "simulator": "hfim-sim-gem5"})
 
 
-def _classify(tmp_path, rows, golden_output="done\n", golden_streams=None):
+_D1_UART = object()
+
+
+def _classify(tmp_path, rows, golden_output="done\n", golden_streams=_D1_UART):
     """Classify rows as the runner does, with the campaign's own
     classification settings (crash_patterns included), from the golden as
     run_golden writes it (the text, and the guest's streams when it has
-    them)."""
+    them). By default the golden is a D1 golden, whose one stream is its
+    UART, golden_output; None: a golden written before the streams."""
     from fim.analysis.comparator import write_golden_streams
     from fim.scripts.run_campaign import CampaignRunner
+    if golden_streams is _D1_UART:
+        golden_streams = (golden_output.encode(),)
     (tmp_path / "expected_output.txt").write_text(golden_output)
     write_golden_streams(tmp_path, golden_streams)
     runner = CampaignRunner(str(tmp_path / "campaign.yaml"))
@@ -1138,3 +1144,34 @@ def test_a_single_run_that_ended_at_none_of_its_ends_is_not_compared(tmp_path):
             run.timed_out, run.crashed, run.output, run.error_message, run.exit_code,
             completed=run.completed, output_comparable=run.output_comparable)
         assert outcome == Outcome.INFRASTRUCTURE_FAILURE, line
+
+
+# --- round 7 ---
+
+def test_a_golden_without_the_guest_streams_decides_no_row(tmp_path, monkeypatch):
+    """A golden measured before the guest's streams were recorded (hfim
+    1.18.3 on 23.5.0: empty text, no expected_output_streams.json) is not
+    compared with a run that has them: the row is not judged, with the
+    reason, whether the output was kept or lost. A D1 golden without its
+    UART bytes the same."""
+    for strict in (True, False):
+        extra = {"comparison_mode": "strict"} if strict else {}
+        for guest in ("answer=42\n", ""):
+            for workers in (1, 2):
+                run_dir = tmp_path / f"se{strict}{bool(guest)}{workers}"
+                run_dir.mkdir()
+                rows, *_ = _se_campaign(run_dir, monkeypatch, workers, "answer=42\n", guest,
+                                        extra=extra)
+                assert _classify(run_dir, rows, golden_output="", golden_streams=None) == \
+                    ["infrastructure_failure"] * 2, (strict, guest, workers)
+                assert all("measure the golden again" in r.error_message for r in rows)
+    dump = {"fim_exit_icount": 1000, "fim_exit_a0": 0, "total_committed_insts": 1000}
+    for workers in (1, 2):
+        run_dir = tmp_path / f"d1{workers}"
+        run_dir.mkdir()
+        rows, _ = _campaign(run_dir, monkeypatch, workers, cause=None, dump=dump,
+                            uart="row 1\r\nsum=42\n")
+        assert _classify(run_dir, rows, golden_output="row 1\r\nsum=42\n") == \
+            ["masked"] * 2, workers
+        assert _classify(run_dir, rows, golden_output="row 1\r\nsum=42\n",
+                         golden_streams=None) == ["infrastructure_failure"] * 2, workers

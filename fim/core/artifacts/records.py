@@ -48,7 +48,17 @@ RECORD_VERSION = 2
 #    what a Golden of a given key records is unchanged (the probes never
 #    ran inside the timed Golden, and a Golden keyed without the envelope
 #    never carried one).
-MEASUREMENT_VERSION = 4
+# 5: a gem5 Golden records the bytes of each guest output stream
+#    (expected_output_streams.json, beside expected_output.txt): the D1
+#    UART in simout, and on a package that declares guest_output the SE
+#    program's stdout and stderr, whose text is now expected_output.txt
+#    where version 4 read an empty simout. An undeclared SE Golden reads
+#    gem5's console when the script published no simout. A version 4
+#    Golden has no streams to compare a run's with, so it is measured
+#    again. The Record names this version, not the core release, so it is
+#    what tells a Golden of one measurement from another (created_by only
+#    says which core wrote it).
+MEASUREMENT_VERSION = 5
 
 # Rises when the stack Envelope (golden/<benchmark>/<golden key>/envelopes/
 # <key>/envelope.json, a child of the Golden like a Checkpoint) is measured

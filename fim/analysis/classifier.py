@@ -231,6 +231,15 @@ NO_GUEST_OUTPUT = (
     "infrastructure failure: the run has no guest output of its own to "
     "compare with the golden's (its package writes one, the run left none)")
 
+# Why a run was not compared with a golden that records its guest output
+# otherwise: one of them has the bytes of each guest stream, the other only
+# text (a golden measured before the streams, MEASUREMENT_VERSION 4, or by
+# another package). Their text is not the same output read the same way.
+GOLDEN_STREAMS_MISMATCH = (
+    "infrastructure failure: the run and the golden do not record the guest "
+    "output alike (one has the bytes of each stream, the other only text); "
+    "measure the golden again")
+
 
 def looks_like_simulator_abort(output: str) -> bool:
     """Return True iff `output` contains a known simulator-abort
@@ -627,6 +636,9 @@ class OutcomeClassifier:
         byte in strict mode, else without leading and trailing whitespace. A
         line ending or a byte that does not decode is a difference, and so is
         text that moves from one stream to the other.
+        When only one of the run and the golden has streams (a golden measured
+        before them), nothing is compared: INFRASTRUCTURE_FAILURE, the reason
+        (GOLDEN_STREAMS_MISMATCH) in last_refusal.
 
         Classification follows strict priority order:
         1. TIMEOUT: timed_out flag is True
@@ -823,8 +835,13 @@ class OutcomeClassifier:
             return Outcome.UNKNOWN
 
         # Compare output with golden reference: the streams' bytes when the
-        # run and the golden both have them, else the text.
-        if output_streams is not None and self.golden_streams is not None:
+        # run and the golden both have them, the text when neither has. A
+        # golden that has no streams for a run that has them (or the other
+        # way round) recorded another output, so it decides nothing.
+        if (output_streams is None) != (self.golden_streams is None):
+            self.last_refusal = GOLDEN_STREAMS_MISMATCH
+            return Outcome.INFRASTRUCTURE_FAILURE
+        if output_streams is not None:
             if self._streams_match(tuple(output_streams), self.golden_streams):
                 return Outcome.MASKED
             return Outcome.SDC
