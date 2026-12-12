@@ -112,15 +112,17 @@ def test_consolidate_reads_sdc_details_past_the_default_csv_limit(tmp_path):
         writer.writerow({
             "injection_id": 1, "outcome": "sdc", "sdc_details": detail,
         })
+    from fim.analysis.csv_io import injections_field_limit
     previous = csv.field_size_limit()
-    try:
-        _merged, tally, count = consolidate(str(tmp_path), config={"num_injections": 1})
-        assert count == 1 and tally["sdc"] == 1
-        rows = list(csv.DictReader(open(_merged, newline="")))
-        assert rows[0]["outcome"] == "sdc"
-        assert rows[0]["sdc_details"] == detail
-    finally:
-        csv.field_size_limit(previous)
+    _merged, tally, count = consolidate(str(tmp_path), config={"num_injections": 1})
+    assert count == 1 and tally["sdc"] == 1
+    # consolidate gives the process its limit back; reading the merged
+    # file's long cell takes the same scoped limit.
+    assert csv.field_size_limit() == previous
+    with injections_field_limit(), open(_merged, newline="") as fh:
+        rows = list(csv.DictReader(fh))
+    assert rows[0]["outcome"] == "sdc"
+    assert rows[0]["sdc_details"] == detail
 
 
 def test_consolidate_unreadable_field_stays_one_failed_row(tmp_path, monkeypatch):

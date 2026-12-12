@@ -140,3 +140,26 @@ def test_an_empty_fleet_writes_the_core_schema(tmp_path):
     consolidate(str(fleet), config={"num_injections": 0})
     header, rows = _read(fleet / "injections.csv")
     assert set(_CSV_CORE_COLUMNS) <= set(header) and rows == []
+
+
+@pytest.mark.parametrize("readable", [True, False])
+def test_the_merge_leaves_the_process_csv_limit_as_it_found_it(tmp_path, monkeypatch, readable):
+    """consolidate reads long cells under a raised limit, and gives the
+    process its own limit back afterwards, also when an index is unreadable."""
+    previous = csv.field_size_limit(131072)  # Python's default
+    try:
+        _merge_one(tmp_path, monkeypatch, readable)
+        assert csv.field_size_limit() == 131072
+    finally:
+        csv.field_size_limit(previous)
+
+
+def _merge_one(tmp_path, monkeypatch, readable):
+    fleet = tmp_path / "fleet"
+    d = fleet / "injections" / "1"
+    d.mkdir(parents=True)
+    if readable:
+        (d / "injections.csv").write_text("injection_id,outcome\n1,masked\n")
+    else:
+        _unreadable(d / "injections.csv", monkeypatch)
+    consolidate(str(fleet), config={"num_injections": 1})

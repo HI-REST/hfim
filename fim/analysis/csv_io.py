@@ -11,18 +11,29 @@ long row be read instead of failing the campaign.
 
 import csv
 import sys
-from typing import Optional
+from contextlib import contextmanager
+from typing import Iterator, Optional
 
 # 8 MiB stays under the platform C long, so field_size_limit does not
 # raise OverflowError. A quicksort SDC detail was about 158 KB.
 INJECTIONS_CSV_FIELD_LIMIT = 8 * 1024 * 1024
 
 
-def raise_injections_field_limit(limit: Optional[int] = None) -> int:
-    """Raise the process-wide csv field limit. Returns the previous limit."""
+@contextmanager
+def injections_field_limit(limit: Optional[int] = None) -> Iterator[None]:
+    """Read injections.csv files under a raised csv field limit.
+
+    The limit is process-wide state of the csv module, so it is raised
+    only for the reads inside the block and the caller's limit is given
+    back when the block ends, normally or by an exception.
+    """
     if limit is None:
         limit = INJECTIONS_CSV_FIELD_LIMIT
     try:
-        return csv.field_size_limit(limit)
+        previous = csv.field_size_limit(limit)
     except OverflowError:
-        return csv.field_size_limit(min(limit, sys.maxsize))
+        previous = csv.field_size_limit(min(limit, sys.maxsize))
+    try:
+        yield
+    finally:
+        csv.field_size_limit(previous)
