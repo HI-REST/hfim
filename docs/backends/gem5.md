@@ -136,7 +136,7 @@ fault_model: single_bit_flip
 num_injections: 2000
 ```
 
-The output the classifier compares is the UART text of the image, without the dropped columns, read the same way for the golden run and every injection; an image that prints nothing has an empty output in both. gem5's own console is never part of it. The machine is the board's, as for SE: the Nezha C906 board gives MinorCPU at 1 GHz, a 32 kB 2-way L1I, a 32 kB 4-way L1D and no L2.
+The output the classifier compares is the UART text of the image, without the dropped columns, read the same way for the golden run and every injection; an image that prints nothing has an empty output in both. gem5's own console is never part of it. The script writes that output to `simout` when the run ends: a golden without it is refused, and an injection without it (the script failed after the run, before writing it) is `infrastructure_failure` unless its exit code, a limit, a crash or its observables decide it. The machine is the board's, as for SE: the Nezha C906 board gives MinorCPU at 1 GHz, a 32 kB 2-way L1I, a 32 kB 4-way L1D and no L2.
 
 ## Parameters
 
@@ -339,5 +339,6 @@ A `register` fault on `DerivO3CPU` ends with gem5's message `Program aborted at 
 - A `register` fault on `DerivO3CPU` aborts gem5; use `phys_reg`.
 - No interconnect model: router buffers and network-on-chip state are out of reach.
 - One fault per run. `multi_bit_count` flips several bits in one word, not two separate events.
+- In SE mode the program's output goes to gem5's own console, between gem5's banner, the configuration script's lines and gem5's warnings, which differ from run to run. HFIM reads `detection_string` and `crash_patterns` there but compares no SE output with the golden run: an SE campaign needs `observable_outputs` (or a detection string) to tell `masked` from `sdc`, and without them its rows are `infrastructure_failure`.
 - SDC rates describe the simulated workload and machine. Estimating a silicon error rate requires calibration against physical measurements.
 - The server's distributed workers run QEMU only; a gem5 campaign runs on one machine. `num_workers` above 1 runs several gem5 processes at once on that machine.

@@ -31,9 +31,8 @@ from fim.scripts.run_campaign import CampaignRunner
 
 def _fake_gem5(tmp_path: Path, *, icount_skew: int = 0, mask=None,
                exit_status: int = 0, output: str = "OK", stderr: str = "") -> Path:
-    """A gem5 stand-in: writes stats.txt, injection_report.json and the
-    guest's output (simout, the stream HFIM compares) next to
-    --injection-report; `output` also goes to gem5's console. Like FIMController, the fault lands at the first
+    """A gem5 stand-in: writes stats.txt and injection_report.json next to
+    --injection-report. Like FIMController, the fault lands at the first
     committed instruction at or after the requested one, never before the
     first instruction (1) or the warmup; icount_skew moves it further. The
     report echoes the requested mask (or `mask` when given). A memory fault's
@@ -49,8 +48,6 @@ if report:
     os.makedirs(out, exist_ok=True)
     with open(os.path.join(out, 'stats.txt'), 'w') as fh:
         fh.write('simInsts 20\\n')
-    with open(os.path.join(out, 'simout'), 'w') as fh:
-        fh.write({output!r})
     mask = {mask!r}
     if mask is None:
         mask = int(args['fault-mask'])
@@ -124,10 +121,17 @@ def _campaign(tmp_path, monkeypatch, *, workers: int, fault_target="register",
     return campaign, path
 
 
+# What the guest prints when it detects the fault. The stand-in is gem5 SE,
+# whose guest output is on gem5's console with no stream of its own to
+# compare with the golden's, so a run is judged by this marker (an SE
+# campaign's detection_string), not by comparing its output.
+MARKER = "DMR MISMATCH"
+
+
 def _classify(path, campaign, results):
     runner = CampaignRunner(str(path))
     runner.campaign = campaign
-    runner.classifier = OutcomeClassifier(golden_output="OK")
+    runner.classifier = OutcomeClassifier(golden_output="OK", detection_string=MARKER)
     runner._apply_classification(results)
     return [r.outcome for r in results]
 
@@ -158,12 +162,13 @@ def test_a_fault_with_another_mask_is_rejected(tmp_path, monkeypatch, workers):
 @pytest.mark.parametrize("exit_status", [0, 127], ids=["clean-exit", "teardown-noise"])
 def test_an_agreeing_report_is_a_fault_outcome(tmp_path, monkeypatch,
                                                workers, exit_status):
-    """The control: the same runs with an agreeing report classify as masked
-    (the teardown exit of a completed run is not a crash)."""
+    """The control: the same runs with an agreeing report get the guest's
+    own verdict, detected (the teardown exit of a completed run is not a
+    crash)."""
     campaign, path = _campaign(tmp_path, monkeypatch, workers=workers,
-                               exit_status=exit_status)
+                               exit_status=exit_status, output=MARKER)
     results = campaign._run_gem5_campaign()
-    assert _classify(path, campaign, results) == ["masked"] * 2
+    assert _classify(path, campaign, results) == ["detected"] * 2
 
 
 @pytest.mark.parametrize("evidence", [
@@ -221,9 +226,9 @@ def test_instant_zero_is_checked(tmp_path, monkeypatch, workers):
     """Instant 0 is a request, not a missing one: no fault can land before
     the first instruction, so the report says another instant."""
     campaign, path = _campaign(tmp_path, monkeypatch, workers=workers,
-                               icounts=(0, 5))
+                               icounts=(0, 5), output=MARKER)
     results = campaign._run_gem5_campaign()
-    assert _classify(path, campaign, results) == ["infrastructure_failure", "masked"]
+    assert _classify(path, campaign, results) == ["infrastructure_failure", "detected"]
 
 
 def test_a_report_that_states_no_instant_or_mask_is_rejected():
@@ -349,7 +354,7 @@ def test_an_explicit_instant_zero_is_kept_on_a_memory_row(tmp_path, monkeypatch,
     A memory row that names 0 keeps 0 on every path, so serial and parallel
     reach the same verdict (no fault lands before the first instruction)."""
     campaign, path = _campaign(tmp_path, monkeypatch, workers=workers,
-                               fault_target="memory", icounts=(0, 5),
+                               fault_target="memory", icounts=(0, 5), output=MARKER,
                                extra={"inject_at_instruction": 7,
                                       "memory_access_size": 1,
                                       "target_types": ["memory"],
@@ -358,7 +363,7 @@ def test_an_explicit_instant_zero_is_kept_on_a_memory_row(tmp_path, monkeypatch,
     for fs, addr in zip(campaign.faultlist, ("0x80001000", "0x80001001")):
         fs.target_name = addr
     results = campaign._run_gem5_campaign()
-    assert _classify(path, campaign, results) == ["infrastructure_failure", "masked"]
+    assert _classify(path, campaign, results) == ["infrastructure_failure", "detected"]
     assert "disagrees with the faultlist instruction_count 0" in results[0].error_message
 
 

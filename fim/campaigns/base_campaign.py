@@ -191,6 +191,9 @@ class InjectionResult:
         # of being folded into exit_code/error_message upstream.
         self.crashed: Optional[bool] = None     # backend crash verdict (decide_crash)
         self.completed: Optional[bool] = None   # backend saw the run finish
+        # uart_output is the guest's own stream, comparable with the
+        # golden's (InjectionRun.output_comparable); None: not said.
+        self.output_comparable: Optional[bool] = None
         # The run's integrity verdict (InjectionRun.rejected): set, the
         # fault that ran is not the one this row documents, and the row is
         # an infrastructure failure that no outcome override can change.
@@ -2712,6 +2715,7 @@ class BaseCampaign(ABC):
                 # is rewritten here.
                 result.crashed = injection_run.crashed
                 result.completed = injection_run.completed
+                result.output_comparable = injection_run.output_comparable
 
                 # Attach the ObservableState parsed from FIMController's
                 # state_dump.json (when observable_outputs is configured).
@@ -2854,6 +2858,7 @@ class BaseCampaign(ABC):
                 settle_integrity(result, run.rejected)
                 result.crashed = run.crashed
                 result.completed = run.completed
+                result.output_comparable = run.output_comparable
                 observed = sim.last_observed_state()
                 if observed is not None:
                     result.observed_state = observed

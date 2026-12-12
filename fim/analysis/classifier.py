@@ -224,6 +224,14 @@ def decide_crash(
     return False
 
 
+# Why a run that only the output comparison could judge was not judged: its
+# output is not the guest's own stream (a gem5 SE console, a full-system
+# script that never published the UART).
+NO_GUEST_OUTPUT = (
+    "infrastructure failure: the run has no guest output of its own to "
+    "compare with the golden's (only its simulator console)")
+
+
 def _looks_like_simulator_abort(output: str) -> bool:
     """Return True iff `output` contains a known simulator-abort
     signature. Used by classify() to disambiguate
@@ -572,6 +580,7 @@ class OutcomeClassifier:
 
         self.detection_string = detection_string
         self.golden_output = golden_output
+        self.last_refusal: Optional[str] = None
         self.enable_strict_mode = enable_strict_mode
         self.state_comparator = state_comparator
         self.crash_patterns = list(crash_patterns or [])
@@ -589,9 +598,16 @@ class OutcomeClassifier:
         exit_code: Optional[int] = None,
         observed_state: Optional["ObservableState"] = None,
         completed: Optional[bool] = None,
+        output_comparable: Optional[bool] = None,
     ) -> Outcome:
         """
         Classify a fault injection outcome.
+
+        output_comparable False: `output` is not the guest's own stream
+        (InjectionRun.output_comparable), so it is read for markers but
+        never compared with the golden's; a run that only that comparison
+        could judge is not judged (INFRASTRUCTURE_FAILURE, the reason in
+        last_refusal).
 
         Classification follows strict priority order:
         1. TIMEOUT: timed_out flag is True
@@ -652,6 +668,7 @@ class OutcomeClassifier:
         # the previous row's state_match.
         self._last_sdc_details = None
         self._last_observed_state = None
+        self.last_refusal = None
 
         # Before everything: an injection the integrity check rejected
         # (another instruction, another mask) measured a fault this row
@@ -774,7 +791,10 @@ class OutcomeClassifier:
                 self._last_sdc_details = None
                 return Outcome.INFRASTRUCTURE_FAILURE
 
-        # UART-based comparison
+        # UART-based comparison: only of the guest's own output stream.
+        if output_comparable is False:
+            self.last_refusal = NO_GUEST_OUTPUT
+            return Outcome.INFRASTRUCTURE_FAILURE
         if self.golden_output is None:
             # Cannot distinguish SDC from MASKED without golden output or state
             # If we reached here, execution completed without timeout/crash/detection
@@ -899,10 +919,14 @@ class OutcomeClassifier:
                     exit_code=exit_code,
                     observed_state=observed_state,
                     completed=completed,
+                    output_comparable=getattr(result, 'output_comparable', None),
                 )
 
                 # Update result object
                 result.outcome = outcome.value
+                if self.last_refusal:
+                    result.error_message = "; ".join(
+                        m for m in (self.last_refusal, result.error_message) if m)
 
                 # Set state_match if state comparison was performed
                 # The classify() method stores the last comparison result
