@@ -71,7 +71,7 @@ One row per injection, sorted by `injection_id`. The header is the union of ever
 | `hit_instance` | all | `breakpoint` mode: which execution of the drawn address the fault fired on, 0 = first. `0` in other modes |
 | `actual_pc` | QEMU | address where execution stopped. QEMU honours a pending stop only at the end of a translation block, so in a tight loop it can differ from the requested point. Empty for a backend that reports no stop address |
 | `outcome` | classifier | `masked`, `sdc`, `detected`, `crash`, `timeout`, or one of the [other outcomes](#other-outcome-values) |
-| `execution_time` | all | wall-clock seconds of the run, or of the failed attempt; `0.000` for an injection that never started |
+| `execution_time` | all | wall-clock seconds of the run, or of the failed attempt (also the injection running when a lifecycle abort stopped the campaign); `0.000` for an injection that never started |
 | `exit_code` | all | the program's exit code; empty when the run did not end (timeout, crash pattern) |
 | `timed_out` | all | `True` when the run was stopped by a time or instruction limit |
 | `hang_cutoff` | QEMU | `True` when the instruction limit (`hang_icount_factor`) stopped the run, `False` otherwise |
@@ -93,6 +93,7 @@ One row per injection, sorted by `injection_id`. The header is the union of ever
 | `set` | gem5 | cache set index |
 | `way` | gem5 | cache way index |
 | `block_offset` | gem5 | byte offset in the cache line |
+| `cache_set`, `cache_way`, `cache_byte`, `cache_valid_pick` | gem5 | the planned cache cell of an `infrastructure_failure` row of a cache fault, so the row replays the same fault; blank when the cell was left to gem5. Absent from a campaign with no such row |
 | `cache_ecc_corrected` | gem5 | `True` when the cache ECC model undid the fault |
 | `cache_ecc_detected_bits` | gem5 | number of flipped bits the ECC model saw when it detected but did not correct |
 | `cache_ecc_engaged` | gem5 | `True` when the faulty line was read while the fault was present |

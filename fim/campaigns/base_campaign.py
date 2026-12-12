@@ -205,6 +205,12 @@ class InjectionResult:
         self.set: Optional[int] = None  # cache set index
         self.way: Optional[int] = None  # cache way index
         self.block_offset: Optional[int] = None  # byte offset within cache line
+        # The planned cell of a cache fault (CACHE_CELL_KEYS) on a row whose
+        # injection did not complete, so the row replays the same fault.
+        self.cache_set: Optional[int] = None
+        self.cache_way: Optional[int] = None
+        self.cache_byte: Optional[int] = None
+        self.cache_valid_pick: Optional[int] = None
         # DRAMsim3 per-access energy (populated only when mem_backend=dramsim3)
         self.dram_energy_J: Optional[float] = None
         # McPAT power/area (populated by post-processor on gem5 campaigns)
@@ -316,6 +322,11 @@ class InjectionResult:
             'set': self.set if self.set is not None else '',
             'way': self.way if self.way is not None else '',
             'block_offset': self.block_offset if self.block_offset is not None else '',
+            # The planned cell of a cache fault, as the faultlist CSV reads it
+            # back. Blank on every other row; the writers drop a column that
+            # is blank in every row.
+            **{key: getattr(self, key) if getattr(self, key) is not None else ''
+               for key in CACHE_CELL_KEYS},
             # DRAMsim3 per-access energy
             'dram_energy_J': self.dram_energy_J if self.dram_energy_J is not None else '',
             # McPAT power/area
@@ -380,6 +391,14 @@ def injection_core(config: Dict[str, Any], drawn: Optional[int]) -> int:
 
 # The FaultSpec keys naming the cache cell of a fault.
 CACHE_CELL_KEYS = ('cache_set', 'cache_way', 'cache_byte', 'cache_valid_pick')
+
+
+def _aborted_row_message(current: bool, error: Exception) -> str:
+    """The error_message of a row a lifecycle abort closes: the injection
+    that was running when the companion died, or one that never started."""
+    if current:
+        return f"campaign aborted during this injection: {error}"
+    return f"not run (campaign aborted: {error})"
 
 
 class FaultSpec:
@@ -1924,8 +1943,10 @@ class BaseCampaign(ABC):
                         rid = rest.index + 1
                         if rid >= injection_id:
                             r = self._create_error_result(
-                                rid, f"not run (campaign aborted: {e})",
-                                outcome='infrastructure_failure', fault_spec=rest)
+                                rid, _aborted_row_message(rid == injection_id, e),
+                                outcome='infrastructure_failure', fault_spec=rest,
+                                elapsed_s=(time.time() - attempt_started
+                                           if rid == injection_id else 0.0))
                             self.results.append(r)
                     break
 
@@ -2761,8 +2782,10 @@ class BaseCampaign(ABC):
                     rid = rest.index + 1
                     if rid >= injection_id:
                         self.results.append(self._create_error_result(
-                            rid, f"not run (campaign aborted: {e})",
-                            outcome='infrastructure_failure', fault_spec=rest))
+                            rid, _aborted_row_message(rid == injection_id, e),
+                            outcome='infrastructure_failure', fault_spec=rest,
+                            elapsed_s=(time.time() - attempt_started
+                                       if rid == injection_id else 0.0)))
                 break
             except Exception as exc:
                 if self.results_plan.continue_on_error:
@@ -3549,7 +3572,7 @@ class BaseCampaign(ABC):
                             self._cleanup_injection()
                             return self._create_error_result(
                                 injection_id, 'hooks.injection_start failed',
-                                outcome='infrastructure_failure',
+                                outcome='infrastructure_failure', fault_spec=fault_spec,
                                 elapsed_s=time.time() - start_time)
                     if self.lifecycle.coproc is not None:
                         if not self.lifecycle.injection_begin(
@@ -3834,6 +3857,8 @@ class BaseCampaign(ABC):
             )
             if fault_spec.target_core is not None:
                 result.target_core = fault_spec.target_core
+            for key in CACHE_CELL_KEYS:
+                setattr(result, key, getattr(fault_spec, key, None))
         else:
             result = InjectionResult(
                 injection_id=injection_id,

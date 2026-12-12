@@ -30,7 +30,8 @@ from typing import List, Dict, Any, Optional, Tuple
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from fim.campaigns import RegisterCampaign, MemoryCampaign
-from fim.campaigns.base_campaign import BaseCampaign, CampaignExecutionError, CampaignSetupError
+from fim.campaigns.base_campaign import (BaseCampaign, CampaignExecutionError, CampaignSetupError,
+                                         _aborted_row_message)
 from fim.campaigns.campaign_view import campaign_spec
 from fim.analysis import OutcomeClassifier, GoldenComparator, StateComparator
 from fim.analysis.classifier import CORE_OUTCOME_ORDER
@@ -254,8 +255,10 @@ class CampaignRunner:
                             rid = rest.index + 1
                             if rid >= injection_id:
                                 results.append(self.campaign._create_error_result(
-                                    rid, f"not run (campaign aborted: {e})",
-                                    outcome='infrastructure_failure', fault_spec=rest))
+                                    rid, _aborted_row_message(rid == injection_id, e),
+                                    outcome='infrastructure_failure', fault_spec=rest,
+                                    elapsed_s=(time.time() - attempt_started
+                                               if rid == injection_id else 0.0)))
                         break
                     except Exception as e:
                         if results_spec(self.config).continue_on_error:
