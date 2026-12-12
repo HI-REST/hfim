@@ -5049,7 +5049,21 @@ class BaseCampaign(ABC):
                 "icount trigger: QMP pause took %.0f ms",
                 (time.time() - _pause_t0) * 1000.0)
         except Exception as e:
+            # A QMP connection that drops mid-stop is usually QEMU exiting;
+            # give the process a moment to be reaped before asking.
             exited, exit_code = self.qemu.get_exit_status()
+            deadline = time.time() + 2.0
+            while not exited and time.time() < deadline:
+                time.sleep(0.05)
+                exited, exit_code = self.qemu.get_exit_status()
+            if exited and trigger_path == getattr(self, '_pc_trigger_path', None):
+                # The plugin held the hart that took the drawn hit, yet the
+                # machine ran to its end: another hart went on past the hit
+                # while the pause was on its way. That stop is off target.
+                raise CampaignExecutionError(
+                    f"infrastructure failure: stop off target at {what}: the "
+                    f"machine ran on and exited (code={exit_code}) before the "
+                    f"pause took effect")
             if exited:
                 raise CampaignExecutionError(
                     f"Program exited (code={exit_code}) between trigger and pause"
