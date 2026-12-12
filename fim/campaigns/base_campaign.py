@@ -1555,7 +1555,7 @@ class BaseCampaign(ABC):
             f"hang_icount_factor: {self.clock.hang_icount_factor}: gem5_platform "
             f"{platform!r} on hfim-sim-gem5 {package or '(unknown)'} cannot stop a "
             f"run at an instruction budget "
-            f"(hfim-sim-gem5 23.3.0 or newer can); pin a newer package or remove "
+            f"(hfim-sim-gem5 23.5.0 or newer can); pin a newer package or remove "
             f"hang_icount_factor")
 
     def _resolve_hang_icount(self) -> None:

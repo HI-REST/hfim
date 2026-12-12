@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
 # SPDX-License-Identifier: MIT
 
-"""gem5 full-system single-run images (hfim-sim-gem5 >= 23.3.0,
+"""gem5 full-system single-run images (hfim-sim-gem5 >= 23.5.0,
 --stop-at-fim-exit): what the core reads from a run that stopped at
 fim_exit, from a hang, and from a cache flip still in the array.
 
@@ -371,10 +371,11 @@ def test_the_budget_needs_a_full_system_platform_and_a_capable_package(tmp_path)
         return gem5_launch(config).enforces_instruction_budget
 
     assert not enforces("")                          # SE, Ruby: --max-ticks only
-    assert not enforces("se", pkg("23.3.0"))
-    assert enforces("d1", pkg("23.3.0"))
-    assert enforces("d1", pkg("23.4.1"))
+    assert not enforces("se", pkg("23.5.0"))
+    assert enforces("d1", pkg("23.5.0"))
+    assert enforces("d1", pkg("23.6.1"))
     assert not enforces("d1", pkg("23.2.0"))
+    assert not enforces("d1", pkg("23.4.0"))   # --fault-size, before the budget
     # An explicit gem5 path names no version and is taken at its word.
     assert enforces("d1")
 
@@ -554,7 +555,7 @@ def test_the_configuration_check_takes_the_factor_on_a_full_system_platform():
     assert not C.enforces_instruction_budget_for({"gem5_platform": "se"})
     assert C.enforces_instruction_budget_for({"gem5_platform": "d1"})
     assert C.enforces_instruction_budget_for(
-        {"gem5_platform": "d1", "simulator": "hfim-sim-gem5@23.3.0"})
+        {"gem5_platform": "d1", "simulator": "hfim-sim-gem5@23.5.0"})
     assert not C.enforces_instruction_budget_for(
         {"gem5_platform": "d1", "simulator": "hfim-sim-gem5@23.2.0"})
     assert C.enforces_instruction_budget_for(
@@ -707,7 +708,7 @@ def test_a_ruby_run_on_a_platform_takes_no_budget(tmp_path):
     launch decides it: the backend, a ruby_ target or a Ruby binary."""
     from fim.core.gem5_launch import gem5_launch
     from fim.core.gem5_simulator import Gem5SimulatorController as C
-    d1 = {"gem5_platform": "d1", "simulator": "hfim-sim-gem5@23.3.0"}
+    d1 = {"gem5_platform": "d1", "simulator": "hfim-sim-gem5@23.5.0"}
     for ruby in ({"simulator_backend": "gem5-ruby"}, {"fault_target": "ruby_mshr"},
                  {"gem5_binary": "/x/build/RISCV_MESI_Two_Level/gem5.opt"}):
         assert not C.enforces_instruction_budget_for({**d1, **ruby}), ruby
@@ -727,9 +728,10 @@ def test_a_ruby_run_on_a_platform_takes_no_budget(tmp_path):
 
 def test_a_pin_is_read_by_its_package_name_in_any_spelling():
     from fim.core.gem5_simulator import Gem5SimulatorController as C
-    for ref in ("gem5@23.2.0", "HFIM-SIM-GEM5@23.2.0", " hfim-sim-gem5@23.2.0"):
+    for ref in ("gem5@23.2.0", "HFIM-SIM-GEM5@23.2.0", " hfim-sim-gem5@23.2.0",
+                "gem5@23.4.0"):
         assert not C.enforces_instruction_budget_for(
             {"gem5_platform": "d1", "simulator": ref}), ref
-    for ref in ("gem5@23.3.0", "Gem5@23.3.0", "gem5"):
+    for ref in ("gem5@23.5.0", "Gem5@23.5.0", "gem5"):
         assert C.enforces_instruction_budget_for(
             {"gem5_platform": "d1", "simulator": ref}), ref

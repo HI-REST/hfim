@@ -680,7 +680,7 @@ def populate_result_from_m5out(
 
 
 def parse_resident_cache_fault(m5out_dir: str) -> Dict[str, Any]:
-    """The state dump's cache_fault block (hfim-sim-gem5 >= 23.3.0, an
+    """The state dump's cache_fault block (hfim-sim-gem5 >= 23.5.0, an
     in-place cache flip on a full-system platform): whether the flipped
     bit is still in the array where the run stopped (fim_exit), and
     whether its line is dirty there. {} when the dump has no such block.
