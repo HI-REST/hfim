@@ -800,7 +800,7 @@ class OVPSimulatorController(SimulatorController):
         try:
             check_fault_mask(faulty_value, 8 * int(size), memory_fault_width(size))
         except FaultWidthError as e:
-            raise OVPSetupError(f"memory fault not staged: {e}")
+            raise OVPSetupError(f"memory fault not staged (infrastructure failure): {e}")
         lo, rsize = self._ram
         if int(address) < lo or int(address) + int(size) > lo + rsize:
             raise OVPSetupError(f"0x{int(address):x}+{size} is outside the board's RAM")
