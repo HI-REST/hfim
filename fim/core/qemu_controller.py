@@ -755,15 +755,26 @@ class QEMUController:
         # succeeds and the socket closes with nothing on it. Treating that
         # as a failed attempt rather than a fatal error is what makes the
         # retry cover the case it exists for.
+        #
+        # The whole wait has one deadline: every retry's pause plus one
+        # connect budget. A greeting must arrive whole within the connect
+        # budget, however it is split, and the receive polls our child, so
+        # a peer that holds the port and dribbles bytes (another QEMU, a
+        # stale proxy) cannot keep a launch that has died waiting.
         greeting = None
         from fim.core.qemu_launch import qmp_retries
         max_retries = qmp_retries()
+        ready_by = time.monotonic() + max_retries * 0.2 + self.QMP_CONNECT_TIMEOUT
         for attempt in range(max_retries):
             try:
                 self._qmp_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                 self._qmp_socket.settimeout(self.QMP_CONNECT_TIMEOUT)
                 self._qmp_socket.connect(("127.0.0.1", self.qmp_port))
-                greeting = self._qmp_receive()
+                self._qmp_buffer = b""
+                greeting = self._qmp_receive(
+                    timeout=max(0.0, min(self.QMP_CONNECT_TIMEOUT,
+                                         ready_by - time.monotonic())),
+                    child=self._process)
                 if "QMP" not in greeting:
                     raise QMPError(f"Invalid QMP greeting: {greeting}")
                 break
@@ -781,9 +792,9 @@ class QEMUController:
                         f"QEMU process exited immediately with code "
                         f"{self._process.returncode} (QMP port {self.qmp_port})"
                         f"\nstderr: {err!r}") from e
-                if attempt == max_retries - 1:
+                if attempt == max_retries - 1 or time.monotonic() >= ready_by:
                     raise QMPError(
-                        f"QMP did not answer after {max_retries} attempts") from e
+                        f"QMP did not answer after {attempt + 1} attempts") from e
                 time.sleep(0.2)
 
         # Execute qmp_capabilities command
@@ -822,12 +833,16 @@ class QEMUController:
                 f"QEMU exited with code {self._process.returncode} while "
                 f"starting (QMP port {self.qmp_port})")
 
-    def _qmp_receive(self, timeout: float = 10.0) -> Dict[str, Any]:
+    def _qmp_receive(self, timeout: float = 10.0,
+                     child: Optional[subprocess.Popen] = None) -> Dict[str, Any]:
         """
         Receive and parse a QMP response.
 
         Args:
-            timeout: Seconds to wait for data (default 10s).
+            timeout: Seconds the whole message may take to arrive, however
+                many pieces it comes in (default 10s).
+            child: A process that must stay alive while this waits (the
+                QEMU being started); its exit ends the wait at once.
 
         Returns:
             Parsed JSON response as dictionary.
@@ -840,12 +855,21 @@ class QEMUController:
 
         import select
 
+        deadline = time.monotonic() + timeout
         try:
             # Check buffer first for leftover data from previous recv
             while b'\n' not in self._qmp_buffer:
-                ready, _, _ = select.select([self._qmp_socket], [], [], timeout)
-                if not ready:
+                if child is not None and child.poll() is not None:
+                    raise QMPError(
+                        f"QEMU exited with code {child.returncode} while "
+                        f"waiting for QMP")
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
                     raise QMPError("timed out")
+                wait = min(remaining, 0.1) if child is not None else remaining
+                ready, _, _ = select.select([self._qmp_socket], [], [], wait)
+                if not ready:
+                    continue
                 chunk = self._qmp_socket.recv(4096)
                 if not chunk:
                     raise QMPError("QMP socket closed unexpectedly")

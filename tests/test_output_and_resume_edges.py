@@ -151,3 +151,133 @@ def test_output_that_could_not_be_read_to_its_end_is_an_infrastructure_failure(c
     campaign.qemu.get_uart_output.return_value = "ready\n"
     with pytest.raises(CampaignExecutionError, match="infrastructure failure"):
         campaign._final_uart_output("ready\n")
+
+
+# -- QMP readiness ------------------------------------------------------------
+
+def test_a_qmp_message_has_one_deadline_however_it_is_split(tmp_path):
+    elf = tmp_path / "bench.elf"
+    elf.write_bytes(b"\x7fELF")
+    q = QEMUController(elf_path=str(elf), qemu_binary=sys.executable)
+    reader, writer = socket.socketpair()
+    q._qmp_socket = reader
+
+    def reply():
+        try:
+            for octet in b'{"QMP":{}}\n':
+                writer.sendall(bytes([octet]))
+                time.sleep(.035)
+        except OSError:
+            pass
+
+    send = threading.Thread(target=reply, daemon=True)
+    send.start()
+    try:
+        start = time.monotonic()
+        try:
+            q._qmp_receive(timeout=.10)
+        except Exception:
+            pass
+        elapsed = time.monotonic() - start
+        assert elapsed < .22, f"receive with a 100 ms timeout took {elapsed:.3f}s"
+    finally:
+        reader.close()
+        writer.close()
+        send.join(1)
+
+
+def test_a_dead_launch_fails_while_another_peer_drips_a_greeting(tmp_path):
+    """The port is held by some other peer that keeps the connection alive
+    with an incomplete greeting; our own QEMU dies. The start fails at once
+    instead of waiting on the peer."""
+    elf = tmp_path / "guest.elf"
+    elf.write_bytes(b"\x7fELF")
+    child = tmp_path / "qemu-system-riscv64"
+    child.write_text(f"#!{sys.executable}\nimport sys,time\ntime.sleep(.08)\nsys.exit(3)\n")
+    child.chmod(0o755)
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    listener.settimeout(.2)
+    ctrl = QEMUController(elf_path=str(elf), qemu_binary=str(child),
+                          qmp_port=listener.getsockname()[1])
+    release, finished, errors = threading.Event(), threading.Event(), []
+
+    def peer():
+        while not release.is_set():
+            try:
+                conn, _ = listener.accept()
+                break
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+        else:
+            return
+        with conn:
+            while not release.is_set():
+                try:
+                    conn.sendall(b" ")
+                except OSError:
+                    break
+                release.wait(.04)
+
+    def launch():
+        try:
+            ctrl.start()
+        except Exception as exc:
+            errors.append(str(exc))
+        finally:
+            finished.set()
+
+    threading.Thread(target=peer, daemon=True).start()
+    threading.Thread(target=launch, daemon=True).start()
+    try:
+        assert finished.wait(1.3) and errors, "start() still waiting on an unrelated peer"
+        assert "code 3" in errors[0]
+    finally:
+        release.set()
+        listener.close()
+        ctrl.stop()
+
+
+def test_a_dribbled_greeting_notices_a_child_that_already_exited(tmp_path):
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+    stop = threading.Event()
+
+    def serve():
+        conn, _ = srv.accept()
+        while not stop.is_set():
+            try:
+                conn.send(b"{")
+            except OSError:
+                return
+            if stop.wait(0.4):
+                return
+
+    threading.Thread(target=serve, daemon=True).start()
+    elf = tmp_path / "p.elf"
+    elf.write_bytes(b"\x7fELF")
+    c = QEMUController(elf_path=str(elf), qemu_binary=sys.executable,
+                       qmp_port=srv.getsockname()[1])
+    c._process = subprocess.Popen([sys.executable, "-c", "pass"])
+    c._process.wait(timeout=5)
+    c._stderr_lines = []
+    box = {}
+
+    def run():
+        try:
+            c._connect_qmp()
+            box["done"] = "returned"
+        except Exception as e:
+            box["done"] = type(e).__name__ + ": " + str(e)
+
+    th = threading.Thread(target=run, daemon=True)
+    th.start()
+    th.join(3.0)
+    stop.set()
+    srv.close()
+    assert not th.is_alive(), "still receiving the greeting of a peer that is not ours"
+    assert "exited" in box["done"]
