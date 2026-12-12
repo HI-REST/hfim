@@ -888,6 +888,7 @@ class BaseCampaign(ABC):
                                       elf_path=self.elf_path)
             self._sim_controller.setup(sim_config)
             self._check_simulator(getattr(self._sim_controller, "simulator", None))
+            self._check_instruction_budget()
             # What runs, for provenance: the package, and the machine gem5
             # builds with who chose each part of it, as the
             # QEMU path records its machine and CPU.
@@ -1510,7 +1511,9 @@ class BaseCampaign(ABC):
             made checkpoint-relative in _start_qemu_for_injection like
             target_icount). Requires injection_mode == icount (config validation
             enforces this).
-          - gem5: passed as --max-insts (see gem5 controller); native cutoff.
+          - gem5: passed as --max-insts (see gem5 controller); native cutoff,
+            on a full-system platform only. A backend that cannot enforce
+            it is refused at setup (_check_instruction_budget).
         Requires a known golden total_instructions; if it is 0 (golden never
         recorded an icount, e.g. timer mode on QEMU) the factor cannot be
         resolved and we warn + leave the cutoff disabled rather than guess.
@@ -1806,6 +1809,19 @@ class BaseCampaign(ABC):
         if rc is None:
             rc = self.__dict__["_run_context"] = RunContext()
         return rc
+
+    def _check_instruction_budget(self) -> None:
+        """Refuse hang_icount_factor on a backend that cannot stop a run at
+        an instruction budget, instead of running without the cutoff."""
+        factor = self.clock.hang_icount_factor
+        if factor is None or getattr(self._sim_controller, "enforces_instruction_budget", False):
+            return
+        raise CampaignSetupError(
+            f"hang_icount_factor: {factor} needs a backend that stops a run at "
+            f"an instruction budget (QEMU in icount mode, OVP, or a gem5 "
+            f"full-system platform set by gem5_platform). This "
+            f"{self.campaign_spec.backend} campaign would run without the "
+            f"cutoff. Remove hang_icount_factor; timeout still bounds every run.")
 
     def _check_simulator(self, simulator) -> None:
         """Refuse a campaign the resolved simulator package cannot run,
