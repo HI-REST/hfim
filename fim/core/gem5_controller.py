@@ -70,6 +70,8 @@ EXIT_CAUSE_UNKNOWN = "unknown"
 # (hfim-sim-gem5 >= 23.3.0, --stop-at-fim-exit); a0 there, in the state
 # dump's fim_exit_a0, is the image's exit code.
 EXIT_CAUSE_FIM_EXIT = "fim_exit"
+# The gem5_args flag of a single-run campaign.
+SINGLE_RUN_FLAG = "--stop-at-fim-exit"
 # The run hit a simulation limit before it ended: the instruction budget
 # (--max-insts, hang_icount_factor; a full-system script also reports a
 # run that stopped committing this way) or --max-ticks. It never reached
@@ -212,6 +214,9 @@ class GEM5Controller:
         self._package_env = dict(docker_env or {})
         self.extra_args = list(extra_args or [])
         self.gem5_platform = "" if gem5_platform == "se" else (gem5_platform or "")
+        # A single-run image (init, fim_init, test, fim_exit(code)) runs
+        # to the first commit of fim_exit; its exit code is a0 there.
+        self.single_run = SINGLE_RUN_FLAG in self.extra_args
         self.nvmain_config = nvmain_config
         self._docker_image = ""  # set by _detect_execution_mode if MODE_DOCKER_HOSTBIN
 
@@ -848,6 +853,11 @@ class GEM5Controller:
         if hang_max_insts > 0:
             extra_args.append(f"--max-insts={hang_max_insts}")
 
+        # A single-run image's verdict is a0 at fim_exit, which only the
+        # state dump carries: ask for it whether or not the campaign
+        # observes any variable.
+        if self.single_run:
+            state_dump = True
         if state_dump:
             state_dump_path = os.path.join(output_dir, "state_dump.json")
             extra_args.append(f"--state-dump={state_dump_path}")
@@ -1040,11 +1050,16 @@ class GEM5Controller:
         # there (1 = the benchmark detected an error), as QEMU reads it at
         # the fim_exit breakpoint, not gem5's process status.
         fim_exit_a0 = None
+        missing_a0 = False
         if exit_cause == EXIT_CAUSE_FIM_EXIT and state_dump:
             fim_exit_a0 = self._read_fim_exit_a0(
                 os.path.join(output_dir, "state_dump.json"))
             if fim_exit_a0 is not None:
                 exit_code = fim_exit_a0
+            # Stopped at fim_exit with no exit code read: nothing says
+            # whether the image detected an error, so the run is not
+            # compared (an infrastructure failure, below).
+            missing_a0 = self.single_run and fim_exit_a0 is None
         # A run is "completed" when gem5's natural stats-dump fired AND the
         # FIMController wrote its injection report. Both artifacts are
         # written BEFORE the Py_FinalizeEx teardown segfault that gem5 v23
@@ -1079,6 +1094,11 @@ class GEM5Controller:
         # infrastructure-failure marker.
         if error_message:
             pass
+        elif missing_a0 and report:
+            crashed = False
+            error_message = (
+                "infrastructure failure: the run stopped at fim_exit but its "
+                "state dump holds no fim_exit_a0, the image's exit code")
         elif not timed_out and not report:
             error_message = self._no_report_message(
                 crashed, (result.stderr or "")[:500] if result else "")

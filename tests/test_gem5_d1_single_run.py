@@ -20,14 +20,20 @@ from fim.core.gem5_controller import FaultSpec, GEM5Controller
 from fim.core.gem5_producers import parse_resident_cache_fault
 
 
-def _run(tmp_path, stdout, dump=None, report=True, returncode=0, uart="", **kwargs):
-    """run_injection against a fake gem5 that leaves the given artifacts."""
+def _run(tmp_path, stdout, dump=None, report=True, returncode=0, uart="",
+         single_run=True, **kwargs):
+    """run_injection of a single-run D1 campaign against a fake gem5 that
+    leaves the given artifacts."""
     controller = GEM5Controller(gem5_binary=str(tmp_path / "gem5.opt"),
                                 inject_config="/tmp/fim_inject_d1.py",
+                                gem5_platform="d1" if single_run else "",
+                                extra_args=["--stop-at-fim-exit"] if single_run else [],
                                 memory_size="256MB", timeout_seconds=60)
+    seen = {}
     out = tmp_path / "injection_0001"
 
     def fake(self, config_script, outdir, extra_args, timeout, volume_mounts=None):
+        seen["args"] = list(extra_args)
         out.mkdir(parents=True, exist_ok=True)
         (out / "stats.txt").write_text("simInsts 1000 # n\n")
         (out / "simout").write_text(uart)  # the image's UART
@@ -42,10 +48,13 @@ def _run(tmp_path, stdout, dump=None, report=True, returncode=0, uart="", **kwar
 
     spec = FaultSpec(target_type="cache", target_name="l1d", fault_mask=1, fault_model="bit_flip",
                      instruction_count=10)
+    kwargs.setdefault("state_dump", True)
     with patch.object(GEM5Controller, "_run_subprocess", fake):
-        return controller.run_injection(
+        run = controller.run_injection(
             benchmark_elf="/tmp/elf", checkpoint_dir="", fault_spec=spec,
-            output_dir=str(out), state_dump=True, **kwargs)
+            output_dir=str(out), **kwargs)
+    run.args = seen.get("args", [])
+    return run
 
 
 def test_the_exit_code_is_a0_at_fim_exit(tmp_path):
@@ -62,6 +71,27 @@ def test_a_clean_exit_is_code_zero_whatever_gem5_returned(tmp_path):
     assert not run.crashed and run.error_message is None
 
 
+def test_a_single_run_reads_a0_without_observable_variables(tmp_path):
+    """The campaign asks for no state dump (no observable_vars): a
+    single-run injection still requests one, so fim_exit(1) is detected."""
+    run = _run(tmp_path, "FIM_EXIT_CAUSE: fim_exit\n", uart="done\n",
+               dump={"fim_exit_a0": 1}, state_dump=False)
+    assert any(a.startswith("--state-dump=") for a in run.args)
+    assert run.exit_code == 1 and not run.crashed
+
+
+def test_fim_exit_without_its_exit_code_is_not_compared(tmp_path):
+    from fim.analysis.classifier import OutcomeClassifier
+    for dump in ({"fim_exit_a0": None}, {}):
+        run = _run(tmp_path, "FIM_EXIT_CAUSE: fim_exit\n", uart="done\n", dump=dump)
+        assert run.error_message.startswith("infrastructure failure"), dump
+        outcome = OutcomeClassifier(golden_output="done\n").classify(
+            output=run.output, timed_out=run.timed_out, crashed=run.crashed,
+            error_message=run.error_message, exit_code=run.exit_code,
+            completed=run.completed)
+        assert outcome == Outcome.INFRASTRUCTURE_FAILURE
+
+
 def test_fim_exit_above_one_is_a_crash(tmp_path):
     run = _run(tmp_path, "FIM_EXIT_CAUSE: fim_exit\n", dump={"fim_exit_a0": 2})
     assert run.exit_code == 2 and run.crashed
@@ -70,7 +100,8 @@ def test_fim_exit_above_one_is_a_crash(tmp_path):
 def test_a0_is_read_only_when_the_run_stopped_at_fim_exit(tmp_path):
     # An SE run's dump carries a0 as well; its exit code stays gem5's.
     run = _run(tmp_path, "Exiting @ tick 5 because exiting with last active "
-               "thread context\n", dump={"fim_exit_a0": 1}, returncode=0)
+               "thread context\n", dump={"fim_exit_a0": 1}, returncode=0,
+               single_run=False)
     assert run.exit_code == 0
 
 
