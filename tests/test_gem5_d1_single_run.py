@@ -1006,7 +1006,13 @@ def test_the_launch_takes_the_packages_guest_output():
                 {"option": "guest-output", "files": ["a"]},
                 {"option": "--guest-output", "files": "a"},
                 {"option": "--guest-output", "files": [1]},
-                {"option": "--guest-output", "files": []}):
+                {"option": "--guest-output", "files": []},
+                None, "", 0, [], {"option": "--", "files": ["a"]},
+                {"option": "--guest-output", "files": {}},
+                {"option": "--guest-output", "files": ["a", "a"]},
+                {"option": "--guest-output", "files": ["."]},
+                {"option": "--guest-output", "files": [".."]},
+                {"option": "--guest-output", "files": ["sub/a"]}):
         with pytest.raises(ValueError, match="guest_output"):
             _guest_output(SimpleNamespace(name="x", raw={"guest_output": bad}))
 
