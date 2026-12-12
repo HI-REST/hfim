@@ -80,7 +80,7 @@ A campaign without any of these is rejected before it runs.
 
 A `register` campaign also needs `target_registers` or `auto_registers: true`. A `memory` campaign also needs `target_symbol`, `section`, or `memory_start` and `memory_end`.
 
-`target_types: [register]` is the list form of `fault: register` and is accepted in its place. Setting both to different values is rejected.
+`target_types: [register]` is the list form of `fault: register` and is accepted in its place. If both are set to different values, `fault` wins and `target_types` is replaced by it. Setting `fault` and its internal name `fault_target` to different values is rejected.
 
 ## Seed and number of injections
 

@@ -7,6 +7,7 @@ Tests for campaign configuration loading and validation.
 
 import os
 import tempfile
+from pathlib import Path
 import pytest
 import yaml
 
@@ -1555,3 +1556,36 @@ class TestResultsBlockKeys:
     def test_an_annotation_inside_results_is_kept(self, tmp_path):
         out = load_config(self._cfg(tmp_path, {"x_note": "kept for people"}))
         assert out["results"]["x_note"] == "kept for people"
+
+
+class TestFaultAndTargetTypesPrecedence:
+    """`fault` and its list form `target_types` set to different values:
+    `fault` decides (the generated key reference says so), while `fault`
+    against a different `fault_target` is refused. The manual describes
+    the same rules."""
+
+    def _cfg(self, tmp_path, **extra):
+        cfg = {"campaign_name": "t", "benchmark": "b", "seed": 1,
+               "num_injections": 1, "timeout": 60,
+               "fault_model": "single_bit_flip", "target_registers": ["x10"]}
+        cfg.update(extra)
+        path = tmp_path / "c.yaml"
+        path.write_text(yaml.safe_dump(cfg))
+        return str(path)
+
+    def test_fault_wins_over_a_different_target_types(self, tmp_path):
+        out = load_config(self._cfg(tmp_path, fault="register", target_types=["memory"]))
+        assert out["fault_target"] == "register"
+        assert out["target_types"] == ["register"]
+
+    def test_fault_against_a_different_fault_target_is_refused(self, tmp_path):
+        with pytest.raises(ConfigValidationError, match="conflicts with"):
+            load_config(self._cfg(tmp_path, fault="register", fault_target="memory"))
+
+    def test_the_manual_states_the_same_precedence(self):
+        manual = (Path(__file__).resolve().parent.parent
+                  / "docs" / "manual" / "campaign-configuration.md").read_text()
+        sentence = next(s for s in manual.split("\n")
+                        if s.startswith("`target_types: [register]`"))
+        assert "`fault` wins" in sentence
+        assert "`fault_target`" in sentence
