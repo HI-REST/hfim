@@ -137,10 +137,12 @@ def cpu_origin(config: Mapping[str, Any]) -> str:
 
 def _extra_args(config: Mapping[str, Any]) -> Tuple[str, ...]:
     """The board's own clock arguments (board.yaml emulation.timing), then
-    the config's qemu_args; a config that passes its own -icount wins."""
+    the config's qemu_args; a config that passes its own -icount (or
+    --icount, see qemu_options) wins."""
+    from fim.core import qemu_options
     from fim.utils.board import icount_args
     extra = [str(a) for a in (config.get("qemu_args") or [])]
-    if "-icount" in extra:
+    if qemu_options.given(extra, "icount"):
         return tuple(extra)
     return tuple(icount_args(config) + extra)
 
