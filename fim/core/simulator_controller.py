@@ -208,6 +208,15 @@ class SimulatorController(ABC):
         return False
 
     @property
+    def enforces_instruction_budget(self) -> bool:
+        """Whether the backend stops a run at an instruction budget
+        (hang_icount_factor x the golden's instruction count). A campaign
+        that states hang_icount_factor on a backend that does not is refused
+        at setup rather than run without the cutoff. The QEMU route arms its
+        icount plugin and is checked when the configuration loads."""
+        return False
+
+    @property
     def honours_drawn_core(self) -> bool:
         """Whether the backend injects on the hart each faultlist entry drew
         (select_injection_core). False: it takes the hart from the config."""

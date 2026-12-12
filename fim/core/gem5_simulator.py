@@ -98,6 +98,13 @@ class Gem5SimulatorController(SimulatorController):
         return self._simulator
 
     @property
+    def enforces_instruction_budget(self) -> bool:
+        """A full-system platform's inject script takes --max-insts. The SE
+        and Ruby scripts take only --max-ticks, so an SE or Ruby campaign
+        has no instruction budget."""
+        return bool(getattr(self._launch, "gem5_platform", ""))
+
+    @property
     def launch(self):
         """The Gem5Launch this controller was set up with (None before setup).
 
