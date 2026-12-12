@@ -24,6 +24,7 @@ from typing import Dict, List, Optional
 
 # Derived from the Outcome enum (single source of truth).
 from fim.analysis.classifier import SILICON_OUTCOMES  # noqa: E402
+from fim.analysis.csv_io import ensure_injections_field_limit  # noqa: E402
 
 
 class QuartetIntegrityError(ValueError):
@@ -99,6 +100,7 @@ def load_quartet(manifest_path: str | Path) -> EccQuartetReport:
             raise QuartetIntegrityError(
                 f"arm {arm}: injections.csv missing at {csv_path}"
             )
+        ensure_injections_field_limit()
         with csv_path.open() as fh:
             arm_rows[arm] = list(csv.DictReader(fh))
 

@@ -84,15 +84,25 @@ def test_merge_keeps_every_column_an_index_recorded(tmp_path, order):
             assert g[col] == w[col], col
 
 
-def _unreadable(path: Path, monkeypatch) -> None:
-    """A cell over the reader's field limit: csv raises on it on every
-    supported Python (a NUL byte stopped raising in 3.11)."""
-    import fim.analysis.csv_io as csv_io
-    monkeypatch.setattr(csv_io, "INJECTIONS_CSV_FIELD_LIMIT", 64)
-    path.write_text("injection_id,outcome,sdc_details\n2,masked," + "x" * 200 + "\n")
+@pytest.fixture(autouse=True)
+def _csv_limit_restored():
+    """csv.field_size_limit is process-wide; whatever a test here or the
+    merge sets, the next test starts from the limit it had before."""
+    previous = csv.field_size_limit()
+    yield
+    csv.field_size_limit(previous)
 
 
-def test_an_unreadable_index_keeps_its_diagnostic_in_the_merge(tmp_path, monkeypatch):
+def _unreadable(path: Path) -> None:
+    """A cell over INJECTIONS_CSV_FIELD_LIMIT, the floor every reader
+    raises the limit to: csv raises on it on every supported Python (a NUL
+    byte stopped raising in 3.11)."""
+    from fim.analysis.csv_io import INJECTIONS_CSV_FIELD_LIMIT
+    path.write_text("injection_id,outcome,sdc_details\n2,masked,"
+                    + "x" * (INJECTIONS_CSV_FIELD_LIMIT + 1) + "\n")
+
+
+def test_an_unreadable_index_keeps_its_diagnostic_in_the_merge(tmp_path):
     """An index whose CSV cannot be read becomes a stand-in row carrying an
     error_message. Its columns are part of the merge like any written row,
     even when every readable index pruned error_message."""
@@ -107,7 +117,7 @@ def test_an_unreadable_index_keeps_its_diagnostic_in_the_merge(tmp_path, monkeyp
     assert "error_message" not in _read(good / "injections.csv")[0]
     bad = fleet / "injections" / "0002"
     bad.mkdir(parents=True)
-    _unreadable(bad / "injections.csv", monkeypatch)
+    _unreadable(bad / "injections.csv")
     consolidate(str(fleet), config={"num_injections": 2})
     header, rows = _read(fleet / "injections.csv")
     assert "error_message" in header
@@ -115,7 +125,7 @@ def test_an_unreadable_index_keeps_its_diagnostic_in_the_merge(tmp_path, monkeyp
     assert len(stand_in) == 1 and stand_in[0]["error_message"]
 
 
-def test_an_all_unreadable_fleet_keeps_the_core_schema(tmp_path, monkeypatch):
+def test_an_all_unreadable_fleet_keeps_the_core_schema(tmp_path):
     """When no index could be read, the merged header is still the core
     injections.csv schema, plus the stand-ins' diagnostics."""
     from fim.analysis.consolidate import _CSV_CORE_COLUMNS
@@ -123,7 +133,7 @@ def test_an_all_unreadable_fleet_keeps_the_core_schema(tmp_path, monkeypatch):
     for i in (1, 2):
         d = fleet / "injections" / str(i)
         d.mkdir(parents=True)
-        _unreadable(d / "injections.csv", monkeypatch)
+        _unreadable(d / "injections.csv")
     consolidate(str(fleet), config={"num_injections": 2})
     header, rows = _read(fleet / "injections.csv")
     assert set(_CSV_CORE_COLUMNS) <= set(header)
@@ -142,27 +152,30 @@ def test_an_empty_fleet_writes_the_core_schema(tmp_path):
     assert set(_CSV_CORE_COLUMNS) <= set(header) and rows == []
 
 
-@pytest.mark.parametrize("readable", [True, False])
-def test_the_merge_leaves_the_process_csv_limit_as_it_found_it(tmp_path, monkeypatch, readable):
-    """consolidate reads long cells under a raised limit, and gives the
-    process its own limit back afterwards, also when an index is unreadable."""
-    previous = csv.field_size_limit(131072)  # Python's default
-    try:
-        _merge_one(tmp_path, monkeypatch, readable)
-        assert csv.field_size_limit() == 131072
-    finally:
-        csv.field_size_limit(previous)
+LONG_DETAIL = "result[0]: expected 2, got 9; " * 7000  # 210000 characters
 
 
-def _merge_one(tmp_path, monkeypatch, readable):
-    fleet = tmp_path / "fleet"
-    d = fleet / "injections" / "1"
-    d.mkdir(parents=True)
-    if readable:
-        (d / "injections.csv").write_text("injection_id,outcome\n1,masked\n")
-    else:
-        _unreadable(d / "injections.csv", monkeypatch)
-    consolidate(str(fleet), config={"num_injections": 1})
+@pytest.mark.parametrize("limit_before", [64, 131072])
+def test_a_merge_reads_the_long_row_whatever_limit_was_set_before(tmp_path, limit_before):
+    """Another test or caller left a low limit: the merge still reads a
+    long sdc_details cell as an SDC with its full detail, reads a cell over
+    the floor as an infrastructure_failure, and leaves the limit at least
+    at the floor."""
+    from fim.analysis.csv_io import INJECTIONS_CSV_FIELD_LIMIT
+    csv.field_size_limit(limit_before)
+    out, tally, _ = consolidate(str(_fleet(tmp_path / "long", 1, LONG_DETAIL)),
+                                config={"num_injections": 1})
+    assert tally == {"sdc": 1}
+    assert csv.field_size_limit() >= INJECTIONS_CSV_FIELD_LIMIT
+    with open(out, newline="") as fh:
+        assert list(csv.DictReader(fh))[0]["sdc_details"] == LONG_DETAIL
+
+    csv.field_size_limit(limit_before)
+    over = tmp_path / "over" / "injections" / "0001"
+    over.mkdir(parents=True)
+    _unreadable(over / "injections.csv")
+    _, tally, _ = consolidate(str(tmp_path / "over"), config={"num_injections": 1})
+    assert tally == {"infrastructure_failure": 1}
 
 
 def _fleet(root: Path, n: int, detail: str = "") -> Path:
@@ -180,12 +193,12 @@ def test_overlapping_merges_keep_each_others_limit(tmp_path, monkeypatch):
     """Two merges of independent fleets in one process, overlapping: the
     short one finishes while the long one has yet to read its 210 KB
     sdc_details cell. The long one still reads it as an SDC with its full
-    detail, and the caller's limit is back when both are done."""
+    detail: no merge lowers the limit under another."""
     import glob as glob_module
     import threading
     import fim.analysis.consolidate as consolidate_module
 
-    detail = "result[0]: expected 2, got 9; " * 7000
+    detail = LONG_DETAIL
     assert len(detail) > 131072
     short = _fleet(tmp_path / "short", 2)
     long = _fleet(tmp_path / "long", 3, detail)
@@ -215,43 +228,21 @@ def test_overlapping_merges_keep_each_others_limit(tmp_path, monkeypatch):
             if name == "short":
                 short_done.set()
 
-    previous = csv.field_size_limit(131072)  # Python's default
-    try:
-        first = threading.Thread(target=merge, args=("short", short, 2))
-        first.start()
-        assert short_in.wait(30)
-        second = threading.Thread(target=merge, args=("long", long, 3))
-        second.start()
-        first.join(60)
-        second.join(60)
-        assert not first.is_alive() and not second.is_alive()
-        assert csv.field_size_limit() == 131072
-    finally:
-        csv.field_size_limit(previous)
+    from fim.analysis.csv_io import INJECTIONS_CSV_FIELD_LIMIT
+    csv.field_size_limit(131072)  # Python's default
+    first = threading.Thread(target=merge, args=("short", short, 2))
+    first.start()
+    assert short_in.wait(30)
+    second = threading.Thread(target=merge, args=("long", long, 3))
+    second.start()
+    first.join(60)
+    second.join(60)
+    assert not first.is_alive() and not second.is_alive()
+    assert csv.field_size_limit() >= INJECTIONS_CSV_FIELD_LIMIT
 
     assert results["short"][1] == {"masked": 2}
     out, tally, count = results["long"]
     assert tally == {"masked": 2, "sdc": 1}
-    from fim.analysis.csv_io import injections_field_limit
-    with injections_field_limit(), open(out, newline="") as fh:
+    with open(out, newline="") as fh:
         rows = list(csv.DictReader(fh))
     assert rows[2]["outcome"] == "sdc" and rows[2]["sdc_details"] == detail
-
-
-def test_nested_and_failing_scopes_restore_the_callers_limit():
-    import fim.analysis.csv_io as csv_io
-    previous = csv.field_size_limit(131072)
-    try:
-        with csv_io.injections_field_limit():
-            with csv_io.injections_field_limit(1000):
-                # An inner scope never lowers what an outer one raised.
-                assert csv.field_size_limit() == csv_io.INJECTIONS_CSV_FIELD_LIMIT
-            assert csv.field_size_limit() == csv_io.INJECTIONS_CSV_FIELD_LIMIT
-        assert csv.field_size_limit() == 131072
-        for exc in (ValueError, KeyboardInterrupt):
-            with pytest.raises(exc):
-                with csv_io.injections_field_limit():
-                    raise exc()
-            assert csv.field_size_limit() == 131072
-    finally:
-        csv.field_size_limit(previous)

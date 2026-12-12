@@ -703,6 +703,8 @@ def _cmd_results_list(args: argparse.Namespace) -> int:
         return 0
     for d in runs:
         try:
+            from fim.analysis.csv_io import ensure_injections_field_limit
+            ensure_injections_field_limit()
             rows = list(csv.DictReader((d / "injections.csv").open()))
         except OSError:
             continue

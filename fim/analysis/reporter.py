@@ -14,6 +14,7 @@ import json
 import os
 
 from fim.analysis.classifier import REPORT_OUTCOME_ORDER
+from fim.analysis.csv_io import ensure_injections_field_limit
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Any, Optional
@@ -151,6 +152,7 @@ class CampaignReporter:
             raise ReporterError(f"Injections CSV not found: {self.injections_csv}")
 
         try:
+            ensure_injections_field_limit()
             with open(self.injections_csv, 'r', newline='') as f:
                 reader = csv.DictReader(f)
                 self.injections = list(reader)
