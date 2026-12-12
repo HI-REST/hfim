@@ -861,3 +861,25 @@ def test_a_d1_golden_that_published_no_uart_is_refused(tmp_path):
     silent = _golden(tmp_path, "FIM_EXIT_CAUSE: fim_exit\n",
                      {"fim_init_icount": 1, "fim_exit_icount": 90, "fim_exit_a0": 0}, uart="")
     assert silent.output == "" and silent.output_comparable
+
+
+def test_an_explicit_ruby_script_takes_no_budget_whatever_the_binary(tmp_path, monkeypatch):
+    """fim_inject_ruby.py ignores --max-insts. Named as the inject_config
+    with a binary of any name, the launch is Ruby and the factor refused,
+    before and at setup."""
+    import pytest
+    from fim.campaigns.base_campaign import CampaignSetupError
+    from fim.core.gem5_launch import gem5_launch
+    from fim.core.gem5_simulator import Gem5SimulatorController as C
+    from fim.utils.config import ConfigValidationError
+    ruby = str(tmp_path / "fim_inject_ruby.py")
+    for name in ("fim_inject_ruby.py", "fim_golden.py", "gem5.opt"):
+        (tmp_path / name).touch()
+    config = {"gem5_platform": "d1", "gem5_binary": str(tmp_path / "gem5.opt"),
+              "inject_config": ruby, "golden_config": str(tmp_path / "fim_golden.py")}
+    assert not C.enforces_instruction_budget_for(config)
+    launch = gem5_launch({**config, "fault": "register"})
+    assert launch.is_ruby and not launch.enforces_instruction_budget
+    with pytest.raises((CampaignSetupError, ConfigValidationError), match="hang_icount_factor"):
+        _campaign(tmp_path, monkeypatch, 1,
+                  extra={"inject_config": ruby, "hang_icount_factor": 0.5})

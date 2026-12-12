@@ -556,8 +556,7 @@ class GEM5Controller:
         # the classic fim_golden.py route.
         ruby_golden = (
             self.num_cpus > 1
-            and bool(self.inject_config)
-            and self.inject_config.endswith("fim_inject_ruby.py")
+            and self._ruby_route()
         )
         if ruby_golden:
             config_script = self.inject_config
@@ -950,8 +949,7 @@ class GEM5Controller:
         # non-zero AND inject_config points at fim_inject_ruby.py.
         # The classic fim_inject.py's argparse doesn't accept this
         # flag, so gating prevents accidental crash on non-Ruby runs.
-        if ruby_target_addr and self.inject_config and \
-                self.inject_config.endswith("fim_inject_ruby.py"):
+        if ruby_target_addr and self._ruby_route():
             extra_args.append(f"--ruby-target-addr=0x{ruby_target_addr:x}")
 
         if self.max_ticks > 0:
@@ -979,19 +977,17 @@ class GEM5Controller:
         # Mem-backend args (is_ruby: emit --mem-type for the
         # Ruby script; see _mem_backend_args docstring)
         extra_args.extend(self._mem_backend_args(
-            is_ruby=self.inject_config.endswith("fim_inject_ruby.py"),
+            is_ruby=self._ruby_route(),
             stats_dir=os.path.dirname(injection_report)))
         # Multi-hart Ruby (bare-metal SMP via the SE clone()
         # contract). Only the Ruby script accepts --num-cpus.
-        if self.num_cpus > 1 and \
-                self.inject_config.endswith("fim_inject_ruby.py"):
+        if self.num_cpus > 1 and self._ruby_route():
             extra_args.append(f"--num-cpus={self.num_cpus}")
         # Pin the NVM tag-store stats next to the injection
         # artifacts. Without an explicit path the C++ side falls back to
         # its process CWD (inside the ephemeral runtime container), so
         # the JSON never reaches the host outdir.
-        if self.mem_backend == "nvmain" and \
-                self.inject_config.endswith("fim_inject_ruby.py"):
+        if self.mem_backend == "nvmain" and self._ruby_route():
             extra_args.append(
                 "--nvmain-tag-store-output="
                 f"{os.path.dirname(injection_report)}/tagstore_stats.json")
@@ -1433,7 +1429,8 @@ class GEM5Controller:
         return clock + self._cache_args()
 
     def _ruby_route(self) -> bool:
-        return bool(self.inject_config) and self.inject_config.endswith("fim_inject_ruby.py")
+        from fim.core.gem5_launch import is_ruby_script
+        return is_ruby_script(self.inject_config)
 
     def _read_injection_report(self, report_path: str) -> Optional[Dict]:
         """Read JSON injection report from FIMController SimObject.
