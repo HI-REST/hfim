@@ -606,11 +606,13 @@ class OutcomeClassifier:
                             streams, as written (a gem5 package's simout, or
                             the program's stdout and stderr). A run that has
                             its own streams is compared with these, stream by
-                            stream, instead of the decoded text.
+                            stream, instead of the decoded text. Given only
+                            with golden_output, the same golden's text.
 
         Raises:
             ClassifierError: If both detection_string and golden_output are None
                            and state_comparator is also None.
+                           Or golden_streams without golden_output.
         """
         if detection_string is None and golden_output is None and state_comparator is None:
             raise ClassifierError(
@@ -619,6 +621,10 @@ class OutcomeClassifier:
 
         self.detection_string = detection_string
         self.golden_output = golden_output
+        if golden_streams is not None and golden_output is None:
+            raise ClassifierError(
+                "golden_streams are the bytes of the golden's guest output: pass the "
+                "same golden's text (golden_output) with them")
         self.golden_streams = tuple(golden_streams) if golden_streams is not None else None
         self.last_refusal: Optional[str] = None
         self.enable_strict_mode = enable_strict_mode
@@ -911,7 +917,8 @@ class OutcomeClassifier:
     def classify_batch(
         self,
         results: list,
-        golden_output: Optional[str] = None
+        golden_output: Optional[str] = None,
+        golden_streams: Optional[Sequence[bytes]] = None,
     ) -> list:
         """
         Classify multiple injection results in batch.
@@ -923,6 +930,10 @@ class OutcomeClassifier:
             results: List of InjectionResult objects to classify.
             golden_output: Override golden output for this batch (optional).
                          If None, uses the classifier's initialized golden_output.
+            golden_streams: The overriding golden's streams, a pair with
+                         golden_output: an override replaces the golden's
+                         text and its streams together (None: a golden of
+                         text only), never one without the other.
 
         Returns:
             List of classified results (same objects, modified in place).
@@ -942,8 +953,13 @@ class OutcomeClassifier:
 
         # Temporarily update golden_output if override provided
         original_golden = self.golden_output
+        original_streams = self.golden_streams
         if golden_output is not None:
             self.golden_output = golden_output
+            self.golden_streams = tuple(golden_streams) if golden_streams is not None else None
+        elif golden_streams is not None:
+            raise ClassifierError(
+                "golden_streams override needs its golden_output: pass them together")
 
         try:
             for result in results:
@@ -1039,8 +1055,9 @@ class OutcomeClassifier:
                     if sdc_details:
                         result.sdc_details = sdc_details
         finally:
-            # Restore original golden_output
+            # Restore original golden_output and its streams
             self.golden_output = original_golden
+            self.golden_streams = original_streams
 
         return results
 
