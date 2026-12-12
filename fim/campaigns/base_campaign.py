@@ -1096,8 +1096,7 @@ class BaseCampaign(ABC):
                 # What the bundled plugin understands. An older one
                 # ignores an argument it does not know without saying
                 # so, so a feature has to be declared to be used.
-                self._plugin_features = set(
-                    _qsim.raw.get("plugin_features") or [])
+                self._plugin_features = self._package_plugin_features(_qsim)
                 if "stop_witness" not in self._plugin_features:
                     self.logger.warning(
                         "simulator package's icount plugin has no stop_witness: "
@@ -5005,6 +5004,28 @@ class BaseCampaign(ABC):
             )
 
         self._check_stop_witness(trigger_path, what)
+
+    def _package_plugin_features(self, _qsim) -> set:
+        """What the package's icount plugin understands (plugin_features).
+        In the docker form the stop witness is only asked of a plugin that
+        has it: the image's own manifest says what its plugin is, and a
+        prebuilt image can carry an older plugin than the package checkout
+        lists. An image whose manifest cannot be read is not trusted with
+        it; the stops then go unverified as before (warned at setup)."""
+        features = set(_qsim.raw.get("plugin_features") or [])
+        if "stop_witness" in features and _qsim.form == "docker":
+            from fim.core.machine_binding import image_plugin_features
+            root = (((_qsim.raw.get("runtime") or {}).get("docker") or {})
+                    .get("root") or "/opt/qemu")
+            in_image = image_plugin_features(_qsim.image, root)
+            if in_image is None or "stop_witness" not in in_image:
+                features.discard("stop_witness")
+                self.logger.warning(
+                    "image %s does not list stop_witness in its own manifest "
+                    "(%s/manifest.yaml): its plugin is older than the package "
+                    "checkout's; rebuild the image for the witness",
+                    _qsim.image, root)
+        return features
 
     def _stop_witness_arg(self, trigger_path: str) -> str:
         """The plugin argument that asks for a stop witness, when the

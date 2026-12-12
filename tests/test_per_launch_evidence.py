@@ -225,3 +225,65 @@ def test_a_late_ack_and_a_rejected_resume_is_an_infrastructure_failure(campaign)
         campaign._execute_with_timeout()
     assert "infrastructure failure" in str(exc.value)
     assert "rejected the resume" in str(exc.value)
+
+
+# ---- S2: the stop witness only for an image whose plugin has it ------------
+
+FAKE_DOCKER = """#!/bin/sh
+# image inspect <img>: known when $FAKE_IMAGES/<img> exists.
+# run --rm --entrypoint cat <img> <path>: prints $FAKE_IMAGES/<img>.
+case "$1 $2" in
+  "image inspect") [ -f "$FAKE_IMAGES/$3" ] ; exit $? ;;
+esac
+if [ "$1" = run ]; then
+  img="$5"
+  [ -f "$FAKE_IMAGES/$img" ] && cat "$FAKE_IMAGES/$img" && exit 0
+  exit 1
+fi
+exit 2
+"""
+
+OLD_IMAGE_MANIFEST = "plugin_features:\n  - prearm_icount\n  - pc_hit_trigger\n  - instrument_range\n"
+NEW_IMAGE_MANIFEST = OLD_IMAGE_MANIFEST + "  - stop_witness\n"
+
+
+@pytest.fixture
+def fake_docker(tmp_path, monkeypatch):
+    from fim.core import machine_binding
+    bin_dir, images = tmp_path / "bin", tmp_path / "images"
+    bin_dir.mkdir()
+    images.mkdir()
+    (bin_dir / "docker").write_text(FAKE_DOCKER)
+    (bin_dir / "docker").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_IMAGES", str(images))
+    machine_binding.image_plugin_features.cache_clear()
+    yield images
+    machine_binding.image_plugin_features.cache_clear()
+
+
+def _package(image):
+    from types import SimpleNamespace
+    raw = {"plugin_features": ["prearm_icount", "pc_hit_trigger", "instrument_range",
+                               "stop_witness"],
+           "runtime": {"docker": {"image": image, "root": "/opt/qemu"}}}
+    return SimpleNamespace(raw=raw, form="docker", image=image)
+
+
+def test_an_image_with_the_older_plugin_is_not_asked_for_a_witness(campaign, fake_docker):
+    """The pinned prebuilt image carries the older plugin and its own
+    manifest does not list stop_witness: asking it for a witness that it
+    ignores turned every good stop into an infrastructure failure."""
+    (fake_docker / "hfim-sim-qemu:9.2.4").write_text(OLD_IMAGE_MANIFEST)
+    features = campaign._package_plugin_features(_package("hfim-sim-qemu:9.2.4"))
+    assert "stop_witness" not in features
+    assert "pc_hit_trigger" in features
+
+
+def test_an_image_built_with_the_witness_plugin_is_asked_for_one(campaign, fake_docker):
+    (fake_docker / "hfim-sim-qemu:9.2.4").write_text(NEW_IMAGE_MANIFEST)
+    assert "stop_witness" in campaign._package_plugin_features(_package("hfim-sim-qemu:9.2.4"))
+
+
+def test_an_image_that_is_not_here_is_not_trusted_with_the_witness(campaign, fake_docker):
+    assert "stop_witness" not in campaign._package_plugin_features(_package("absent:1"))

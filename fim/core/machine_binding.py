@@ -137,6 +137,38 @@ def _cpus_answered(binary: str, image: Optional[str]) -> Tuple[str, ...]:
                  if line[:1].isspace() and len(line.split()) == 1)
 
 
+@functools.lru_cache(maxsize=None)
+def image_plugin_features(image: str, root: str) -> Optional[frozenset]:
+    """The plugin_features of the manifest a docker image carries
+    (<root>/manifest.yaml, copied in when the image is built), read once
+    per process. A prebuilt image can predate the package checkout's
+    manifest, so a feature the checkout lists may not be in the image's
+    plugin. None when the image's manifest cannot be read; an image that
+    is not here is not pulled to ask it."""
+    import yaml
+    try:
+        if subprocess.run(["docker", "image", "inspect", image],
+                          capture_output=True, timeout=60).returncode != 0:
+            return None
+        out = subprocess.run(["docker", "run", "--rm", "--entrypoint", "cat", image,
+                              f"{root.rstrip('/')}/manifest.yaml"],
+                             capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if out.returncode != 0:
+        return None
+    try:
+        data = yaml.safe_load(out.stdout)
+    except yaml.YAMLError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    features = data.get("plugin_features") or []
+    if not isinstance(features, list):
+        return None
+    return frozenset(str(f) for f in features)
+
+
 @dataclass(frozen=True)
 class Gem5Machine:
     """How this machine runs a host gem5 binary when the campaign names no
