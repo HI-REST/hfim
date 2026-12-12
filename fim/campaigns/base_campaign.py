@@ -3368,6 +3368,7 @@ class BaseCampaign(ABC):
         # If CPU is still alive (exit_code is None, not timed_out), we likely hit
         # a breakpoint (state_capture_function) or UART pattern was detected.
         # Capture observable state while CPU is paused.
+        resume_failure = None
         if exit_code is None and not timed_out and not ended_by_output:
             try:
                 if self.gdb and self.gdb.is_connected():
@@ -3395,15 +3396,25 @@ class BaseCampaign(ABC):
                                 exit_code = resume_exit_code
                             if resume_timed_out:
                                 timed_out = True
-                        except CampaignExecutionError:
+                        except CampaignExecutionError as e:
                             # QEMU may have exited during resume - that's expected
                             exited, code = self.qemu.get_exit_status()
                             if exited:
                                 exit_code = code
                                 uart_output = self.qemu.get_uart_output()
+                            else:
+                                # The machine is alive and the resume did not
+                                # run it to an end: nothing says the program
+                                # finished, so no outcome can be read.
+                                resume_failure = e
 
             except Exception as e:
                 self.logger.warning(f"Failed to capture state at breakpoint/UART detection: {e}")
+        if resume_failure is not None:
+            msg = str(resume_failure)
+            if "infrastructure failure" not in msg:
+                msg = f"infrastructure failure: resume after the state capture failed: {msg}"
+            raise CampaignExecutionError(msg)
 
         # Detect the icount hang cutoff. The plugin _exit(0)s the
         # QEMU process when the run passes factor x golden_icount, leaving the
@@ -3740,6 +3751,7 @@ class BaseCampaign(ABC):
         # If CPU is still alive (exit_code is None, not timed_out), we likely hit
         # a breakpoint (state_capture_function) or UART pattern was detected.
         # Capture observable state while CPU is paused.
+        resume_failure = None
         if exit_code is None and not timed_out and not ended_by_output:
             try:
                 if self.gdb and self.gdb.is_connected():
@@ -3767,15 +3779,25 @@ class BaseCampaign(ABC):
                                 exit_code = resume_exit_code
                             if resume_timed_out:
                                 timed_out = True
-                        except CampaignExecutionError:
+                        except CampaignExecutionError as e:
                             # QEMU may have exited during resume - that's expected
                             exited, code = self.qemu.get_exit_status()
                             if exited:
                                 exit_code = code
                                 uart_output = self.qemu.get_uart_output()
+                            else:
+                                # The machine is alive and the resume did not
+                                # run it to an end: nothing says the program
+                                # finished, so no outcome can be read.
+                                resume_failure = e
 
             except Exception as e:
                 self.logger.warning(f"Failed to capture state at breakpoint/UART detection: {e}")
+        if resume_failure is not None:
+            msg = str(resume_failure)
+            if "infrastructure failure" not in msg:
+                msg = f"infrastructure failure: resume after the state capture failed: {msg}"
+            raise CampaignExecutionError(msg)
 
         # Detect the icount hang cutoff. The plugin _exit(0)s the
         # QEMU process when the run passes factor x golden_icount, leaving the
