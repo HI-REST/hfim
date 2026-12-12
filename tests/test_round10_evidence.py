@@ -1,0 +1,115 @@
+"""Round 10: a firmware entry visit before fim_init, and a witness that
+cannot vouch for the injection stop.
+
+Guests from the round 9 reviews, read at the injection hook itself:
+
+- PREINIT (Codex): the loader starts on the target, visits it once before
+  fim_init (s2 = 0, s0 set to 127 after it), then 1500 times inside the
+  window, adding 1 to s0 each time. Window hit K reads s0 = 127 + K with
+  s2 = 1. Round 9 took the reset visit for window hit 0: K = 0 injected
+  before initialization, and K = 1, 999 stopped one visit early.
+- RESET (Opus): the same with the visit counter before the branch: window
+  hit K reads s0 = K + 1. Round 9 read s0 = K.
+- ENTRY: the loader starts on fim_init itself, which is the target, so the
+  first visit is window hit 0 (round 8): s0 = K on gdb's count as well.
+- The closed-window guest of round 9 with the witness unable to say so at
+  the injection stop: the closure record could not be written (a file
+  size limit on QEMU), or the witness cannot be read. Round 9 took that as
+  an open window and stopped during shutdown (s2 = 1).
+
+K = 1000 runs on the plugin's trigger, the others on gdb's count.
+"""
+import os
+from pathlib import Path
+
+import pytest
+
+from tests import test_round7_evidence as live
+from tests import test_round9_evidence as r9
+
+PREINIT = r"""
+.option norvc
+.text
+.globl _start, target, fim_init, fim_exit
+_start:
+target:
+    bnez s2, step
+    li s0, 127
+    li s1, 1500
+    li s2, 1
+    call fim_init
+    j target
+step:
+    addi s0, s0, 1
+    addi s1, s1, -1
+    bnez s1, target
+    li a0, 0
+    call fim_exit
+fim_init:
+    ret
+fim_exit:
+    li t0, 0x100000
+    li t1, 0x5555
+    sw t1, 0(t0)
+1:  j 1b
+"""
+
+RESET = r"""
+.option norvc
+.text
+.globl _start, fim_init, target, fim_exit
+_start:
+target:
+    addi s0, s0, 1
+    bnez s3, 2f
+    li s3, 1
+    li s2, 1
+    jal ra, fim_init
+2:  li s1, 1500
+    bltu s0, s1, target
+    jal ra, fim_exit
+fim_init:
+    ret
+fim_exit:
+    li t0, 0x100000
+    li t1, 0x5555
+    sw t1, 0(t0)
+1:  j 1b
+"""
+
+
+def _stop(tmp_path, monkeypatch, source, k, features=r9.COUNTS):
+    monkeypatch.setattr(r9, "K", k)
+    pc, result = r9._firmware_row(tmp_path, monkeypatch, source, "sifive_test",
+                                  features, "x8")
+    assert result.error_message is None, result.error_message
+    assert (result.instruction_count, result.hit_instance) == (pc, k)
+    assert [s["pc"] for s in r9._Hook.stops] == [pc]
+    # K = 1000 is the plugin's (it fires on K itself), below it gdb's count.
+    assert bool(r9._Hook.launches[0]) == (k >= 1000)
+    return r9._Hook.stops[0]
+
+
+@pytest.mark.live_simulator
+@live.live
+@pytest.mark.parametrize("k", [0, 1, 999, 1000])
+def test_an_entry_visit_before_fim_init_is_not_a_window_hit(tmp_path, monkeypatch, k):
+    stop = _stop(tmp_path, monkeypatch, PREINIT, k)
+    assert (stop["s0"], stop["s2"]) == (127 + k, 1)    # f43ad1e: K=0 read s2=0
+
+
+@pytest.mark.live_simulator
+@live.live
+@pytest.mark.parametrize("k", [0, 500, 1000])
+def test_a_reset_visit_to_the_target_before_fim_init_is_not_a_window_hit(
+        tmp_path, monkeypatch, k):
+    stop = _stop(tmp_path, monkeypatch, RESET, k)
+    assert (stop["s0"], stop["s2"]) == (k + 1, 1)     # f43ad1e: s0 = K
+
+
+@pytest.mark.live_simulator
+@live.live
+@pytest.mark.parametrize("k", [0, 1, 999])
+def test_a_loader_that_starts_on_fim_init_counts_that_visit(tmp_path, monkeypatch, k):
+    stop = _stop(tmp_path, monkeypatch, r9.FW_ENTRY, k)
+    assert stop["s0"] == k

@@ -4698,12 +4698,20 @@ class BaseCampaign(ABC):
         elif (self.campaign_spec.firmware_path
                 and not getattr(self, '_restored_from_checkpoint', False)):
             # gdb counts a firmware boot's hits from reset. A loader that
-            # starts on the target itself has that first hit pending, and
-            # gdb steps over it unreported: count it as the window start's.
+            # starts on the target has that first hit pending, and gdb steps
+            # over it unreported. It is a window hit only when the loader
+            # starts on fim_init itself, where the window opens; a visit
+            # before fim_init is outside it, as in the golden, and stays
+            # uncounted.
             try:
-                window_pc = self.gdb.get_pc()
+                start_pc = self.gdb.get_pc()
             except GDBError:
-                window_pc = None
+                start_pc = None
+            init = (self.elf_parser.get_symbol_address('fim_init')
+                    if self.elf_parser and self.elf_parser.has_symbol('fim_init')
+                    else None)
+            if start_pc is not None and start_pc == init:
+                window_pc = start_pc
         if window_pc is not None and window_pc == target_address:
             # Already stopped on the target's first window hit. GDB does not
             # report a breakpoint at the PC it resumes from, so arming one
