@@ -212,8 +212,10 @@ class SimulatorController(ABC):
         """Whether the backend stops a run at an instruction budget
         (hang_icount_factor x the golden's instruction count). A campaign
         that states hang_icount_factor on a backend that does not is refused
-        at setup rather than run without the cutoff. The QEMU route arms its
-        icount plugin and is checked when the configuration loads."""
+        at setup rather than run without the cutoff. The campaign reads it
+        before calling setup(), so a refused campaign acquires nothing (a
+        hardware station, for one). The QEMU route arms its icount plugin
+        and is checked when the configuration loads."""
         return False
 
     @property

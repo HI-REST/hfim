@@ -5,13 +5,14 @@
 
 The factor is an instruction budget: a run that commits more than factor x
 the golden's instructions is a hang. A backend that cannot stop a run there
-(gem5 SE and Ruby, whose inject scripts take only --max-ticks, and real
-hardware) would run without the cutoff, so a campaign that states the factor
+(gem5, which this core does not hand the budget yet, and real hardware)
+would run without the cutoff, so a campaign that states the factor
 there is refused at setup. No gem5 starts.
 """
 
 from __future__ import annotations
 
+import sys
 import textwrap
 
 import pytest
@@ -140,4 +141,75 @@ def test_which_backends_enforce_a_budget(tmp_path, monkeypatch):
     fs.setup({"simulator": "hfim-sim-gem5@23.2.0", "simulator_manifest": str(manifest),
               "runtime": "docker", "simulator_backend": "gem5",
               "fault_target": "cache_l1d", "gem5_platform": "d1"})
-    assert fs.enforces_instruction_budget is True
+    # The full-system script takes --max-insts, but this core does not hand
+    # it the budget yet: the factor is refused there too.
+    assert fs.enforces_instruction_budget is False
+
+
+# -- review cases from #14 ------------------------------------------------------
+
+@pytest.mark.parametrize("workers", [1, 2])
+def test_a_full_system_campaign_with_the_factor_is_refused(tmp_path, monkeypatch, workers):
+    """gem5_platform d1 takes --max-insts in its script, but this core does
+    not hand gem5 the budget: the factor is refused, not advertised."""
+    import json
+    manifest = tmp_path / "manifest.yaml"
+    manifest.write_text(yaml.safe_dump({
+        "name": "hfim-sim-gem5", "version": "23.2.0", "core": ">=1.1,<2",
+        "backends": ["gem5"],
+        "configs": {"golden": "integration/configs/fim_golden.py",
+                    "inject": "integration/configs/fim_inject.py",
+                    "golden_d1": "integration/configs/fim_golden_d1.py",
+                    "inject_d1": "integration/configs/fim_inject_d1.py"},
+        "runtime": {"docker": {"image": "hfim-sim-gem5:23.2.0",
+                               "binary": {"gem5": "/opt/hfim-sim-gem5/gem5/build/RISCV/gem5.opt"},
+                               "root": "/opt/hfim-sim-gem5"}},
+    }))
+    monkeypatch.setattr(sys.modules[__name__], "_gem5_paths", lambda root: {})
+    (tmp_path / "trace.json").write_text(json.dumps({"total_instructions": 1000}))
+    campaign = _campaign(tmp_path, monkeypatch, hang_icount_factor=2.0, gem5_platform="d1",
+                         simulator="hfim-sim-gem5@23.2.0", simulator_manifest=str(manifest),
+                         runtime="docker", num_workers=workers, num_injections=2)
+    with pytest.raises(CampaignSetupError, match="hang_icount_factor: 2.0"):
+        campaign.setup()
+
+
+def test_a_refused_hardware_campaign_leaves_the_station_free(tmp_path, monkeypatch):
+    """The check runs before the backend's setup, so a refused hardware
+    campaign never takes the station lock or connects the board."""
+    from pathlib import Path
+
+    from fim.campaigns.register_campaign import RegisterCampaign
+    from fim.core.hardware_station import NullConsole, StationLock
+    from tests.hardware import conftest as hardware_fixtures
+    from tests.hardware.fakes import FakeBoard, FakeClock
+
+    home = hardware_fixtures.hfim_home.__wrapped__(tmp_path, monkeypatch)
+    fixture = hardware_fixtures.station.__wrapped__(tmp_path, home)
+    path = tmp_path / "campaign.yaml"
+    path.write_text(yaml.safe_dump({
+        "benchmark": "bench", "seed": 1, "timeout": 10,
+        "simulator_backend": "hardware", "board_spec": fixture["board"],
+        "elf_path": fixture["elf"], "output_dir": fixture["out"], "golden_dir": fixture["golden"],
+        "fault_target": "register", "target_types": ["register"], "target_registers": ["a0"],
+        "num_injections": 1, "num_workers": 1, "fault_model": "single_bit_flip",
+        "hang_icount_factor": 2.0,
+    }))
+    station = yaml.safe_load(Path(fixture["board"]).read_text())["hardware"]["station"]
+    clock = FakeClock()
+    board = FakeBoard(clock)
+    controller = HardwareSimulatorController(session_factory=lambda *args: board,
+                                             console_factory=lambda spec: NullConsole(),
+                                             sleep=clock.sleep, clock=clock)
+    monkeypatch.setattr(fim.core, "create_simulator_controller", lambda config: controller)
+    campaign = RegisterCampaign(str(path))
+    monkeypatch.setattr(campaign, "_bind_golden", lambda: None)
+    monkeypatch.setattr(campaign, "_golden_dir", lambda: fixture["golden"])
+    try:
+        with pytest.raises(CampaignSetupError, match="hang_icount_factor"):
+            with campaign:
+                pass
+        with StationLock(station):
+            pass
+    finally:
+        campaign.teardown()
