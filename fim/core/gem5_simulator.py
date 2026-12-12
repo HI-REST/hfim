@@ -332,9 +332,18 @@ class Gem5SimulatorController(SimulatorController):
         self._checkpoint_dir = checkpoint_name
         logger.debug("Checkpoint set for next injection: %s", checkpoint_name)
 
+    def _instant(self, given: Optional[int]) -> int:
+        """The instant a staged fault fires at: the row's own count, 0
+        included, or inject_at_instruction when the row names none (None).
+        One rule for the register, memory, cache and ultra staging calls,
+        so an explicit 0 is never mistaken for a missing count."""
+        if given is None:
+            return int(self.view.inject_at_instruction or 0)
+        return int(given)
+
     def inject_register_fault(
         self, reg_name: str, faulty_value: int,
-        instruction_count: int = 0,
+        instruction_count: Optional[int] = None,
     ) -> Tuple[int, int]:
         """Store a register fault spec for the next continue_and_wait().
 
@@ -361,26 +370,27 @@ class Gem5SimulatorController(SimulatorController):
             target_name=reg_name,
             fault_model=cpp_model,
             fault_mask=faulty_value,
-            instruction_count=instruction_count,
+            instruction_count=self._instant(instruction_count),
             warmup_instructions=self.view.warmup_instructions,
         )
         logger.debug(
             "Register fault spec stored: %s = 0x%x at insn=%d",
-            reg_name, faulty_value, instruction_count,
+            reg_name, faulty_value, self._pending_fault.instruction_count,
         )
         return (0, faulty_value)
 
     def inject_memory_fault(
         self, address: int, faulty_value: int, size: int = 8,
-        instruction_count: int = 0,
+        instruction_count: Optional[int] = None,
         random_fallback: bool = False,
     ) -> Tuple[int, int]:
         """Store a memory fault spec for the next continue_and_wait().
 
         `instruction_count` is when FIMController triggers the bit flip on
-        the resolved address; default 0 means immediately at simulation
-        start. Caller should pass the per-injection instruction count from
-        the faultlist so each campaign-entry fires at a distinct time.
+        the resolved address; None (the row names no instant) takes
+        inject_at_instruction. Caller should pass the per-injection
+        instruction count from the faultlist so each campaign-entry fires
+        at a distinct time.
 
         When random_fallback=True the C++ side
         ignores the Python address and picks a random DRAM byte per
@@ -396,7 +406,7 @@ class Gem5SimulatorController(SimulatorController):
             target_name=target_name,
             fault_model=cpp_model,
             fault_mask=faulty_value,
-            instruction_count=instruction_count or self.view.inject_at_instruction,
+            instruction_count=self._instant(instruction_count),
             warmup_instructions=self.view.warmup_instructions,
         )
         logger.debug(
@@ -441,10 +451,7 @@ class Gem5SimulatorController(SimulatorController):
             target_name=ultra_fault_target(target_type),
             fault_model=cpp_model,
             fault_mask=mask,
-            instruction_count=fault_params.get(
-                "instruction_count",
-                self.view.inject_at_instruction,
-            ),
+            instruction_count=self._instant(fault_params.get("instruction_count")),
             warmup_instructions=self.view.warmup_instructions,
             dram_seed=fault_params.get("dram_seed"),
         )
@@ -478,10 +485,7 @@ class Gem5SimulatorController(SimulatorController):
             target_name=cache_level,
             fault_model=fault_params.get("fault_model", "bit_flip"),
             fault_mask=fault_params.get("fault_mask", 0),
-            instruction_count=fault_params.get(
-                "instruction_count",
-                self.view.inject_at_instruction,
-            ),
+            instruction_count=self._instant(fault_params.get("instruction_count")),
             # Same warmup default as the register/memory paths. The
             # Python side picks inject_at_instr from [fim_init, fim_exit),
             # already INSIDE the workload's compute phase, so a large

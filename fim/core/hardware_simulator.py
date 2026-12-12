@@ -278,12 +278,20 @@ SESSION_FACTORY: SessionFactory = _default_session
 CONSOLE_FACTORY: Callable[[HardwareSpec], Console] = make_console
 
 
+def _given(instruction_count: Optional[int]) -> Optional[int]:
+    """A row's instant as given: None stays None (the row named none)."""
+    return None if instruction_count is None else int(instruction_count)
+
+
 @dataclass
 class _Pending:
     kind: str                 # register | memory
     target: Any               # register name, or address
     mask: int
-    instruction_count: int
+    # The row's instant: a count (time trigger) or a PC (pc trigger), 0
+    # included. None when the row names none: the time trigger then fires
+    # at the window start, the pc trigger at the configured PC.
+    instruction_count: Optional[int]
     size: int = 8
 
 
@@ -484,19 +492,23 @@ class HardwareSimulatorController(SimulatorController):
     # ------------------------------------------------------------------
 
     def inject_register_fault(self, reg_name: str, faulty_value: int,
-                              instruction_count: int = 0) -> Tuple[int, int]:
+                              instruction_count: Optional[int] = None) -> Tuple[int, int]:
         # As on gem5, the campaign hands over the faultlist mask; the value
         # is written at the injection point.
-        self._pending = _Pending("register", reg_name, int(faulty_value), int(instruction_count))
+        self._pending = _Pending("register", reg_name, int(faulty_value),
+                                 _given(instruction_count))
         return (0, 0)
 
     def inject_memory_fault(self, address: int, faulty_value: int, size: int = 8,
-                            instruction_count: int = 0, random_fallback: bool = False,
+                            instruction_count: Optional[int] = None,
+                            random_fallback: bool = False,
                             **_: Any) -> Tuple[int, int]:
-        if random_fallback or not address:
+        # Address 0 is an address; only random_fallback (or none at all)
+        # means the row named none.
+        if random_fallback or address is None:
             raise StationError("memory injection on hardware needs an explicit address")
         self._pending = _Pending("memory", int(address), int(faulty_value),
-                                 int(instruction_count), int(size))
+                                 _given(instruction_count), int(size))
         return (0, 0)
 
     # ------------------------------------------------------------------
@@ -733,7 +745,8 @@ class HardwareSimulatorController(SimulatorController):
             report["reset"] = how
             trigger = self.trigger
             if trigger == "pc":
-                pc = pending.instruction_count or self.injection_pc()
+                pc = (self.injection_pc() if pending.instruction_count is None
+                      else pending.instruction_count)
                 k = self._hit
                 if k > self.spec.max_pc_hits:
                     raise StationError(
@@ -749,7 +762,8 @@ class HardwareSimulatorController(SimulatorController):
                 report["threads_at_pc"] = [t for t, _, p in self._cluster_threads() if p == pc]
                 t_halt = self._clock()
             elif trigger == "time":
-                delay = self._delay_for(pending.instruction_count)
+                ic = pending.instruction_count
+                delay = self._delay_for(0 if ic is None else ic)
                 report["delay_planned_s"] = round(delay, 6)
                 self.session.delete_breakpoints()
                 self.session.set_breakpoint(self._fim_exit)
