@@ -1,0 +1,140 @@
+# SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
+# SPDX-License-Identifier: MIT
+
+"""A trigger stop that did not land on the drawn instruction is refused.
+
+The icount plugin holds the vCPU for at most 2 s while the campaign pauses
+the machine, and the pause lands where the vCPU next checks for it. The
+plugin (feature stop_witness) writes <trigger>.expired when the hold ran
+out and <trigger>.overshot when a later instruction started before the
+pause took effect. The campaign used to accept any stop; it now refuses
+those, records them and runs the same fault again on a fresh boot.
+"""
+
+from unittest.mock import MagicMock, Mock, patch
+
+import pytest
+
+from fim.campaigns.base_campaign import CampaignExecutionError, FaultSpec
+
+
+@pytest.fixture
+def campaign(tmp_path, monkeypatch):
+    from fim.campaigns.base_campaign import BaseCampaign
+
+    class C(BaseCampaign):
+        def inject_fault(self, target, fault_model, bit_position=None):
+            return (0, 1, bit_position or 0)
+
+        def _select_injection_target(self):
+            return ("register", "x10")
+
+    cfg = tmp_path / "c.yaml"
+    cfg.write_text("""
+benchmark: "test_benchmark"
+injection_mode: "timer"
+seed: 42
+num_injections: 1
+target_types: ["register"]
+target_registers: ["x10"]
+fault_model: "single_bit_flip"
+timeout: 2
+qemu_path: "/usr/bin/qemu-system-riscv64"
+gdb_path: "/usr/bin/gdb"
+output_dir: "results"
+""")
+    elf = tmp_path / "build" / "test_benchmark" / "bin"
+    elf.mkdir(parents=True)
+    (elf / "test_benchmark.elf").write_bytes(b"\x7fELF")
+    monkeypatch.chdir(tmp_path)
+    with patch('fim.campaigns.base_campaign.QEMUController'), \
+            patch('fim.campaigns.base_campaign.GDBController'), \
+            patch('fim.campaigns.base_campaign.CheckpointManager'):
+        c = C(str(cfg))
+        c.setup()
+    return c
+
+
+class _PluginQEMU:
+    """Pauses like QEMU and leaves the witness files the plugin would."""
+
+    def __init__(self, trigger, witnesses, precise=True):
+        self.trigger, self.witnesses, self.precise = trigger, witnesses, precise
+
+    def pause_vm(self, release=None, settle_s=0.1):
+        for suffix, text in self.witnesses.items():
+            with open(self.trigger + suffix, "w") as fh:
+                fh.write(text)
+        if release:
+            release()
+
+    def get_exit_status(self):
+        return (False, None)
+
+    def _icount_targeted(self):
+        return self.precise
+
+
+def _stop(campaign, tmp_path, witnesses, precise=True):
+    trigger = str(tmp_path / "fim_x.trigger")
+    with open(trigger, "w") as fh:
+        fh.write("instruction 100\n")
+    campaign.qemu = _PluginQEMU(trigger, witnesses, precise)
+    campaign.gdb = MagicMock()
+    campaign.gdb.interrupt_execution.return_value = "signal-received"
+    campaign._run_to_plugin_trigger(trigger, 2, "instruction 100")
+    return trigger
+
+
+def test_a_stop_on_the_fired_instruction_is_accepted(campaign, tmp_path):
+    _stop(campaign, tmp_path, {})
+
+
+def test_an_expired_hold_is_refused(campaign, tmp_path):
+    with pytest.raises(CampaignExecutionError, match="stop off target"):
+        _stop(campaign, tmp_path, {".expired": "instruction 100\n"})
+
+
+def test_an_overshoot_with_precise_stops_is_refused(campaign, tmp_path):
+    with pytest.raises(CampaignExecutionError) as exc:
+        _stop(campaign, tmp_path, {".overshot": "instruction 101\n"})
+    assert "stop off target" in str(exc.value)
+    assert "infrastructure failure" in str(exc.value)
+    assert "101" in str(exc.value)
+
+
+def test_an_overshoot_without_precise_stops_is_the_documented_trade(campaign, tmp_path):
+    trigger = _stop(campaign, tmp_path, {".overshot": "instruction 107\n"}, precise=False)
+    import os
+    assert not os.path.exists(trigger + ".overshot")
+
+
+def test_a_refused_stop_runs_the_same_fault_again(campaign, tmp_path, monkeypatch):
+    attempts = []
+
+    def to_point(instruction_count, hit_instance):
+        attempts.append(instruction_count)
+        if len(attempts) == 1:
+            raise CampaignExecutionError(
+                "infrastructure failure: stop off target at instruction 100: "
+                "instruction 101 started before the pause took effect")
+
+    for step in ("_start_qemu_for_injection", "_connect_gdb_for_injection",
+                 "_restore_checkpoint", "_launch_serial_feeder", "_stop_serial_feeder"):
+        monkeypatch.setattr(campaign, step, Mock())
+    monkeypatch.setattr(campaign, "_execute_to_injection_point", to_point)
+    campaign.gdb.continue_execution.return_value = "qemu-exited"
+    campaign.qemu.get_exit_status.return_value = (True, 0)
+    campaign.qemu.get_uart_output.return_value = "done\n"
+    campaign.qemu.qemu_error_line.return_value = None
+    campaign.qemu.hang_cutoff_reported.return_value = False
+
+    result = campaign._run_single_injection_from_spec(
+        FaultSpec(index=0, instruction_count=100, target_type="register",
+                  target_name="x10", bit_position=3))
+
+    assert attempts == [100, 100]
+    assert result.error_message is None
+    assert result.instruction_count == 100
+    notes = list(tmp_path.rglob("infra_diagnostics/injection_0001.txt"))
+    assert notes and "stop off target" in notes[0].read_text()

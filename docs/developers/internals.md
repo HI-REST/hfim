@@ -135,6 +135,8 @@ The `icount_breakpoint` TCG plugin (`plugins/icount_breakpoint.c` in hfim-sim-qe
 
 The trigger file says what fired: `instruction <n>`, `pc_hit <n>` or `fim_exit <n>`. The campaign polls it, pauses the VM over QMP, removes the file and writes the fault through GDB. Unknown plugin arguments are ignored.
 
+With the `stop_witness` feature the plugin also says where the stop really landed: `<trigger>.expired` when its 2 s hold on the vCPU ran out before the campaign released it, and `<trigger>.overshot` when an instruction after the one that fired started before the pause took effect. The campaign reads both before writing the fault. With precise stops on (one instruction per translation block, the default) either file means the machine is not at the drawn instant: the stop is written to `infra_diagnostics/injection_<id>.txt` and the same fault runs again on a fresh boot, up to twice, before the row becomes `infrastructure_failure`. With precise stops off, an overshoot inside the block is the accepted trade and is only logged. A package whose plugin lacks the feature gets a warning at setup, since its stops cannot be checked.
+
 HFIM launches QEMU with `-d plugin`, so the plugin's messages reach QEMU's stderr, which the run keeps. A hang cutoff counts when its file exists or when stderr carries the plugin's `HANG cutoff` line, so a file the plugin could not write does not turn the cutoff into a clean exit. A `-d` in the campaign's `qemu_args` replaces `-d plugin`, and then the file is the only witness.
 
 | `injection_mode` | Stop mechanism |
