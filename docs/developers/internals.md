@@ -190,7 +190,7 @@ Sequence of one injection:
 5. `writeReport()` writes `injection_report.json`. No later trigger fires.
 6. At the exit callback `dumpState()` writes `state_dump.json` with the observable variables and registers.
 
-Memory faults are one-byte read-modify-write. The faultlist caps `bit_width` at 8 for gem5 memory targets.
+A memory fault is a read-modify-write of `faultSize` bytes (`--fault-size`, the campaign's `memory_access_size`), little-endian, at the named address or, for the random fallback, at a word aligned to that size inside the memory range. The report states `fault_size`, the address written and the values before and after; `fim.core.injection_integrity.report_rejection` checks them against the pending fault, and a disagreement makes the row `infrastructure_failure`. Without `--fault-size` the injector keeps its legacy widths (8 bytes at a named address, 1 byte for the fallback) and reports none, which the core refuses. Cache-data faults are one-byte read-modify-write; the faultlist caps them at 8 bits.
 
 ### Two binaries
 

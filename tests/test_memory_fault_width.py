@@ -17,6 +17,7 @@ import csv
 import json
 import os
 import warnings
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -73,15 +74,25 @@ def _gem5_sim(config):
     return sim
 
 
-def _report(tmp_path, pending, original, faulty):
-    """The injection_report.json gem5 writes, echoing the mask it was given."""
-    (tmp_path / "injection_report.json").write_text(json.dumps({
-        "fault_type": "memory", "fault_mask": f"0x{pending.fault_mask:016x}",
-        "mask_source": "explicit", "original_value": f"0x{original:016x}",
-        "faulty_value": f"0x{faulty:016x}",
+def _report_of(pending, original, faulty, **over):
+    """The injection_report.json gem5 writes for `pending` (hfim-sim-gem5
+    23.4.0: it names the target and the fault_size it wrote)."""
+    target = pending.target_name or "0x1000"
+    report = {
+        "fault_type": "memory", "target": f"mem[0x{int(target, 0):016x}]",
+        "fault_mask": f"0x{pending.fault_mask:016x}", "mask_source": "explicit",
+        "original_value": f"0x{original:016x}", "faulty_value": f"0x{faulty:016x}",
         "instruction_count": pending.instruction_count,
-    }))
-    return Gem5SimulatorController._check_report_mask_agreement(pending, str(tmp_path))
+        "fault_size": pending.fault_size,
+    }
+    report.update(over)
+    return report
+
+
+def _report(tmp_path, pending, original, faulty, **over):
+    """The integrity verdict (#32's report_rejection) on that report."""
+    from fim.core.injection_integrity import report_rejection
+    return report_rejection(pending, _report_of(pending, original, faulty, **over))
 
 
 def _bits(fault):
@@ -183,26 +194,70 @@ def test_a_stuck_at_that_finds_the_bit_already_stuck_is_a_fault(tmp_path, stub_g
     assert _report(tmp_path, sim._pending_fault, 0, 0)
 
 
-def test_the_parallel_worker_checks_the_report_too(tmp_path, stub_gem5_binary):
+def _run_with_exit(tmp_path, pending, report, returncode, workers=1):
+    """One gem5 run through the real GEM5Controller.run_injection (the
+    sequential loop and every parallel worker call it): the stand-in
+    subprocess writes stats.txt and `report`, then exits `returncode`."""
     from fim.campaigns import gem5_parallel_runner as runner
-    from fim.core.simulator_controller import InjectionRun
+
+    def fake(self, config_script, outdir, extra_args, timeout, volume_mounts=None):
+        (Path(outdir) / "stats.txt").write_text("simInsts 100\n")
+        (Path(outdir) / "injection_report.json").write_text(json.dumps(report))
+        return (type("R", (), {"returncode": returncode, "stdout": "",
+                               "stderr": "Segmentation fault"})(), False, 0.1)
+
+    controller = GEM5Controller(gem5_binary=str(tmp_path / "gem5.opt"),
+                                inject_config="/tmp/fim_inject.py",
+                                memory_size="256MB", timeout_seconds=60)
+    out = tmp_path / f"injection-{workers}-{returncode}"
+    out.mkdir()
+    with patch.object(GEM5Controller, "_run_subprocess", fake):
+        if workers == 1:
+            return controller.run_injection(benchmark_elf="/tmp/elf", checkpoint_dir="",
+                                            fault_spec=pending, output_dir=str(out))
+        spec = runner.WorkerSpec(injection_id=1, fault_spec=pending, benchmark_elf="/tmp/elf",
+                                 checkpoint_dir="", output_dir=str(out), timeout=5,
+                                 state_dump=False, observable_vars=None, fim_init_addr=0,
+                                 fim_exit_addr=0, launch=None)
+        with patch.object(runner, "controller_for", lambda spec: controller):
+            return runner._run_one(spec).run
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+@pytest.mark.parametrize("returncode", [0, -11, 139])
+def test_a_no_op_write_is_rejected_even_under_teardown_noise(tmp_path, stub_gem5_binary,
+                                                             workers, returncode):
+    # CORE-3: gem5 v23 exits -11/139 after every successful run; that
+    # diagnostic must not hide the write check. The verdict rides on
+    # InjectionRun.rejected (#32), the one integrity path.
+    from fim.core.injection_integrity import is_rejection
     sim = _gem5_sim({"fault_target": "memory", "simulator_backend": "gem5"})
     sim.inject_memory_fault(0x1000, 1 << 9, size=4, instruction_count=100)
     pending = sim._pending_fault
-    _report(tmp_path, pending, 0, 0)
+    run = _run_with_exit(tmp_path, pending, _report_of(pending, 0, 0), returncode, workers)
+    assert run.rejected and "bit(s) [9]" in run.rejected, run
+    assert is_rejection(run.error_message), run.error_message
+    ok = _run_with_exit(tmp_path, pending, _report_of(pending, 0, 1 << 9), returncode,
+                        workers + 10)
+    assert ok.rejected is None
 
-    class Controller:
-        def run_injection(self, **kwargs):
-            return InjectionRun(output="", exit_code=0, timed_out=False, crashed=False,
-                                execution_time=0.1, completed=True)
 
-    spec = runner.WorkerSpec(injection_id=1, fault_spec=pending, benchmark_elf="/tmp/elf",
-                             checkpoint_dir="", output_dir=str(tmp_path), timeout=5,
-                             state_dump=False, observable_vars=None, fim_init_addr=0,
-                             fim_exit_addr=0, launch=None)
-    with patch.object(runner, "controller_for", lambda spec: Controller()):
-        result = runner._run_one(spec)
-    assert (result.run.error_message or "").startswith("infrastructure failure")
+def test_a_classified_rejected_row_is_an_infrastructure_failure(tmp_path, stub_gem5_binary):
+    from fim.analysis.classifier import OutcomeClassifier
+    from fim.campaigns.base_campaign import InjectionResult
+    from fim.core.injection_integrity import settle
+    sim = _gem5_sim({"fault_target": "memory", "simulator_backend": "gem5"})
+    sim.inject_memory_fault(0x1000, 1 << 9, size=4, instruction_count=100)
+    run = _run_with_exit(tmp_path, sim._pending_fault,
+                         _report_of(sim._pending_fault, 0, 0), -11)
+    row = InjectionResult(injection_id=1, instruction_count=100, target_type="memory",
+                          target_name="0x1000", original_value=0, faulty_value=0,
+                          bit_position=9)
+    row.uart_output, row.exit_code, row.execution_time = "OK", -11, 0.1
+    row.error_message, row.completed, row.crashed = run.error_message, True, False
+    settle(row, run.rejected)
+    OutcomeClassifier(golden_output="OK").classify_batch([row])
+    assert row.outcome == "infrastructure_failure"
 
 
 # -- A63-17: a generated gem5 memory faultlist replays -----------------------
@@ -211,7 +266,7 @@ def _write_faultlist(path, faults):
     with open(path, "w", newline="") as fh:
         writer = csv.DictWriter(fh, fieldnames=[
             "injection_id", "instruction_count", "target_type", "target_name",
-            "bit_position", "bit_positions", "hit_instance"])
+            "bit_position", "bit_positions", "hit_instance", "target_core"])
         writer.writeheader()
         for f in faults:
             writer.writerow({
@@ -219,7 +274,8 @@ def _write_faultlist(path, faults):
                 "target_type": f.target_type, "target_name": f.target_name,
                 "bit_position": f.bit_position,
                 "bit_positions": ";".join(map(str, f.bit_positions or [])),
-                "hit_instance": f.hit_instance})
+                "hit_instance": f.hit_instance,
+                "target_core": "" if f.target_core is None else f.target_core})
 
 
 @pytest.mark.parametrize("multi", [1, 3])
@@ -335,3 +391,261 @@ def test_a_gem5_memory_campaign_needs_a_package_that_takes_the_size(tmp_path):
         campaign._check_simulator(_package(tmp_path, "23.2.0"))
     campaign._check_simulator(_package(tmp_path, FAULT_SIZE_SINCE))
     campaign._check_simulator(None)   # explicit gem5 paths name no version
+
+
+# == Round 2 =================================================================
+
+# -- CORE-1: one address, whatever the CSV spelling and the backend ----------
+
+@pytest.mark.parametrize("spelled", ["4096", "0x1000", "0X1000", " 4096 "])
+def test_a_csv_memory_address_has_one_meaning(spelled):
+    row = {"injection_id": "1", "instruction_count": "50", "target_type": "memory",
+           "target_name": spelled, "bit_position": "9"}
+    assert FaultSpec.from_csv_row(row, 32).target_name == "0x1000"
+
+
+@pytest.mark.parametrize("bad", ["zz", "-4", "0100"])
+def test_a_csv_memory_address_that_is_no_address_is_refused(bad):
+    row = {"injection_id": "1", "instruction_count": "50", "target_type": "memory",
+           "target_name": bad, "bit_position": "1"}
+    with pytest.raises(ValueError, match="not an address"):
+        FaultSpec.from_csv_row(row, 8)
+
+
+@pytest.mark.parametrize("backend", ["qemu", "gem5", "hardware"])
+def test_a_decimal_replay_address_is_the_same_bytes_on_every_backend(tmp_path, backend):
+    csv_path = tmp_path / "faults.csv"
+    _write_faultlist(csv_path, [FaultSpec(0, 50, "memory", "4096", 9)])
+    fault, = _memory_campaign(tmp_path, backend, memory_access_size=4,
+                              faultlist_csv=str(csv_path), num_injections=1).build_faultlist()
+    assert fault.target_name == "0x1000"
+
+
+def test_the_sequential_gem5_and_board_loop_reads_the_address_as_c_does():
+    import inspect
+    from fim.campaigns import base_campaign
+    source = inspect.getsource(base_campaign.BaseCampaign._run_gem5_campaign)
+    assert "int(target_name, 16)" not in source
+
+
+# -- CORE-2: a replayed row writes inside its target and its slice -----------
+
+def test_a_replayed_access_that_runs_past_the_target_is_refused(tmp_path):
+    csv_path = tmp_path / "faults.csv"
+    _write_faultlist(csv_path, [FaultSpec(0, 50, "memory", "0x1003", 9)])
+    for backend in ("qemu", "gem5", "hardware"):
+        with pytest.raises(CampaignSetupError, match=r"0x1003-0x1006\) is outside the memory target"):
+            _memory_campaign(tmp_path, backend, memory_start=4096, memory_end=4100,
+                             memory_access_size=4, faultlist_csv=str(csv_path),
+                             num_injections=1).build_faultlist()
+
+
+def test_a_replayed_row_below_the_target_is_refused(tmp_path):
+    csv_path = tmp_path / "faults.csv"
+    _write_faultlist(csv_path, [FaultSpec(0, 50, "memory", "0xffc", 1)])
+    with pytest.raises(CampaignSetupError, match="outside the memory target"):
+        _memory_campaign(tmp_path, memory_access_size=4, faultlist_csv=str(csv_path),
+                         num_injections=1).build_faultlist()
+
+
+def _per_core(tmp_path, csv_path, start, end, backend="qemu", rows=1):
+    return _memory_campaign(tmp_path, backend, memory_start=start, memory_end=end,
+                            memory_access_size=4, num_cores=2, target_core=[0, 1],
+                            memory_per_core=True, faultlist_csv=str(csv_path),
+                            num_injections=rows)
+
+
+def test_a_replayed_per_core_row_of_an_unaligned_object_is_refused(tmp_path):
+    # The row main drew at seed 7: 0x1010, core 1, object [4097, 4113).
+    csv_path = tmp_path / "faults.csv"
+    _write_faultlist(csv_path, [FaultSpec(0, 50, "memory", "0x1010", 11, target_core=1)])
+    with pytest.raises(CampaignSetupError, match="aligned"):
+        _per_core(tmp_path, csv_path, 4097, 4113).build_faultlist()
+
+
+def test_a_replayed_per_core_row_in_another_cores_slice_is_refused(tmp_path):
+    csv_path = tmp_path / "faults.csv"
+    _write_faultlist(csv_path, [FaultSpec(0, 50, "memory", "0x1000", 3, target_core=1)])
+    with pytest.raises(CampaignSetupError, match="slice of target_core 1"):
+        _per_core(tmp_path, csv_path, 4096, 4112).build_faultlist()
+    _write_faultlist(csv_path, [FaultSpec(0, 50, "memory", "0x1008", 3, target_core=1)])
+    fault, = _per_core(tmp_path, csv_path, 4096, 4112).build_faultlist()
+    assert fault.target_name == "0x1008"        # replayed where it says, never moved
+
+
+def test_a_generated_per_core_faultlist_replays(tmp_path):
+    drawn = _memory_campaign(tmp_path, memory_start=4096, memory_end=4112,
+                             memory_access_size=4, num_cores=2, target_core=[0, 1],
+                             memory_per_core=True, num_injections=20).build_faultlist()
+    csv_path = tmp_path / "faults.csv"
+    _write_faultlist(csv_path, drawn)
+    replayed = _per_core(tmp_path, csv_path, 4096, 4112, rows=20)
+    assert [f.to_dict() for f in replayed.build_faultlist()] == [f.to_dict() for f in drawn]
+
+
+# -- CORE-3: the write check survives gem5 teardown noise -----------------------
+# (test_a_no_op_write_is_rejected_even_under_teardown_noise, above, drives
+# GEM5Controller.run_injection for the sequential loop and a parallel worker.)
+
+def test_an_injector_that_does_not_report_its_size_is_rejected(tmp_path, stub_gem5_binary):
+    # An image that predates --fault-size writes no fault_size: its run
+    # cannot show it wrote the declared bytes, whatever its version says.
+    sim = _gem5_sim({"fault_target": "memory", "simulator_backend": "gem5"})
+    sim.inject_memory_fault(0x1000, 1 << 9, size=4, instruction_count=100)
+    report = _report_of(sim._pending_fault, 0, 1 << 9)
+    del report["fault_size"]
+    for exit_code in (0, -11):
+        run = _run_with_exit(tmp_path, sim._pending_fault, report, exit_code, 1 + 20 * (exit_code != 0))
+        assert run.rejected and "fault_size" in run.rejected, run
+
+
+# -- CORE-4: gem5_args cannot redefine the fault, and the report must match ----
+
+@pytest.mark.parametrize("arg", ["--fault-size=8", "--fault-target=0x1008", "--fault-targ=0x1008",
+                                 "--fault-mask=4", "--inject-at-instr=5", "--fault-model",
+                                 "--cache-byte=3", "--dram-seed=1"])
+def test_gem5_args_that_define_the_fault_are_refused(arg):
+    from fim.core.gem5_launch import _gem5_args
+    with pytest.raises(ValueError, match="HFIM sets from each fault"):
+        _gem5_args({"gem5_args": ["--l2-size=256kB", arg]})
+
+
+def test_other_gem5_args_pass():
+    from fim.core.gem5_launch import _gem5_args
+    assert _gem5_args({"gem5_args": ["--l2-size=256kB", "--cache-ecc"]}) == (
+        "--l2-size=256kB", "--cache-ecc")
+
+
+def test_a_report_of_another_address_or_size_is_rejected(tmp_path, stub_gem5_binary):
+    sim = _gem5_sim({"fault_target": "memory", "simulator_backend": "gem5"})
+    sim.inject_memory_fault(0x1000, 1 << 9, size=4, instruction_count=100)
+    pending = sim._pending_fault
+    moved = _report(tmp_path, pending, 0, 1 << 9, target="mem[0x0000000000001008]")
+    assert moved and "0x1008" in moved, moved
+    wider = _report(tmp_path, pending, 0, 1 << 9, fault_size=8)
+    assert wider and "fault_size 8" in wider, wider
+    upper = _report(tmp_path, pending, 0xAB << 32, (0xAB << 32) | 1 << 9)
+    assert upper and "beyond" in upper, upper
+
+
+def test_the_random_fallback_report_must_be_an_aligned_access(tmp_path, stub_gem5_binary):
+    sim = _gem5_sim({"fault_target": "memory", "simulator_backend": "gem5"})
+    sim.inject_memory_fault(0, 1 << 9, size=4, instruction_count=100, random_fallback=True)
+    pending = sim._pending_fault
+    assert _report(tmp_path, pending, 0, 1 << 9, target="mem[0x0000000000002004]") is None
+    odd = _report(tmp_path, pending, 0, 1 << 9, target="mem[0x0000000000002006]")
+    assert odd and "aligned" in odd, odd
+
+
+# -- CORE-5: a bit the QEMU fault model draws honors a narrower bit_width ------
+
+def test_a_direct_qemu_draw_honors_a_narrower_bit_width(tmp_path):
+    from fim.core.fault_models import SingleBitFlip
+
+    class Memory:
+        data = bytearray(8192)
+
+        def read_memory(self, address, size):
+            return bytes(self.data[address:address + size])
+
+        def write_memory(self, address, value, size):
+            self.data[address:address + size] = value.to_bytes(size, "little")
+
+    campaign = _memory_campaign(tmp_path, memory_access_size=4, bit_width=8)
+    campaign.gdb = Memory()
+    bits = {campaign.inject_fault("0x1000", SingleBitFlip(seed=s))[2] for s in range(40)}
+    assert bits and max(bits) < 8, sorted(bits)
+    # A named bit may still be anywhere in the access.
+    assert campaign.inject_fault("0x1000", SingleBitFlip(seed=7), 20)[2] == 20
+
+
+# -- CORE-6: a random-fallback campaign reloads its own rows ---------------------
+
+def test_a_random_fallback_faultlist_replays(tmp_path):
+    drawn = _memory_campaign(tmp_path, "gem5", memory_access_size=4, num_injections=6,
+                             memory_random_fallback=True).build_faultlist()
+    assert all(f.target_name == "" for f in drawn)
+    csv_path = tmp_path / "faults.csv"
+    _write_faultlist(csv_path, drawn)
+    replayed = _memory_campaign(tmp_path, "gem5", memory_access_size=4, num_injections=6,
+                                memory_random_fallback=True,
+                                faultlist_csv=str(csv_path)).build_faultlist()
+    assert [f.to_dict() for f in replayed] == [f.to_dict() for f in drawn]
+
+
+def test_an_empty_address_replays_only_where_the_fallback_is_asked_for(tmp_path):
+    csv_path = tmp_path / "faults.csv"
+    _write_faultlist(csv_path, [FaultSpec(0, 50, "memory", "", 3)])
+    with pytest.raises(CampaignSetupError, match="non-empty"):
+        _memory_campaign(tmp_path, "gem5", faultlist_csv=str(csv_path),
+                         num_injections=1).build_faultlist()
+    row = {"injection_id": "1", "instruction_count": "50", "target_type": "register",
+           "target_name": "", "bit_position": "1"}
+    with pytest.raises(ValueError, match="missing required column"):
+        FaultSpec.from_csv_row(row, 8)
+
+
+# -- Nits -------------------------------------------------------------------------
+
+def test_a_memory_campaign_bit_width_is_capped_at_the_access(tmp_path):
+    from fim.utils.config import ConfigValidationError, derived_bit_width, validate_config
+    config = dict(fault_target="memory", target_types=["memory"], memory_access_size=1,
+                  bit_width=64)
+    assert derived_bit_width(config) == 8
+    assert derived_bit_width(dict(config, target_types=["memory", "register"])) == 64
+    with pytest.raises(ConfigValidationError, match="multi_bit_count=10 exceeds"):
+        validate_config(dict(config, benchmark="example", seed=1, num_injections=1,
+                             timeout=5, memory_start=4096, memory_end=8192,
+                             fault_model="single_bit_flip", multi_bit_count=10))
+
+
+def test_a_register_fault_naming_a_bit_twice_is_not_injected(tmp_path):
+    from fim.campaigns.base_campaign import CampaignExecutionError
+    from fim.campaigns.register_campaign import RegisterCampaign
+    from fim.core.fault_models import SingleBitFlip
+    path = tmp_path / "r.yaml"
+    path.write_text(yaml.safe_dump(dict(
+        benchmark="example", seed=7, num_injections=1, timeout=5, fault_target="register",
+        target_registers=["a0"], fault_model="single_bit_flip", injection_mode="timer", max_instructions=100)))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        campaign = RegisterCampaign(str(path))
+
+    class Regs:
+        writes = []
+
+        def read_register(self, name):
+            return 0
+
+        def write_register(self, name, value):
+            self.writes.append(value)
+
+    campaign.gdb = Regs()
+    with pytest.raises(CampaignExecutionError, match="more than once"):
+        campaign.inject_fault("a0", SingleBitFlip(seed=7), 3, bit_positions=[3, 3])
+    assert not Regs.writes
+
+
+def test_a_written_value_wider_than_the_fault_is_not_the_fault():
+    from fim.core.fault_models import written_fault_error
+    assert written_fault_error("bit_flip", 0xAB00, 0xAB00 | 1 << 1, 1 << 1, 8)
+    assert written_fault_error("bit_flip", 0x00, 1 << 1, 1 << 1, 8) is None
+
+
+def test_a_gem5_staging_error_says_infrastructure_failure(stub_gem5_binary):
+    sim = _gem5_sim({"fault_target": "memory", "simulator_backend": "gem5"})
+    with pytest.raises(ValueError, match="infrastructure failure"):
+        sim.inject_memory_fault(0x1000, 1 << 50, size=1, instruction_count=100)
+
+
+def test_the_random_dram_snippet_of_the_manual_is_a_valid_campaign(tmp_path):
+    # docs/manual/fault-targets/memory.md, "Random DRAM word": no range.
+    from fim.utils.config import ConfigValidationError, validate_config
+    base = dict(benchmark="example", seed=1, num_injections=1, timeout=5,
+                fault_target="memory", target_types=["memory"],
+                fault_model="single_bit_flip", simulator_backend="gem5")
+    validate_config(dict(base, memory_random_fallback=True))
+    with pytest.raises(ConfigValidationError, match="memory_start is required"):
+        validate_config(base)
+    with pytest.raises(ConfigValidationError, match="memory_end is required"):
+        validate_config(dict(base, memory_random_fallback=True, memory_start=4096))
