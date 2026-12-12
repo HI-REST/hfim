@@ -537,3 +537,20 @@ def test_a_budget_the_package_cannot_enforce_is_refused(tmp_path, monkeypatch):
     monkeypatch.setattr(gl, "_enforces_instruction_budget", lambda platform, simulator: False)
     with pytest.raises(CampaignSetupError, match="hang_icount_factor"):
         _campaign(tmp_path, monkeypatch, 1, extra={"hang_icount_factor": 3.0})
+
+
+def test_the_configuration_check_takes_the_factor_on_a_full_system_platform():
+    """Before any package is resolved: SE and Ruby refuse the factor, a
+    full-system platform takes it unless its pinned package predates the
+    budget (the setup check reads an unpinned one)."""
+    from fim.core.gem5_simulator import Gem5SimulatorController as C
+    assert C.enforces_instruction_budget is False
+    assert not C.enforces_instruction_budget_for({})
+    assert not C.enforces_instruction_budget_for({"gem5_platform": "se"})
+    assert C.enforces_instruction_budget_for({"gem5_platform": "d1"})
+    assert C.enforces_instruction_budget_for(
+        {"gem5_platform": "d1", "simulator": "hfim-sim-gem5@23.3.0"})
+    assert not C.enforces_instruction_budget_for(
+        {"gem5_platform": "d1", "simulator": "hfim-sim-gem5@23.2.0"})
+    assert C.enforces_instruction_budget_for(
+        {"gem5_platform": "d1", "simulator": "hfim-sim-gem5"})

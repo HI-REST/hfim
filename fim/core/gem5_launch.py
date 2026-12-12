@@ -310,6 +310,26 @@ FAULT_OPTIONS = (
 BUDGET_SINCE = "23.3.0"
 
 
+def platform_takes_instruction_budget(config: Mapping[str, Any]) -> bool:
+    """Whether the campaign runs on a full-system platform, whose scripts
+    take --max-insts (gem5 SE and Ruby take no instruction budget), as far
+    as the configuration says before the package is resolved: a reference
+    that pins hfim-sim-gem5 below BUDGET_SINCE does not. An unpinned
+    package is checked at setup (Gem5Launch.enforces_instruction_budget)."""
+    config = config or {}
+    platform = str(config.get("gem5_platform") or "").strip().lower()
+    if not platform or platform == "se":
+        return False
+    name, _, version = str(config.get("simulator") or "").partition("@")
+    if name.strip() != "hfim-sim-gem5" or not version.strip():
+        return True
+    from fim.core.simulator_manifest import core_in_range
+    try:
+        return core_in_range(f">={BUDGET_SINCE}", version.strip())
+    except Exception:
+        return True  # not a plain version: the setup check reads the package
+
+
 def _enforces_instruction_budget(platform: str, simulator) -> bool:
     """True on a full-system platform whose package is BUDGET_SINCE or
     newer. An explicit gem5 path names no version and is taken at its word,

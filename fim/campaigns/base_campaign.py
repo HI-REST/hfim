@@ -930,7 +930,7 @@ class BaseCampaign(ABC):
             self._check_instruction_budget()
             self._sim_controller.setup(sim_config)
             self._check_simulator(getattr(self._sim_controller, "simulator", None))
-            self._check_instruction_budget(getattr(self._sim_controller, "launch", None))
+            self._check_platform_budget(getattr(self._sim_controller, "launch", None))
             # What runs, for provenance: the package, and the machine gem5
             # builds with who chose each part of it, as the
             # QEMU path records its machine and CPU.
@@ -1540,7 +1540,7 @@ class BaseCampaign(ABC):
         except Exception as e:
             raise CampaignSetupError(f"Failed to load instruction counts: {e}")
 
-    def _check_instruction_budget(self, launch) -> None:
+    def _check_platform_budget(self, launch) -> None:
         """Refuse a hang_icount_factor a full-system gem5 platform cannot
         enforce (Gem5Launch.enforces_instruction_budget): its package
         predates --max-insts, so the runs would go on without the cutoff
@@ -1552,8 +1552,9 @@ class BaseCampaign(ABC):
             return
         package = getattr(getattr(self._sim_controller, "simulator", None), "version", None)
         raise CampaignSetupError(
-            f"hang_icount_factor: gem5_platform {platform!r} on hfim-sim-gem5 "
-            f"{package or '(unknown)'} cannot stop a run at an instruction budget "
+            f"hang_icount_factor: {self.clock.hang_icount_factor}: gem5_platform "
+            f"{platform!r} on hfim-sim-gem5 {package or '(unknown)'} cannot stop a "
+            f"run at an instruction budget "
             f"(hfim-sim-gem5 23.3.0 or newer can); pin a newer package or remove "
             f"hang_icount_factor")
 
@@ -1570,9 +1571,11 @@ class BaseCampaign(ABC):
             made checkpoint-relative in _start_qemu_for_injection like
             target_icount). Requires injection_mode == icount (config validation
             enforces this).
-          - gem5: not passed yet (Gem5SimulatorController
-            .FORWARDS_INSTRUCTION_BUDGET). A backend that cannot enforce
-            it is refused at setup (_check_instruction_budget).
+          - gem5: --max-insts on a full-system platform whose package takes
+            it (Gem5Launch.enforces_instruction_budget); SE and Ruby take
+            none. A backend that cannot enforce it is refused before setup
+            (_check_instruction_budget), an old platform package after it
+            (_check_platform_budget).
         Requires a known golden total_instructions; if it is 0 (golden never
         recorded an icount, e.g. timer mode on QEMU) the factor cannot be
         resolved and we warn + leave the cutoff disabled rather than guess.
@@ -1873,11 +1876,15 @@ class BaseCampaign(ABC):
         """Refuse hang_icount_factor on a backend that cannot stop a run at
         an instruction budget, instead of running without the cutoff."""
         factor = self.clock.hang_icount_factor
-        if factor is None or getattr(self._sim_controller, "enforces_instruction_budget", False):
+        ctrl = self._sim_controller
+        rule = getattr(type(ctrl), "enforces_instruction_budget_for", None)
+        if (factor is None or getattr(ctrl, "enforces_instruction_budget", False)
+                or (callable(rule) and rule(self.config) is True)):
             return
         raise CampaignSetupError(
             f"hang_icount_factor: {factor} needs a backend that stops a run at "
-            f"an instruction budget (QEMU in icount mode, OVP). This "
+            f"an instruction budget (QEMU in icount mode, OVP, a gem5 full-system "
+            f"gem5_platform). This "
             f"{self.campaign_spec.backend} campaign would run without the "
             f"cutoff. Remove hang_icount_factor; timeout still bounds every run.")
 

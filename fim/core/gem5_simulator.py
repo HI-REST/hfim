@@ -99,14 +99,21 @@ class Gem5SimulatorController(SimulatorController):
         or None for the explicit paths."""
         return self._simulator
 
-    # Whether this core hands gem5 the instruction budget (--max-insts via
-    # run_injection's hang_max_insts, in the sequential run and the workers)
-    # and classifies a run stopped there (exit cause max_insts) as a
-    # timeout. Neither is wired yet: the SE and Ruby inject scripts take
-    # only --max-ticks, and the full-system wiring lands with the D1
-    # single-run work. The change that wires both sets this to True, and
-    # hang_icount_factor is then accepted.
+    # gem5 SE and Ruby take no instruction budget: their inject scripts
+    # take only --max-ticks. A full-system platform's scripts take
+    # --max-insts and report a run stopped there as max_insts, a timeout
+    # (run_injection's hang_max_insts, in the sequential run and the
+    # workers), so the answer depends on the campaign's platform
+    # (enforces_instruction_budget_for). Once set up, the launch says it
+    # with the package version (Gem5Launch.enforces_instruction_budget).
     enforces_instruction_budget = False
+
+    @classmethod
+    def enforces_instruction_budget_for(cls, config) -> bool:
+        """True for a full-system platform (gem5_platform, not se). Its
+        package version is checked at setup, where the launch knows it."""
+        from fim.core.gem5_launch import platform_takes_instruction_budget
+        return platform_takes_instruction_budget(config)
 
     @property
     def launch(self):

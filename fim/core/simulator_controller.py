@@ -220,6 +220,14 @@ class SimulatorController(ABC):
     # loads, before a golden or a station lock, and again at setup.
     enforces_instruction_budget = False
 
+    @classmethod
+    def enforces_instruction_budget_for(cls, config) -> bool:
+        """Whether a campaign with this configuration stops its runs at the
+        instruction budget, answered before any controller is built (the
+        configuration check, and the campaign before setup()). The class
+        attribute, unless the backend's answer depends on the campaign."""
+        return cls.enforces_instruction_budget
+
     @property
     def honours_drawn_core(self) -> bool:
         """Whether the backend injects on the hart each faultlist entry drew
