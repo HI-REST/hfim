@@ -267,7 +267,7 @@ Each artifact has an Input Record: a list of fingerprints (category, name, value
 | Record | Fingerprints | Parent |
 |---|---|---|
 | Build | benchmark sources, shared sources, toolchain identity, build command, build target, `program` settings, `OPTFLAG` | none |
-| Golden | ELF and firmware content, `execution_setup` settings, board properties, simulator install, measurement version (`MEASUREMENT_VERSION` in `fim/core/artifacts/records.py`, 3 from HFIM 1.15) | Build key |
+| Golden | ELF and firmware content, `execution_setup` settings, board properties, simulator install, measurement version (`MEASUREMENT_VERSION` in `fim/core/artifacts/records.py`, 5 since gem5 golden runs record the bytes of each guest output stream) | Build key |
 | Checkpoint | `checkpoint` settings | Golden key |
 | Envelope | the stack envelope method and `ENVELOPE_VERSION` | Golden key |
 

@@ -1,12 +1,15 @@
 {
   "files": {
-    "fim/analysis/comparator.py": "sha256:f4f63016ed9ad002ed1d2907dfdb00d4b4f321d442448a7a23f639006b80d37b",
+    "fim.core.gem5_controller:GEM5Controller.get_uart_output": "sha256:306a545b4db50278fb8c18aeefcbe670567e274400f45defc57fa9bf72785891",
+    "fim.core.gem5_controller:GEM5Controller.guest_output": "sha256:785bdb3a159ff7559ac727507145e25448fa3993921aea0469aab20d6d89a4a3",
+    "fim.core.gem5_controller:_decode": "sha256:af5c6ac7f25eba083f11e53e2ad74c65496fe1a04daf0cf570b136c4989486fd",
+    "fim/analysis/comparator.py": "sha256:82cfeabf8299adee50cb19b680c4996b1a9168901956da97836b595bd3f347aa",
     "fim/analysis/observable_state.py": "sha256:4f29f66d96a6264f16211955265d98808a84ce7880ff718a622e6d5f0f08b0eb",
     "fim/core/gem5_observable.py": "sha256:9d45e106e808bf9ec270010daff707c03cb08a96acd4bf1b580bfb3cabc31b12",
-    "fim/scripts/run_golden.py": "sha256:9f28ea530895c6f06f46e35b1eb87b6a6ae424fff910a696ea10040bfa739cc8",
+    "fim/scripts/run_golden.py": "sha256:a067a945892f82d0d28d2529f582b9b77f293900cf25d1e02eb76b90071a74dd",
     "fim/utils/elf_parser.py": "sha256:8887d502d6938bf50e43954cf9759bc87a55f62cfb5bdc055b41369d069dd7c0"
   },
-  "measurement_version": 4,
+  "measurement_version": 5,
   "ovp": {
     "digest": "sha256:158badd32424f5aa992f1f9d112e6545e46baa4db3670e9874ec8d80d1f67710",
     "measurement_version": 6

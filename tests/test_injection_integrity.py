@@ -141,10 +141,13 @@ def _campaign(tmp_path, monkeypatch, *, workers: int, fault_target="register",
     return campaign, path
 
 
-def _classify(path, campaign, results):
+def _classify(path, campaign, results, golden_streams=None):
+    """golden_streams: a golden of a package that writes the guest's
+    files records their bytes (run_golden), so a run that has them is
+    compared with them."""
     runner = CampaignRunner(str(path))
     runner.campaign = campaign
-    runner.classifier = OutcomeClassifier(golden_output="OK")
+    runner.classifier = OutcomeClassifier(golden_output="OK", golden_streams=golden_streams)
     runner._apply_classification(results)
     return [r.outcome for r in results]
 
@@ -189,9 +192,11 @@ def test_an_agreeing_report_is_a_fault_outcome(tmp_path, monkeypatch,
     campaign, path = _campaign(tmp_path, monkeypatch, workers=workers,
                                exit_status=exit_status, guest_files=guest_files)
     results = campaign._run_gem5_campaign()
+    golden_streams = None
     if guest_files:
         assert [r.uart_output for r in results] == ["OK\n"] * 2
-    assert _classify(path, campaign, results) == ["masked"] * 2
+        golden_streams = (b"OK\n", b"")
+    assert _classify(path, campaign, results, golden_streams) == ["masked"] * 2
 
 
 @pytest.mark.parametrize("evidence", [

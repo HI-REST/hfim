@@ -114,10 +114,32 @@ def test_a_core_release_without_a_raise_keeps_golden_keys(repo, svc):
     assert a.key == b.key and a.created_by != b.created_by
 
 
+# Measuring code that lives in a module too large to pin whole: the gem5
+# controller's reading of a run's guest output, which a gem5 Golden records
+# (expected_output.txt and expected_output_streams.json).
+MEASUREMENT_FUNCTIONS = (
+    "fim.core.gem5_controller:GEM5Controller.guest_output",
+    "fim.core.gem5_controller:GEM5Controller.get_uart_output",
+    "fim.core.gem5_controller:_decode",
+)
+
+
+def _function_digest(name):
+    import importlib
+    import inspect
+    module, _, qual = name.partition(":")
+    obj = importlib.import_module(module)
+    for part in qual.split("."):
+        obj = getattr(obj, part)
+    return "sha256:" + hashlib.sha256(inspect.getsource(obj).encode()).hexdigest()
+
+
 def _measurement_digests():
     guard = json.loads(GUARD.read_text())
-    return guard, {rel: "sha256:" + hashlib.sha256((REPO_ROOT / rel).read_bytes()).hexdigest()
-                   for rel in guard["files"]}
+    now = {rel: "sha256:" + hashlib.sha256((REPO_ROOT / rel).read_bytes()).hexdigest()
+           for rel in guard["files"] if rel not in MEASUREMENT_FUNCTIONS}
+    now.update({name: _function_digest(name) for name in MEASUREMENT_FUNCTIONS})
+    return guard, now
 
 
 def test_measurement_code_changes_need_a_measurement_version_decision():
@@ -126,7 +148,7 @@ def test_measurement_code_changes_need_a_measurement_version_decision():
     someone decides: raise MEASUREMENT_VERSION (the Golden output changes),
     or re-pin (it does not): `python -m tests.artifacts.test_invariants`."""
     guard, now = _measurement_digests()
-    changed = sorted(rel for rel, d in now.items() if guard["files"][rel] != d)
+    changed = sorted(rel for rel, d in now.items() if guard["files"].get(rel) != d)
     assert guard["measurement_version"] == MEASUREMENT_VERSION or not changed, \
         "MEASUREMENT_VERSION was raised: re-pin the guard"
     assert not changed, (
@@ -391,6 +413,22 @@ def test_measurement_version_new_golden(repo, svc):
         assert plan.action("golden").kind == "measure_golden"
         assert (f"measurement_version was {MEASUREMENT_VERSION}, now {MEASUREMENT_VERSION + 1}"
                 in plan.action("golden").verdict.sentence())
+
+
+def test_a_golden_measured_before_the_guest_streams_is_measured_again(repo):
+    """A Golden published under measurement version 4 (hfim 1.18.3 and
+    before) records a gem5 run's guest output as text only, where this core
+    records the bytes of each stream: upgrading the core takes a fresh
+    measurement and never reuses it."""
+    old = make_service(repo, measurement_version=4)
+    _built(repo, old)
+    repo.measure(old)
+    assert old.plan(repo.request()).action("golden").kind == "reuse"
+    plan = make_service(repo).plan(repo.request())
+    assert plan.action("build").kind == "reuse"
+    assert plan.action("golden").kind == "measure_golden"
+    assert f"measurement_version was 4, now {MEASUREMENT_VERSION}" \
+        in plan.action("golden").verdict.sentence()
 
 
 @pytest.mark.parametrize("key", sorted(INJECTION_PLAN_VALUES))
