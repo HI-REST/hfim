@@ -50,6 +50,10 @@ class PackageSimulator:
 
     def _fingerprint(self, lc: LoadedCampaign) -> InputFingerprint:
         cfg = lc.config
+        if lc.campaign.backend == "hardware":
+            # A hardware run starts no simulator: what measured its Golden
+            # is the probe and the board's probe configuration.
+            return self._probe(cfg)
         if lc.campaign.simulator:
             return self._package(lc, cfg)
         if lc.campaign.backend == "ovp":
@@ -65,6 +69,45 @@ class PackageSimulator:
         elf = RepoBuildOutputs().files(lc).get("program_elf")
         binary = qemu_binding(cfg, str(elf) if elf else None).binary
         return InputFingerprint("simulator", "qemu_path", self._binary(binary))
+
+    def _probe(self, cfg: Mapping[str, Any]) -> InputFingerprint:
+        """The hardware measurement setup: the probe package (its manifest
+        and the server it starts) and the probe configuration file the
+        board names, by content. A probe server started by hand is outside
+        hfim's view, and the value says so; the board's probe
+        configuration still enters. Station details (host, ports, locks)
+        stay out."""
+        import os
+        import shutil
+        from fim.core.hardware_spec import HardwareSpecError, hardware_spec
+        from fim.core.simulator_manifest import SimulatorManifestError, resolve_probe
+        try:
+            resolved = resolve_probe(cfg, self.core_version)
+        except SimulatorManifestError as e:
+            raise SimulatorRefused(str(e)) from None
+        parts: Dict[str, Any] = {}
+        if resolved is None:
+            name, parts["server"] = "probe", "started outside hfim"
+        else:
+            manifest, root = resolved
+            name = f"{manifest.get('name')}@{manifest.get('version')}"
+            parts["manifest"] = sha256_bytes(canonical_json(manifest))
+            command = str((manifest.get("server") or {}).get("command") or "")
+            command = os.path.expanduser(os.path.expandvars(command.replace("{root}", root)))
+            local = os.path.join(root, command)
+            found = (local if command and os.path.isfile(local)
+                     else shutil.which(command) if command else None)
+            parts["server"] = self.hasher.hash_file(Path(found)) if found else "unresolved"
+        try:
+            spec = hardware_spec(cfg)
+            config_file = spec.resolve(spec.probe_config)
+        except HardwareSpecError as e:
+            raise SimulatorRefused(str(e)) from None
+        if config_file:
+            parts["board_probe_file"] = (self.hasher.hash_file(Path(config_file))
+                                     if Path(config_file).is_file() else "missing")
+        prefix = "external:" if resolved is None else "probe:"
+        return InputFingerprint("simulator", name, prefix + sha256_bytes(canonical_json(parts)))
 
     def _binary(self, binary: Optional[str]) -> str:
         if not binary:
