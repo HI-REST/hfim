@@ -148,22 +148,47 @@ class CacheCampaign(BaseCampaign):
                 "cache_lines: valid picks the line among the valid ones; "
                 "cache_set and cache_way name one slot instead. State one "
                 "or the other.")
-        # gem5 aims at a slot only with both coordinates. Under the default
-        # valid lines one alone would be dropped (gem5 picks a valid line)
-        # while the CSV repeats it; cache_lines: all draws the other one.
-        if (stated is None and not self._is_ultra
-                and (self._cache_set is None) != (self._cache_way is None)):
-            given = "cache_set" if self._cache_set is not None else "cache_way"
-            raise CampaignExecutionError(
-                f"{given} alone does not name a slot: gem5 would pick a valid "
-                "line and ignore it. State both cache_set and cache_way, or "
-                "cache_lines: all to draw the other one.")
+        # A replayed faultlist can name the other coordinate in its rows:
+        # build_faultlist checks each row. A drawn faultlist has only these.
+        if not self.fault_plan.faultlist_csv:
+            self._refuse_lone_coordinate(self._cache_set, self._cache_way)
         if self._cache_lines == "all" and not self._is_ultra:
             for level in self._levels():
                 if self._cache_geometry(level) is None:
                     raise CampaignExecutionError(
                         f"cache_lines: all draws the set and the way over the "
                         f"geometry of {level}, and gem5 is given none for it.")
+
+    def _refuse_lone_coordinate(self, cache_set, cache_way,
+                                where: str = "") -> None:
+        """gem5 aims at a slot only with both coordinates. Under the default
+        valid lines one alone would be dropped (gem5 picks a valid line)
+        while the CSV repeats it; cache_lines: all draws the other one."""
+        if (self.fault_plan.cache_lines is not None or self._is_ultra
+                or (cache_set is None) == (cache_way is None)):
+            return
+        given = "cache_set" if cache_set is not None else "cache_way"
+        raise CampaignExecutionError(
+            f"{where}{given} alone does not name a slot: gem5 would pick a "
+            "valid line and ignore it. State both cache_set and cache_way, "
+            "or cache_lines: all to draw the other one.")
+
+    def build_faultlist(self):
+        """The faultlist, with every replayed cache row checked before any
+        runs: a row's coordinate, else the campaign's, must name a whole
+        slot (see _refuse_lone_coordinate)."""
+        faults = super().build_faultlist()
+        if self.fault_plan.faultlist_csv:
+            for fault in faults:
+                if fault.target_type != "cache":
+                    continue
+                self._refuse_lone_coordinate(
+                    fault.cache_set if fault.cache_set is not None
+                    else self._cache_set,
+                    fault.cache_way if fault.cache_way is not None
+                    else self._cache_way,
+                    where=f"faultlist_csv injection_id {fault.index + 1}: ")
+        return faults
 
     def _draws_valid_pick(self) -> bool:
         """Whether each fault carries a cache_valid_pick for gem5: the rule
