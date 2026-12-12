@@ -883,3 +883,22 @@ def test_an_explicit_ruby_script_takes_no_budget_whatever_the_binary(tmp_path, m
     with pytest.raises((CampaignSetupError, ConfigValidationError), match="hang_icount_factor"):
         _campaign(tmp_path, monkeypatch, 1,
                   extra={"inject_config": ruby, "hang_icount_factor": 0.5})
+
+
+
+def test_a_single_run_that_ended_at_none_of_its_ends_is_not_compared(tmp_path):
+    """No FIM_EXIT_CAUSE line and no fim_exit in the dump, and gem5 ended
+    the run for a reason of its own (its simulate() limit, the guest's last
+    thread): nothing says what the image computed, so the run is neither
+    compared nor a crash."""
+    from fim.analysis.classifier import OutcomeClassifier
+    unset = (1 << 64) - 1
+    for line in ("Exiting @ tick 100 because simulate() limit reached\n",
+                 "Exiting @ tick 100 because exiting with last active thread context\n"):
+        run = _run(tmp_path, line, dump={"fim_exit_icount": unset, "fim_exit_a0": None},
+                   uart="done\n")
+        assert not run.completed and not run.crashed and not run.timed_out
+        outcome = OutcomeClassifier(golden_output="done\n").classify(
+            run.timed_out, run.crashed, run.output, run.error_message, run.exit_code,
+            completed=run.completed, output_comparable=run.output_comparable)
+        assert outcome == Outcome.INFRASTRUCTURE_FAILURE, line
