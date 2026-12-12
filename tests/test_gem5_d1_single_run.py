@@ -1200,3 +1200,42 @@ def test_a_marker_is_read_within_one_stream(tmp_path, monkeypatch):
                           "answer=42\n", "answer=42\n", extra=extra,
                           guest_stderr="DMR MISMATCH\n")
             assert own == [whole] * 2, (marker, workers)
+
+
+# --- round 8 ---
+
+def test_a_line_marker_matches_a_crlf_uart_line(tmp_path, monkeypatch):
+    """A YAML literal block keeps its last LF: detection_string
+    "DMR MISMATCH\\n" and crash pattern "BAD STATE\\n" match the D1 UART
+    lines "DMR MISMATCH\\r\\n" and "BAD STATE\\r\\n", as on main, which read
+    simout as text. A CRLF marker matches as written. The run's sum line
+    changed too, so without the marker it is sdc. A fresh golden of the
+    same image (CRLF lines)."""
+    golden = "check OK\r\nsum=42\r\n"
+    cases = [
+        ({"detection_string": "DMR MISMATCH\n"}, "DMR MISMATCH\r\nsum=43\r\n", "detected"),
+        ({"detection_string": "DMR MISMATCH\r\n"}, "DMR MISMATCH\r\nsum=43\r\n", "detected"),
+        ({"crash_patterns": ["BAD STATE\n"]}, "BAD STATE\r\nsum=43\r\n", "crash"),
+        ({"crash_patterns": ["BAD STATE\r\n"]}, "BAD STATE\r\nsum=43\r\n", "crash"),
+        ({}, "DMR MISMATCH\r\nsum=43\r\n", "sdc"),
+    ]
+    dump = {"fim_exit_icount": 1000, "fim_exit_a0": 0, "total_committed_insts": 1000}
+    for i, (extra, uart, expected) in enumerate(cases):
+        for workers in (1, 2):
+            run_dir = tmp_path / f"c{i}w{workers}"
+            run_dir.mkdir()
+            rows, _ = _campaign(run_dir, monkeypatch, workers, extra=extra, dump=dump, uart=uart)
+            assert _classify(run_dir, rows, golden_output=golden) == [expected] * 2, \
+                (extra, workers)
+
+
+def test_a_line_marker_never_spans_two_streams(tmp_path, monkeypatch):
+    """The program wrote "MISMATCH\\r\\n" to stderr, then "DMR " to stdout:
+    the LF reading of each stream still holds no "DMR MISMATCH\\n"."""
+    for marker in ("detection_string", "crash_patterns"):
+        extra = {marker: "DMR MISMATCH\n" if marker == "detection_string" else ["DMR MISMATCH\n"]}
+        for workers in (1, 2):
+            split, *_ = _se(tmp_path, monkeypatch, f"crsplit{marker}{workers}", workers,
+                            "DMR ", "DMR ", extra=extra, golden_stderr="MISMATCH\r\n",
+                            guest_stderr="MISMATCH\r\n")
+            assert split == ["masked"] * 2, (marker, workers)
