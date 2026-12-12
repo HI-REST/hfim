@@ -548,3 +548,30 @@ def test_a_restarted_worker_takes_its_pending_entries_one_at_a_time(gw, monkeypa
         a.result(timeout=10)
         b.result(timeout=10)
     assert sorted(seen) == sorted(sids), seen
+
+
+def test_a_job_survives_a_ledger_that_cannot_be_opened(gw, monkeypatch):
+    """A worker that cannot open the Ledger records nothing, so it must not
+    acknowledge the delivery: once the Ledger is back, the restarted worker
+    runs the Job and the Submission ends. (Reported by the PR 13 round 2
+    review of the heartbeat change.)"""
+    import sqlite3
+    from hfim_server.v1.ledger import V1Ledger
+    from hfim_server.worker.agent import GROUP, JOBS_STREAM
+    mh = _snapshot(gw, FILES)
+    body = _body(mh, command="build")
+    sid = body["submission_id"]
+    assert gw.client.post("/v1/submissions", json=body,
+                          headers={"Idempotency-Key": sid}).status_code == 201
+
+    def cannot_open(cls):
+        raise sqlite3.OperationalError("unable to open database file")
+    with monkeypatch.context() as m:
+        m.setattr(V1Ledger, "from_env", classmethod(cannot_open))
+        try:
+            gw.worker(0).run_once(block_ms=10)
+        except sqlite3.OperationalError:
+            pass            # the worker loop logs it and goes on
+    assert gw.r.xpending(JOBS_STREAM, GROUP)["pending"] == 1
+    drain(gw)
+    assert gw.client.get(f"/v1/submissions/{sid}").json()["state"] == "succeeded"
