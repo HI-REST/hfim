@@ -145,12 +145,15 @@ def test_a_campaign_mask_keeps_the_plugin_messages(tmp_path):
     assert [cmd[i + 1] for i, a in enumerate(cmd) if a == "-d"] == ["in_asm,plugin"]
 
 
-def test_a_cutoff_logged_to_a_d_file_is_still_a_cutoff(campaign, tmp_path):
-    """-D sends the plugin's messages to a file: that file is read too."""
+def test_a_d_file_is_not_read_as_cutoff_evidence(campaign, tmp_path):
+    """-D names a file other workers can share (and QEMU may expand a %d
+    in it): a cutoff line there is not this launch's evidence. The plugin
+    records the cutoff in this launch's witness instead."""
     q, _ = _cmd(tmp_path, ["-D", "qemu.log"])
     (tmp_path / "qemu.log").write_text(
         "[icount] HANG cutoff at instruction 900 (limit 900), terminating\n")
-    assert q.hang_cutoff_reported() is True
+    assert q.hang_cutoff_reported() is False
     campaign._hang_trigger_path = str(tmp_path / "never-written.hang")
+    campaign._stop_witness_path = None
     campaign.qemu = q
-    assert campaign._consume_hang_trigger() is True
+    assert campaign._consume_hang_trigger() is False

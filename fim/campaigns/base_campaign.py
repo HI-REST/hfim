@@ -2966,17 +2966,22 @@ class BaseCampaign(ABC):
             return False
         fired = os.path.exists(path)
         if not fired:
-            # The marker is one witness; the plugin also prints its cutoff
-            # on QEMU's stderr. A marker that could not be written must not
-            # turn a cutoff into a clean exit.
+            # The marker is one witness. The plugin also records the cutoff
+            # in this launch's stop witness and prints it on this launch's
+            # stderr. A marker that could not be written must not turn a
+            # cutoff into a clean exit.
             try:
                 reported = self.qemu.hang_cutoff_reported() if self.qemu else False
             except Exception:
                 reported = False
-            if reported is True:
+            where = "on QEMU stderr" if reported is True else None
+            if where is None and BaseCampaign._witness_records_hang(
+                    getattr(self, '_stop_witness_path', None)):
+                where = "in the plugin's stop witness"
+            if where is not None:
                 self.logger.warning(
-                    "Icount hang cutoff reported on QEMU stderr without its "
-                    "marker file (hang_trigger=%s)", path)
+                    "Icount hang cutoff reported %s without its "
+                    "marker file (hang_trigger=%s)", where, path)
                 self._hang_trigger_path = None
                 return True
         if fired:
@@ -3001,6 +3006,20 @@ class BaseCampaign(ABC):
         # doesn't re-read this path.
         self._hang_trigger_path = None
         return fired
+
+    @staticmethod
+    def _witness_records_hang(path: Optional[str]) -> bool:
+        """True when this launch's stop witness (see _check_stop_witness)
+        has the plugin's `hang <count>` record. The witness is named per
+        launch, so unlike a shared -D log it cannot hold another run's
+        cutoff."""
+        if not path:
+            return False
+        try:
+            with open(path) as fh:
+                return any(line.split()[:1] == ["hang"] for line in fh)
+        except OSError:
+            return False
 
     def _final_warm_cleanup(self) -> None:
         """End-of-campaign teardown for the warm pair: never leak a QEMU."""
