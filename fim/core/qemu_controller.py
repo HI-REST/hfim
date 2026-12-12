@@ -626,12 +626,19 @@ class QEMUController:
         mask has `plugin`, and they are evidence the run reads: the icount
         plugin's hang cutoff and witness lines. QEMU keeps only the last -d
         it is given, so a campaign's own -d is not overridden but extended
-        with `plugin`; without one, `-d plugin` is added. A -D file is not
-        read as evidence: workers can share it, QEMU expands a %d in its
-        name, and under Docker it can be private to the container. The
-        plugin's per-launch witness file carries that evidence instead."""
+        with `plugin`; without one, `-d plugin` is added. The log then goes
+        to this launch's stderr, never to the guest's output.
+
+        A campaign that names its own log file (-D) gets its arguments
+        unchanged: the plugin's messages would go to that file, which can
+        be the guest's output channel (-D /dev/stdout puts them in the
+        UART and makes a false SDC), and HFIM does not read it as
+        evidence (workers can share it, QEMU expands a %d in its name, and
+        under Docker it can be private to the container). The plugin's
+        witness file, its marker and its own stderr carry the evidence
+        instead (see _check_cutoff_signal)."""
         args = list(extra_args)
-        if not self.plugin_path:
+        if not self.plugin_path or self._has_log_file(args):
             return args
         has_mask = False
         for i, arg in enumerate(args[:-1]):
@@ -643,6 +650,43 @@ class QEMUController:
         if not has_mask:
             args = ["-d", "plugin"] + args
         return args
+
+    @staticmethod
+    def _has_log_file(args: List[str]) -> bool:
+        """True when args name a QEMU log file (-D)."""
+        return "-D" in args[:-1]
+
+    def _plugin_arg(self, key: str) -> Optional[str]:
+        for part in (self.plugin_args or "").split(","):
+            name, sep, value = part.partition("=")
+            if sep and name.strip() == key:
+                return value.strip()
+        return None
+
+    def _check_cutoff_signal(self) -> None:
+        """Refuse a launch whose hang cutoff HFIM could not see.
+
+        The plugin reports a cutoff in its witness file, in its marker file
+        (hang_trigger), and on QEMU's log. With a campaign's -D the log
+        goes to a file HFIM does not read, and a plugin without the witness
+        (an image built before it) then has only the marker. A marker whose
+        directory does not exist on the host is never written (under Docker
+        it is not mounted either), so a cutoff would end the run like a
+        clean exit and classify as masked. Such a launch fails here, as an
+        infrastructure failure, instead of reading the log."""
+        if not self.plugin_path or not self._plugin_arg("hang_icount"):
+            return
+        if self._plugin_arg("witness") or not self._has_log_file(self.extra_args):
+            return
+        marker = self._plugin_arg("hang_trigger")
+        parent = os.path.dirname(os.path.join(self.working_dir or os.getcwd(), marker)) if marker else ""
+        if marker and parent and os.path.isdir(parent) and os.access(parent, os.W_OK):
+            return
+        raise RuntimeError(
+            "infrastructure failure: hang cutoff unverifiable: the QEMU log "
+            "goes to the campaign's -D file, the plugin has no stop witness, "
+            + (f"and its marker directory {parent!r} is not writable"
+               if marker else "and it has no marker (hang_trigger)"))
 
     def start(self) -> None:
         """
@@ -657,6 +701,7 @@ class QEMUController:
         """
         if self._process is not None:
             raise RuntimeError("QEMU is already running")
+        self._check_cutoff_signal()
 
         # Build QEMU command line. Every launch carries a name of its own,
         # last so nothing in extra_args overrides it: _connect_qmp reads it
