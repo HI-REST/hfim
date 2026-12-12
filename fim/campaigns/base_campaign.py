@@ -2084,6 +2084,7 @@ class BaseCampaign(ABC):
 
         # Configure icount plugin if in icount mode
         injection_mode = self.clock.injection_mode
+        self._stop_witness_path = None
         if injection_mode == "icount" and target_instruction is not None:
             import tempfile
             # TRIGGER mode: plugin creates trigger file at target instruction
@@ -2102,7 +2103,8 @@ class BaseCampaign(ABC):
                     relative_target = 0
             else:
                 relative_target = target_instruction
-            plugin_args = f"target_icount={relative_target},trigger={trigger_path}"
+            plugin_args = (f"target_icount={relative_target},trigger={trigger_path}"
+                           + self._stop_witness_arg(trigger_path))
 
             self._prearm_path = None
             margin = self._effective_precise_stop_margin(relative_target)
@@ -3020,15 +3022,13 @@ class BaseCampaign(ABC):
         # Stop serial feeder before QEMU (feeder needs the PTY to be alive)
         self._stop_serial_feeder()
 
-        # The plugin's stop witnesses (see _check_stop_witness); the
-        # overshoot one is also written once the resumed run moves on.
-        trigger = getattr(self, '_icount_trigger_path', None)
-        if trigger:
-            for suffix in (".expired", ".overshot"):
-                try:
-                    os.unlink(trigger + suffix)
-                except OSError:
-                    pass
+        # The plugin's stop witness (see _check_stop_witness), one per launch.
+        witness = getattr(self, '_stop_witness_path', None)
+        if witness:
+            try:
+                os.unlink(witness)
+            except OSError:
+                pass
 
         # Disconnect GDB (may already be disconnected if QEMU exited). The
         # QEMU is stopped right below, so the session ends without `detach`:
@@ -4773,6 +4773,7 @@ class BaseCampaign(ABC):
         the plugin.
         """
         self._pc_trigger_path = None
+        self._stop_witness_path = None
         self.qemu.plugin_path = None
         self.qemu.plugin_args = ""
         min_hits = (PC_TRIGGER_MIN_HITS_FIRMWARE if _board.multi_cluster(self.config)
@@ -4791,7 +4792,8 @@ class BaseCampaign(ABC):
                 self.qemu.plugin_path = self._pc_trigger_plugin
                 self.qemu.plugin_args = (
                     f"target_pc=0x{pc:x},target_pc_hits={hits},"
-                    f"trigger={self._pc_trigger_path}")
+                    f"trigger={self._pc_trigger_path}"
+                    + self._stop_witness_arg(self._pc_trigger_path))
                 # K was drawn from the golden's [fim_init, fim_exit)
                 # histogram: count from fim_init too. fim_exit lets the
                 # plugin say the program ended before the K-th hit.
@@ -4985,39 +4987,67 @@ class BaseCampaign(ABC):
 
         self._check_stop_witness(trigger_path, what)
 
+    def _stop_witness_arg(self, trigger_path: str) -> str:
+        """The plugin argument that asks for a stop witness, when the
+        packaged plugin offers one (feature stop_witness); empty otherwise,
+        and the stop then goes unverified as before (warned at setup)."""
+        if "stop_witness" not in getattr(self, "_plugin_features", set()):
+            self._stop_witness_path = None
+            return ""
+        self._stop_witness_path = trigger_path + ".witness"
+        return f",witness={self._stop_witness_path}"
+
+    # The line the plugin prints when a witness record could not be written.
+    WITNESS_FAILED_LINE = "[icount] WITNESS write failed"
+
     def _check_stop_witness(self, trigger_path: str, what: str) -> None:
-        """Refuse a stop the icount plugin says did not land where it fired.
+        """Refuse a stop the icount plugin does not vouch for.
 
-        The plugin (feature stop_witness) writes <trigger>.expired when its
-        hold on the vCPU ran out before the campaign released it, and
-        <trigger>.overshot when an instruction after the one that fired
-        started before the pause took effect. Either way the machine is
-        stopped somewhere other than the drawn instant, so the fault must
-        not be written there. With precise stops off for this run (the
-        HFIM_NO_ONE_INSN_PER_TB escape hatch, or a pre-armed switch) a stop
-        at the end of its block is the documented trade and is only
-        logged; an expired hold is refused either way."""
-        def _take(path):
-            try:
-                with open(path) as fh:
-                    words = fh.read().split()
-            except OSError:
-                return None
-            try:
-                os.unlink(path)
-            except OSError:
-                pass
-            return words
-
-        expired = _take(trigger_path + ".expired")
-        overshot = _take(trigger_path + ".overshot")
-        if expired is not None:
+        With witness=<path> the plugin records, one a line: "fired", then
+        "released" when the campaign released its hold in time or "expired"
+        when the hold ran out (the vCPU ran on), and "overshot <n>" when an
+        instruction after the one that fired started before the pause took
+        effect. A stop is good only on fired + released with neither of the
+        others: a missing record, a missing file or a record the plugin
+        says it could not write is an unverified stop, never a good one.
+        With precise stops off for this run (the HFIM_NO_ONE_INSN_PER_TB
+        escape hatch, or a pre-armed switch) a stop at the end of its block
+        is the documented trade and is only logged; an expired hold is
+        refused either way. A plugin without the feature gets no witness
+        and its stops are taken as before."""
+        path = getattr(self, '_stop_witness_path', None)
+        if not path:
+            return
+        try:
+            with open(path) as fh:
+                records = [line.split() for line in fh.read().splitlines() if line.strip()]
+        except OSError:
+            records = None
+        tags = [r[0] for r in records or []]
+        if not tags or tags[0] != "fired":
+            raise CampaignExecutionError(
+                f"infrastructure failure: stop at {what} unverified: the "
+                f"plugin's stop witness {path} has no fired record")
+        if "expired" in tags:
             raise CampaignExecutionError(
                 f"infrastructure failure: stop off target at {what}: the "
                 f"plugin's hold expired before the pause, so the machine ran on")
+        if "released" not in tags:
+            raise CampaignExecutionError(
+                f"infrastructure failure: stop at {what} unverified: the "
+                f"plugin's stop witness has no release record")
+        try:
+            log = self.qemu.plugin_log_text() if self.qemu else ""
+        except Exception:
+            log = ""
+        if isinstance(log, str) and self.WITNESS_FAILED_LINE in log:
+            raise CampaignExecutionError(
+                f"infrastructure failure: stop at {what} unverified: the "
+                f"plugin could not write its stop witness")
+        overshot = next((r for r in records if r[0] == "overshot"), None)
         if overshot is None:
             return
-        at = overshot[-1] if overshot else "?"
+        at = overshot[-1] if len(overshot) > 1 else "?"
         precise = getattr(self.qemu, "_icount_targeted", None)
         if callable(precise) and precise() is True:
             raise CampaignExecutionError(
