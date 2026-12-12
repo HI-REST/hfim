@@ -4625,6 +4625,7 @@ class BaseCampaign(ABC):
                                     hitting breakpoint (dead code path), or
                                     execution fails.
         """
+        drawn_hit = hit_instance
         self.logger.debug(
             f"Breakpoint mode: setting breakpoint at 0x{target_address:x} "
             f"(hit_instance={hit_instance})"
@@ -4883,17 +4884,27 @@ class BaseCampaign(ABC):
                 f"0x{actual_pc:x} (diff={actual_pc - target_address} bytes); "
                 f"not injecting at the wrong instruction")
 
-        if counted:
-            try:
+        # The window can close between the plugin's pause and this stop
+        # (a guest whose timing the hold changed runs into fim_exit): the
+        # plugin records it, on a counted stop and on the on-K trigger alike
+        # (a firmware boot). A stop after it is outside the window.
+        try:
+            if counted:
                 self._certify_pc_hit_count(
                     target_address, actual_pc,
                     f"hit {counted[1]} of 0x{target_address:x}")
-            except CampaignExecutionError:
-                try:
-                    self.gdb.delete_breakpoint(bp_num)
-                except GDBError:
-                    pass
-                raise
+            elif self._pc_trigger_path and self._witness_pc_hits()[2]:
+                raise CampaignExecutionError(
+                    f"infrastructure failure: stop off target at hit "
+                    f"{drawn_hit} of "
+                    f"0x{target_address:x}: the window closed (fim_exit) "
+                    f"before the stop, so it is outside it; not injecting")
+        except CampaignExecutionError:
+            try:
+                self.gdb.delete_breakpoint(bp_num)
+            except GDBError:
+                pass
+            raise
 
         # Remove breakpoint to avoid interfering with post-injection execution
         try:
