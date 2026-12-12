@@ -18,7 +18,7 @@ For each injection, the campaign seed draws three things: the instant, an addres
 A memory fault is an address, a width of `memory_access_size` bytes (default `1`, so one byte) and the bits it changes inside those bytes. The same rule holds on every backend:
 
 - The drawn address is aligned to `memory_access_size`.
-- The bits are drawn from 0 to `8 * memory_access_size - 1`. A [`bit_width`](../../reference/configuration-keys.md#fault-model) below that narrows the draw. A wider `bit_width` does not widen it: it still bounds the register faults of the campaign, and the loader warns. To fault a wider word, raise `memory_access_size`.
+- The bits are drawn from 0 to `8 * memory_access_size - 1`. A [`bit_width`](../../reference/configuration-keys.md#fault-model) below that narrows the draw. A wider `bit_width`, or one that is not 8, 16, 32 or 64, stops the campaign at load: it is never clamped. To fault a wider word, raise `memory_access_size`.
 - Each bit is named once. A [faultlist replay](../running-campaigns.md#replaying-exact-faults) refuses a row with a bit outside the access or a bit named twice.
 - QEMU, hardware, OVP and gem5 read and write exactly those bytes. `original_value` and `faulty_value` hold that word.
 - When the value written is not the fault, for example a flip that changed no bit or a change outside the access, the run is `infrastructure_failure`, never `masked`. QEMU and hardware compute the value themselves and check the write before it is made. gem5 writes it in the simulator, and HFIM checks the values gem5 reports. A stuck-at fault whose bit already holds the stuck value changes nothing, and that is the fault.
@@ -111,7 +111,7 @@ fault: memory
 memory_random_fallback: true
 ```
 
-gem5 only. Instead of a window, the gem5 injector picks one word of `memory_access_size` bytes anywhere in the simulated DRAM (dynamic random-access memory, the main memory) for each injection, aligned to its size, and applies the fault model to the drawn bits of that word. No `memory_start`, `memory_end`, `section` or `target_variable` is needed. The rows carry an empty `target_name`, so you cannot tell from the results which variable was hit. Such a row replays only in a campaign that sets `memory_random_fallback: true`; anywhere else the empty address stops the replay at load time.
+gem5 only: on another backend the campaign still needs its memory range and stops at load without it. Instead of a window, the gem5 injector picks one word of `memory_access_size` bytes anywhere in the simulated DRAM (dynamic random-access memory, the main memory) for each injection, aligned to its size, and applies the fault model to the drawn bits of that word. No `memory_start`, `memory_end`, `section` or `target_variable` is needed. The rows carry an empty `target_name`, so you cannot tell from the results which variable was hit. Such a row replays only in a campaign that sets `memory_random_fallback: true`; anywhere else the empty address stops the replay at load time.
 
 ## A campaign
 

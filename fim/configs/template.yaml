@@ -162,7 +162,7 @@ fault_model: "single_bit_flip"
 # Valid values: 8, 16, 32, 64
 # For registers, typically 32 or 64 depending on architecture
 # For memory, leave it unset: the access (memory_access_size) sets the
-# width. A smaller bit_width narrows the draw; a larger one does not widen it.
+# width. A smaller bit_width narrows the draw; a larger one is refused.
 bit_width: 32
 
 

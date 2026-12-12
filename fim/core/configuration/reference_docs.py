@@ -87,7 +87,7 @@ SECTIONS = (
         Row(('stack_live_shared_reservation',), '`{bottom: <symbol>, top: <symbol>, harts: [0, ..]}`', 'none', 'OVP',
             'declares the one stack reservation every hart shares, required by a generated `.stack-live` campaign with several harts; checked against the ELF and each stop\'s sp', ''),
         Row(('bit_width',), '`8`, `16`, `32`, `64`', 'registers 64, memory `memory_access_size * 8`', 'all',
-            'bits the draw may pick from; narrows a memory fault, never widens it past the access', '[Bits that can flip](../manual/fault-targets/README.md#bits-that-can-flip)'),
+            'bits the draw may pick from; narrows a memory fault, and a value wider than the access is refused', '[Bits that can flip](../manual/fault-targets/README.md#bits-that-can-flip)'),
         Row(('fault_mask',), 'integer', 'none', 'gem5',
             'explicit bit mask, used by `nvm_tags` <!-- VERIFY: fault_mask semantics; source reads it only for nvm_tags and the gem5 fault params -->', '[gem5 backend](../backends/gem5.md)'),
         Row(('faultlist_csv',), 'path', 'none', 'all',
