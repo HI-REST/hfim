@@ -89,3 +89,86 @@ def test_a_reader_that_fails_leaves_the_output_incomplete(tmp_path):
         except OSError:
             pass
     assert q._join_readers(deadline=0) is False
+
+
+# ---- C2 and C3: cutoff evidence per launch ---------------------------------
+
+@pytest.fixture
+def campaign(tmp_path, monkeypatch):
+    from fim.campaigns.base_campaign import BaseCampaign
+
+    class C(BaseCampaign):
+        def inject_fault(self, target, fault_model, bit_position=None):
+            return (0, 1, 0)
+
+        def _select_injection_target(self):
+            return ("register", "x10")
+
+    cfg = tmp_path / "c.yaml"
+    cfg.write_text("""
+benchmark: "test_benchmark"
+injection_mode: "timer"
+seed: 42
+num_injections: 1
+target_types: ["register"]
+target_registers: ["x10"]
+fault_model: "single_bit_flip"
+timeout: 2
+qemu_path: "/usr/bin/qemu-system-riscv64"
+gdb_path: "/usr/bin/gdb"
+output_dir: "results"
+""")
+    elf = tmp_path / "build" / "test_benchmark" / "bin"
+    elf.mkdir(parents=True)
+    (elf / "test_benchmark.elf").write_bytes(b"\x7fELF")
+    monkeypatch.chdir(tmp_path)
+    with patch('fim.campaigns.base_campaign.QEMUController'), \
+            patch('fim.campaigns.base_campaign.GDBController'), \
+            patch('fim.campaigns.base_campaign.CheckpointManager'):
+        c = C(str(cfg))
+        c.setup()
+    return c
+
+
+CUTOFF = "[icount] HANG cutoff at instruction 100 (limit 100), terminating\n"
+
+
+def test_another_workers_cutoff_in_a_shared_d_log_is_not_this_runs(campaign, tmp_path):
+    """Worker A finished cleanly; worker B, sharing A's -D qemu.log, wrote
+    its cutoff there before A was classified."""
+    shared = tmp_path / "qemu.log"
+    a = _qemu(tmp_path, ["-d", "guest_errors", "-D", str(shared)])
+    a._stderr_lines = []
+    witness = tmp_path / "fim_a.trigger.witness"
+    witness.write_text("fired instruction 50\nreleased\n")
+    shared.write_text("[icount] Hang cutoff: 100 (hang_trigger=/tmp/b.hang)\n" + CUTOFF)
+    campaign.qemu = a
+    campaign._hang_trigger_path = str(tmp_path / "a.hang")  # A's marker: never written
+    campaign._stop_witness_path = str(witness)
+    assert campaign._consume_hang_trigger() is False
+
+
+def test_a_cutoff_with_a_pid_templated_d_log_is_read_from_the_witness(campaign, tmp_path):
+    """QEMU expands -D qemu-%d.log to qemu-<pid>.log, and under Docker a -D
+    path can be private to the container. Neither hides the cutoff: the
+    plugin records it in this launch's witness."""
+    q = _qemu(tmp_path, ["-D", str(tmp_path / "qemu-%d.log")])
+    q._stderr_lines = []
+    (tmp_path / "qemu-4242.log").write_text(CUTOFF)
+    witness = tmp_path / "fim_c.trigger.witness"
+    witness.write_text("fired instruction 50\nreleased\nhang 100\n")
+    campaign.qemu = q
+    campaign._hang_trigger_path = str(tmp_path / "no-directory" / "c.hang")
+    campaign._stop_witness_path = str(witness)
+    assert campaign._consume_hang_trigger() is True
+
+
+def test_a_clean_run_whose_witness_has_no_hang_record_is_not_a_cutoff(campaign, tmp_path):
+    q = _qemu(tmp_path)
+    q._stderr_lines = []
+    witness = tmp_path / "fim_d.trigger.witness"
+    witness.write_text("fired instruction 50\nreleased\n")
+    campaign.qemu = q
+    campaign._hang_trigger_path = str(tmp_path / "d.hang")
+    campaign._stop_witness_path = str(witness)
+    assert campaign._consume_hang_trigger() is False
