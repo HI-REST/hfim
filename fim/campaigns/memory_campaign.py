@@ -691,8 +691,14 @@ class MemoryCampaign(BaseCampaign):
             self.logger.debug(f"Memory at {target} = 0x{original_value:0{self._memory_access_size*2}x}")
 
             # Apply fault model (use pre-specified bit_position if provided).
-            # A bit the model draws itself comes from the access too.
+            # A bit the model draws itself comes from the bits the faultlist
+            # draws from (fault_draw_width): the access, narrowed by a
+            # stated bit_width. A named bit may be anywhere in the access.
             bit_width = access_bits
+            if bit_position is None and not bit_positions:
+                from fim.campaigns.faultlist_builder import fault_draw_width
+                bit_width = fault_draw_width(self.fault_plan, 'memory',
+                                             self._memory_access_size)
             faulty_value = original_value
             applied_first = None
             # Multi-bit: every drawn bit lands in the one read-modify-write.
