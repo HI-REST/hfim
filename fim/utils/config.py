@@ -902,10 +902,10 @@ def _check_boot_mode(config: Dict[str, Any]) -> None:
 
 
 def qemu_args_harts(args: Any) -> Optional[int]:
-    """The hart count an -smp among QEMU arguments asks for (the last one
-    wins, as in QEMU), or None when they give none: `-smp 2`,
-    `-smp cpus=2,...`, `-smp 4,sockets=2`, or a topology alone, whose
-    product QEMU takes as the count."""
+    """The hart count an -smp among QEMU arguments starts (the last one
+    wins, as in QEMU), or None when they give none. QEMU's rule: `cpus`
+    (`-smp 2` or `cpus=2`) when given, else `maxcpus`, else the product of
+    the topology (`sockets=2,cores=1`)."""
     if not isinstance(args, (list, tuple)):
         return None
     args = [str(a) for a in args]
@@ -913,7 +913,7 @@ def qemu_args_harts(args: Any) -> Optional[int]:
     for i, a in enumerate(args[:-1]):
         if a not in ("-smp", "--smp"):
             continue
-        cpus, topology = None, 1
+        cpus, maxcpus, topology = None, None, 1
         for j, item in enumerate(args[i + 1].split(",")):
             key, eq, value = item.partition("=")
             try:
@@ -921,12 +921,14 @@ def qemu_args_harts(args: Any) -> Optional[int]:
                     cpus = int(key, 0)
                 elif key == "cpus":
                     cpus = int(value, 0)
+                elif key == "maxcpus":
+                    maxcpus = int(value, 0)
                 elif key in ("sockets", "dies", "clusters", "modules", "books",
                              "drawers", "cores", "threads"):
                     topology *= int(value, 0)
             except ValueError:
                 continue
-        found = cpus if cpus is not None else topology
+        found = cpus if cpus else (maxcpus if maxcpus else topology)
     return found
 
 

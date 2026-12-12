@@ -22,7 +22,7 @@ inject_at_symbol: work_step
 Harts are numbered within their cluster, from 0. On a single-cluster machine (QEMU `virt`) the harts are 0 to `num_cores - 1`. A `target_core` outside that range, a hart listed twice, or an empty list is rejected at load.
 
 > [!IMPORTANT]
-> On QEMU, `num_cores` above 1 requires `injection_mode: breakpoint`. Under SMP the instruction count is one budget shared by all harts, so it cannot name an instant on one hart's timeline; `icount` is rejected at load. The same holds for an `-smp` in `qemu_args`, and for a machine that starts several harts on its own: the golden run records how many harts the icount plugin saw, and an `icount` campaign stops at setup when there were more than one.
+> On QEMU, `num_cores` above 1 requires `injection_mode: breakpoint`. Under SMP the instruction count is one budget shared by all harts, so it cannot name an instant on one hart's timeline; `icount` is rejected at load. The same holds for an `-smp` in `qemu_args` (counted as QEMU does: `cpus`, else `maxcpus`, else the topology), and for a machine that starts several harts on its own: the golden run records how many harts the icount plugin saw, and an `icount` campaign stops at setup when there were more than one. A golden from an older plugin does not record it; the campaign then counts the harts of the running QEMU once and stops when there is more than one.
 
 ## Choosing the hart
 

@@ -2278,6 +2278,28 @@ class BaseCampaign(ABC):
         # inject_fault's later _select_target_hart() re-selects the same
         # thread harmlessly.
         self.gdb.bind_firmware_clusters(self.config)
+        self._check_icount_single_hart()
+
+    def _check_icount_single_hart(self) -> None:
+        """An icount campaign whose golden does not say how many vCPUs its
+        QEMU started (a plugin older than num_vcpus) is checked against the
+        running machine once: more than one GDB thread means the golden's
+        counts summed several harts, and no drawn instruction names one
+        hart's instant. A golden that states num_vcpus was checked when
+        it was loaded."""
+        if self.clock.injection_mode != "icount" or getattr(self, "_harts_checked", False):
+            return
+        if isinstance(getattr(self, "golden_num_vcpus", None), int):
+            return
+        self._harts_checked = True
+        threads = self.gdb.thread_states() or []
+        if len(threads) > 1:
+            raise CampaignExecutionError(
+                f"injection_mode=icount needs a machine with one hart, but this "
+                f"QEMU runs {len(threads)} ({' '.join(threads)}), and the golden "
+                f"run does not record how many it counted over (its icount "
+                f"plugin predates num_vcpus). Use injection_mode=breakpoint, or "
+                f"start one hart and measure the golden again.")
 
     def _run_gem5_campaign(self) -> list["InjectionResult"]:
         """gem5 per-injection loop.

@@ -35,7 +35,7 @@ from fim.core.gdb_controller import GDBError
 from fim.utils import get_logger, initialize_logging, ELFParser
 from fim.utils.config import load_config, ConfigError
 from fim.utils.sp_probes import (GDB_REPORT, gdb_tracker_commands, parse_gdb_report,
-                                 UnsupportedArch, sp_probe_addresses)
+                                 UnsupportedArch, program_patterns, sp_probe_addresses)
 from fim.campaigns.fault_plan import needs_stack_envelope
 from fim.analysis import ObservableState, StateCaptureError
 
@@ -710,7 +710,11 @@ class GoldenRunner:
         insns.sort()
         arch = getattr(self, "_arch_name", None) or "riscv64"
         try:
-            lowering = sp_probe_addresses(insns, arch)
+            _, isa, _ = program_patterns(self.elf_path)
+        except (OSError, TypeError, AttributeError):
+            isa = None      # no ISA string: Zcmp is not ruled out
+        try:
+            lowering = sp_probe_addresses(insns, arch, isa)
         except UnsupportedArch as e:
             raise GoldenRunError(
                 f"sp envelope: cannot measure an exact stack envelope: {e}. "
@@ -1029,7 +1033,8 @@ class GoldenRunner:
                     from fim.utils.board import uart_lsr
                     try:
                         check_quiescence(self.gdb, self._qemu_view().machine,
-                                         self.logger, uart_lsr(self.config or {}))
+                                         self.logger, uart_lsr(self.config or {}),
+                                         getattr(self, "_arch_name", None) or "riscv64")
                     except (CheckpointConfigError, ValueError) as e:
                         # The anchor snapshot is the campaign's starting
                         # state: a golden that cannot take it stops here
