@@ -3826,10 +3826,17 @@ class BaseCampaign(ABC):
         """The run's whole console output, read once QEMU has stopped.
 
         get_uart_output() always returns the whole boot's buffer; after the
-        stop that buffer is complete. Without a controller, the output
-        already read stands."""
+        stop that buffer is complete. A controller that could not read its
+        pipes to the end says so (output_complete), and a shorter output
+        must not be classified as if it were the program's: that run is an
+        infrastructure failure. Without a controller, the output already
+        read stands."""
         if not self.qemu:
             return uart_output
+        if getattr(self.qemu, "output_complete", True) is False:
+            raise CampaignExecutionError(
+                "infrastructure failure: QEMU's console output could not be "
+                "read to its end")
         try:
             return self.qemu.get_uart_output(wait_time=0)
         except Exception as e:
