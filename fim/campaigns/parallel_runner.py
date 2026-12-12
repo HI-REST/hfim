@@ -178,8 +178,9 @@ class ResultCollector:
         """Submit a sentinel error result."""
         self._q.put(("error", injection_id, error))
 
-    def put_fatal(self, injection_id: int, error: str) -> None:
-        """The first failure under continue_on_error: false. Stops dispatch."""
+    def put_fatal(self, injection_id: Optional[int], error: str) -> None:
+        """The first failure under continue_on_error: false. Stops dispatch.
+        injection_id is None for a worker that failed before it held one."""
         with self._lock:
             if self.fatal is None:
                 self.fatal = (injection_id, error)
@@ -188,6 +189,8 @@ class ResultCollector:
     def raise_fatal(self) -> None:
         if self.fatal is not None:
             injection_id, error = self.fatal
+            if injection_id is None:
+                raise ParallelCampaignError(error)
             raise ParallelCampaignError(f"injection {injection_id} failed: {error}")
 
     def collect(self, workers_done=None, error_row=None) -> List["InjectionResult"]:
@@ -198,6 +201,7 @@ class ResultCollector:
         message)` builds the row of an injection a worker could not run.
         """
         by_id: dict = {}
+        unrowed: set = set()
         while self._done < self._total:
             try:
                 item = self._q.get(timeout=0.5)
@@ -209,7 +213,13 @@ class ResultCollector:
             if isinstance(item, tuple) and item[0] == "error":
                 _, injection_id, error = item
                 logger.warning(f"Worker error for injection {injection_id}: {error}")
-                if error_row is None or injection_id in by_id:
+                if injection_id in by_id or injection_id in unrowed:
+                    continue
+                if error_row is None:
+                    # No row can be built: the injection is accounted for,
+                    # so collect() still ends, but it has no row.
+                    unrowed.add(injection_id)
+                    self._done += 1
                     continue
                 item = error_row(injection_id, str(error))
             if item.injection_id in by_id:
@@ -275,9 +285,12 @@ class InjectionWorker:
                           if spec.index + 1 not in self._reported]
             if not self.collector.continue_on_error:
                 # Under continue_on_error: false a worker that cannot run
-                # its injections fails the campaign, as setup would.
-                if unreported:
-                    self.collector.put_fatal(unreported[0], str(e))
+                # its injections fails the campaign, as setup would. A
+                # worker that failed before it took any injection (the
+                # sampled queue hands them out one at a time) fails it too.
+                self.collector.put_fatal(
+                    unreported[0] if unreported else None,
+                    str(e) if unreported else f"worker {self.worker_id} did not start: {e}")
             else:
                 # The injections this worker had not reported become
                 # framework failure rows; the reported ones keep theirs.

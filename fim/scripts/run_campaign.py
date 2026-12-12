@@ -379,6 +379,7 @@ class CampaignRunner:
 
         except Exception as e:
             self.logger.error(f"Campaign runner failed: {e}", exc_info=True)
+            self._keep_finished_rows()
             raise CampaignRunnerError(f"Campaign execution failed: {e}")
         finally:
             if self.campaign is not None:
@@ -907,6 +908,24 @@ class CampaignRunner:
             self.logger.info(f"Campaign log saved to: {dest}")
         except OSError:
             pass  # the results are the deliverable; the log is a convenience
+
+    def _keep_finished_rows(self) -> None:
+        """A run that fails after injections finished (an injection failed
+        under continue_on_error: false, a worker stopped the parallel run)
+        still writes those rows, as an interrupt does: they are real
+        measurements. Only while this run holds its directory's claim, so
+        it never writes into a directory it did not claim."""
+        if getattr(self, "_claim", None) is None or not getattr(self, "output_dir", None):
+            return
+        try:
+            saved = self.save_partial()
+        except Exception as exc:  # the rescue must not hide the failure
+            self.logger.error("could not save the finished injections: %s", exc)
+            return
+        if saved:
+            self.logger.error("saved %d finished injections to %s; the campaign did "
+                              "not complete", saved,
+                              os.path.join(self.output_dir, "injections.csv"))
 
     def save_partial(self) -> int:
         """Write whatever injections finished, and report how many.
