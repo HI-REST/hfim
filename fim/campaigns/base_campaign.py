@@ -2202,9 +2202,8 @@ class BaseCampaign(ABC):
         injection_mode = self.clock.injection_mode
         self._stop_witness_path = None
         if injection_mode == "icount" and target_instruction is not None:
-            import tempfile
             # TRIGGER mode: plugin creates trigger file at target instruction
-            trigger_path = tempfile.mktemp(suffix=".trigger", prefix="fim_")
+            trigger_path = self._trigger_file("fim_", ".trigger")
             self._icount_trigger_path = trigger_path
             # A checkpointed run restores the machine with loadvm, and the
             # plugin's scoreboard restarts at 0 there, so the target has to
@@ -2225,7 +2224,7 @@ class BaseCampaign(ABC):
             self._prearm_path = None
             margin = self._effective_precise_stop_margin(relative_target)
             if margin > 0:
-                prearm_path = tempfile.mktemp(suffix=".prearm", prefix="fim_")
+                prearm_path = self._trigger_file("fim_", ".prearm")
                 self._prearm_path = prearm_path
                 plugin_args += (
                     f",prearm_icount={relative_target - margin}"
@@ -2246,8 +2245,7 @@ class BaseCampaign(ABC):
                 else:
                     relative_hang = self._hang_icount
                 if relative_hang > relative_target:
-                    hang_trigger_path = tempfile.mktemp(
-                        suffix=".hang", prefix="fim_")
+                    hang_trigger_path = self._trigger_file("fim_", ".hang")
                     self._hang_trigger_path = hang_trigger_path
                     plugin_args += (
                         f",hang_icount={relative_hang}"
@@ -3121,6 +3119,27 @@ class BaseCampaign(ABC):
             self.output_dir, f"injection_{injection_id:04d}",
         )
         sim.adopt_run_artifacts(injection_outdir)
+
+    def _trigger_file(self, prefix: str, suffix: str) -> str:
+        """A fresh name for a file the icount plugin creates (the trigger,
+        prearm and hang markers). The name is on the QEMU command line, which
+        every local user can read, and the markers are trusted by their mere
+        presence; so they live in a directory of this campaign that only its
+        user can enter (mkdtemp makes it 0700), never in the shared temp
+        directory, where another user could create the file first."""
+        d = getattr(self, '_trigger_dir', None)
+        if d is None or not os.path.isdir(d):
+            import tempfile
+            d = self._trigger_dir = tempfile.mkdtemp(prefix="hfim-triggers-")
+        self._trigger_seq = getattr(self, '_trigger_seq', 0) + 1
+        return os.path.join(d, f"{prefix}{self._trigger_seq}{suffix}")
+
+    def _remove_trigger_dir(self) -> None:
+        d = getattr(self, '_trigger_dir', None)
+        if d:
+            import shutil
+            shutil.rmtree(d, ignore_errors=True)
+            self._trigger_dir = None
 
     def _consume_hang_trigger(self) -> bool:
         """Return True if the icount hang cutoff fired this injection.
@@ -5160,10 +5179,8 @@ class BaseCampaign(ABC):
             if at_init:
                 supported = False
             if self._pc_trigger_plugin and supported:
-                import tempfile
                 pc, hits = pc_hit
-                self._pc_trigger_path = tempfile.mktemp(
-                    suffix=".trigger", prefix="fim_pc_")
+                self._pc_trigger_path = self._trigger_file("fim_pc_", ".trigger")
                 self.qemu.plugin_path = self._pc_trigger_plugin
                 witness = self._stop_witness_arg(self._pc_trigger_path)
                 fire = hits
@@ -5969,6 +5986,9 @@ class BaseCampaign(ABC):
                 self.qemu.stop()
             except Exception as e:
                 self.logger.warning(f"QEMU stop failed: {e}")
+
+        # After QEMU stopped: no plugin writes a marker any more.
+        self._remove_trigger_dir()
 
         self.logger.info("Campaign teardown complete")
 

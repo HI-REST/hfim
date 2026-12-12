@@ -24,6 +24,7 @@ def _campaign(plugin="/q/plugins/libicount_breakpoint.so", fim_init=0x80000444, 
         elf_parser=elf, logger=MagicMock(),
         _pc_trigger_plugin=plugin, _pc_trigger_path="stale")
     c._stop_witness_arg = MethodType(BaseCampaign._stop_witness_arg, c)
+    c._trigger_file = lambda prefix, suffix: BaseCampaign._trigger_file(c, prefix, suffix)
     return c
 
 
