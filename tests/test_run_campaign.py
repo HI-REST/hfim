@@ -1212,3 +1212,20 @@ def test_single_index_refuses_a_campaign_backend_before_setup(
     runner._create_campaign = Mock(side_effect=AssertionError("setup was reached"))
     with pytest.raises(CampaignRunnerError, match="one Job for the whole campaign"):
         runner.run_single_index(0)
+
+
+@pytest.mark.parametrize("argv", [
+    [sys.executable, "-m", "fim.scripts.run_campaign", "--help"],
+    [sys.executable, "-m", "fim.cli", "run", "--help"],
+])
+def test_inject_index_help_states_the_zero_based_position(argv):
+    """--inject-index I selects position I (0-based) of the faultlist
+    sorted by injection_id; for a drawn faultlist that row has
+    injection_id I+1. The help says so in both entry points."""
+    import re
+    import subprocess
+    out = subprocess.run(argv, capture_output=True, text=True,
+                         cwd=str(Path(__file__).resolve().parents[1])).stdout
+    text = " ".join(out.split())
+    assert re.search(r"0-based position", text), text
+    assert re.search(r"injection_id I\+1", text), text

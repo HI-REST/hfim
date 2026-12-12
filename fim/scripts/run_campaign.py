@@ -1411,9 +1411,13 @@ Examples:
         type=int,
         default=None,
         metavar='I',
-        help='Run ONLY injection index I from the faultlist (the '
-             'distributed worker entrypoint). Writes a one-row '
-             'injections.csv under <out>/injections/<I>/.'
+        help='Run ONLY the faultlist entry at 0-based position I, in '
+             'injection_id order (the distributed worker entrypoint; QEMU '
+             'only). For a drawn faultlist that is the row with '
+             'injection_id I+1; a faultlist_csv replay keeps the IDs of '
+             'its file, so position I is the (I+1)-th row by injection_id. '
+             'Writes a one-row injections.csv under '
+             '<out>/injections/<injection_id:04d>/.'
     )
 
     parser.add_argument(
