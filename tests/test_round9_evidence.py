@@ -31,8 +31,8 @@ from pathlib import Path
 
 import pytest
 
-from fim.campaigns.base_campaign import (BaseCampaign, CampaignExecutionError,
-                                         FaultSpec)
+from fim.campaigns.base_campaign import (BOOT_RETRIES, BaseCampaign,
+                                         CampaignExecutionError, FaultSpec)
 from tests import test_round7_evidence as live
 from tests.test_round8_evidence import CLOSING
 
@@ -209,11 +209,13 @@ def _firmware_row(tmp_path, monkeypatch, source, exit_device, features, register
         c.qemu.stop()
 
 
-def _same_fault_every_launch():
-    """Every boot armed the drawn target and hit, on K itself."""
-    first = _Hook.launches[0].split(",")[0] if _Hook.launches else None
-    assert first and all(
-        a.startswith(first + ",") and f"target_pc_hits={K}," in a
+def _same_fault_every_launch(tmp_path, boots):
+    """Every one of the expected boots armed the drawn target and hit, on K
+    itself."""
+    from fim.utils.elf_parser import ELFParser
+    pc = ELFParser(str(tmp_path / "fw.elf")).get_symbol_address("target")
+    assert len(_Hook.launches) == boots and all(
+        a.startswith(f"target_pc=0x{pc:x},") and f"target_pc_hits={K}," in a
         for a in _Hook.launches), _Hook.launches
 
 
@@ -228,7 +230,7 @@ def test_a_firmware_stop_after_the_window_closed_is_refused(tmp_path, monkeypatc
         # the same fault is refused each time, never injected or redrawn.
         assert "infrastructure failure" in str(e) and "window closed" in str(e), e
         assert _Hook.stops == []              # f181985: injected, s2 = 1
-        _same_fault_every_launch()
+        _same_fault_every_launch(tmp_path, BOOT_RETRIES + 1)
         return
     assert (result.instruction_count, result.hit_instance) == (pc, K)
     assert [(s["pc"], s["s0"], s["s2"]) for s in _Hook.stops] == [(pc, K, 0)]
@@ -261,7 +263,7 @@ def test_a_firmware_miss_after_the_hold_keeps_the_fault(tmp_path, monkeypatch):
     except CampaignExecutionError as e:
         assert "infrastructure failure" in str(e) and "not redrawn" in str(e), e
         assert _Hook.stops == []              # f181985: redrawn to (0x80000058, 0)
-        _same_fault_every_launch()
+        _same_fault_every_launch(tmp_path, 1)
         return
     assert (result.instruction_count, result.hit_instance) == (pc, K)
     assert [(s["pc"], s["s0"], s["s2"]) for s in _Hook.stops] == [(pc, K, 0)]
