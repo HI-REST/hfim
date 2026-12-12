@@ -851,24 +851,32 @@ class CampaignProvenance:
                 ),
             })
 
-        # 4. Output integrity
+        # 4. Output integrity. A run writes provenance.json next to its
+        # outputs, so the outputs checked are the ones beside the manifest
+        # being verified (a copied or fetched campaign directory included),
+        # not the producer's files at the recorded path. Only a manifest
+        # kept apart from its outputs reads the recorded path. An output
+        # found in neither place fails: the manifest cannot vouch for it.
         outputs = manifest.get('outputs', {})
+        here = os.path.dirname(os.path.abspath(manifest_path))
         for artifact_name, artifact_info in outputs.items():
-            out_path = artifact_info.get('path', '')
+            recorded_path = artifact_info.get('path', '')
             recorded_hash = artifact_info.get('sha256', '')
-            if out_path and os.path.isfile(out_path):
-                current_hash = _sha256_file(out_path)
-                passed = current_hash == recorded_hash
-                checks.append({
-                    'name': f'output_{artifact_name}',
-                    'passed': passed,
-                    'detail': (
-                        f'{artifact_name}: matches' if passed
-                        else f'{artifact_name}: MISMATCH (result file was modified)'
-                    ),
-                })
-            elif out_path:
-                warnings.append(f'Output file not found: {out_path}')
+            if not recorded_path:
+                continue
+            out_path = os.path.join(here, os.path.basename(recorded_path))
+            if not os.path.isfile(out_path) and os.path.isfile(recorded_path):
+                out_path = recorded_path
+            if os.path.isfile(out_path):
+                passed = _sha256_file(out_path) == recorded_hash
+                detail = (f'{artifact_name}: matches' if passed
+                          else f'{artifact_name}: MISMATCH (result file was modified)')
+            else:
+                passed = False
+                detail = (f'{artifact_name}: MISSING (not beside the manifest, '
+                          f'nor at {recorded_path})')
+            checks.append({'name': f'output_{artifact_name}', 'passed': passed,
+                           'detail': detail})
 
         all_passed = all(c['passed'] for c in checks)
         return {

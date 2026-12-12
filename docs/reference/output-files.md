@@ -228,6 +228,8 @@ Binds the result to the exact inputs and tools that produced it. Two campaigns w
 
 A parallel or server campaign merges the per-injection files into one `provenance.json` with the same sections as a local campaign. `execution` counts the merged rows and spans the earliest start to the latest end. `environment` is the one environment every injection ran in; when the workers differ, it lists each environment under `workers` with its injections. `outputs` hashes the merged `injections.csv`, `report.tsv` and `faultlist.json`, and `integrity` is computed last, so `hfim provenance verify` checks the merged result.
 
+`hfim provenance verify` hashes the output files beside the `provenance.json` it is given, so a copied or downloaded campaign directory is checked as it is. Only a manifest kept apart from its outputs reads the recorded path. An output found in neither place fails the check.
+
 ## report.tsv
 
 One line per injection, tab-separated, for `grep` and `awk`.

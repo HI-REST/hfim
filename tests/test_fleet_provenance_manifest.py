@@ -8,6 +8,8 @@ import csv
 import json
 import os
 
+import pytest
+
 from fim.analysis.consolidate import consolidate
 from fim.utils.provenance import CampaignProvenance
 
@@ -66,3 +68,24 @@ def test_fleet_provenance_has_local_sections_and_verifies(tmp_path):
     checks = {c["name"]: c["passed"]
               for c in CampaignProvenance.verify(path)["checks"]}
     assert checks["output_injections_csv"] is False
+
+
+@pytest.mark.parametrize("producer_kept", [True, False])
+def test_a_fetched_fleet_copy_verifies_its_own_csv(tmp_path, producer_kept):
+    """verify reads the outputs beside the manifest it is given: an edit to
+    a fetched copy fails whether or not the producer's directory is still
+    there."""
+    import shutil
+    server = tmp_path / "server" / "results" / "c1"
+    cfg_file = tmp_path / "campaign.yaml"
+    cfg_file.write_text("benchmark: b\n")
+    _index(str(server), 1, "masked", str(cfg_file))
+    consolidate(str(server), dict(CONFIG), "c1", 1)
+    fetched = tmp_path / "download" / "c1"
+    shutil.copytree(server, fetched)
+    assert CampaignProvenance.verify(str(fetched / "provenance.json"))["passed"]
+    if not producer_kept:
+        server.rename(tmp_path / "archived")
+    out = fetched / "injections.csv"
+    out.write_text(out.read_text().replace("masked", "sdc"))
+    assert not CampaignProvenance.verify(str(fetched / "provenance.json"))["passed"]
