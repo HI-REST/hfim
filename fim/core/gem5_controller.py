@@ -1115,13 +1115,6 @@ class GEM5Controller:
                          and fim_exit_a0 is not None)
         else:
             completed = has_stats and bool(report)
-        # A single-run image whose end nothing records: no FIM_EXIT_CAUSE
-        # line, no exit record in the state dump, and no exit line, abort
-        # or access fault of gem5's own. Stats and a report do not say it
-        # reached fim_exit, so it is neither compared nor counted a crash.
-        unrecorded_end = (self.single_run and bool(report) and no_record
-                          and exit_cause == EXIT_CAUSE_UNKNOWN and not timed_out
-                          and not access_fault)
         crashed = (not access_fault) and self._is_crash(
             exit_cause, exit_code, completed=completed)
         # fim_exit(code > 1) is the image's own crash code; QEMU counts it a
@@ -1129,6 +1122,15 @@ class GEM5Controller:
         # would otherwise hide it.
         if fim_exit_a0 is not None and fim_exit_a0 not in (0, 1):
             crashed = True
+        # A single-run image is judged at fim_exit, at a hang or at a
+        # crash. One that ended otherwise (no record of its end at all, or
+        # an end gem5 gives but no script recorded, such as gem5's own
+        # simulate() limit or the guest's last thread exiting) never says
+        # what the image computed: neither compared nor counted a crash.
+        unrecorded_end = (
+            self.single_run and bool(report) and not completed and not timed_out
+            and not access_fault and not missing_a0
+            and ((no_record and exit_cause == EXIT_CAUSE_UNKNOWN) or not crashed))
 
         error_message = None
         # A run that timed out before the fault was written measured
@@ -1152,8 +1154,8 @@ class GEM5Controller:
         elif unrecorded_end:
             crashed = False
             error_message = (
-                "infrastructure failure: the run left no record of how it ended "
-                "(no FIM_EXIT_CAUSE line, no fim_exit in its state dump)")
+                "infrastructure failure: the run left no record of an end it is "
+                "judged at (no fim_exit, limit or crash; exit cause: %s)" % exit_cause)
         elif missing_a0 and report:
             crashed = False
             error_message = (
