@@ -286,6 +286,13 @@ def gem5_launch(config: Mapping[str, Any], simulator=None,
     )
 
 
+def gem5_platform(config: Mapping[str, Any]) -> str:
+    """The full-system platform a gem5 campaign runs on (gem5_platform),
+    "" for syscall emulation: unset or `se`."""
+    platform = str(config.get("gem5_platform") or "")
+    return "" if platform == "se" else platform
+
+
 def _gem5_args(config: Mapping[str, Any]) -> Tuple[str, ...]:
     """The campaign's gem5_args: a list of strings, each one argument."""
     value = config.get("gem5_args") or []

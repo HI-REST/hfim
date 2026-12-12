@@ -142,7 +142,8 @@ class TestVirtPathUnchanged:
     def test_no_firmware_is_virt_kernel_path(self, files):
         """firmware_path=None -> historical virt -kernel command, unchanged."""
         elf, qemu, _ = files
-        c = QEMUController(elf_path=str(elf), qemu_binary=str(qemu))
+        # Every launch passes the CPU its QEMU View chose.
+        c = QEMUController(elf_path=str(elf), qemu_binary=str(qemu), cpu="c906fdv")
         cmd = c._build_qemu_command()
         assert "-machine" in cmd and "virt" in cmd
         assert "-cpu" in cmd and "c906fdv" in cmd

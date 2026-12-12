@@ -27,7 +27,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from ..hashing import ContentHasher
 from ..inputs import BuildRefused, InputFingerprint, LoadedCampaign
 from ..records import ABSENT
-from .config import sdk_target
+from .config import build_target_name, gem5_platform, sdk_target
 from fim.core.configuration import schema as _schema
 
 _COMPILERS = {
@@ -173,6 +173,11 @@ def build_invocation(lc: LoadedCampaign, sdk: Optional[Path] = None,
     it; a setting only the campaign states cannot reach the compiler of an
     SDK that predates the options, and the Build is refused instead."""
     check_startup(lc)
+    if sdk_target(lc) is None:
+        raise BuildRefused(
+            f"gem5_platform {gem5_platform(lc)} boots an image built for the board, and "
+            f"hfim-sdk has no target that builds one. Build the image for the board and "
+            f"name it with elf_path, or give the template a build command (hfim.yaml build:).")
     settings = build_settings(lc)
     legacy = given = False
     version = None
@@ -287,7 +292,7 @@ class SdkProgram:
         return [startup] if startup.exists() else []
 
     def build_target(self, lc: LoadedCampaign) -> str:
-        return f"{lc.campaign.arch or 'riscv64'}-{sdk_target(lc)}"
+        return f"{lc.campaign.arch or 'riscv64'}-{build_target_name(lc)}"
 
     def build_invocation(self, lc: LoadedCampaign) -> BuildInvocation:
         return build_invocation(lc, self._locate(lc), self._environment)
@@ -302,6 +307,10 @@ class SdkProgram:
         return self.build_invocation(lc).image
 
     def build_command(self, lc: LoadedCampaign) -> Optional[str]:
+        # A board image is given, not built: no command makes it, and the
+        # Golden reads the image itself by content.
+        if sdk_target(lc) is None:
+            return None
         return " ".join(["hfim-sdk build.sh", *self.build_invocation(lc).recorded_arguments])
 
 

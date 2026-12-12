@@ -77,13 +77,27 @@ class QemuSession:
 
 
 def qemu_session(params: Mapping[str, Any]) -> QemuSession:
+    """What QEMUSimulatorController.setup launches. Its own `machine` and
+    `cpu` and `memory` keys come first; otherwise they follow the chain the
+    campaign and the golden run use (qemu_launch): the campaign's
+    qemu_machine / qemu_cpu / qemu_memory, the board's, then the ELF's
+    arch."""
     g = params.get
+    machine, cpu, memory = g("machine"), g("cpu"), g("memory")
+    if not (machine and cpu and memory):
+        from fim.utils.elf_parser import detect_elf_arch
+        elf = params.get("elf_path")
+        _, default_machine, default_cpu = default_machine_cpu(
+            detect_elf_arch(elf) if elf else {})
+        view = qemu_launch(params, default_machine, default_cpu)
+        machine, cpu = machine or view.machine, cpu or view.cpu
+        memory = memory or view.memory
     return QemuSession(
         # Required, as setup has always required them (KeyError).
         elf_path=params["elf_path"], qemu_binary=params["qemu_binary"],
         gdb_binary=params["gdb_binary"],
         gdb_port=g("gdb_port", 1234), qmp_port=g("qmp_port", 4444),
-        machine=g("machine", "virt"), cpu=g("cpu", "c906fdv"), memory=g("memory", "256M"),
+        machine=machine, cpu=cpu, memory=memory,
         working_dir=g("working_dir"), snapshot_file=g("snapshot_file"),
         snapshot_mode=g("snapshot_mode", False), plugin_path=g("plugin_path"),
         plugin_args=g("plugin_args"), serial_pty=g("serial_pty", False),
