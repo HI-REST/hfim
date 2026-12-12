@@ -171,8 +171,8 @@ The golden run stops after the campaign's `timeout` when it is a number, and aft
 |---|---|---|
 | `cache_config` | map with `line_size`, `l1i_size`, `l1i_assoc`, `l1d_size`, `l1d_assoc`, `l2_enabled`, `l2_size`, `l2_assoc` | the board's `cache` section, else `32kB`/2, `32kB`/2, `256kB`/8, 64-byte lines |
 | `cache_lines` | `valid`: the line is drawn among those holding data at the injection; `all`: set, way and byte are drawn over the whole array ([Cache data](../manual/fault-targets/cache-data.md#valid-lines-or-the-whole-array)) | `valid` |
-| `cache_set` | set index; checked against the hierarchy gem5 is given | drawn as `cache_lines` says |
-| `cache_way` | way index; checked the same way | drawn as `cache_lines` says |
+| `cache_set` | set index; checked against the hierarchy gem5 is given; needs `cache_way` unless `cache_lines: all` | drawn as `cache_lines` says |
+| `cache_way` | way index; checked the same way; needs `cache_set` unless `cache_lines: all` | drawn as `cache_lines` says |
 | `cache_level_sweep` | list of `l1d`, `l1i`, `l2`: injections cycle through the levels | unset |
 
 ```yaml
@@ -180,6 +180,7 @@ fault: cache_l2
 cpu_model: TimingSimpleCPU
 cache_config: {l1i_size: 32kB, l1i_assoc: 2, l1d_size: 32kB, l1d_assoc: 2, l2_size: 256kB, l2_assoc: 8}
 cache_set: 17
+cache_way: 3
 ```
 
 `cache_set`, `cache_way` and `fault: cache_l2` are checked against the caches gem5 builds: the campaign's `cache_config` over the board's. A `cache_l2` campaign on a board without L2 stops before it starts unless it states an L2, as above.
