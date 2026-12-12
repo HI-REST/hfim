@@ -444,3 +444,15 @@ def test_a_sampled_campaign_is_one_campaign_job(gw):
     assert view["campaigns"][0]["job_shape"] == "campaign"
     assert [j["kind"] for j in view["jobs"]] == ["prepare", "campaign"]
     assert seen == [()] and view["state"] == "succeeded"
+
+
+def test_a_hardware_campaign_is_one_campaign_job(gw):
+    """A backend whose core has no --inject-index path (hardware) runs as
+    one Campaign Job; an Injection Job would be refused by run_campaign."""
+    view, seen = _one_campaign_job(gw, (
+        b"benchmark: fibonacci\nsimulator_backend: hardware\nseed: 1\n"
+        b"num_injections: 3\nfault_model: single_bit_flip\n"
+        b"target_types: [register]\ntarget_registers: [a0]\ntimeout: 30\n"))
+    assert view["campaigns"][0]["job_shape"] == "campaign"
+    assert [j["kind"] for j in view["jobs"]] == ["prepare", "campaign"]
+    assert seen == [()] and view["state"] == "succeeded"

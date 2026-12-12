@@ -53,16 +53,17 @@ def test_run_does_not_use_gem5_loop(tmp_path, monkeypatch):
 
 
 def test_existing_backends_unchanged():
-    """gem5 and hardware keep the staged loop; QEMU and hardware keep
-    Injection Jobs; gem5 keeps one Campaign Job."""
+    """gem5 and hardware keep the staged loop; QEMU keeps Injection Jobs;
+    gem5 and hardware, which have no --inject-index path, run as one
+    Campaign Job."""
     from fim.core.gem5_simulator import Gem5SimulatorController
     from fim.core.hardware_simulator import HardwareSimulatorController
     assert SimulatorController.injection_loop == "staged"
     assert Gem5SimulatorController.injection_loop == "staged"
     assert HardwareSimulatorController.injection_loop == "staged"
     assert Gem5SimulatorController.job_granularity == "campaign"
-    assert HardwareSimulatorController.job_granularity == "injections"
-    for backend, shape in (("qemu", "injections"), ("hardware", "injections"),
+    assert HardwareSimulatorController.job_granularity == "campaign"
+    for backend, shape in (("qemu", "injections"), ("hardware", "campaign"),
                            ("gem5", "campaign"), ("gem5-ruby", "campaign")):
         assert job_granularity({"simulator_backend": backend}) == shape, backend
     assert job_granularity({}) == "injections"

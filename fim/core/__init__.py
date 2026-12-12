@@ -25,16 +25,19 @@ class CampaignSetupError(Exception):
 VALID_BACKENDS = frozenset({"qemu", "gem5", "gem5-ruby", "hardware", "ovp"})
 
 # How a Server schedules a campaign of each backend: "campaign" (one Job)
-# or "injections" (one Job per --inject-index). The controller classes carry
-# the same value as `job_granularity`; this table answers without importing
-# them, so the Server needs no simulator dependency to decide.
-JOB_GRANULARITY = {"gem5": "campaign", "gem5-ruby": "campaign", "ovp": "campaign"}
+# or "injections" (one Job per --inject-index). Only a backend that
+# run_single_index can run takes "injections"; any other backend, including
+# one this table does not name, takes "campaign". The controller classes
+# carry the same value as `job_granularity`; this table answers without
+# importing them, so the Server needs no simulator dependency to decide.
+JOB_GRANULARITY = {"qemu": "injections", "gem5": "campaign", "gem5-ruby": "campaign",
+                   "ovp": "campaign", "hardware": "campaign"}
 
 
 def job_granularity(config: dict) -> str:
     """"campaign" or "injections" for this campaign's backend."""
     from fim.campaigns.campaign_view import campaign_spec
-    return JOB_GRANULARITY.get(campaign_spec(config or {}).backend, "injections")
+    return JOB_GRANULARITY.get(campaign_spec(config or {}).backend, "campaign")
 
 
 _QEMU_UNSUPPORTED_TARGETS = frozenset({"cache_l1d", "cache_l1i", "cache_l2"})

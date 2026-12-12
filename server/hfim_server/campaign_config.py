@@ -35,6 +35,13 @@ def is_gem5(cfg: Mapping[str, Any]) -> bool:
     return str(cfg.get("simulator_backend") or "qemu").startswith("gem5")
 
 
+def job_granularity(cfg: Mapping[str, Any]) -> str:
+    """"injections" when core runs one injection of this campaign's backend
+    per --inject-index, else "campaign" (one Job runs the whole campaign)."""
+    from fim.core import job_granularity as core_granularity  # noqa: PLC0415
+    return core_granularity(dict(cfg))
+
+
 def is_sampled(cfg: Mapping[str, Any]) -> bool:
     """A campaign with `sampling:` stops on its own outcomes, so it runs as
     one job and is never fanned out per injection."""

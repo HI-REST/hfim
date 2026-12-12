@@ -76,9 +76,10 @@ class SimulatorController(ABC):
     # "replay" (one attempt per replay row, no simulator producers).
     injection_loop = "staged"
     # How a Server schedules the campaign: one Job per injection
-    # (`--inject-index`) or one Job for the whole campaign. Mirrored for the
+    # (`--inject-index`) or one Job for the whole campaign. Only a backend
+    # that run_single_index can run declares "injections". Mirrored for the
     # Server in fim.core.JOB_GRANULARITY, which must agree.
-    job_granularity = "injections"
+    job_granularity = "campaign"
 
     @abstractmethod
     def setup(self, config: Dict) -> None:

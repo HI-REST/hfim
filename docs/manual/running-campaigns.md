@@ -379,7 +379,7 @@ hfim run --explain campaigns/fibonacci/register.yaml   # prints the choice and i
 fibonacci_20261127_165328_734175: 8 injections, at most 1 at a time (1 harts per injection), Golden 9405de63bf505fbc
 ```
 
-A gem5 campaign has no per-injection entry point, so the server runs it as a single job on one worker. A campaign with `sampling:` also runs as a single job, so its stop rule sees the outcomes in faultlist order and the job writes `sampling.json` (see [Statistical sampling](statistical-sampling.md)).
+A gem5, OVP or hardware campaign has no per-injection entry point, so the server runs it as a single job on one worker. A campaign with `sampling:` also runs as a single job, so its stop rule sees the outcomes in faultlist order and the job writes `sampling.json` (see [Statistical sampling](statistical-sampling.md)).
 
 ### Follow, fetch and clean
 

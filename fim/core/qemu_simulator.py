@@ -32,6 +32,9 @@ class QEMUSimulatorController(SimulatorController):
 
     # Default timeout for continue_and_wait (seconds)
     DEFAULT_TIMEOUT = 60.0
+    # run_single_index runs one QEMU injection, so a Server runs one Job
+    # per injection.
+    job_granularity = "injections"
 
     def __init__(self) -> None:
         self._qemu: Optional[QEMUController] = None

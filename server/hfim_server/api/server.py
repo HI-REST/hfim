@@ -379,9 +379,15 @@ async def submit(req: SubmitRequest):
     # sees and the per-injection fan-out does not. It runs as one job (its
     # own workers in parallel), never fanned out: fanning out the cap would
     # run every injection and defeat the stop.
-    from hfim_server.campaign_config import is_sampled  # noqa: PLC0415
+    from hfim_server.campaign_config import is_sampled, job_granularity  # noqa: PLC0415
     if want_parallel and is_sampled(cfg):
         log.info("campaign has sampling:; running it as one job, not fanned out")
+        want_parallel = False
+    # A backend without a per-injection entry point (gem5, OVP, hardware)
+    # runs as one job: run_campaign refuses --inject-index for it.
+    if want_parallel and job_granularity(cfg) != "injections":
+        log.info("backend %s has no --inject-index path; running it as one job",
+                 cfg.get("simulator_backend"))
         want_parallel = False
 
     if want_parallel:

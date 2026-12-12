@@ -1175,3 +1175,40 @@ def test_single_index_skips_state_json_when_masked(mock_config_path, temp_dir):
 
 if __name__ == '__main__':
     pytest.main([__file__, '-v'])
+
+
+@pytest.mark.parametrize("backend", ["hardware", "gem5", "ovp"])
+def test_single_index_refused_by_the_scheduling_capability(backend):
+    """A Server schedules Injection Jobs only for a backend whose
+    granularity is "injections", and run_single_index runs only those:
+    every other backend declares "campaign", in the controller class and
+    in the table the Server reads."""
+    from fim.core import JOB_GRANULARITY, job_granularity
+    assert job_granularity({"simulator_backend": backend}) == "campaign"
+    assert JOB_GRANULARITY[backend] == "campaign"
+
+
+def test_every_controller_class_agrees_with_the_server_table():
+    from fim.core import JOB_GRANULARITY
+    from fim.core.gem5_simulator import Gem5SimulatorController
+    from fim.core.hardware_simulator import HardwareSimulatorController
+    from fim.core.ovp_simulator import OVPSimulatorController
+    from fim.core.qemu_simulator import QEMUSimulatorController
+    for backend, cls in (("qemu", QEMUSimulatorController),
+                         ("gem5", Gem5SimulatorController),
+                         ("hardware", HardwareSimulatorController),
+                         ("ovp", OVPSimulatorController)):
+        assert JOB_GRANULARITY[backend] == cls.job_granularity, backend
+
+
+@pytest.mark.parametrize("backend", ["hardware", "gem5"])
+def test_single_index_refuses_a_campaign_backend_before_setup(
+        mock_config_path, backend):
+    """The refusal comes from the backend's capability and precedes any
+    setup, so a wrongly routed Job fails at once with the reason."""
+    text = Path(mock_config_path).read_text() + f"simulator_backend: {backend}\n"
+    Path(mock_config_path).write_text(text)
+    runner = CampaignRunner(mock_config_path)
+    runner._create_campaign = Mock(side_effect=AssertionError("setup was reached"))
+    with pytest.raises(CampaignRunnerError, match="one Job for the whole campaign"):
+        runner.run_single_index(0)
