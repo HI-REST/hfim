@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
 # SPDX-License-Identifier: MIT
 
-"""gem5 full-system single-run images (hfim-sim-gem5 >= 23.0.7,
+"""gem5 full-system single-run images (hfim-sim-gem5 >= 23.3.0,
 --stop-at-fim-exit): what the core reads from a run that stopped at
 fim_exit, from a hang, and from a cache flip still in the array.
 
@@ -191,9 +191,23 @@ def test_the_simulator_passes_its_budget():
     assert sim.injection_settings()["hang_max_insts"] == 9000
 
 
+def test_a_written_line_or_no_write_evidence_is_not_latent(tmp_path):
+    """The flipped byte equal at the end proves nothing when a store may
+    have written the same value: only an untouched line is latent."""
+    from fim.analysis.classifier import override_outcome_for_resident_cache_fault
+    for block in ({"resident": True, "dirty": True, "line_written": True},
+                  {"resident": True, "dirty": True}):
+        (tmp_path / "state_dump.json").write_text(json.dumps({"cache_fault": block}))
+        row = SimpleNamespace(outcome=Outcome.MASKED.value,
+                              **parse_resident_cache_fault(str(tmp_path)))
+        override_outcome_for_resident_cache_fault(row)
+        assert row.outcome == Outcome.MASKED.value, block
+
+
 def test_resident_cache_fault_is_read_from_the_dump(tmp_path):
     (tmp_path / "state_dump.json").write_text(json.dumps(
-        {"cache_fault": {"addr": "0x4000d040", "resident": True, "dirty": True}}))
+        {"cache_fault": {"addr": "0x4000d040", "line_written": False,
+                         "resident": True, "dirty": True}}))
     assert parse_resident_cache_fault(str(tmp_path)) == {
         "cache_fault_resident": True, "cache_fault_dirty": True}
     (tmp_path / "state_dump.json").write_text(json.dumps({"variables": {}}))
