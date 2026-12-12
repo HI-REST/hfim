@@ -2109,6 +2109,10 @@ def _run_gem5_golden(args, elf_path: str, logger) -> int:
     # expected_output.txt - UART stdout for QEMU-style consumers.
     output_path = golden_dir / "expected_output.txt"
     output_path.write_text(getattr(result, "output", "") or "")
+    # The guest's streams as written, which the comparison reads (the text
+    # above is for display and the guest's markers).
+    from fim.analysis.comparator import write_golden_streams
+    write_golden_streams(golden_dir, getattr(result, "output_streams", None))
     logger.info(f"Expected output saved: {output_path}")
 
     # trace.json - icount + checkpoint pointer for the campaign loop.

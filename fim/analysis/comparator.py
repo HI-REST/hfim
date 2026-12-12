@@ -28,6 +28,35 @@ from fim.utils.logger import get_logger
 
 logger = get_logger("fim.analysis.comparator")
 
+# The bytes of each of the golden's guest output streams, as the backend read
+# them (GoldenResult.output_streams), beside expected_output.txt: the text
+# file is decoded and read back with universal newlines, so it cannot carry a
+# carriage return or a byte that does not decode.
+GOLDEN_STREAMS_FILE = "expected_output_streams.json"
+
+
+def write_golden_streams(golden_dir, streams) -> None:
+    """Write the golden's guest output streams losslessly (base64), or
+    remove a file of an earlier golden when this one has none."""
+    import base64
+    path = Path(golden_dir) / GOLDEN_STREAMS_FILE
+    if streams is None:
+        if path.exists():
+            path.unlink()
+        return
+    path.write_text(json.dumps(
+        {"streams": [base64.b64encode(bytes(s)).decode("ascii") for s in streams]}))
+
+
+def read_golden_streams(golden_dir) -> Optional[Tuple[bytes, ...]]:
+    """The golden's guest output streams (write_golden_streams), or None."""
+    import base64
+    path = Path(golden_dir) / GOLDEN_STREAMS_FILE
+    if not path.exists():
+        return None
+    data = json.loads(path.read_text())
+    return tuple(base64.b64decode(s) for s in data["streams"])
+
 
 class ComparatorError(Exception):
     """Base exception for comparator-related errors."""
@@ -161,6 +190,7 @@ class GoldenComparator:
 
         with open(self.output_path, 'r') as f:
             self._golden_output = f.read()
+        self._golden_streams = read_golden_streams(self.golden_dir)
 
         # Load execution trace (optional - some benchmarks may not generate traces)
         if self.trace_path.exists():
@@ -369,6 +399,11 @@ class GoldenComparator:
 
         # Traces match
         return None
+
+    def get_golden_streams(self) -> Optional[Tuple[bytes, ...]]:
+        """The bytes of each of the golden's guest output streams, when the
+        backend read them (expected_output_streams.json); None otherwise."""
+        return getattr(self, "_golden_streams", None)
 
     def get_golden_output(self) -> str:
         """

@@ -24,7 +24,7 @@ References:
 """
 
 from enum import Enum
-from typing import Any, Iterable, List, Optional, TYPE_CHECKING
+from typing import Any, Iterable, List, Optional, TYPE_CHECKING, Sequence
 
 if TYPE_CHECKING:
     from fim.analysis.comparator import StateComparator
@@ -549,6 +549,7 @@ class OutcomeClassifier:
         enable_strict_mode: bool = False,
         state_comparator: Optional["StateComparator"] = None,
         crash_patterns: Optional[List[str]] = None,
+        golden_streams: Optional[Sequence[bytes]] = None,
     ):
         """
         Initialize the outcome classifier.
@@ -568,6 +569,11 @@ class OutcomeClassifier:
                             (e.g. "ZEPHYR FATAL ERROR"). Checked before the
                             timeout: an OS that halts after a fatal error
                             then times out, but the crash is the cause.
+            golden_streams: The bytes of each of the golden's guest output
+                            streams, as written (a gem5 package's simout, or
+                            the program's stdout and stderr). A run that has
+                            its own streams is compared with these, stream by
+                            stream, instead of the decoded text.
 
         Raises:
             ClassifierError: If both detection_string and golden_output are None
@@ -580,6 +586,7 @@ class OutcomeClassifier:
 
         self.detection_string = detection_string
         self.golden_output = golden_output
+        self.golden_streams = tuple(golden_streams) if golden_streams is not None else None
         self.last_refusal: Optional[str] = None
         self.enable_strict_mode = enable_strict_mode
         self.state_comparator = state_comparator
@@ -600,6 +607,7 @@ class OutcomeClassifier:
         completed: Optional[bool] = None,
         output_comparable: Optional[bool] = None,
         simulator_abort: Optional[bool] = None,
+        output_streams: Optional[Sequence[bytes]] = None,
     ) -> Outcome:
         """
         Classify a fault injection outcome.
@@ -612,6 +620,13 @@ class OutcomeClassifier:
         simulator_abort: the backend's reading of its own console for a
         simulator abort (InjectionRun.simulator_abort); None: `output` is
         read for one.
+
+        output_streams: the bytes of each guest output stream of the run
+        (InjectionRun.output_streams). With the golden's (golden_streams)
+        they are what is compared: each stream with its counterpart, byte for
+        byte in strict mode, else without leading and trailing whitespace. A
+        line ending or a byte that does not decode is a difference, and so is
+        text that moves from one stream to the other.
 
         Classification follows strict priority order:
         1. TIMEOUT: timed_out flag is True
@@ -807,11 +822,25 @@ class OutcomeClassifier:
             # Conservative classification: assume UNKNOWN
             return Outcome.UNKNOWN
 
-        # Compare output with golden reference
+        # Compare output with golden reference: the streams' bytes when the
+        # run and the golden both have them, else the text.
+        if output_streams is not None and self.golden_streams is not None:
+            if self._streams_match(tuple(output_streams), self.golden_streams):
+                return Outcome.MASKED
+            return Outcome.SDC
         if self._outputs_match(output, self.golden_output):
             return Outcome.MASKED
         else:
             return Outcome.SDC
+
+    def _streams_match(self, streams1: Sequence[bytes], streams2: Sequence[bytes]) -> bool:
+        """Each stream equal to its counterpart: byte for byte in strict
+        mode, else without leading and trailing ASCII whitespace."""
+        if len(streams1) != len(streams2):
+            return False
+        if self.enable_strict_mode:
+            return all(a == b for a, b in zip(streams1, streams2))
+        return all(a.strip() == b.strip() for a, b in zip(streams1, streams2))
 
     def _outputs_match(self, output1: str, output2: str) -> bool:
         """
@@ -927,6 +956,7 @@ class OutcomeClassifier:
                     completed=completed,
                     output_comparable=getattr(result, 'output_comparable', None),
                     simulator_abort=getattr(result, 'simulator_abort', None),
+                    output_streams=getattr(result, 'output_streams', None),
                 )
 
                 # Update result object

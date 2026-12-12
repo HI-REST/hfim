@@ -688,6 +688,7 @@ class CampaignRunner:
             enable_strict = spec.strict
             self.classifier = OutcomeClassifier(
                 golden_output=self.comparator.get_golden_output(),
+                golden_streams=self.comparator.get_golden_streams(),
                 detection_string=detection_string,
                 enable_strict_mode=enable_strict,
                 state_comparator=self.state_comparator,

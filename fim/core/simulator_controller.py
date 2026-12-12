@@ -44,6 +44,8 @@ class GoldenResult:
     # outputs are compared with. False: the package writes one and the run
     # left none. None: the backend does not say (compared as before).
     output_comparable: Optional[bool] = None
+    # The bytes of each guest output stream, as written (InjectionRun).
+    output_streams: Optional[Tuple[bytes, ...]] = None
 
 
 @dataclass
@@ -81,6 +83,10 @@ class InjectionRun:
     # Evidence: the simulator's own console shows an abort (an assertion,
     # a panic), read there by the backend; None when it does not say.
     simulator_abort: Optional[bool] = None
+    # The bytes of each guest output stream as the run wrote them (a gem5
+    # package's simout; or the program's stdout and stderr), compared with
+    # the golden's stream by stream; None when the backend has only text.
+    output_streams: Optional[Tuple[bytes, ...]] = None
 
 
 class SimulatorController(ABC):

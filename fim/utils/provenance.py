@@ -351,7 +351,8 @@ class CampaignProvenance:
         golden_dir = self._results.golden_dir_for()
         if os.path.isdir(golden_dir):
             golden = {}
-            for name in ('trace.json', 'expected_output.txt', 'observable_state.json'):
+            for name in ('trace.json', 'expected_output.txt', 'expected_output_streams.json',
+                         'observable_state.json'):
                 path = os.path.join(golden_dir, name)
                 if os.path.isfile(path):
                     golden[name.replace('.', '_')] = _sha256_file(path)

@@ -566,11 +566,15 @@ def test_the_configuration_check_takes_the_factor_on_a_full_system_platform():
         {"gem5_platform": "d1", "simulator": "hfim-sim-gem5"})
 
 
-def _classify(tmp_path, rows, golden_output="done\n"):
+def _classify(tmp_path, rows, golden_output="done\n", golden_streams=None):
     """Classify rows as the runner does, with the campaign's own
-    classification settings (crash_patterns included)."""
+    classification settings (crash_patterns included), from the golden as
+    run_golden writes it (the text, and the guest's streams when it has
+    them)."""
+    from fim.analysis.comparator import write_golden_streams
     from fim.scripts.run_campaign import CampaignRunner
     (tmp_path / "expected_output.txt").write_text(golden_output)
+    write_golden_streams(tmp_path, golden_streams)
     runner = CampaignRunner(str(tmp_path / "campaign.yaml"))
     runner.run_context.golden_dir = str(tmp_path)
     runner._load_golden_data()
@@ -816,7 +820,7 @@ def _se(tmp_path, monkeypatch, name, *args, **kwargs):
     run_dir = tmp_path / name
     run_dir.mkdir()
     rows, golden, launches = _se_campaign(run_dir, monkeypatch, *args, **kwargs)
-    return _classify(run_dir, rows, golden.output), rows, golden, launches
+    return _classify(run_dir, rows, golden.output, golden.output_streams), rows, golden, launches
 
 
 MARKERS = [({"detection_string": "DMR MISMATCH"}, "answer=43\nDMR MISMATCH\n", "detected"),
@@ -844,8 +848,31 @@ def test_an_se_run_is_compared_by_the_programs_own_output(tmp_path, monkeypatch)
                 tmp_path, monkeypatch, f"{expected}{workers}", workers, "answer=42\n", guest)
             assert all("--guest-output" in args for args in launches)
             assert golden.output == "answer=42\n" and golden.output_comparable
+            assert golden.output_streams == (b"answer=42\n", b"")
             assert [r.uart_output for r in rows] == [guest] * 2
             assert outcomes == [expected] * 2, (guest, workers)
+
+
+def test_the_comparison_reads_each_streams_bytes(tmp_path, monkeypatch):
+    """The program's bytes are compared, through the golden's files and
+    their reload, stream by stream: a carriage return, a byte that does not
+    decode and text moved from stdout to stderr are differences, in strict
+    mode and in the default one."""
+    cases = [
+        ("crlf", b"row 1\r\nsum=42\n", b"", b"row 1\nsum=42\n", b""),
+        ("binary", b"checksum=\x80\n", b"", b"checksum=\x81\n", b""),
+        ("moved", b"answer=42\n", b"", b"", b"answer=42\n"),
+    ]
+    for strict in (True, False):
+        extra = {"comparison_mode": "strict"} if strict else {}
+        for name, gout, gerr, out, err in cases:
+            for workers in (1, 2):
+                outcomes, *_ = _se(tmp_path, monkeypatch, f"{name}{strict}{workers}", workers,
+                                   gout, out, extra=extra, golden_stderr=gerr, guest_stderr=err)
+                assert outcomes == ["sdc"] * 2, (name, strict, workers)
+                same, *_ = _se(tmp_path, monkeypatch, f"same{name}{strict}{workers}", workers,
+                               gout, gout, extra=extra, golden_stderr=gerr, guest_stderr=gerr)
+                assert same == ["masked"] * 2, (name, strict, workers)
 
 
 def test_an_older_se_package_compares_gem5s_console_as_main_did(tmp_path, monkeypatch):
