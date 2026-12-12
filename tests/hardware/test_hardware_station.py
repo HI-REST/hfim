@@ -5,6 +5,7 @@
 backend registration, shared fault math, GDB helpers."""
 
 import os
+import re
 import socket
 import sys
 import textwrap
@@ -246,7 +247,7 @@ def test_gdb_resume_follows_gdbs_answer():
     g = _gdb([[{"type": "result", "message": "running"},
                {"type": "notify", "message": "stopped"}]])
     g.resume()
-    assert g._gdbmi.write.call_args_list[0].args[0].endswith("-exec-continue")
+    assert re.fullmatch(r"[0-9]+-exec-continue", g._gdbmi.write.call_args_list[0].args[0])
     g = _gdb([[{"type": "log", "payload": "Cannot insert hardware breakpoint 1."},
                {"type": "result", "message": "error", "payload": {"msg": "Command aborted."}}]])
     with pytest.raises(GDBError, match="Command aborted"):

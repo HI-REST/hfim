@@ -2328,11 +2328,18 @@ class TestContinueConfirmation:
         controller = GDBController(gdb_binary="/usr/bin/gdb")
         controller._gdbmi = MagicMock()
 
-        def tag(recs):  # GDB echoes the continue's token on its results
-            return [dict(r, token=controller._resume_token)
+        wire = {}  # the token GDB read on the wire, which it echoes
+
+        def tag(recs):
+            return [dict(r, token=wire["token"])
                     if r.get("type") == "result" and "token" not in r else r
                     for r in recs]
-        controller._gdbmi.write.side_effect = lambda cmd, **kw: tag(writes)
+
+        def write(cmd, **kw):
+            m = re.fullmatch(r"(\d+)-exec-continue", cmd)
+            wire["token"] = int(m.group(1)) if m else None
+            return tag(writes)
+        controller._gdbmi.write.side_effect = write
         controller._gdbmi.get_gdb_response.side_effect = lambda **kw: tag(reads.pop(0)) if reads else []
         controller._connected = True
         return controller

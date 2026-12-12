@@ -10,6 +10,11 @@ forced `-d plugin` into a campaign that wrote its log with "--D
 /dev/stdout": the plugin's lines went into the UART and a masked row
 became an SDC. fim/core/qemu_options is the one reader; these tests hold
 every check that uses it to both spellings.
+
+In firmware-boot mode the stop wait also polls -thread-info. That read
+takes whatever GDB sent before its answer, including a late ^error for the
+resume; stopped threads after it are a target that never ran, so the
+rejection is an infrastructure failure, not a breakpoint hit.
 """
 
 import os
@@ -17,9 +22,12 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from unittest.mock import MagicMock
+
 import pytest
 
 from fim.core import qemu_options
+from fim.core.gdb_controller import GDBController, GDBError
 from fim.core.qemu_controller import QEMUController
 
 SPELLINGS = ("-D", "--D")
@@ -170,3 +178,31 @@ def test_golden_and_injected_output_with_a_stdout_log_in_either_spelling(tmp_pat
     assert golden == run == "OK\n", outputs
     assert OutcomeClassifier(golden_output=golden).classify(
         False, False, run, exit_code=code).value == "masked"
+
+
+# ---- the firmware-boot thread poll -------------------------------------------
+
+def test_a_rejection_read_by_the_firmware_thread_poll_is_not_a_breakpoint_hit():
+    """3^running, then the -thread-info read brings 3^error "Command
+    aborted" ahead of its own answer: all threads stopped, at reset."""
+    c = GDBController(gdb_binary="/usr/bin/gdb", timeout=1, firmware_boot=True)
+    c._gdbmi = MagicMock()
+    c._connected = True
+    sent = {}
+
+    def write(cmd, *a, **k):
+        if cmd.endswith("-exec-continue"):
+            sent["token"] = int(cmd.split("-", 1)[0])
+            return [{"type": "result", "message": "running", "token": sent["token"]},
+                    {"type": "notify", "message": "running", "payload": {}}]
+        assert cmd == "-thread-info"
+        return [{"type": "log", "payload": "Cannot insert hardware breakpoint 1.\n"},
+                {"type": "result", "message": "error", "token": sent["token"],
+                 "payload": {"msg": "Command aborted."}},
+                {"type": "result", "message": "done", "token": None,
+                 "payload": {"threads": [{"id": "1", "state": "stopped"}]}}]
+
+    c._gdbmi.write.side_effect = write
+    c._gdbmi.get_gdb_response.return_value = []
+    with pytest.raises(GDBError, match="infrastructure failure.*rejected the resume"):
+        c.continue_execution(timeout=1.0)
