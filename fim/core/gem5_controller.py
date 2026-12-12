@@ -114,10 +114,6 @@ from fim.core.machine_binding import gem5_machine  # noqa: E402
 
 
 
-# The files hfim-sim-gem5's SE scripts write the program's stdout and stderr
-# to (its manifest's guest_output since 23.5.0): read when a run has them,
-# whatever package ran it.
-GUEST_OUTPUT_FILES = ("guest_stdout.txt", "guest_stderr.txt")
 
 def _simulator_abort(console: str) -> bool:
     """Whether gem5's console shows a simulator abort (classifier's
@@ -199,9 +195,10 @@ class GEM5Controller:
         # The platform the image runs on (gem5_platform, resolved by
         # gem5_launch): "" for SE, else a full-system board.
         gem5_platform: str = "",
-        # The files in the outdir that hold an SE program's own stdout and
-        # stderr, as the package declares them (manifest guest_output);
-        # empty when it declares none.
+        # The package's guest_output (manifest): the option its SE scripts
+        # take to write the program's own stdout and stderr to these files
+        # in the outdir. Empty when it declares none.
+        guest_output_option: str = "",
         guest_output_files: Optional[List[str]] = None,
     ):
         """Initialize GEM5Controller.
@@ -239,7 +236,12 @@ class GEM5Controller:
         self._package_env = dict(docker_env or {})
         self.extra_args = list(extra_args or [])
         self.gem5_platform = "" if gem5_platform == "se" else (gem5_platform or "")
+        self.guest_output_option = guest_output_option or ""
         self.guest_output_files = list(guest_output_files or [])
+        # SE runs ask the package for the program's own files, and read
+        # them, only when it declares both the option and the files.
+        self.reads_guest_files = bool(
+            not self.gem5_platform and self.guest_output_option and self.guest_output_files)
         # A single-run image (init, fim_init, test, fim_exit(code)) runs
         # to the first commit of fim_exit; its exit code is a0 there.
         self.single_run = SINGLE_RUN_FLAG in self.extra_args
@@ -639,6 +641,7 @@ class GEM5Controller:
         # the Ruby route too, so the Ruby golden runs the campaign's cache
         # geometry and not gem5's stock Ruby one (64kB L1D, 2MB L2).
         extra_args.extend(self._machine_args())
+        extra_args.extend(self._guest_output_args())
         # Mem-backend args. A single-CPU golden executes through
         # fim_golden.py, whose parser has no --mem-type (the Ruby-only arg
         # _mem_backend_args emits when is_ruby=True), so is_ruby is False
@@ -1000,6 +1003,7 @@ class GEM5Controller:
 
         # The machine: the clock and the caches.
         extra_args.extend(self._machine_args())
+        extra_args.extend(self._guest_output_args())
         # Mem-backend args (is_ruby: emit --mem-type for the
         # Ruby script; see _mem_backend_args docstring)
         extra_args.extend(self._mem_backend_args(
@@ -1293,6 +1297,12 @@ class GEM5Controller:
 
         return stats
 
+    def _guest_output_args(self) -> List[str]:
+        """The option that has the package's SE scripts write the program's
+        own output to its files: passed only to a package that declares
+        it, so an older package runs as it always ran."""
+        return [self.guest_output_option] if self.reads_guest_files else []
+
     def guest_output(self, output_dir: str, result=None) -> Tuple[str, Optional[bool]]:
         """The guest's output of a run and whether it is the guest's own
         stream. run_golden and run_injection both read it here, so the
@@ -1302,13 +1312,14 @@ class GEM5Controller:
         <outdir>/simout when the run ends (empty when the image printed
         nothing). Without it the run has no output to compare (False).
 
-        SE: the package's scripts write the program's stdout and stderr to
-        their own files in the outdir (guest_output_files; hfim-sim-gem5
-        23.5.0 and later), read in that order. A package that declares the
-        files and a run without them: no output to compare (False). An
-        older package writes the program's output into gem5's console, with
-        gem5's banner, the config script's lines and gem5's diagnostics:
-        the console is then the output, compared as before (None).
+        SE on a package that declares guest_output (hfim-sim-gem5 23.5.0 and
+        later): the option is passed (_guest_output_args) and the scripts
+        write the program's stdout and stderr to their own files in the
+        outdir, read in that order; a run without them has no output to
+        compare (False). A package without the declaration writes the
+        program's output into gem5's console, with gem5's banner, the config
+        script's lines and gem5's diagnostics: the console is then the
+        output, compared as before (None).
 
         Without a guest stream the console is returned, so the run's
         markers are still read there."""
@@ -1321,7 +1332,9 @@ class GEM5Controller:
             except OSError as exc:
                 logger.warning("No guest output published at %s: %s", simout_path, exc)
             return console, False
-        names = self.guest_output_files or list(GUEST_OUTPUT_FILES)
+        if not self.reads_guest_files:
+            return console, None
+        names = self.guest_output_files
         try:
             parts = []
             for name in names:
@@ -1329,11 +1342,8 @@ class GEM5Controller:
                     parts.append(fh.read())
             return "".join(parts), True
         except OSError:
-            pass
-        if self.guest_output_files:
             logger.warning("No guest output (%s) in %s", ", ".join(names), output_dir)
             return console, False
-        return console, None
 
     def get_uart_output(self, output_dir: str) -> str:
         """Read simulated program output from gem5 simout file.

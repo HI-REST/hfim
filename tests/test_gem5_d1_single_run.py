@@ -708,21 +708,42 @@ def test_a_pin_is_read_by_its_package_name_in_any_spelling():
 
 # --- round 4 ---
 
+GUEST_OUTPUT = {"option": "--guest-output", "files": ["guest_stdout.txt", "guest_stderr.txt"]}
+
+
 def _se_campaign(tmp_path, monkeypatch, workers, golden_guest, guest, extra=None,
-                 stderr="", sim="23.5.0"):
-    """A two-injection campaign on gem5 SE, as real gem5 runs it. On
-    hfim-sim-gem5 23.5.0 the program writes to guest_stdout.txt and
-    guest_stderr.txt in the outdir and gem5's console holds only gem5's
-    banner and the script's lines; on an older package (sim "23.4.0") the
-    program writes into that console. Returns (rows, the golden run)."""
+                 sim="23.5.0", declared=None, golden_stderr=b"", guest_stderr=b"",
+                 simout=False, drop=()):
+    """A two-injection campaign on gem5 SE, as real gem5 runs it.
+
+    sim "23.5.0": hfim-sim-gem5 23.5.0, which writes the program's stdout
+    and stderr to guest_stdout.txt and guest_stderr.txt in the outdir when
+    the command line has --guest-output, and into gem5's console otherwise
+    (as 23.4.0). sim "23.4.0": the program always writes into the console.
+    declared: whether the launch reads the package's guest_output (default:
+    on 23.5.0); False models a core that does not, such as hfim 1.18.3.
+    simout: a custom script that sets Process(output="simout"). drop: files
+    an injection leaves out. Outputs are bytes or text. gem5's console
+    always carries its banner, the command line and a host line with the
+    fault ("Fault: ..."). Returns (rows, the golden run, the argument lists)."""
     import subprocess
     import time
     from pathlib import Path
     import yaml
     from fim.campaigns import gem5_parallel_runner
+    from fim.core import gem5_launch as launch_module
     from fim.scripts.run_campaign import CampaignRunner
     from tests.hardware.fakes import write_elf
 
+    if declared is None:
+        declared = sim == "23.5.0"
+    if declared:
+        monkeypatch.setattr(launch_module, "_guest_output", lambda simulator: {
+            "guest_output_option": GUEST_OUTPUT["option"],
+            "guest_output_files": tuple(GUEST_OUTPUT["files"])})
+    else:
+        monkeypatch.setattr(launch_module, "_guest_output", lambda simulator: {})
+    as_bytes = lambda v: v if isinstance(v, bytes) else v.encode()
     elf = write_elf(str(tmp_path / "bench.elf"))
     for name in ("gem5.opt", "fim_inject.py", "fim_golden.py"):
         (tmp_path / name).touch()
@@ -741,26 +762,36 @@ def _se_campaign(tmp_path, monkeypatch, workers, golden_guest, guest, extra=None
     monkeypatch.setenv("HFIM_INDEX_URL", "off")
     monkeypatch.setenv("HFIM_HOME", str(tmp_path / "home"))
     campaign = CampaignRunner(str(tmp_path / "campaign.yaml"))._create_campaign()
+    launches = []
 
     def fake(_, *, config_script, outdir, extra_args, timeout, volume_mounts):
+        launches.append(list(extra_args))
         out = Path(outdir)
         out.mkdir(parents=True, exist_ok=True)
         args = dict(a.split("=", 1) for a in extra_args if "=" in a)
         injecting = "--injection-report" in args
-        program = guest if injecting else golden_guest
+        stdout_bytes = as_bytes(guest if injecting else golden_guest)
+        stderr_bytes = as_bytes(guest_stderr if injecting else golden_stderr)
         if injecting:
             Path(args["--injection-report"]).write_text(json.dumps(
                 {"fault_mask": args["--fault-mask"], "mask_source": "explicit",
                  "instruction_count": int(args["--inject-at-instr"])}))
         (out / "stats.txt").write_text("simInsts 20\n")
-        if sim == "23.5.0":
-            (out / "guest_stdout.txt").write_text(program)
-            (out / "guest_stderr.txt").write_text("")
-            program = ""
-        stdout = ("gem5 started %f\ncommand line: gem5.opt %s %s\n\n%s"
+        program = ""
+        if sim == "23.5.0" and "--guest-output" in extra_args:
+            files = {"guest_stdout.txt": stdout_bytes, "guest_stderr.txt": stderr_bytes}
+            for name, data in files.items():
+                if not (injecting and name in drop):
+                    (out / name).write_bytes(data)
+        elif simout:
+            (out / "simout").write_bytes(stdout_bytes)
+        else:
+            program = (stdout_bytes + stderr_bytes).decode(errors="replace")
+        stdout = ("gem5 started %f\ncommand line: gem5.opt %s %s\n\n"
+                  "Fault: register x5 mask=0x1 at_instr=3\n%s"
                   "Exiting @ tick 77 because exiting with last active thread context\n"
                   % (time.time(), config_script, " ".join(extra_args), program))
-        return subprocess.CompletedProcess([], 0, stdout, stderr), False, 0.1
+        return subprocess.CompletedProcess([], 0, stdout, ""), False, 0.1
 
     monkeypatch.setattr(gem5_parallel_runner.GEM5ParallelExecutor, "run",
                         lambda _, specs: [gem5_parallel_runner._run_one(s) for s in specs])
@@ -775,36 +806,45 @@ def _se_campaign(tmp_path, monkeypatch, workers, golden_guest, guest, extra=None
             rows = campaign.run()
         finally:
             campaign.teardown()
-    return rows, golden
+    return rows, golden, launches
+
+
+def _se(tmp_path, monkeypatch, name, *args, **kwargs):
+    """_se_campaign in its own directory, classified as the runner does
+    from the golden as run_golden writes it."""
+    run_dir = tmp_path / name
+    run_dir.mkdir()
+    rows, golden, launches = _se_campaign(run_dir, monkeypatch, *args, **kwargs)
+    return _classify(run_dir, rows, golden.output), rows, golden, launches
+
+
+MARKERS = [({"detection_string": "DMR MISMATCH"}, "answer=43\nDMR MISMATCH\n", "detected"),
+           ({"crash_patterns": ["GUEST FATAL ERROR"]}, "GUEST FATAL ERROR\n", "crash")]
 
 
 def test_se_guest_markers_are_read_on_either_package(tmp_path, monkeypatch):
     """detection_string and crash_patterns read the program's output: its
     own file on 23.5.0, gem5's console on an older package."""
-    cases = [({"detection_string": "DMR MISMATCH"}, "answer=43\nDMR MISMATCH\n", "detected"),
-             ({"crash_patterns": ["GUEST FATAL ERROR"]}, "GUEST FATAL ERROR\n", "crash")]
     for sim in ("23.5.0", "23.4.0"):
-        for extra, guest, expected in cases:
+        for extra, guest, expected in MARKERS:
             for workers in (1, 2):
-                run_dir = tmp_path / f"{sim}{expected}{workers}"
-                run_dir.mkdir()
-                rows, golden = _se_campaign(run_dir, monkeypatch, workers, "answer=42\n", guest,
-                                            extra=extra, sim=sim)
-                assert _classify(run_dir, rows, golden.output) == [expected] * 2, \
-                    (sim, extra, workers)
+                outcomes, *_ = _se(tmp_path, monkeypatch, f"{sim}{expected}{workers}", workers,
+                                   "answer=42\n", guest, extra=extra, sim=sim)
+                assert outcomes == [expected] * 2, (sim, extra, workers)
 
 
 def test_an_se_run_is_compared_by_the_programs_own_output(tmp_path, monkeypatch):
-    """hfim-sim-gem5 23.5.0: the golden and every injection read the
-    program's files, without gem5's banner: equal is masked, changed sdc."""
+    """hfim-sim-gem5 23.5.0 asked for the program's files: the golden and
+    every injection read them, without gem5's banner: equal is masked,
+    changed sdc."""
     for guest, expected in (("answer=42\n", "masked"), ("answer=43\n", "sdc")):
         for workers in (1, 2):
-            run_dir = tmp_path / f"{expected}{workers}"
-            run_dir.mkdir()
-            rows, golden = _se_campaign(run_dir, monkeypatch, workers, "answer=42\n", guest)
+            outcomes, rows, golden, launches = _se(
+                tmp_path, monkeypatch, f"{expected}{workers}", workers, "answer=42\n", guest)
+            assert all("--guest-output" in args for args in launches)
             assert golden.output == "answer=42\n" and golden.output_comparable
             assert [r.uart_output for r in rows] == [guest] * 2
-            assert _classify(run_dir, rows, golden.output) == [expected] * 2, (guest, workers)
+            assert outcomes == [expected] * 2, (guest, workers)
 
 
 def test_an_older_se_package_compares_gem5s_console_as_main_did(tmp_path, monkeypatch):
@@ -814,13 +854,37 @@ def test_an_older_se_package_compares_gem5s_console_as_main_did(tmp_path, monkey
     differs run to run, so equal program output still reads sdc there."""
     for guest in ("answer=42\n", "answer=43\n"):
         for workers in (1, 2):
-            run_dir = tmp_path / f"{guest.strip()[-2:]}w{workers}"
-            run_dir.mkdir()
-            rows, golden = _se_campaign(run_dir, monkeypatch, workers, "answer=42\n", guest,
-                                        sim="23.4.0")
+            outcomes, rows, golden, launches = _se(
+                tmp_path, monkeypatch, f"{guest.strip()[-2:]}w{workers}", workers,
+                "answer=42\n", guest, sim="23.4.0")
+            assert not any("--guest-output" in args for args in launches)
             assert golden.output.startswith("gem5 started") and golden.output_comparable is None
             assert all(r.output_comparable is None and guest in r.uart_output for r in rows)
-            assert _classify(run_dir, rows, golden.output) == ["sdc"] * 2, (guest, workers)
+            assert outcomes == ["sdc"] * 2, (guest, workers)
+
+
+def test_a_core_that_does_not_ask_gets_23_4_0s_output_from_23_5_0(tmp_path, monkeypatch):
+    """A core that does not read guest_output (hfim 1.18.3) never passes
+    --guest-output, so 23.5.0 writes the program into gem5's console as
+    23.4.0 does: the same outcomes, markers included."""
+    for extra, guest, expected in MARKERS + [({}, "answer=42\n", "sdc")]:
+        for workers in (1, 2):
+            outcomes = {}
+            for sim in ("23.5.0", "23.4.0"):
+                outcomes[sim], _, _, launches = _se(
+                    tmp_path, monkeypatch, f"{sim}{expected}{workers}", workers,
+                    "answer=42\n", guest, extra=extra, sim=sim, declared=False)
+                assert not any("--guest-output" in args for args in launches)
+            assert outcomes["23.5.0"] == outcomes["23.4.0"] == [expected] * 2, (extra, workers)
+
+
+def _declared_controller(tmp_path, **kwargs):
+    return GEM5Controller(gem5_binary=str(tmp_path / "gem5.opt"),
+                          inject_config="/tmp/fim_inject.py",
+                          golden_config="/tmp/fim_golden.py",
+                          guest_output_option=GUEST_OUTPUT["option"],
+                          guest_output_files=GUEST_OUTPUT["files"],
+                          memory_size="256MB", timeout_seconds=60, **kwargs)
 
 
 def test_a_declared_guest_output_the_run_left_out_is_not_compared(tmp_path):
@@ -829,11 +893,7 @@ def test_a_declared_guest_output_the_run_left_out_is_not_compared(tmp_path):
     them is refused."""
     import pytest
     from fim.analysis.classifier import OutcomeClassifier
-    controller = GEM5Controller(gem5_binary=str(tmp_path / "gem5.opt"),
-                                inject_config="/tmp/fim_inject.py",
-                                golden_config="/tmp/fim_golden.py",
-                                guest_output_files=["guest_stdout.txt", "guest_stderr.txt"],
-                                memory_size="256MB", timeout_seconds=60)
+    controller = _declared_controller(tmp_path)
 
     def fake(self, config_script, outdir, extra_args, timeout, volume_mounts=None):
         from pathlib import Path
@@ -862,23 +922,54 @@ def test_a_declared_guest_output_the_run_left_out_is_not_compared(tmp_path):
 
 def test_the_launch_takes_the_packages_guest_output():
     import pytest
-    from fim.core.gem5_launch import _guest_output_files
-    assert _guest_output_files(None) == ()
-    assert _guest_output_files(SimpleNamespace(raw={})) == ()
-    files = SimpleNamespace(raw={"guest_output": ["guest_stdout.txt", "guest_stderr.txt"]})
-    assert _guest_output_files(files) == ("guest_stdout.txt", "guest_stderr.txt")
-    with pytest.raises(ValueError, match="guest_output"):
-        _guest_output_files(SimpleNamespace(name="x", raw={"guest_output": "guest_stdout.txt"}))
+    from fim.core.gem5_launch import _guest_output
+    assert _guest_output(None) == {}
+    assert _guest_output(SimpleNamespace(raw={})) == {}
+    assert _guest_output(SimpleNamespace(raw={"guest_output": dict(GUEST_OUTPUT)})) == {
+        "guest_output_option": "--guest-output",
+        "guest_output_files": ("guest_stdout.txt", "guest_stderr.txt")}
+    for bad in ("guest_stdout.txt", ["guest_stdout.txt"], 1, {"guest_stdout.txt": 1},
+                {"option": "--guest-output"}, {"files": ["a"]},
+                {"option": "guest-output", "files": ["a"]},
+                {"option": "--guest-output", "files": "a"},
+                {"option": "--guest-output", "files": [1]},
+                {"option": "--guest-output", "files": []}):
+        with pytest.raises(ValueError, match="guest_output"):
+            _guest_output(SimpleNamespace(name="x", raw={"guest_output": bad}))
+
+
+def test_the_option_reaches_only_a_package_that_declares_it(tmp_path):
+    """The golden and the injection of a declared SE launch pass the
+    package's option; a launch without the declaration, or a full-system
+    one, pass none."""
+    seen = []
+
+    def fake(self, config_script, outdir, extra_args, timeout, volume_mounts=None):
+        seen.append("--guest-output" in extra_args)
+        return SimpleNamespace(returncode=1, stdout="", stderr=""), False, 0.1
+
+    spec = FaultSpec(target_type="register", target_name="x5", fault_mask=1,
+                     fault_model="bit_flip", instruction_count=10)
+    for controller in (_declared_controller(tmp_path),
+                       GEM5Controller(gem5_binary=str(tmp_path / "gem5.opt"),
+                                      inject_config="/tmp/fim_inject.py",
+                                      golden_config="/tmp/fim_golden.py"),
+                       _declared_controller(tmp_path, gem5_platform="d1")):
+        with patch.object(GEM5Controller, "_run_subprocess", fake):
+            try:
+                controller.run_golden("/tmp/elf", 0, str(tmp_path / "g"), checkpoint_at_end=False)
+            except RuntimeError:
+                pass
+            controller.run_injection(benchmark_elf="/tmp/elf", checkpoint_dir="",
+                                     fault_spec=spec, output_dir=str(tmp_path / "i"))
+    assert seen == [True, True, False, False, False, False]
 
 
 def test_a_simulator_abort_is_read_from_gem5s_console(tmp_path):
     """An SE run with observable outputs whose gem5 aborted after the fault
     (no state dump): the abort is on gem5's console, not in the program's
     output, and it is a crash."""
-    controller = GEM5Controller(gem5_binary=str(tmp_path / "gem5.opt"),
-                                inject_config="/tmp/fim_inject.py",
-                                guest_output_files=["guest_stdout.txt", "guest_stderr.txt"],
-                                memory_size="256MB", timeout_seconds=60)
+    controller = _declared_controller(tmp_path)
     out = tmp_path / "injection_0001"
 
     def fake(self, config_script, outdir, extra_args, timeout, volume_mounts=None):

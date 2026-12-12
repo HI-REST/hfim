@@ -38,10 +38,10 @@ def _fake_gem5(tmp_path: Path, *, icount_skew: int = 0, mask=None,
     first instruction (1) or the warmup; icount_skew moves it further. The
     report echoes the requested mask (or `mask` when given). A memory fault's
     report is the one hfim-sim-gem5 23.4.0 writes: mem[<address>] and the
-    fault_size it was given. With guest_files, the program's output goes
-    to guest_stdout.txt and guest_stderr.txt in the outdir, as SE does on
-    hfim-sim-gem5 23.5.0, and the console holds only gem5's own lines;
-    without, the program writes into gem5's console, as on 23.4.0."""
+    fault_size it was given. With guest_files, hfim-sim-gem5 23.5.0: asked
+    with --guest-output, the program's output goes to guest_stdout.txt and
+    guest_stderr.txt in the outdir and the console holds only gem5's own
+    lines; without, the program writes into gem5's console, as on 23.4.0."""
     script = tmp_path / "gem5.opt"
     script.write_text(f"""#!{sys.executable}
 import json, os, sys
@@ -67,7 +67,7 @@ if report:
                        instruction_count=max(int(args['inject-at-instr']), 1,
                                              int(args.get('warmup-instr', 0))) + {icount_skew},
                        original_value='0x0', faulty_value=hex(mask)), fh)
-if {guest_files!r}:
+if {guest_files!r} and '--guest-output' in sys.argv:
     out = args.get('outdir') or os.path.dirname(report or '') or '.'
     os.makedirs(out, exist_ok=True)
     with open(os.path.join(out, 'guest_stdout.txt'), 'w') as fh:
@@ -95,6 +95,13 @@ class _Campaign(BaseCampaign):
 def _campaign(tmp_path, monkeypatch, *, workers: int, fault_target="register",
               icounts=(100, 200), extra=None, **fake):
     binary = _fake_gem5(tmp_path, **fake)
+    if fake.get("guest_files"):
+        # The package declares the files and their option (manifest
+        # guest_output), as hfim-sim-gem5 23.5.0 does.
+        from fim.core import gem5_launch
+        monkeypatch.setattr(gem5_launch, "_guest_output", lambda simulator: {
+            "guest_output_option": "--guest-output",
+            "guest_output_files": ("guest_stdout.txt", "guest_stderr.txt")})
     configs = tmp_path / "configs"
     configs.mkdir()
     for name in ("fim_golden.py", "fim_inject.py"):
