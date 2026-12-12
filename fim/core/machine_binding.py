@@ -137,20 +137,31 @@ def _cpus_answered(binary: str, image: Optional[str]) -> Tuple[str, ...]:
                  if line[:1].isspace() and len(line.split()) == 1)
 
 
+def docker_image_id(image: str) -> Optional[str]:
+    """The ID of the image a tag names on this machine now (docker image
+    inspect), asked every time: a tag can be moved to another image while
+    a process runs. None when the image is not here."""
+    try:
+        out = subprocess.run(["docker", "image", "inspect", "--format", "{{.Id}}", image],
+                             capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    image_id = out.stdout.strip() if out.returncode == 0 else ""
+    return image_id or None
+
+
 @functools.lru_cache(maxsize=None)
-def image_plugin_features(image: str, root: str) -> Optional[frozenset]:
+def image_plugin_features(image_id: str, root: str) -> Optional[frozenset]:
     """The plugin_features of the manifest a docker image carries
     (<root>/manifest.yaml, copied in when the image is built), read once
-    per process. A prebuilt image can predate the package checkout's
-    manifest, so a feature the checkout lists may not be in the image's
-    plugin. None when the image's manifest cannot be read; an image that
-    is not here is not pulled to ask it."""
+    per image ID: an ID names one image's content, so the answer cannot go
+    stale the way a tag's can (docker_image_id resolves the tag). A
+    prebuilt image can predate the package checkout's manifest, so a
+    feature the checkout lists may not be in the image's plugin. None when
+    the image's manifest cannot be read."""
     import yaml
     try:
-        if subprocess.run(["docker", "image", "inspect", image],
-                          capture_output=True, timeout=60).returncode != 0:
-            return None
-        out = subprocess.run(["docker", "run", "--rm", "--entrypoint", "cat", image,
+        out = subprocess.run(["docker", "run", "--rm", "--entrypoint", "cat", image_id,
                               f"{root.rstrip('/')}/manifest.yaml"],
                              capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.SubprocessError):
