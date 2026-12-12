@@ -2915,7 +2915,11 @@ class BaseCampaign(ABC):
         # values, never from a copy of the configuration taken before setup
         # resolved the package binary, the config scripts and the CPU model.
         launch = sim.launch
-        checkpoint_dir = getattr(sim, "_checkpoint_dir", "") or self.campaign_spec.checkpoint_dir or ""
+        # The checkpoint the setup resolved for the simulator, the one a
+        # sequential injection restores (Gem5SimulatorController
+        # .run_injection): empty when every injection boots from reset, so
+        # a checkpoint_dir the configuration still names is never restored.
+        checkpoint_dir = getattr(sim, "_checkpoint_dir", "") or ""
         benchmark_elf = getattr(sim, "_benchmark_elf", "") or self.campaign_spec.elf_path or ""
         observable_vars = getattr(sim, "_observable_vars", "") or None
         fim_init_addr = int(getattr(sim, "_fim_init_addr", 0) or 0)

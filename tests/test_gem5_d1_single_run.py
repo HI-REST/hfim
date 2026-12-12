@@ -404,3 +404,91 @@ def test_a_failed_single_run_golden_is_refused_although_it_left_stats(tmp_path):
     good = _golden(tmp_path, "FIM_EXIT_CAUSE: fim_exit\n",
                    {"fim_init_icount": 1, "fim_exit_icount": 90, "fim_exit_a0": 0})
     assert good.fim_exit_icount == 90
+
+
+# --- a whole campaign, sequential and with workers (CampaignRunner) ---
+
+def _campaign(tmp_path, monkeypatch, workers, extra=None, gem5_args=("--stop-at-fim-exit",),
+              cause="fim_exit", a0=0):
+    """Set up and run a two-injection D1 campaign; gem5 is replaced by the
+    files the scripts write. Returns (rows, the gem5 argument lists)."""
+    import subprocess
+    from pathlib import Path
+    import yaml
+    from fim.campaigns import gem5_parallel_runner
+    from fim.scripts.run_campaign import CampaignRunner
+    from tests.hardware.fakes import write_elf
+
+    elf = write_elf(str(tmp_path / "bench.elf"))
+    for name in ("gem5.opt", "fim_inject_d1.py", "fim_golden_d1.py"):
+        (tmp_path / name).touch()
+    (tmp_path / "trace.json").write_text(json.dumps(
+        {"total_instructions": 1000, "fim_init_icount": 5, "fim_exit_icount": 1000}))
+    config = {
+        "benchmark": "bench", "seed": 3, "simulator_backend": "gem5", "fault": "cache_l1d",
+        "fault_model": "single_bit_flip", "num_injections": 2, "num_workers": workers,
+        "timeout": 10, "elf_path": elf, "injection_mode": "timer",
+        "output_dir": str(tmp_path / "out"), "golden_dir": str(tmp_path),
+        "gem5_binary": str(tmp_path / "gem5.opt"),
+        "inject_config": str(tmp_path / "fim_inject_d1.py"),
+        "golden_config": str(tmp_path / "fim_golden_d1.py"),
+        "gem5_args": list(gem5_args), "gem5_platform": "d1", **(extra or {}),
+    }
+    (tmp_path / "campaign.yaml").write_text(yaml.safe_dump(config))
+    monkeypatch.setenv("HFIM_INDEX_URL", "off")
+    monkeypatch.setenv("HFIM_HOME", str(tmp_path / "home"))
+    campaign = CampaignRunner(str(tmp_path / "campaign.yaml"))._create_campaign()
+    launches = []
+
+    def fake(_, *, config_script, outdir, extra_args, timeout, volume_mounts):
+        launches.append(list(extra_args))
+        out = Path(outdir)
+        out.mkdir(parents=True, exist_ok=True)
+        args = dict(a.split("=", 1) for a in extra_args if "=" in a)
+        (out / "injection_report.json").write_text(json.dumps(
+            {"fault_mask": args["--fault-mask"], "mask_source": "explicit",
+             "instruction_count": int(args["--inject-at-instr"])}))
+        (out / "simout").write_text("done\n")
+        (out / "stats.txt").write_text("simInsts 10\n")
+        if "--state-dump" in args:
+            Path(args["--state-dump"]).write_text(json.dumps({"fim_exit_a0": a0}))
+        return subprocess.CompletedProcess([], 0, "FIM_EXIT_CAUSE: %s\n" % cause, ""), False, 0.1
+
+    # The worker body runs in this process, so the fake applies to it too.
+    monkeypatch.setattr(gem5_parallel_runner.GEM5ParallelExecutor, "run",
+                        lambda _, specs: [gem5_parallel_runner._run_one(s) for s in specs])
+    monkeypatch.setattr(GEM5Controller, "_run_subprocess", fake)
+    with patch.object(campaign, "_bind_golden"), \
+            patch.object(campaign, "_golden_dir", return_value=str(tmp_path)):
+        try:
+            campaign.setup()
+            campaign.faultlist = campaign.build_faultlist()
+            rows = campaign.run()
+        finally:
+            campaign.teardown()
+    return rows, launches
+
+
+def test_a_reset_campaign_restores_no_checkpoint_with_or_without_workers(tmp_path, monkeypatch):
+    import pytest
+    for workers in (1, 2):
+        run_dir = tmp_path / f"w{workers}"
+        run_dir.mkdir()
+        old = run_dir / "previous"
+        old.mkdir()
+        (old / "m5.cpt").write_text("[Globals]\n")
+        _, launches = _campaign(run_dir, monkeypatch, workers,
+                                extra={"checkpoint_dir": str(old)})
+        assert len(launches) == 2
+        for args in launches:
+            assert "--checkpoint-restore=1" not in args, (workers, args)
+
+
+def test_a_uart_only_campaign_detects_fim_exit_one(tmp_path, monkeypatch):
+    from fim.analysis.classifier import OutcomeClassifier
+    for workers in (1, 2):
+        run_dir = tmp_path / f"w{workers}"
+        run_dir.mkdir()
+        rows, _ = _campaign(run_dir, monkeypatch, workers, a0=1)
+        OutcomeClassifier(golden_output="done\n").classify_batch(rows)
+        assert [r.outcome for r in rows] == ["detected", "detected"], workers
