@@ -92,3 +92,131 @@ def test_interrupted_save_keeps_the_override_outcomes(tmp_path, monkeypatch):
         run_campaign.main()
     assert exc.value.code == 130
     assert _outcomes(out / "injections.csv") == expected
+
+
+# -- round 2 ---------------------------------------------------------------
+
+
+def test_interrupted_save_keeps_a_preclassified_infrastructure_failure(
+        tmp_path, monkeypatch):
+    """A row already infrastructure_failure (its injection_end hook failed,
+    a dead coprocess, a not-run remainder) is a fact, not a classifier
+    verdict: Ctrl-C must not reclassify it from its output."""
+    config = _config(tmp_path)
+    out = tmp_path / "interrupted"
+    out.mkdir()
+
+    def rows():
+        ok = InjectionResult(1, 10, "register", "x10", 0, 1, 0)
+        ok.uart_output, ok.exit_code = "OK", 0
+        hook = InjectionResult(2, 20, "register", "x10", 0, 1, 0)
+        hook.uart_output, hook.exit_code = "OK", 0
+        hook.outcome = "infrastructure_failure"
+        hook.error_message = "[hooks.injection_end failed]"
+        return [ok, hook]
+
+    def run(self, *args, **kwargs):
+        self.campaign_id = "interrupted"
+        self.output_dir = str(out)
+        self.classifier = OutcomeClassifier(golden_output="OK")
+        self.campaign = SimpleNamespace(results=rows())
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(CampaignRunner, "run", run)
+    monkeypatch.setattr(sys, "argv", ["run_campaign", str(config)])
+    with pytest.raises(SystemExit):
+        run_campaign.main()
+    with (out / "injections.csv").open(newline="") as fh:
+        saved = list(csv.DictReader(fh))
+    assert [r["outcome"] for r in saved] == ["masked", "infrastructure_failure"]
+    assert saved[1]["error_message"] == "[hooks.injection_end failed]"
+
+
+def test_classification_keeps_preclassified_rows_for_every_caller(tmp_path):
+    """One rule for run(), the sampling stop check and the interrupted
+    save: _apply_classification itself keeps a pre-classified
+    infrastructure failure and its message."""
+    runner = CampaignRunner(str(_config(tmp_path)))
+    runner.classifier = OutcomeClassifier(golden_output="OK")
+    r = InjectionResult(1, 10, "cache_l1d", "l1d", 0, 1, 0)
+    r.uart_output, r.exit_code = "OK", 0
+    r.outcome, r.error_message = "infrastructure_failure", "not run (campaign aborted: x)"
+    r.cache_ecc_engaged, r.cache_ecc_detected_bits = True, 2
+    runner._apply_classification([r])
+    assert (r.outcome, r.error_message) == (
+        "infrastructure_failure", "not run (campaign aborted: x)")
+
+
+def _riscv_compiler():
+    import os
+    import shutil
+    return os.environ.get("RISCV_CC") or shutil.which("riscv64-unknown-elf-gcc")
+
+
+@pytest.mark.skipif(not _riscv_compiler(),
+                    reason="the fake OVP golden builds fibonacci with a riscv64 compiler")
+@pytest.mark.parametrize("when", ["injection_end", "campaign_end"])
+def test_sigint_keeps_hook_verdicts_and_finalized_files(tmp_path, monkeypatch, when):
+    """The real run_campaign process with the fake OVP package, SIGINT'd
+    while the third row's injection_end hook runs (before results are
+    written) or while campaign_end runs (after injections.csv and
+    provenance.json are final). Row 2's failed hook stays
+    infrastructure_failure, and finalized files are not rewritten."""
+    import hashlib
+    import json
+    import signal
+    import subprocess
+    import time
+    from tests.ovp_support import ROOT, install_package
+    from tests.test_ovp_outputs import _repo, _run
+
+    install_package(tmp_path, monkeypatch, {"golden_count": 1200, "init_count": 40,
+                                            "corrupt_on_bits": [3]})
+    root, elf = _repo(tmp_path)
+    path = root / "campaigns" / "ovp.yaml"
+    cfg = yaml.safe_load(path.read_text())
+    pause = "touch ready-for-sigint && exec sleep 5"
+    end = "test {injection_id} != 2"
+    if when == "injection_end":
+        end = "if test {injection_id} = 3; then " + pause + "; else " + end + "; fi"
+    cfg["hooks"] = {"injection_end": end,
+                    "campaign_end": pause if when == "campaign_end" else "true"}
+    path.write_text(yaml.safe_dump(cfg))
+    g = _run(root, "fim.scripts.run_golden", "fibonacci", "--backend", "ovp",
+             "--config", "campaigns/ovp.yaml", "--elf", str(elf))
+    assert g.returncode == 0, g.stdout[-2000:] + g.stderr[-2000:]
+
+    import os
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(
+        p for p in (str(ROOT), os.environ.get("PYTHONPATH", "")) if p))
+    log = root / "run.log"
+    with log.open("wb") as stream:
+        p = subprocess.Popen([sys.executable, "-m", "fim.scripts.run_campaign",
+                              "campaigns/ovp.yaml"], cwd=root, env=env,
+                             stdout=stream, stderr=subprocess.STDOUT)
+        try:
+            stop = time.monotonic() + 60
+            while (not (root / "ready-for-sigint").exists() and p.poll() is None
+                   and time.monotonic() < stop):
+                time.sleep(0.02)
+            assert (root / "ready-for-sigint").exists(), log.read_text()[-2000:]
+            before = None
+            if when == "campaign_end":
+                before, = (root / "results").glob("*/injections.csv")
+                before = before.read_bytes()
+            p.send_signal(signal.SIGINT)
+            assert p.wait(timeout=30) == 130, log.read_text()[-2000:]
+        finally:
+            if p.poll() is None:
+                p.kill()
+
+    csv_path, = (root / "results").glob("*/injections.csv")
+    with csv_path.open(newline="") as fh:
+        saved = list(csv.DictReader(fh))
+    assert saved[1]["outcome"] == "infrastructure_failure"
+    assert "[hooks.injection_end failed]" in saved[1]["error_message"]
+    if when == "campaign_end":
+        assert csv_path.read_bytes() == before
+        recorded = json.loads((csv_path.parent / "provenance.json").read_text())
+        assert (recorded["outputs"]["injections_csv"]["sha256"]
+                == hashlib.sha256(csv_path.read_bytes()).hexdigest())

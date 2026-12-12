@@ -267,18 +267,11 @@ class CampaignRunner:
             if results:
                 self.logger.info(f"Average time per injection: {execution_time/len(results):.3f}s")
 
-            # Classify outcomes. infrastructure_failure is a PRE-classified
-            # fact (hook failed, coprocess dead, not-run remainder), not a
-            # UART verdict: snapshot and re-apply it AFTER classification,
-            # same pattern as the endurance/ECC overrides.
-            _infra = {r.injection_id: r.error_message for r in results
-                      if r.outcome == 'infrastructure_failure'}
+            # Classify outcomes. A pre-classified infrastructure_failure
+            # (hook failed, coprocess dead, not-run remainder) is kept by
+            # _apply_classification itself, the step every caller shares.
             self.logger.info("Classifying injection outcomes...")
             self._classify_outcomes(results)
-            for r in results:
-                if r.injection_id in _infra:
-                    r.outcome = 'infrastructure_failure'
-                    r.error_message = _infra[r.injection_id]
 
             # lifecycle: injection_end hook fires with the FINAL outcome
             if _lc is not None:
@@ -326,6 +319,10 @@ class CampaignRunner:
             )
             provenance_path = os.path.join(self.output_dir, "provenance.json")
             content_hash = self.provenance.save(provenance_path)
+            # injections.csv and its summaries are final and provenance.json
+            # signs them: an interrupt from here on (campaign_end, say) must
+            # not rewrite them.
+            self._results_finalized = len(results)
             self.logger.info(f"Provenance saved to: {provenance_path}")
             self.logger.info(f"Content hash (reproducibility key): {content_hash}")
 
@@ -709,7 +706,16 @@ class CampaignRunner:
 
     def _apply_classification(self, results: List) -> None:
         """The classifier and the outcome overrides, with no logging: the
-        sampled campaign's stop check calls it once per injection."""
+        one classification step of a campaign. run() calls it through
+        _classify_outcomes, the sampled campaign's stop check once per
+        injection (classify_copy), and the interrupted save on the rows
+        that finished.
+
+        infrastructure_failure set before classification is a fact about
+        the run (a failed hook, a dead coprocess, a not-run remainder), not
+        a verdict from the output: those rows keep it and their message."""
+        settled = {id(r): r.error_message for r in results
+                   if getattr(r, "outcome", None) == "infrastructure_failure"}
         # Use batch classification for efficiency
         self.classifier.classify_batch(results)
 
@@ -724,6 +730,10 @@ class CampaignRunner:
         from fim.analysis.classifier import apply_outcome_overrides
         for r in results:
             apply_outcome_overrides(r)
+        for r in results:
+            if id(r) in settled:
+                r.outcome = "infrastructure_failure"
+                r.error_message = settled[id(r)]
 
     # -- statistical fault injection ----------------------------------------
 
@@ -888,6 +898,11 @@ class CampaignRunner:
         completed campaign, so a partial result is read exactly like a
         whole one; the row count is what says it is partial.
         """
+        finalized = getattr(self, "_results_finalized", None)
+        if finalized is not None:
+            # run() already wrote the whole result and its provenance;
+            # rewriting would break the signature it recorded.
+            return finalized
         campaign = getattr(self, "campaign", None)
         results = list(getattr(campaign, "results", []) or [])
         if not results:
