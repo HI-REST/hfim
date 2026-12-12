@@ -308,7 +308,7 @@ class GDBController:
         + [("fs0", "f8"), ("fs1", "f9")]
         + [("fa%d" % i, "f%d" % (i + 10)) for i in range(8)]
         + [("fs%d" % i, "f%d" % (i + 16)) for i in range(2, 12)]
-        + [("ft%d" % i, "f%d" % i) for i in range(8, 12)]
+        + [("ft%d" % i, "f%d" % (i + 20)) for i in range(8, 12)]
     )
 
     def _fp_reg_bits(self) -> int:
