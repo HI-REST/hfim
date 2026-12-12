@@ -236,8 +236,7 @@ def gem5_launch(config: Mapping[str, Any], simulator=None,
     # Ruby dispatch: any one of three signals is enough. Without the swap
     # the classic fim_inject.py boots a non-Ruby system and silently ignores
     # the ruby target.
-    is_ruby = (backend == "gem5-ruby" or "MESI_Two_Level" in gem5_binary
-               or ft.startswith("ruby_"))
+    is_ruby = ruby_route(config, gem5_binary)
     if is_ruby and not platform and inject_config and str(inject_config).endswith("fim_inject.py"):
         ruby_inject = str(inject_config)[:-len("fim_inject.py")] + "fim_inject_ruby.py"
         if exists(ruby_inject):
@@ -289,7 +288,8 @@ def gem5_launch(config: Mapping[str, Any], simulator=None,
         cpu_model_reason=reason,
         gem5_args=_gem5_args(config),
         gem5_platform="" if platform == "se" else platform,
-        enforces_instruction_budget=_enforces_instruction_budget(platform, simulator),
+        enforces_instruction_budget=_enforces_instruction_budget(
+            platform, simulator, ruby=is_ruby),
     )
 
 
@@ -313,12 +313,15 @@ BUDGET_SINCE = "23.3.0"
 def platform_takes_instruction_budget(config: Mapping[str, Any]) -> bool:
     """Whether the campaign runs on a full-system platform, whose scripts
     take --max-insts (gem5 SE and Ruby take no instruction budget), as far
-    as the configuration says before the package is resolved: a reference
-    that pins hfim-sim-gem5 below BUDGET_SINCE does not. An unpinned
-    package is checked at setup (Gem5Launch.enforces_instruction_budget)."""
+    as the configuration says before the package is resolved: a Ruby run
+    (ruby_route, the launch's own decision) does not, nor does a reference
+    that pins hfim-sim-gem5 below BUDGET_SINCE. An unpinned package is
+    checked at setup (Gem5Launch.enforces_instruction_budget)."""
     config = config or {}
     platform = str(config.get("gem5_platform") or "").strip().lower()
     if not platform or platform == "se":
+        return False
+    if ruby_route(config, config.get("gem5_binary")):
         return False
     ref = str(config.get("simulator") or "").strip()
     if not ref:
@@ -338,11 +341,13 @@ def platform_takes_instruction_budget(config: Mapping[str, Any]) -> bool:
         return True  # not a plain version: the setup check reads the package
 
 
-def _enforces_instruction_budget(platform: str, simulator) -> bool:
+def _enforces_instruction_budget(platform: str, simulator, ruby: bool = False) -> bool:
     """True on a full-system platform whose package is BUDGET_SINCE or
-    newer. An explicit gem5 path names no version and is taken at its word,
-    as cache_lines: valid is."""
-    if not platform or platform == "se":
+    newer, unless the launch routes the run to Ruby: fim_inject_ruby.py
+    stops only at --max-ticks and ignores --max-insts. An explicit gem5
+    path names no version and is taken at its word, as cache_lines: valid
+    is."""
+    if not platform or platform == "se" or ruby:
         return False
     if simulator is None or getattr(simulator, "name", "") != "hfim-sim-gem5":
         return True
@@ -370,11 +375,20 @@ def _gem5_args(config: Mapping[str, Any]) -> Tuple[str, ...]:
     return tuple(value)
 
 
+def ruby_route(config: Mapping[str, Any], gem5_binary: Any = None) -> bool:
+    """Whether the campaign runs on the Ruby memory system: the backend
+    says gem5-ruby, the target is a ruby_ structure, or the binary is a
+    Ruby (MESI_Two_Level) build. gem5_launch routes by this, and every
+    check of what the launched scripts take reads the same decision."""
+    return (str(config.get("simulator_backend") or "") == "gem5-ruby"
+            or _fault_target(config).startswith("ruby_")
+            or "MESI_Two_Level" in str(gem5_binary or ""))
+
+
 def _is_ruby(config: Mapping[str, Any]) -> bool:
     """A Ruby run by what the configuration says (the binary name is a
     Machine Binding signal gem5_launch also checks)."""
-    return (str(config.get("simulator_backend") or "") == "gem5-ruby"
-            or _fault_target(config).startswith("ruby_"))
+    return ruby_route(config)
 
 
 def campaign_caches(config: Mapping[str, Any]) -> Dict[str, Any]:

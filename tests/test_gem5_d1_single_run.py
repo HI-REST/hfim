@@ -539,7 +539,7 @@ def test_a_budget_the_package_cannot_enforce_is_refused(tmp_path, monkeypatch):
     import pytest
     from fim.campaigns.base_campaign import CampaignSetupError
     from fim.core import gem5_launch as gl
-    monkeypatch.setattr(gl, "_enforces_instruction_budget", lambda platform, simulator: False)
+    monkeypatch.setattr(gl, "_enforces_instruction_budget", lambda *args, **kwargs: False)
     with pytest.raises(CampaignSetupError, match="hang_icount_factor"):
         _campaign(tmp_path, monkeypatch, 1, extra={"hang_icount_factor": 3.0})
 
@@ -591,6 +591,28 @@ def test_a_crash_pattern_in_a_run_without_a_fault_is_not_a_crash(tmp_path, monke
         rows, _ = _campaign(landed, monkeypatch, workers, extra=pattern, cause="max_ticks",
                             uart="fatal: input did not arrive\n")
         assert _classify(landed, rows) == ["crash"] * 2, workers
+
+def test_a_ruby_run_on_a_platform_takes_no_budget(tmp_path):
+    """The Ruby route (its script ignores --max-insts) is decided as the
+    launch decides it: the backend, a ruby_ target or a Ruby binary."""
+    from fim.core.gem5_launch import gem5_launch
+    from fim.core.gem5_simulator import Gem5SimulatorController as C
+    d1 = {"gem5_platform": "d1", "simulator": "hfim-sim-gem5@23.3.0"}
+    for ruby in ({"simulator_backend": "gem5-ruby"}, {"fault_target": "ruby_mshr"},
+                 {"gem5_binary": "/x/build/RISCV_MESI_Two_Level/gem5.opt"}):
+        assert not C.enforces_instruction_budget_for({**d1, **ruby}), ruby
+    for name in ("fim_inject_ruby.py", "fim_golden.py", "fim_inject_d1.py"):
+        (tmp_path / name).touch()
+    launch = gem5_launch({"simulator_backend": "gem5-ruby", "fault": "ruby_mshr",
+                          "gem5_platform": "d1", "gem5_binary": str(tmp_path / "gem5.opt"),
+                          "inject_config": str(tmp_path / "fim_inject_ruby.py"),
+                          "golden_config": str(tmp_path / "fim_golden.py")})
+    assert launch.is_ruby and not launch.enforces_instruction_budget
+    classic = gem5_launch({"fault": "cache_l1d", "gem5_platform": "d1",
+                           "gem5_binary": str(tmp_path / "gem5.opt"),
+                           "inject_config": str(tmp_path / "fim_inject_d1.py"),
+                           "golden_config": str(tmp_path / "fim_golden.py")})
+    assert classic.enforces_instruction_budget
 
 def test_a_pin_is_read_by_its_package_name_in_any_spelling():
     from fim.core.gem5_simulator import Gem5SimulatorController as C
