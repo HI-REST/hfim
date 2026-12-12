@@ -1018,10 +1018,15 @@ class GoldenRunner:
                 if self._qemu_view().serial_pty:
                     from fim.core.checkpoint_policy import (
                         check_quiescence, CheckpointConfigError)
+                    from fim.utils.board import uart_lsr
                     try:
-                        check_quiescence(self.gdb, 'virt', self.logger)
-                    except CheckpointConfigError as e:
-                        raise RuntimeError(str(e))
+                        check_quiescence(self.gdb, self._qemu_view().machine,
+                                         self.logger, uart_lsr(self.config or {}))
+                    except (CheckpointConfigError, ValueError) as e:
+                        # The anchor snapshot is the campaign's starting
+                        # state: a golden that cannot take it stops here
+                        # with the cause, not at the first restore.
+                        raise GoldenRunError(str(e)) from e
                 self.gdb.delete_all_breakpoints()
             self.checkpoint_mgr.create_checkpoint(
                 name=name,
@@ -1045,6 +1050,8 @@ class GoldenRunner:
             if name == "main":
                 self._checkpoint_created = True
             return True
+        except GoldenRunError:
+            raise
         except Exception as e:
             self.logger.error(f"Failed to create checkpoint '{name}': {e}")
             return False

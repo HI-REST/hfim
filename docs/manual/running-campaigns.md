@@ -237,6 +237,10 @@ Rules enforced when the campaign loads:
 
 The anchor must be reached exactly once before the injection window. `fim_init` meets that condition in every benchmark. The checkpoint is stored with the golden run, under `golden/<benchmark>/<golden key>/checkpoints/<key>/`, and is restored only into a campaign whose golden and checkpoint settings match it.
 
+With `serial_pty`, the golden run checks the UART before it takes the snapshot: the receive FIFO must be empty and the transmitter idle, read from the line status register of a 16550-compatible UART. On the QEMU `virt` machine HFIM knows that register. Another board declares its address as `emulation.uart_lsr` in its [board.yaml](../boards/README.md); without it, the golden run stops and asks for the declaration rather than take a snapshot it cannot check.
+
+After each restore, some thread must stand at the anchor's program counter. If none does, the injection stops with the program counter of every thread: the snapshot is missing or holds another state. Measure the golden run again.
+
 ## On a server
 
 A server runs the [HFIM server](https://github.com/HI-REST/hfim/blob/main/server/README.md): an API (application programming interface) endpoint and a fleet of workers per account. The campaign file does not change. A server run goes through these steps:

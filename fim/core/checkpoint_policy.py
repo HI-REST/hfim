@@ -143,19 +143,40 @@ def parse_checkpoint_config(config: Dict[str, Any], elf_parser,
 
 # -- UART quiescence (serial_pty only) -------------------------------------
 
+# The line status register of the 16550 UART a QEMU machine model has at a
+# fixed address. Another board declares its own (board.yaml
+# emulation.uart_lsr, fim.utils.board.uart_lsr).
 UART_LSR = {"virt": 0x10000005}
 LSR_DR = 0x01
 LSR_THRE = 0x20
 
 
-def check_quiescence(gdb, machine: str, log=None) -> None:
+def lsr_address(machine: str, declared: Optional[int] = None) -> Optional[int]:
+    """The address of the UART line status register to check: the board's
+    declaration, else the one the QEMU machine model has, else None."""
+    if declared is not None:
+        return declared
+    return UART_LSR.get(machine)
+
+
+def check_quiescence(gdb, machine: str, log=None,
+                     lsr_addr: Optional[int] = None) -> None:
     """Q1: RX FIFO empty (LSR.DR==0). Q2: TX idle (LSR.THRE==1).
-    LSR reads are side-effect-free on the 16550 (unlike RBR)."""
+    LSR reads are side-effect-free on the 16550 (unlike RBR).
+
+    `lsr_addr` is the board's declared LSR address, if any. A machine with
+    neither a declaration nor a known UART cannot be verified, and a
+    snapshot that may freeze a byte in flight is refused rather than taken
+    unchecked."""
     log = log or logger
-    lsr_addr = UART_LSR.get(machine)
+    lsr_addr = lsr_address(machine, lsr_addr)
     if lsr_addr is None:
-        log.warning("quiescence check: unknown machine %r, skipping", machine)
-        return
+        raise CheckpointConfigError(
+            f"quiescence check: HFIM knows no UART line status register for "
+            f"the QEMU machine {machine!r}, so a serial_pty checkpoint there "
+            f"cannot be verified. Declare the address of the board's "
+            f"16550-compatible LSR as emulation.uart_lsr in its board.yaml, "
+            f"or run the campaign without a checkpoint.")
     lsr = gdb.read_memory(lsr_addr, 1)[0]
     if lsr & LSR_DR:
         raise CheckpointConfigError(

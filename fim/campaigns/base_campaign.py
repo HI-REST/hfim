@@ -3941,19 +3941,18 @@ class BaseCampaign(ABC):
                 # thread sits at the anchor, so the restore is right.
                 pc = expected_pc
             if isinstance(expected_pc, int) and pc != expected_pc:
-                if pc == 0x1000:
-                    raise CampaignExecutionError(
-                        f"Checkpoint restore failed: PC=0x{pc:x} (reset vector) "
-                        f"instead of expected 0x{expected_pc:x}. "
-                        "This usually means the qcow2 snapshot file is missing. "
-                        "Re-run the golden run to create it."
-                    )
-                else:
-                    self.logger.warning(
-                        f"PC mismatch after checkpoint restore: "
-                        f"got 0x{pc:x}, expected 0x{expected_pc:x} "
-                        f"(threads {' '.join(self.gdb.thread_states()) or 'unknown'})"
-                    )
+                # No thread is where the golden took the snapshot, so an
+                # injection from here would start from a state the golden
+                # never had. Refused on every machine, whatever the PC: a
+                # missing snapshot file leaves the reset vector, which is
+                # different on each board.
+                raise CampaignExecutionError(
+                    f"PC mismatch after checkpoint restore: got 0x{pc:x}, "
+                    f"expected 0x{expected_pc:x} "
+                    f"(threads {' '.join(self.gdb.thread_states()) or 'unknown'}). "
+                    "The snapshot is missing or was taken from another state; "
+                    "measure the golden again to take it."
+                )
 
         except GDBError as e:
             self.logger.error(f"GDB read failed after checkpoint restore: {e}")

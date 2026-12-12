@@ -493,6 +493,9 @@ BOARD: Tuple[BoardProperty, ...] = (
     BoardProperty("emulation.qemu_cpu", ES),
     BoardProperty("emulation.qemu_memory", ES),
     BoardProperty("emulation.boot_seconds", N),
+    # Read only by the quiescence check before a serial_pty checkpoint:
+    # it decides whether the snapshot is refused, never what a run computes.
+    BoardProperty("emulation.uart_lsr", N),
     # The machine gem5 builds: the board owns its CPU model,
     # clock and memory size as it owns its QEMU machine, under the same
     # order (campaign, board, package default). The cache section is read
