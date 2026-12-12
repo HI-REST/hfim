@@ -172,3 +172,56 @@ def test_a_clean_run_whose_witness_has_no_hang_record_is_not_a_cutoff(campaign, 
     campaign._hang_trigger_path = str(tmp_path / "d.hang")
     campaign._stop_witness_path = str(witness)
     assert campaign._consume_hang_trigger() is False
+
+
+# ---- C4: a resume's own answer ---------------------------------------------
+
+def _echoing_gdb():
+    """A GDB that answers the earlier fire-and-forget continue late, in the
+    same read as its ^error for the second one (the selected thread is
+    already running). Tokens are echoed as GDB/MI does."""
+    c = GDBController(gdb_binary="/usr/bin/gdb", timeout=1)
+    c._gdbmi = MagicMock()
+    c._connected = True
+    sent = []
+
+    def token_of(cmd):
+        m = re.match(r"(\d+)-", cmd)
+        return int(m.group(1)) if m else None
+
+    def write(cmd, **kwargs):
+        sent.append(cmd)
+        if len(sent) == 1:
+            return []  # GDB is descheduled: the ^running has not come yet
+        return [
+            {"type": "result", "message": "running", "payload": None,
+             "token": token_of(sent[0]), "stream": "stdout"},
+            {"type": "notify", "message": "running", "payload": {"thread-id": "all"},
+             "token": None, "stream": "stdout"},
+            {"type": "result", "message": "error", "token": token_of(cmd), "stream": "stdout",
+             "payload": {"msg": "Cannot execute this command while the selected thread is running."}},
+        ]
+
+    c._gdbmi.write.side_effect = write
+    c._gdbmi.get_gdb_response.return_value = []
+    return c
+
+
+def test_a_late_ack_does_not_hide_a_rejected_resume():
+    gdb = _echoing_gdb()
+    gdb.continue_async()
+    with pytest.raises(GDBError) as exc:
+        gdb.continue_execution(timeout=0.5)
+    assert "GDB rejected the resume" in str(exc.value)
+
+
+def test_a_late_ack_and_a_rejected_resume_is_an_infrastructure_failure(campaign):
+    campaign.gdb = _echoing_gdb()
+    campaign.gdb.continue_async()
+    campaign.qemu.get_exit_status.return_value = (False, None)
+    campaign.qemu.get_uart_output.return_value = ""
+    campaign._timeout_s = lambda: 0.5
+    with pytest.raises(CampaignExecutionError) as exc:
+        campaign._execute_with_timeout()
+    assert "infrastructure failure" in str(exc.value)
+    assert "rejected the resume" in str(exc.value)

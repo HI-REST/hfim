@@ -9,6 +9,7 @@ registers and memory, and setting breakpoints. It connects to QEMU's GDB server
 to enable fault injection capabilities.
 """
 
+import itertools
 import os
 import re
 import subprocess
@@ -20,6 +21,10 @@ from pygdbmi.gdbcontroller import GdbController
 from fim.utils.coredump import disable_core_dumps
 from fim.utils.logger import get_logger
 from fim.utils.register_width import expected_readback
+
+# GDB/MI tokens for resumes: GDB echoes a command's token on its result
+# record, so an answer can be matched to the command that asked for it.
+_MI_TOKENS = itertools.count(1)
 
 logger = get_logger("fim.core.gdb_controller")
 
@@ -1587,8 +1592,10 @@ class GDBController:
             # Use minimal timeout: just enough to send command and get ^running ack.
             # Must be very short to avoid consuming *stopped notification if the
             # benchmark completes quickly.
+            # Tokened, so a late ^running for it is never read as the
+            # answer to a later resume (continue_execution).
             self._gdbmi.write(
-                "-exec-continue",
+                f"{next(_MI_TOKENS)}-exec-continue",
                 timeout_sec=0.001,
                 raise_error_on_timeout=False
             )
@@ -1616,7 +1623,20 @@ class GDBController:
         self._check_connected()
 
         cmd_timeout = timeout if timeout is not None else self.timeout
-        response = self._execute_command("-exec-continue", timeout=cmd_timeout)
+        # The resume carries a token, and only the result record with that
+        # token is GDB's answer to it. A result with another token is late
+        # (continue_async's ^running, read here in the same batch) and says
+        # nothing about this resume. A result with no token is taken as the
+        # answer only when nothing tokened answered (a stub that does not
+        # echo tokens); every resume this controller sends is tokened.
+        token = next(_MI_TOKENS)
+        response = self._read_until_result(
+            self._send_only(f"{token}-exec-continue"), timeout=cmd_timeout,
+            token=token)
+        own = [m for m in response if m.get("type") == "result" and m.get("token") == token]
+        if not own:
+            own = [m for m in response
+                   if m.get("type") == "result" and m.get("token") is None]
 
         # Look for a *real* stop in the immediate response. GDB/MI emits two
         # classes of async record that pygdbmi both surface as type=="notify":
@@ -1635,10 +1655,10 @@ class GDBController:
         # What GDB made of the resume is its result record, and that decides
         # first: a *stopped next to an ^error is a stop from before (the
         # interrupt that paused the target), not one this resume caused.
-        results = [m.get("message") for m in response if m.get("type") == "result"]
+        results = [m.get("message") for m in own[:1]]
         if "running" not in results:
-            for msg in response:
-                if msg.get("type") == "result" and msg.get("message") == "error":
+            for msg in own[:1]:
+                if msg.get("message") == "error":
                     # The target was never resumed, so no stop will come.
                     # Waiting for one would turn the rejection into a guest
                     # timeout after the full run budget.
@@ -2021,12 +2041,21 @@ class GDBController:
         raise GDBError(f"Timeout waiting for stop notification ({timeout}s)")
 
     def _read_until_result(self, response: List[Dict[str, Any]],
-                           timeout: Optional[float] = None) -> List[Dict[str, Any]]:
+                           timeout: Optional[float] = None,
+                           token: Optional[int] = None) -> List[Dict[str, Any]]:
         """Keep reading GDB output until a result record arrives or the
-        timeout passes; return everything read."""
+        timeout passes; return everything read. With token, only a result
+        with that token or with none ends the read: a result carrying
+        another token answers an earlier command."""
         out = list(response)
         deadline = time.time() + (timeout if timeout is not None else self.timeout)
-        while not any(m.get("type") == "result" for m in out) and time.time() < deadline:
+
+        def answered() -> bool:
+            return any(m.get("type") == "result"
+                       and (token is None or m.get("token") in (token, None))
+                       for m in out)
+
+        while not answered() and time.time() < deadline:
             try:
                 got = self._gdbmi.get_gdb_response(timeout_sec=0.02, raise_error_on_timeout=False)
             except Exception:
