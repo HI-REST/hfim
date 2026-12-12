@@ -8,12 +8,14 @@ This module implements the FAIL* methodology for classifying fault injection
 outcomes into five categories: MASKED, SDC, DETECTED, CRASH, and TIMEOUT.
 
 Classification Priority (highest to lowest):
-1. TIMEOUT: Execution exceeded time limit
-2. INFRASTRUCTURE_FAILURE: Fault was never written to hardware (verify_injection mismatch)
-3. CRASH: System crash, hang, or exception
-4. DETECTED: Benchmark's own detection triggered
-5. SDC: Silent Data Corruption (output differs, undetected)
-6. MASKED: Fault had no observable effect
+1. INFRASTRUCTURE_FAILURE: Fault was never written to hardware, or the run
+   cannot be judged (the controller's marker)
+2. CRASH: a crash_patterns string on the console
+3. TIMEOUT: Execution exceeded time limit
+4. CRASH: System crash, hang, or exception
+5. DETECTED: Benchmark's own detection triggered
+6. SDC: Silent Data Corruption (output differs, undetected)
+7. MASKED: Fault had no observable effect
 
 References:
 - FAIL*: A Framework for Assessing the Fault Tolerance of Soft Error Mitigation Techniques
@@ -659,23 +661,25 @@ class OutcomeClassifier:
         if is_rejection(error_message):
             return Outcome.INFRASTRUCTURE_FAILURE
 
-        # Priority 0: the guest printed its own crash report. A halted OS
-        # then runs into the timeout, so this has to come first.
+        # Priority 0: INFRASTRUCTURE_FAILURE. The controller's evidence that
+        # no fault was written (or that the run cannot be judged) outranks
+        # everything the run printed: a guest crash report in a run without
+        # a fault is not the fault's doing. A QEMU boot flake (process exits
+        # immediately, empty stdout/stderr) is not a crash either. Match both
+        # the explicit marker and the raw launch-failure signatures emitted
+        # at the QEMU start sites.
+        if is_infrastructure_message(error_message):
+            return Outcome.INFRASTRUCTURE_FAILURE
+
+        # Priority 1: the guest printed its own crash report. A halted OS
+        # then runs into the timeout, so this comes before it.
         if self.crash_patterns and output and any(
                 p in output for p in self.crash_patterns):
             return Outcome.CRASH
 
-        # Priority 1: TIMEOUT
+        # Priority 2: TIMEOUT
         if timed_out:
             return Outcome.TIMEOUT
-
-        # Priority 2: INFRASTRUCTURE_FAILURE (before CRASH - fault was never written)
-        # A QEMU boot flake (process exits immediately, empty stdout/stderr) is
-        # NOT a fault-induced crash: no fault was ever written, so it must not
-        # count against the crash tally. Match both the explicit marker and the
-        # raw launch-failure signatures emitted at the QEMU start sites.
-        if is_infrastructure_message(error_message):
-            return Outcome.INFRASTRUCTURE_FAILURE
 
         # Priority 3: CRASH
         # The controller's verdict (decide_crash) wins. The raw exit code
