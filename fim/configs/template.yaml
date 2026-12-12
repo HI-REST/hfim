@@ -251,7 +251,8 @@ timeout: 30
 #           REQUIRES injection_mode: icount (the plugin is only loaded there);
 #           config validation rejects the combination otherwise.
 #   - OVP:  required; the driver stops every replay at the budget.
-#   - gem5 and hardware: not passed yet; a campaign that sets it is refused.
+#   - gem5: --max-insts on a full-system gem5_platform (hfim-sim-gem5 23.3.0+);
+#           SE and Ruby take none, so they are refused, as hardware is.
 # Unset => no icount cutoff; behaviour is identical to today (rollback path).
 # hang_icount_factor: 1.5
 
