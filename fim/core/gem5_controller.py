@@ -82,6 +82,9 @@ HANG_EXIT_CAUSES = (EXIT_CAUSE_MAX_INSTS, EXIT_CAUSE_MAX_TICKS)
 # set none (no mtvec), so on the board, on QEMU, and for every other trap
 # on gem5's D1 board (a fetch from PC 0 that never commits) the run hangs.
 MINOR_ERROR_RESPONSE_FATAL = "Received error response packet"
+# The same error response met in the L1's miss handling (a miss to an
+# address nothing answers) aborts gem5 on this assertion instead.
+ERROR_RESPONSE_ABORTS = (MINOR_ERROR_RESPONSE_FATAL, "Assertion `!is_error' failed")
 
 # Pattern for FIM_EXIT_CAUSE printed by FIMController SimObject
 FIM_EXIT_CAUSE_PATTERN = re.compile(r"FIM_EXIT_CAUSE:\s*(.+)")
@@ -1017,7 +1020,7 @@ class GEM5Controller:
         access_fault = (
             self._is_platform_script()
             and result is not None
-            and MINOR_ERROR_RESPONSE_FATAL in (result.stderr or "")
+            and any(m in (result.stderr or "") for m in ERROR_RESPONSE_ABORTS)
             and "FIM_EXIT_CAUSE" not in (result.stdout or ""))
         if access_fault:
             timed_out = True
