@@ -195,17 +195,11 @@ def consolidate(out_dir: str,
         tally[outcome] = tally.get(outcome, 0) + 1
 
     consolidated = os.path.join(out_dir, "injections.csv")
-    # Each index's writer dropped the columns empty in its own file, so
-    # the headers differ: merge over every column some index recorded.
-    fieldnames = merge_columns(headers)
-    if fieldnames is None:
-        # No per-index rows found; write a header-only file so downstream
-        # readers don't choke on a missing artifact.
-        fieldnames = [
-            "injection_id", "timestamp", "instruction_count", "target_type",
-            "target_name", "original_value", "faulty_value", "bit_position",
-            "outcome", "execution_time", "error_message",
-        ]
+    # An index file written by the runner's writer omits the columns empty
+    # in it, and a stand-in row carries only a few keys, so the headers
+    # differ. Merge over the core schema and every column some index
+    # recorded: an empty or all-unreadable fleet still gets the core header.
+    fieldnames = merge_columns([list(_CSV_CORE_COLUMNS), *headers])
     out_fieldnames = prune_empty_columns(fieldnames, rows)
     with open(consolidated, "w", newline="") as fh:
         writer = csv.DictWriter(fh, fieldnames=out_fieldnames)
