@@ -115,6 +115,15 @@ class Gem5Launch:
     # The platform the image runs on (gem5_platform): "" for SE, else a
     # full-system board whose golden counts from its own checkpoint.
     gem5_platform: str = ""
+    # Whether this campaign's runs stop at the instruction budget
+    # (hang_icount_factor, --max-insts): a full-system platform on a package
+    # that declares it (BUDGET_SINCE or newer). The SE and Ruby scripts take
+    # only --max-ticks.
+    enforces_instruction_budget: bool = False
+    # The files an SE program's stdout and stderr go to in the outdir, as
+    # the package declares them (manifest guest_output); () when it
+    # declares none (explicit paths, packages before 23.5.0).
+    guest_output_files: Tuple[str, ...] = ()
 
     def controller_kwargs(self, **overrides: Any) -> Dict[str, Any]:
         """Keyword arguments for GEM5Controller(...)."""
@@ -135,6 +144,8 @@ class Gem5Launch:
             docker_image=self.docker_image,
             docker_env=dict(self.docker_env) if self.docker_env else None,
             extra_args=list(self.gem5_args),
+            gem5_platform=self.gem5_platform,
+            guest_output_files=list(self.guest_output_files),
         )
         kwargs.update(overrides)
         return kwargs
@@ -230,8 +241,7 @@ def gem5_launch(config: Mapping[str, Any], simulator=None,
     # Ruby dispatch: any one of three signals is enough. Without the swap
     # the classic fim_inject.py boots a non-Ruby system and silently ignores
     # the ruby target.
-    is_ruby = (backend == "gem5-ruby" or "MESI_Two_Level" in gem5_binary
-               or ft.startswith("ruby_"))
+    is_ruby = ruby_route(config, gem5_binary, inject_config)
     if is_ruby and not platform and inject_config and str(inject_config).endswith("fim_inject.py"):
         ruby_inject = str(inject_config)[:-len("fim_inject.py")] + "fim_inject_ruby.py"
         if exists(ruby_inject):
@@ -283,7 +293,21 @@ def gem5_launch(config: Mapping[str, Any], simulator=None,
         cpu_model_reason=reason,
         gem5_args=_gem5_args(config),
         gem5_platform="" if platform == "se" else platform,
+        enforces_instruction_budget=_enforces_instruction_budget(
+            platform, simulator, ruby=is_ruby),
+        guest_output_files=_guest_output_files(simulator),
     )
+
+
+def _guest_output_files(simulator) -> Tuple[str, ...]:
+    """The package's guest_output: the files its SE scripts write the
+    program's stdout and stderr to, in the outdir."""
+    raw = getattr(simulator, "raw", None) or {}
+    files = raw.get("guest_output") or ()
+    if isinstance(files, str) or not all(isinstance(f, str) and f for f in files):
+        raise ValueError(f"{getattr(simulator, 'name', 'simulator')} manifest: guest_output "
+                         "must be a list of file names")
+    return tuple(files)
 
 
 # The options that say which fault a gem5 run injects. HFIM sets them from
@@ -296,6 +320,56 @@ FAULT_OPTIONS = (
     "--cache-set", "--cache-way", "--cache-byte", "--cache-valid-pick",
     "--dram-seed", "--ruby-target-addr", "--fault-persistence",
 )
+
+
+# The first hfim-sim-gem5 whose full-system scripts take --max-insts and
+# report a run stopped there as max_insts.
+BUDGET_SINCE = "23.5.0"
+
+
+def platform_takes_instruction_budget(config: Mapping[str, Any]) -> bool:
+    """Whether the campaign runs on a full-system platform, whose scripts
+    take --max-insts (gem5 SE and Ruby take no instruction budget), as far
+    as the configuration says before the package is resolved: a Ruby run
+    (ruby_route, the launch's own decision) does not, nor does a reference
+    that pins hfim-sim-gem5 below BUDGET_SINCE. An unpinned package is
+    checked at setup (Gem5Launch.enforces_instruction_budget)."""
+    config = config or {}
+    platform = str(config.get("gem5_platform") or "").strip().lower()
+    if not platform or platform == "se":
+        return False
+    if ruby_route(config, config.get("gem5_binary")):
+        return False
+    ref = str(config.get("simulator") or "").strip()
+    if not ref:
+        return True
+    from fim.core.simulator_manifest import core_in_range, parse_package_ref
+    try:
+        # The resolver's own reading of the pin: gem5@, HFIM-SIM-GEM5@ and
+        # hfim-sim-gem5@ name one package.
+        name, version = parse_package_ref(ref)
+    except Exception:
+        return True  # not a reference this reads: the setup check reads the package
+    if name != "hfim-sim-gem5" or not version:
+        return True
+    try:
+        return core_in_range(f">={BUDGET_SINCE}", version)
+    except Exception:
+        return True  # not a plain version: the setup check reads the package
+
+
+def _enforces_instruction_budget(platform: str, simulator, ruby: bool = False) -> bool:
+    """True on a full-system platform whose package is BUDGET_SINCE or
+    newer, unless the launch routes the run to Ruby: fim_inject_ruby.py
+    stops only at --max-ticks and ignores --max-insts. An explicit gem5
+    path names no version and is taken at its word, as cache_lines: valid
+    is."""
+    if not platform or platform == "se" or ruby:
+        return False
+    if simulator is None or getattr(simulator, "name", "") != "hfim-sim-gem5":
+        return True
+    from fim.core.simulator_manifest import core_in_range
+    return core_in_range(f">={BUDGET_SINCE}", simulator.version)
 
 
 def _gem5_args(config: Mapping[str, Any]) -> Tuple[str, ...]:
@@ -318,11 +392,35 @@ def _gem5_args(config: Mapping[str, Any]) -> Tuple[str, ...]:
     return tuple(value)
 
 
+# The package's Ruby injection script: it builds the Ruby memory system and
+# stops only at --max-ticks (it takes no --max-insts).
+RUBY_INJECT_SCRIPT = "fim_inject_ruby.py"
+
+
+def is_ruby_script(path: Any) -> bool:
+    """Whether a config script is the package's Ruby injection script."""
+    return os.path.basename(str(path or "")) == RUBY_INJECT_SCRIPT
+
+
+def ruby_route(config: Mapping[str, Any], gem5_binary: Any = None,
+               inject_config: Any = None) -> bool:
+    """Whether the campaign runs on the Ruby memory system: the backend
+    says gem5-ruby, the target is a ruby_ structure, the binary is a Ruby
+    (MESI_Two_Level) build, or the injection script is the Ruby one
+    (inject_config, else the campaign's), whatever the binary is called.
+    gem5_launch routes by this, and every check of what the launched
+    scripts take reads the same decision."""
+    script = inject_config if inject_config is not None else config.get("inject_config")
+    return (str(config.get("simulator_backend") or "") == "gem5-ruby"
+            or _fault_target(config).startswith("ruby_")
+            or "MESI_Two_Level" in str(gem5_binary or "")
+            or is_ruby_script(script))
+
+
 def _is_ruby(config: Mapping[str, Any]) -> bool:
     """A Ruby run by what the configuration says (the binary name is a
     Machine Binding signal gem5_launch also checks)."""
-    return (str(config.get("simulator_backend") or "") == "gem5-ruby"
-            or _fault_target(config).startswith("ruby_"))
+    return ruby_route(config)
 
 
 def campaign_caches(config: Mapping[str, Any]) -> Dict[str, Any]:

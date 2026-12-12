@@ -191,6 +191,11 @@ class InjectionResult:
         # of being folded into exit_code/error_message upstream.
         self.crashed: Optional[bool] = None     # backend crash verdict (decide_crash)
         self.completed: Optional[bool] = None   # backend saw the run finish
+        # uart_output is the guest's own stream, comparable with the
+        # golden's (InjectionRun.output_comparable); None: not said.
+        self.output_comparable: Optional[bool] = None
+        # The simulator's console shows an abort (InjectionRun.simulator_abort).
+        self.simulator_abort: Optional[bool] = None
         # The run's integrity verdict (InjectionRun.rejected): set, the
         # fault that ran is not the one this row documents, and the row is
         # an infrastructure failure that no outcome override can change.
@@ -930,6 +935,7 @@ class BaseCampaign(ABC):
             self._check_instruction_budget()
             self._sim_controller.setup(sim_config)
             self._check_simulator(getattr(self._sim_controller, "simulator", None))
+            self._check_platform_budget(getattr(self._sim_controller, "launch", None))
             # What runs, for provenance: the package, and the machine gem5
             # builds with who chose each part of it, as the
             # QEMU path records its machine and CPU.
@@ -1539,6 +1545,24 @@ class BaseCampaign(ABC):
         except Exception as e:
             raise CampaignSetupError(f"Failed to load instruction counts: {e}")
 
+    def _check_platform_budget(self, launch) -> None:
+        """Refuse a hang_icount_factor a full-system gem5 platform cannot
+        enforce (Gem5Launch.enforces_instruction_budget): its package
+        predates --max-insts, so the runs would go on without the cutoff
+        the campaign asked for. The SE scripts take no budget and run
+        without it, as before."""
+        platform = getattr(launch, "gem5_platform", "") or ""
+        if (not platform or self.clock.hang_icount_factor is None
+                or getattr(launch, "enforces_instruction_budget", False) is True):
+            return
+        package = getattr(getattr(self._sim_controller, "simulator", None), "version", None)
+        raise CampaignSetupError(
+            f"hang_icount_factor: {self.clock.hang_icount_factor}: gem5_platform "
+            f"{platform!r} on hfim-sim-gem5 {package or '(unknown)'} cannot stop a "
+            f"run at an instruction budget "
+            f"(hfim-sim-gem5 23.5.0 or newer can); pin a newer package or remove "
+            f"hang_icount_factor")
+
     def _resolve_hang_icount(self) -> None:
         """Resolve hang_icount_factor into an absolute instruction-count cutoff.
 
@@ -1552,9 +1576,11 @@ class BaseCampaign(ABC):
             made checkpoint-relative in _start_qemu_for_injection like
             target_icount). Requires injection_mode == icount (config validation
             enforces this).
-          - gem5: not passed yet (Gem5SimulatorController
-            .FORWARDS_INSTRUCTION_BUDGET). A backend that cannot enforce
-            it is refused at setup (_check_instruction_budget).
+          - gem5: --max-insts on a full-system platform whose package takes
+            it (Gem5Launch.enforces_instruction_budget); SE and Ruby take
+            none. A backend that cannot enforce it is refused before setup
+            (_check_instruction_budget), an old platform package after it
+            (_check_platform_budget).
         Requires a known golden total_instructions; if it is 0 (golden never
         recorded an icount, e.g. timer mode on QEMU) the factor cannot be
         resolved and we warn + leave the cutoff disabled rather than guess.
@@ -1573,6 +1599,14 @@ class BaseCampaign(ABC):
             )
             self._hang_icount = None
             return
+        # The budget the runs get, not only the factor: a cutoff that
+        # rounds below one instruction is no cutoff at all (gem5 reads
+        # --max-insts=0 as none, and the launch leaves it out).
+        if cutoff < 1:
+            raise CampaignSetupError(
+                f"hang_icount_factor: {factor} x the golden's {total} instructions "
+                f"is a budget of {cutoff} instructions; a run needs at least one. "
+                f"Raise hang_icount_factor or remove it.")
         self._hang_icount = cutoff
         self.logger.info(
             "hang_icount_factor=%s resolved to hang cutoff %d instructions "
@@ -1855,11 +1889,15 @@ class BaseCampaign(ABC):
         """Refuse hang_icount_factor on a backend that cannot stop a run at
         an instruction budget, instead of running without the cutoff."""
         factor = self.clock.hang_icount_factor
-        if factor is None or getattr(self._sim_controller, "enforces_instruction_budget", False):
+        ctrl = self._sim_controller
+        rule = getattr(type(ctrl), "enforces_instruction_budget_for", None)
+        if (factor is None or getattr(ctrl, "enforces_instruction_budget", False)
+                or (callable(rule) and rule(self.config) is True)):
             return
         raise CampaignSetupError(
             f"hang_icount_factor: {factor} needs a backend that stops a run at "
-            f"an instruction budget (QEMU in icount mode, OVP). This "
+            f"an instruction budget (QEMU in icount mode, OVP, a gem5 full-system "
+            f"gem5_platform). This "
             f"{self.campaign_spec.backend} campaign would run without the "
             f"cutoff. Remove hang_icount_factor; timeout still bounds every run.")
 
@@ -2366,13 +2404,22 @@ class BaseCampaign(ABC):
         mcpat_translator = self.campaign_spec.mcpat_translator
         timeout = self._timeout_s(300)
 
-        # A full-system platform's golden counts its window from the
-        # checkpoint it took (fim_golden_<platform>.py), so every injection
-        # must restore that checkpoint, or its instruction count lands in
-        # the boot. The SE route keeps not restoring. A missing checkpoint
-        # stops the campaign rather than degrading to a cold boot.
-        platform = getattr(getattr(sim, "launch", None), "gem5_platform", "") or ""
-        if platform and not getattr(sim, "_checkpoint_dir", ""):
+        # A full-system platform's golden with --checkpoint-symbol counts
+        # its window from the checkpoint it took (fim_golden_<platform>.py),
+        # so every injection must restore that checkpoint, or its
+        # instruction count lands in the boot. A missing checkpoint stops
+        # the campaign rather than degrading to a cold boot. Without
+        # --checkpoint-symbol the golden takes no checkpoint and counts
+        # from reset, and every injection boots from reset as well: gem5's
+        # classic caches keep no lines in a checkpoint, so this is the way
+        # to inject into the cache the board has at the window (the data
+        # init left there, dirty). The SE route keeps not restoring.
+        launch = getattr(sim, "launch", None)
+        platform = getattr(launch, "gem5_platform", "") or ""
+        gem5_args = getattr(launch, "gem5_args", ())
+        wants_checkpoint = isinstance(gem5_args, (list, tuple)) and any(
+            str(a).startswith("--checkpoint-symbol") for a in gem5_args)
+        if platform and wants_checkpoint and not getattr(sim, "_checkpoint_dir", ""):
             ckpt = os.path.abspath(os.path.join(self._golden_dir(), "checkpoints"))
             if not os.path.isfile(os.path.join(ckpt, "m5.cpt")):
                 raise CampaignSetupError(
@@ -2380,6 +2427,24 @@ class BaseCampaign(ABC):
                     f"{ckpt}; measure the golden again")
             sim.restore_checkpoint(ckpt)
             self.logger.info("gem5 %s: injections restore %s", platform, ckpt)
+        elif platform and not wants_checkpoint:
+            # The golden may have handed over the path of its (empty)
+            # checkpoint directory: no injection restores anything.
+            sim.restore_checkpoint("")
+            self.logger.info("gem5 %s: no --checkpoint-symbol; every injection "
+                             "boots from reset, as the golden did", platform)
+
+        # hang_icount_factor: gem5 stops an injection at the instruction
+        # budget (--max-insts) and the run is a hang, a timeout, as the
+        # QEMU icount cutoff makes it. Only a full-system platform's
+        # scripts on a package that declares it take --max-insts
+        # (Gem5Launch.enforces_instruction_budget; setup refused a platform
+        # campaign whose package cannot). The SE fim_inject.py takes no
+        # budget, so an SE campaign keeps running without the cutoff.
+        if (getattr(self, "_hang_icount", None) and hasattr(sim, "set_instruction_budget")
+                and getattr(launch, "enforces_instruction_budget", False) is True):
+            sim.set_instruction_budget(self._hang_icount)
+            self.logger.info("gem5 hang cutoff: %d instructions", self._hang_icount)
 
         # Parallel gem5 dispatch when num_workers > 1.
         # Pre-runs the gem5 subprocesses in a ProcessPoolExecutor and
@@ -2652,6 +2717,8 @@ class BaseCampaign(ABC):
                 # is rewritten here.
                 result.crashed = injection_run.crashed
                 result.completed = injection_run.completed
+                result.output_comparable = injection_run.output_comparable
+                result.simulator_abort = injection_run.simulator_abort
 
                 # Attach the ObservableState parsed from FIMController's
                 # state_dump.json (when observable_outputs is configured).
@@ -2676,6 +2743,13 @@ class BaseCampaign(ABC):
                         translator=mcpat_translator,
                         nvmain_config=nvmain_config,
                     )
+                    # A full-system platform's cache flip: whether the bit
+                    # is still in the array at fim_exit (a latent fault
+                    # when the output is right).
+                    if platform and fault_target.startswith("cache_"):
+                        from fim.core.gem5_producers import parse_resident_cache_fault
+                        for k, v in parse_resident_cache_fault(m5out_dir).items():
+                            setattr(result, k, v)
 
                 # Classifier hook for endurance failures
                 override_outcome_for_endurance(result)
@@ -2787,6 +2861,8 @@ class BaseCampaign(ABC):
                 settle_integrity(result, run.rejected)
                 result.crashed = run.crashed
                 result.completed = run.completed
+                result.output_comparable = run.output_comparable
+                result.simulator_abort = run.simulator_abort
                 observed = sim.last_observed_state()
                 if observed is not None:
                     result.observed_state = observed
@@ -2878,7 +2954,11 @@ class BaseCampaign(ABC):
         # values, never from a copy of the configuration taken before setup
         # resolved the package binary, the config scripts and the CPU model.
         launch = sim.launch
-        checkpoint_dir = getattr(sim, "_checkpoint_dir", "") or self.campaign_spec.checkpoint_dir or ""
+        # The checkpoint the setup resolved for the simulator, the one a
+        # sequential injection restores (Gem5SimulatorController
+        # .run_injection): empty when every injection boots from reset, so
+        # a checkpoint_dir the configuration still names is never restored.
+        checkpoint_dir = getattr(sim, "_checkpoint_dir", "") or ""
         benchmark_elf = getattr(sim, "_benchmark_elf", "") or self.campaign_spec.elf_path or ""
         observable_vars = getattr(sim, "_observable_vars", "") or None
         fim_init_addr = int(getattr(sim, "_fim_init_addr", 0) or 0)

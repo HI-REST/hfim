@@ -95,7 +95,7 @@ def test_a_backend_without_a_budget_is_refused(tmp_path, monkeypatch):
     """A controller that does not say it enforces a budget is refused at
     setup too, whatever the configuration check let through."""
     monkeypatch.setattr("fim.utils.config.refuse_unenforced_budget",
-                        lambda factor, backend: None)
+                        lambda *args: None)
     campaign = _campaign(tmp_path, monkeypatch, hang_icount_factor=1.5)
 
     class Controller:
@@ -153,8 +153,8 @@ def test_which_backends_enforce_a_budget(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("workers", [1, 2])
 def test_a_full_system_campaign_with_the_factor_is_refused(tmp_path, monkeypatch, workers):
-    """gem5_platform d1 takes --max-insts in its script, but this core does
-    not hand gem5 the budget: the factor is refused, not advertised."""
+    """gem5_platform d1 on hfim-sim-gem5 23.2.0: its scripts predate the
+    budget (23.5.0), so the factor is refused, not run without the cutoff."""
     import json
     manifest = tmp_path / "manifest.yaml"
     manifest.write_text(yaml.safe_dump({
@@ -211,7 +211,7 @@ def test_a_refused_hardware_campaign_leaves_the_station_free(tmp_path, monkeypat
             RegisterCampaign(str(path))
     else:
         monkeypatch.setattr("fim.utils.config.refuse_unenforced_budget",
-                            lambda factor, backend: None)
+                            lambda *args: None)
         campaign = RegisterCampaign(str(path))
         monkeypatch.setattr(campaign, "_bind_golden", lambda: None)
         monkeypatch.setattr(campaign, "_golden_dir", lambda: fixture["golden"])

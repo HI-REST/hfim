@@ -8,12 +8,14 @@ This module implements the FAIL* methodology for classifying fault injection
 outcomes into five categories: MASKED, SDC, DETECTED, CRASH, and TIMEOUT.
 
 Classification Priority (highest to lowest):
-1. TIMEOUT: Execution exceeded time limit
-2. INFRASTRUCTURE_FAILURE: Fault was never written to hardware (verify_injection mismatch)
-3. CRASH: System crash, hang, or exception
-4. DETECTED: Benchmark's own detection triggered
-5. SDC: Silent Data Corruption (output differs, undetected)
-6. MASKED: Fault had no observable effect
+1. INFRASTRUCTURE_FAILURE: Fault was never written to hardware, or the run
+   cannot be judged (the controller's marker)
+2. CRASH: a crash_patterns string on the console
+3. TIMEOUT: Execution exceeded time limit
+4. CRASH: System crash, hang, or exception
+5. DETECTED: Benchmark's own detection triggered
+6. SDC: Silent Data Corruption (output differs, undetected)
+7. MASKED: Fault had no observable effect
 
 References:
 - FAIL*: A Framework for Assessing the Fault Tolerance of Soft Error Mitigation Techniques
@@ -222,7 +224,15 @@ def decide_crash(
     return False
 
 
-def _looks_like_simulator_abort(output: str) -> bool:
+# Why a run that only the output comparison could judge was not judged: its
+# output is not the guest's own stream (a gem5 SE console, a full-system
+# script that never published the UART).
+NO_GUEST_OUTPUT = (
+    "infrastructure failure: the run has no guest output of its own to "
+    "compare with the golden's (its package writes one, the run left none)")
+
+
+def looks_like_simulator_abort(output: str) -> bool:
     """Return True iff `output` contains a known simulator-abort
     signature. Used by classify() to disambiguate
     `observed_state is None` between "simulator crashed" (CRASH)
@@ -277,6 +287,8 @@ def apply_outcome_overrides(result: Any) -> None:
     override_outcome_for_cache_ecc(result)
     # Tag-array parity verdict.
     override_outcome_for_tag_parity(result)
+    # A full-system cache flip still in the array at fim_exit.
+    override_outcome_for_resident_cache_fault(result)
 
 
 @_never_on_final
@@ -293,6 +305,28 @@ def override_outcome_for_endurance(result: Any) -> None:
     """
     if getattr(result, "endurance_failed", None) is True:
         result.outcome = Outcome.STUCK_AFTER_WEAR.value
+
+
+@_never_on_final
+def override_outcome_for_resident_cache_fault(result: Any) -> None:
+    """A masked row whose cache flip is still in the array at the end of
+    the run (gem5 full-system single-run images: the run stops at
+    fim_exit) is a latent fault: latent_dirty when its line is dirty
+    there (a writeback would carry it to memory), latent_clean when it
+    is clean (an eviction drops it). The output was right, so the row is
+    not an SDC: the SDC count and its denominator (every silicon outcome)
+    are unchanged; only masked splits into masked + latent_*.
+
+    cache_fault_resident / cache_fault_dirty come from
+    gem5_producers.parse_resident_cache_fault. Pure function, idempotent.
+    """
+    if getattr(result, "cache_fault_resident", None) is not True:
+        return
+    if result.outcome != Outcome.MASKED.value:
+        return
+    result.outcome = (Outcome.LATENT_DIRTY.value
+                      if getattr(result, "cache_fault_dirty", None) is True
+                      else Outcome.LATENT_CLEAN.value)
 
 
 @_never_on_final
@@ -546,6 +580,7 @@ class OutcomeClassifier:
 
         self.detection_string = detection_string
         self.golden_output = golden_output
+        self.last_refusal: Optional[str] = None
         self.enable_strict_mode = enable_strict_mode
         self.state_comparator = state_comparator
         self.crash_patterns = list(crash_patterns or [])
@@ -563,9 +598,21 @@ class OutcomeClassifier:
         exit_code: Optional[int] = None,
         observed_state: Optional["ObservableState"] = None,
         completed: Optional[bool] = None,
+        output_comparable: Optional[bool] = None,
+        simulator_abort: Optional[bool] = None,
     ) -> Outcome:
         """
         Classify a fault injection outcome.
+
+        output_comparable False: `output` is not the guest's own stream
+        (InjectionRun.output_comparable), so it is read for markers but
+        never compared with the golden's; a run that only that comparison
+        could judge is not judged (INFRASTRUCTURE_FAILURE, the reason in
+        last_refusal).
+
+        simulator_abort: the backend's reading of its own console for a
+        simulator abort (InjectionRun.simulator_abort); None: `output` is
+        read for one.
 
         Classification follows strict priority order:
         1. TIMEOUT: timed_out flag is True
@@ -626,6 +673,7 @@ class OutcomeClassifier:
         # the previous row's state_match.
         self._last_sdc_details = None
         self._last_observed_state = None
+        self.last_refusal = None
 
         # Before everything: an injection the integrity check rejected
         # (another instruction, another mask) measured a fault this row
@@ -635,23 +683,25 @@ class OutcomeClassifier:
         if is_rejection(error_message):
             return Outcome.INFRASTRUCTURE_FAILURE
 
-        # Priority 0: the guest printed its own crash report. A halted OS
-        # then runs into the timeout, so this has to come first.
+        # Priority 0: INFRASTRUCTURE_FAILURE. The controller's evidence that
+        # no fault was written (or that the run cannot be judged) outranks
+        # everything the run printed: a guest crash report in a run without
+        # a fault is not the fault's doing. A QEMU boot flake (process exits
+        # immediately, empty stdout/stderr) is not a crash either. Match both
+        # the explicit marker and the raw launch-failure signatures emitted
+        # at the QEMU start sites.
+        if is_infrastructure_message(error_message):
+            return Outcome.INFRASTRUCTURE_FAILURE
+
+        # Priority 1: the guest printed its own crash report. A halted OS
+        # then runs into the timeout, so this comes before it.
         if self.crash_patterns and output and any(
                 p in output for p in self.crash_patterns):
             return Outcome.CRASH
 
-        # Priority 1: TIMEOUT
+        # Priority 2: TIMEOUT
         if timed_out:
             return Outcome.TIMEOUT
-
-        # Priority 2: INFRASTRUCTURE_FAILURE (before CRASH - fault was never written)
-        # A QEMU boot flake (process exits immediately, empty stdout/stderr) is
-        # NOT a fault-induced crash: no fault was ever written, so it must not
-        # count against the crash tally. Match both the explicit marker and the
-        # raw launch-failure signatures emitted at the QEMU start sites.
-        if is_infrastructure_message(error_message):
-            return Outcome.INFRASTRUCTURE_FAILURE
 
         # Priority 3: CRASH
         # The controller's verdict (decide_crash) wins. The raw exit code
@@ -713,7 +763,9 @@ class OutcomeClassifier:
                 # injection violates the thread-context invariants) as
                 # framework-bug noise. Disambiguate by sniffing `output`
                 # for known gem5/simulator abort signatures.
-                if _looks_like_simulator_abort(output):
+                aborted = (simulator_abort if simulator_abort is not None
+                           else looks_like_simulator_abort(output))
+                if aborted:
                     return Outcome.CRASH
                 return Outcome.INFRASTRUCTURE_FAILURE
 
@@ -746,7 +798,10 @@ class OutcomeClassifier:
                 self._last_sdc_details = None
                 return Outcome.INFRASTRUCTURE_FAILURE
 
-        # UART-based comparison
+        # UART-based comparison: only of the guest's own output stream.
+        if output_comparable is False:
+            self.last_refusal = NO_GUEST_OUTPUT
+            return Outcome.INFRASTRUCTURE_FAILURE
         if self.golden_output is None:
             # Cannot distinguish SDC from MASKED without golden output or state
             # If we reached here, execution completed without timeout/crash/detection
@@ -871,10 +926,15 @@ class OutcomeClassifier:
                     exit_code=exit_code,
                     observed_state=observed_state,
                     completed=completed,
+                    output_comparable=getattr(result, 'output_comparable', None),
+                    simulator_abort=getattr(result, 'simulator_abort', None),
                 )
 
                 # Update result object
                 result.outcome = outcome.value
+                if self.last_refusal:
+                    result.error_message = "; ".join(
+                        m for m in (self.last_refusal, result.error_message) if m)
 
                 # Set state_match if state comparison was performed
                 # The classify() method stores the last comparison result

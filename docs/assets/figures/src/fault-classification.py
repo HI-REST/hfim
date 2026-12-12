@@ -4,9 +4,9 @@
 """Fault classification: the decision path from a finished injection to its outcome.
 
 The checks and their order are OutcomeClassifier.classify() in
-fim/analysis/classifier.py: crash_patterns on the console, then the time or
-instruction limit, then a framework marker in the error message
-(infrastructure_failure), then the crash verdict (decide_crash, exit code
+fim/analysis/classifier.py: a framework marker in the error message
+(infrastructure_failure), then crash_patterns on the console, then the time
+or instruction limit, then the crash verdict (decide_crash, exit code
 above 1 or an error in a run that did not complete), then fim_exit(1) or
 detection_string, then the observable state compared with the golden run.
 The first check that holds decides the outcome.
@@ -21,9 +21,9 @@ PITCH = 60          # node to node
 CHIP_X = 424        # outcome column
 
 STEPS = [
+    ("Framework failure reported", "infrastructure_failure"),
     ("Crash pattern on the console", "crash"),
     ("Time or instruction limit hit", "timeout"),
-    ("Framework failure reported", "infrastructure_failure"),
     ("Backend crash verdict, or run cut short", "crash"),
     ("fim_exit(1) or detection string", "detected"),
     ("Result equals the golden run", "masked"),
@@ -61,8 +61,8 @@ def build(fig):
 if __name__ == "__main__":
     save("fault-classification", build, "Outcome decision order",
          "A finished injection goes through six checks in order, and the first that holds "
-         "decides the outcome: a crash pattern on the console gives crash, a time or "
-         "instruction limit gives timeout, a framework failure gives infrastructure_failure, "
+         "decides the outcome: a framework failure gives infrastructure_failure, a crash "
+         "pattern on the console gives crash, a time or instruction limit gives timeout, "
          "the backend's crash verdict or a run cut short with an error gives crash, fim_exit(1) "
          "or the detection string gives detected, and a result equal to the golden run gives "
          "masked; "

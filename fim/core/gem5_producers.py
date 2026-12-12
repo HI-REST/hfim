@@ -679,6 +679,36 @@ def populate_result_from_m5out(
         _apply(result, run_mcpat(m5out_dir, mcpat_template, mcpat_binary, translator))
 
 
+def parse_resident_cache_fault(m5out_dir: str) -> Dict[str, Any]:
+    """The state dump's cache_fault block (hfim-sim-gem5 >= 23.5.0, an
+    in-place cache flip on a full-system platform): whether the flipped
+    bit is still in the array where the run stopped (fim_exit), and
+    whether its line is dirty there. {} when the dump has no such block.
+
+    Resident needs the evidence that nothing wrote the flipped line after
+    the flip (line_written false): a store of the very value the flip left
+    would leave the byte unchanged, so the byte alone does not tell. A
+    dump without that field gives no such evidence, and its fault is not
+    resident.
+
+    Sets cache_fault_resident and cache_fault_dirty;
+    classifier.override_outcome_for_resident_cache_fault turns a masked
+    row whose fault is resident into latent_clean / latent_dirty."""
+    path = os.path.join(m5out_dir, "state_dump.json")
+    try:
+        with open(path) as fh:
+            block = json.load(fh).get("cache_fault")
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(block, dict) or "resident" not in block:
+        return {}
+    resident = block.get("resident") is True and block.get("line_written") is False
+    return {
+        "cache_fault_resident": resident,
+        "cache_fault_dirty": resident and block.get("dirty") is True,
+    }
+
+
 def _apply(result: Any, values: Dict[str, Any]) -> None:
     """Record a producer's columns on the row. Its outcome verdict too,
     unless the row's outcome is final (a rejected injection, an

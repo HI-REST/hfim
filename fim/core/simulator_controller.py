@@ -40,6 +40,10 @@ class GoldenResult:
     # measure it. trace.json's golden_execution_time: `timeout: auto`
     # scales the per-injection cap from it (fim.core.clock_view).
     execution_time: Optional[float] = None
+    # Whether `output` is the guest's own output stream, which the runs'
+    # outputs are compared with. False: the package writes one and the run
+    # left none. None: the backend does not say (compared as before).
+    output_comparable: Optional[bool] = None
 
 
 @dataclass
@@ -66,6 +70,17 @@ class InjectionRun:
     # None. Set, the run measured another fault and its row is an
     # infrastructure failure whatever else the run shows.
     rejected: Optional[str] = None
+    # Evidence, not a verdict. True when `output` is the guest's own
+    # output stream, comparable with the golden's; False when the package
+    # writes one and the run left none (a gem5 script that failed before
+    # publishing it), and `output` is the simulator's console, where the
+    # guest's markers are still read; None when the backend does not say
+    # (compared as before: an older gem5 SE package, whose program writes
+    # into gem5's console).
+    output_comparable: Optional[bool] = None
+    # Evidence: the simulator's own console shows an abort (an assertion,
+    # a panic), read there by the backend; None when it does not say.
+    simulator_abort: Optional[bool] = None
 
 
 class SimulatorController(ABC):
@@ -219,6 +234,14 @@ class SimulatorController(ABC):
     # hang_icount_factor on a backend that does not is refused when it
     # loads, before a golden or a station lock, and again at setup.
     enforces_instruction_budget = False
+
+    @classmethod
+    def enforces_instruction_budget_for(cls, config) -> bool:
+        """Whether a campaign with this configuration stops its runs at the
+        instruction budget, answered before any controller is built (the
+        configuration check, and the campaign before setup()). The class
+        attribute, unless the backend's answer depends on the campaign."""
+        return cls.enforces_instruction_budget
 
     @property
     def honours_drawn_core(self) -> bool:

@@ -30,14 +30,18 @@ from fim.scripts.run_campaign import CampaignRunner
 
 
 def _fake_gem5(tmp_path: Path, *, icount_skew: int = 0, mask=None,
-               exit_status: int = 0, output: str = "OK", stderr: str = "") -> Path:
+               exit_status: int = 0, output: str = "OK", stderr: str = "",
+               guest_files: bool = False) -> Path:
     """A gem5 stand-in: writes stats.txt and injection_report.json next to
     --injection-report. Like FIMController, the fault lands at the first
     committed instruction at or after the requested one, never before the
     first instruction (1) or the warmup; icount_skew moves it further. The
     report echoes the requested mask (or `mask` when given). A memory fault's
     report is the one hfim-sim-gem5 23.4.0 writes: mem[<address>] and the
-    fault_size it was given."""
+    fault_size it was given. With guest_files, the program's output goes
+    to guest_stdout.txt and guest_stderr.txt in the outdir, as SE does on
+    hfim-sim-gem5 23.5.0, and the console holds only gem5's own lines;
+    without, the program writes into gem5's console, as on 23.4.0."""
     script = tmp_path / "gem5.opt"
     script.write_text(f"""#!{sys.executable}
 import json, os, sys
@@ -63,8 +67,17 @@ if report:
                        instruction_count=max(int(args['inject-at-instr']), 1,
                                              int(args.get('warmup-instr', 0))) + {icount_skew},
                        original_value='0x0', faulty_value=hex(mask)), fh)
-print({output!r})
-sys.stderr.write({stderr!r})
+if {guest_files!r}:
+    out = args.get('outdir') or os.path.dirname(report or '') or '.'
+    os.makedirs(out, exist_ok=True)
+    with open(os.path.join(out, 'guest_stdout.txt'), 'w') as fh:
+        fh.write({output!r} + '\\n')
+    with open(os.path.join(out, 'guest_stderr.txt'), 'w') as fh:
+        fh.write({stderr!r})
+    print('gem5 Simulator System.  command line: gem5.opt ' + ' '.join(sys.argv[1:]))
+else:
+    print({output!r})
+    sys.stderr.write({stderr!r})
 sys.exit({exit_status})
 """)
     script.chmod(0o755)
@@ -129,14 +142,20 @@ def _classify(path, campaign, results):
     return [r.outcome for r in results]
 
 
+SIMS = pytest.mark.parametrize("guest_files", [False, True],
+                               ids=["console-sim", "guest-file-sim"])
+
+
+@SIMS
 @pytest.mark.parametrize("workers", [1, 2], ids=["serial", "parallel"])
 @pytest.mark.parametrize("exit_status", [0, 127], ids=["clean-exit", "teardown-noise"])
 def test_a_fault_at_another_instruction_is_rejected(tmp_path, monkeypatch,
-                                                    workers, exit_status):
+                                                    workers, exit_status, guest_files):
     """A63-10: report instruction_count = requested + 1. Serial and worker
     paths, with and without the gem5 teardown exit, all reject the row."""
     campaign, path = _campaign(tmp_path, monkeypatch, workers=workers,
-                               icount_skew=1, exit_status=exit_status)
+                               icount_skew=1, exit_status=exit_status,
+                               guest_files=guest_files)
     results = campaign._run_gem5_campaign()
     assert [r.injection_id for r in results] == [1, 2]
     for r in results:
@@ -144,22 +163,27 @@ def test_a_fault_at_another_instruction_is_rejected(tmp_path, monkeypatch,
     assert _classify(path, campaign, results) == ["infrastructure_failure"] * 2
 
 
+@SIMS
 @pytest.mark.parametrize("workers", [1, 2], ids=["serial", "parallel"])
-def test_a_fault_with_another_mask_is_rejected(tmp_path, monkeypatch, workers):
-    campaign, path = _campaign(tmp_path, monkeypatch, workers=workers, mask=0x40)
+def test_a_fault_with_another_mask_is_rejected(tmp_path, monkeypatch, workers, guest_files):
+    campaign, path = _campaign(tmp_path, monkeypatch, workers=workers, mask=0x40,
+                               guest_files=guest_files)
     results = campaign._run_gem5_campaign()
     assert _classify(path, campaign, results) == ["infrastructure_failure"] * 2
 
 
+@SIMS
 @pytest.mark.parametrize("workers", [1, 2], ids=["serial", "parallel"])
 @pytest.mark.parametrize("exit_status", [0, 127], ids=["clean-exit", "teardown-noise"])
 def test_an_agreeing_report_is_a_fault_outcome(tmp_path, monkeypatch,
-                                               workers, exit_status):
+                                               workers, exit_status, guest_files):
     """The control: the same runs with an agreeing report classify as masked
     (the teardown exit of a completed run is not a crash)."""
     campaign, path = _campaign(tmp_path, monkeypatch, workers=workers,
-                               exit_status=exit_status)
+                               exit_status=exit_status, guest_files=guest_files)
     results = campaign._run_gem5_campaign()
+    if guest_files:
+        assert [r.uart_output for r in results] == ["OK\n"] * 2
     assert _classify(path, campaign, results) == ["masked"] * 2
 
 

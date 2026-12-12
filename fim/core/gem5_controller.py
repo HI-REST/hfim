@@ -66,6 +66,36 @@ EXIT_CAUSE_NORMAL = "normal_exit"
 EXIT_CAUSE_TIMEOUT = "timeout"
 EXIT_CAUSE_MAX_INSTS = "max_insts"
 EXIT_CAUSE_UNKNOWN = "unknown"
+# A full-system single-run image stopped at the first commit of fim_exit
+# (hfim-sim-gem5 >= 23.5.0, --stop-at-fim-exit); a0 there, in the state
+# dump's fim_exit_a0, is the image's exit code.
+EXIT_CAUSE_FIM_EXIT = "fim_exit"
+# The gem5_args flag of a single-run campaign.
+SINGLE_RUN_FLAG = "--stop-at-fim-exit"
+# The run hit a simulation limit before it ended: the instruction budget
+# (--max-insts, hang_icount_factor; a full-system script also reports a
+# run that stopped committing this way) or --max-ticks. It never reached
+# its end, so it is a hang, never an output to compare.
+EXIT_CAUSE_MAX_TICKS = "max_ticks"
+# A single-run image stopped at the script's UART line limit before
+# fim_exit (hfim-sim-gem5 d1_board.single_run_cause): it never reached its
+# end, so it is a hang as well. A run that is not single-run stops there as
+# "uart_lines", its normal end.
+EXIT_CAUSE_MAX_UART_LINES = "max_uart_lines"
+HANG_EXIT_CAUSES = (EXIT_CAUSE_MAX_INSTS, EXIT_CAUSE_MAX_TICKS, EXIT_CAUSE_MAX_UART_LINES)
+# A state dump count the FIMController never set (its probe did not fire).
+ICOUNT_UNSET = (1 << 64) - 1
+# How gem5 itself names the instruction limit as an exit cause.
+GEM5_MAX_INSTS_TEXT = "a thread reached the max instruction count"
+# MinorCPU ends gem5 with this fatal when a load or store gets an error
+# response (an address nothing answers). On a full-system board that access
+# is an access fault into the image's trap handler; the single-run images
+# set none (no mtvec), so on the board, on QEMU, and for every other trap
+# on gem5's D1 board (a fetch from PC 0 that never commits) the run hangs.
+MINOR_ERROR_RESPONSE_FATAL = "Received error response packet"
+# The same error response met in the L1's miss handling (a miss to an
+# address nothing answers) aborts gem5 on this assertion instead.
+ERROR_RESPONSE_ABORTS = (MINOR_ERROR_RESPONSE_FATAL, "Assertion `!is_error' failed")
 
 # Pattern for FIM_EXIT_CAUSE printed by FIMController SimObject
 FIM_EXIT_CAUSE_PATTERN = re.compile(r"FIM_EXIT_CAUSE:\s*(.+)")
@@ -82,6 +112,25 @@ from fim.core.gem5_launch import (DEFAULT_CACHE_CONFIG, cache_args,  # noqa: E40
                                   default_cache_geometry)
 from fim.core.machine_binding import gem5_machine  # noqa: E402
 
+
+
+# The files hfim-sim-gem5's SE scripts write the program's stdout and stderr
+# to (its manifest's guest_output since 23.5.0): read when a run has them,
+# whatever package ran it.
+GUEST_OUTPUT_FILES = ("guest_stdout.txt", "guest_stderr.txt")
+
+def _simulator_abort(console: str) -> bool:
+    """Whether gem5's console shows a simulator abort (classifier's
+    signatures): read there, whatever stream is the guest's output."""
+    from fim.analysis.classifier import looks_like_simulator_abort
+    return looks_like_simulator_abort(console)
+
+
+def _exit_a0(dump: Dict) -> Optional[int]:
+    """fim_exit_a0 of a state dump: an integer, never a JSON boolean (true
+    is not exit code 1); None when absent."""
+    value = dump.get("fim_exit_a0")
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 @dataclass
 class FaultSpec:
@@ -147,6 +196,13 @@ class GEM5Controller:
         # The campaign's gem5_args, appended to every golden and injection
         # command after the derived arguments.
         extra_args: Optional[List[str]] = None,
+        # The platform the image runs on (gem5_platform, resolved by
+        # gem5_launch): "" for SE, else a full-system board.
+        gem5_platform: str = "",
+        # The files in the outdir that hold an SE program's own stdout and
+        # stderr, as the package declares them (manifest guest_output);
+        # empty when it declares none.
+        guest_output_files: Optional[List[str]] = None,
     ):
         """Initialize GEM5Controller.
 
@@ -182,6 +238,11 @@ class GEM5Controller:
         self._package_image = docker_image
         self._package_env = dict(docker_env or {})
         self.extra_args = list(extra_args or [])
+        self.gem5_platform = "" if gem5_platform == "se" else (gem5_platform or "")
+        self.guest_output_files = list(guest_output_files or [])
+        # A single-run image (init, fim_init, test, fim_exit(code)) runs
+        # to the first commit of fim_exit; its exit code is a0 there.
+        self.single_run = SINGLE_RUN_FLAG in self.extra_args
         self.nvmain_config = nvmain_config
         self._docker_image = ""  # set by _detect_execution_mode if MODE_DOCKER_HOSTBIN
 
@@ -519,8 +580,7 @@ class GEM5Controller:
         # the classic fim_golden.py route.
         ruby_golden = (
             self.num_cpus > 1
-            and bool(self.inject_config)
-            and self.inject_config.endswith("fim_inject_ruby.py")
+            and self._ruby_route()
         )
         if ruby_golden:
             config_script = self.inject_config
@@ -647,7 +707,8 @@ class GEM5Controller:
 
         # Parse outputs
         stats = self.parse_stats(stats_file)
-        simout = self.get_uart_output(m5out_dir)
+        # The guest's output, read as every injection's is (guest_output).
+        simout, output_comparable = self.guest_output(m5out_dir, result)
         total_insts = int(stats.get("simInsts", 0))
 
         # Harvest fim_init / fim_exit committed-inst counts from
@@ -660,7 +721,6 @@ class GEM5Controller:
         #     `fim_init_icount`, `fim_exit_icount`, `total_committed_insts`.
         #   - UINT64_MAX sentinel = probe didn't fire. Treat as "unset"
         #     and fall back to stats.txt::simInsts with a logged warning.
-        ICOUNT_UNSET = (1 << 64) - 1
         fim_init_icount = 0
         # Track exit-probe-fired separately from
         # total_insts. fim_exit_icount stays None when the probe
@@ -702,8 +762,43 @@ class GEM5Controller:
                 state_dump_path, e,
             )
 
+        # A single-run golden is the reference every injection is judged
+        # against: it must have run to fim_exit (the script's own cause,
+        # printed only after the run got there), with the window's end and
+        # the image's exit code. stats.txt alone, which a failed run writes
+        # too, is not one. gem5's status is not read: its teardown may
+        # fail after a good run, as the SE route tolerates above.
+        if self.single_run:
+            cause, golden_a0 = self._single_run_end(
+                result.stdout if result else "", state_dump_path)
+            problems = []
+            if cause != EXIT_CAUSE_FIM_EXIT:
+                problems.append("its exit cause is %s, not fim_exit" % (cause or "unknown"))
+            if fim_exit_icount is None:
+                problems.append("its state dump has no fim_exit_icount")
+            if golden_a0 is None:
+                problems.append("its state dump has no fim_exit_a0")
+            if problems:
+                stderr_excerpt = (result.stderr or "")[-500:] if result else ""
+                raise RuntimeError(
+                    "Single-run golden did not reach fim_exit: "
+                    + "; ".join(problems) + (": " + stderr_excerpt if stderr_excerpt else ""))
+
+        # A golden whose package writes the guest's output to its own file
+        # (simout on a platform, guest_output_files on SE) and has none has
+        # no output to compare the injections with; an empty output would
+        # stand in for it.
+        if output_comparable is False:
+            stderr_excerpt = (result.stderr or "")[-500:] if result else ""
+            names = "simout" if self.gem5_platform else ", ".join(self.guest_output_files)
+            raise RuntimeError(
+                f"Golden run published no guest output: no readable {names} in "
+                f"{m5out_dir}, which the config script writes"
+                + (": " + stderr_excerpt if stderr_excerpt else ""))
+
         return GoldenResult(
             output=simout,
+            output_comparable=output_comparable,
             total_instructions=total_insts,
             fim_init_icount=fim_init_icount,
             checkpoint_dir=checkpoint_dir,
@@ -812,12 +907,11 @@ class GEM5Controller:
         if getattr(fault_spec, "fault_size", None):
             extra_args.append(f"--fault-size={int(fault_spec.fault_size)}")
 
-        # Arm the icount hang cutoff natively. gem5 stops at
-        # --max-insts and surfaces exit cause max_insts, which the campaign
-        # maps to the TIMEOUT outcome, matching SOFIA's hang detection.
-        if hang_max_insts > 0:
-            extra_args.append(f"--max-insts={hang_max_insts}")
-
+        # A single-run image's verdict is a0 at fim_exit, which only the
+        # state dump carries: ask for it whether or not the campaign
+        # observes any variable.
+        if self.single_run:
+            state_dump = True
         if state_dump:
             state_dump_path = os.path.join(output_dir, "state_dump.json")
             extra_args.append(f"--state-dump={state_dump_path}")
@@ -881,8 +975,7 @@ class GEM5Controller:
         # non-zero AND inject_config points at fim_inject_ruby.py.
         # The classic fim_inject.py's argparse doesn't accept this
         # flag, so gating prevents accidental crash on non-Ruby runs.
-        if ruby_target_addr and self.inject_config and \
-                self.inject_config.endswith("fim_inject_ruby.py"):
+        if ruby_target_addr and self._ruby_route():
             extra_args.append(f"--ruby-target-addr=0x{ruby_target_addr:x}")
 
         if self.max_ticks > 0:
@@ -910,19 +1003,17 @@ class GEM5Controller:
         # Mem-backend args (is_ruby: emit --mem-type for the
         # Ruby script; see _mem_backend_args docstring)
         extra_args.extend(self._mem_backend_args(
-            is_ruby=self.inject_config.endswith("fim_inject_ruby.py"),
+            is_ruby=self._ruby_route(),
             stats_dir=os.path.dirname(injection_report)))
         # Multi-hart Ruby (bare-metal SMP via the SE clone()
         # contract). Only the Ruby script accepts --num-cpus.
-        if self.num_cpus > 1 and \
-                self.inject_config.endswith("fim_inject_ruby.py"):
+        if self.num_cpus > 1 and self._ruby_route():
             extra_args.append(f"--num-cpus={self.num_cpus}")
         # Pin the NVM tag-store stats next to the injection
         # artifacts. Without an explicit path the C++ side falls back to
         # its process CWD (inside the ephemeral runtime container), so
         # the JSON never reaches the host outdir.
-        if self.mem_backend == "nvmain" and \
-                self.inject_config.endswith("fim_inject_ruby.py"):
+        if self.mem_backend == "nvmain" and self._ruby_route():
             extra_args.append(
                 "--nvmain-tag-store-output="
                 f"{os.path.dirname(injection_report)}/tagstore_stats.json")
@@ -952,6 +1043,14 @@ class GEM5Controller:
             volume_mounts[abs_out] = abs_out
 
         extra_args.extend(self.extra_args)
+        # Arm the icount hang cutoff natively: gem5 stops at --max-insts and
+        # reports max_insts, a TIMEOUT, matching SOFIA's hang detection.
+        # The budget comes after the campaign's gem5_args: the
+        # config script keeps the last --max-insts, so a --max-insts there
+        # (0, or any other value) cannot lift the cutoff hang_icount_factor
+        # asked for.
+        if hang_max_insts > 0:
+            extra_args.append(f"--max-insts={hang_max_insts}")
 
         result, timed_out, elapsed = self._run_subprocess(
             config_script=self.inject_config,
@@ -965,31 +1064,109 @@ class GEM5Controller:
         stats_file = os.path.join(output_dir, "stats.txt")
         stats = self.parse_stats(stats_file)
 
-        # gem5 SE-mode prints to the launching shell's stdout/stderr, not to
-        # m5out/simout (which only exists for FS mode with a console redirect).
-        # Use captured subprocess output when the file is empty, so completion
-        # detection ("Exiting @ tick") works for our SE-mode runs.
-        simout = self.get_uart_output(output_dir)
-        if not simout and result is not None:
-            simout = (result.stdout or "") + (result.stderr or "")
-        exit_cause = self.get_exit_cause(simout)
+        # The guest's output, read as run_golden reads it (guest_output).
+        simout, output_comparable = self.guest_output(output_dir, result)
+        console = ((result.stdout or "") + (result.stderr or "")) if result else ""
+        # How the run ended is the simulator's record, on gem5's console:
+        # the config script's FIM_EXIT_CAUSE line first, else gem5's own exit
+        # line or abort. Text in the image's output (a "fatal:" log line, a
+        # FIM_EXIT_CAUSE of its own) must not hide the limit or the stop
+        # the simulator reported.
+        exit_cause = self.explicit_exit_cause(result.stdout or "") if result else None
+        # A single-run image: the end the script recorded, or the state
+        # dump's exit record when gem5 lost that line (_single_run_end).
+        record_a0 = None
+        if self.single_run:
+            exit_cause, record_a0 = self._single_run_end(
+                result.stdout if result else "",
+                os.path.join(output_dir, "state_dump.json"))
+        no_record = exit_cause is None
+        if exit_cause is None:
+            exit_cause = self.get_exit_cause(console)
 
+        # gem5 wrote its statistics: the run got to its end. Read before
+        # the report joins the dictionary, which a run that died after the
+        # fault landed also has.
+        has_stats = bool(stats)
         # Merge injection report into stats if available
         report = self._read_injection_report(injection_report)
         if report:
             stats["injection_report"] = report
 
         exit_code = result.returncode if result else None
+        # The run reached the instruction budget (hang_icount_factor; on a
+        # full-system platform also a run that stopped committing, a trap
+        # with no handler) or the tick limit. That is the hang QEMU's
+        # icount cutoff reports: a timeout, never a completed run whose
+        # output is compared (gem5 exits 0 there and writes stats).
+        if exit_cause in HANG_EXIT_CAUSES:
+            timed_out = True
+        # A full-system platform's load or store that nothing answers: the
+        # access fault the board takes into a missing handler, a hang (see
+        # MINOR_ERROR_RESPONSE_FATAL), not a crash of the image. Only after
+        # the fault was written; the SE route keeps its crash.
+        access_fault = (
+            bool(self.gem5_platform)
+            and result is not None
+            and any(m in (result.stderr or "") for m in ERROR_RESPONSE_ABORTS)
+            and "FIM_EXIT_CAUSE" not in (result.stdout or ""))
+        if access_fault:
+            timed_out = True
+            exit_cause = "access_fault"
+        # A single-run image stopped at fim_exit: its exit code is a0
+        # there (1 = the benchmark detected an error), as QEMU reads it at
+        # the fim_exit breakpoint, not gem5's process status.
+        fim_exit_a0 = None
+        missing_a0 = False
+        if exit_cause == EXIT_CAUSE_FIM_EXIT and state_dump:
+            fim_exit_a0 = (record_a0 if self.single_run else self._read_fim_exit_a0(
+                os.path.join(output_dir, "state_dump.json")))
+            if fim_exit_a0 is not None:
+                exit_code = fim_exit_a0
+            # Stopped at fim_exit with no exit code read: nothing says
+            # whether the image detected an error, so the run is not
+            # compared (an infrastructure failure, below).
+            missing_a0 = self.single_run and fim_exit_a0 is None
         # A run is "completed" when gem5's natural stats-dump fired AND the
         # FIMController wrote its injection report. Both artifacts are
         # written BEFORE the Py_FinalizeEx teardown segfault that gem5 v23
         # SE-mode hits on every run, so they're the reliable signal. The
         # older "Exiting @ tick" stdout check is unreliable - Py segfaults
-        # before the print() reaches stdout.
-        completed = bool(stats) and bool(report)
-        crashed = self._is_crash(exit_cause, exit_code, completed=completed)
+        # before the print() reaches stdout. The statistics are gem5's own:
+        # a report alone only says the fault landed. A single-run image
+        # completed when it reached fim_exit with its exit code: its
+        # statistics are written at every end, a limit included.
+        if self.single_run:
+            completed = (bool(report) and exit_cause == EXIT_CAUSE_FIM_EXIT
+                         and fim_exit_a0 is not None)
+        else:
+            completed = has_stats and bool(report)
+        crashed = (not access_fault) and self._is_crash(
+            exit_cause, exit_code, completed=completed)
+        # fim_exit(code > 1) is the image's own crash code; QEMU counts it a
+        # crash (classifier: exit_code > 1), and a completed gem5 run
+        # would otherwise hide it.
+        if fim_exit_a0 is not None and fim_exit_a0 not in (0, 1):
+            crashed = True
+        # A single-run image is judged at fim_exit, at a hang or at a
+        # crash. One that ended otherwise (no record of its end at all, or
+        # an end gem5 gives but no script recorded, such as gem5's own
+        # simulate() limit or the guest's last thread exiting) never says
+        # what the image computed: neither compared nor counted a crash.
+        unrecorded_end = (
+            self.single_run and bool(report) and not completed and not timed_out
+            and not access_fault and not missing_a0
+            and ((no_record and exit_cause == EXIT_CAUSE_UNKNOWN) or not crashed))
 
         error_message = None
+        # A run that timed out before the fault was written measured
+        # nothing about the fault: an infrastructure failure (excluded
+        # from a sampling rule's n), not a timeout.
+        if timed_out and not report:
+            timed_out = False
+            error_message = (
+                "infrastructure failure: the run timed out before any fault "
+                "was written; no injection_report.json")
         # Every injection path writes injection_report.json
         # at the instant the fault lands, so a run with no report is a
         # run in which NO fault was written. Whatever happened next
@@ -998,10 +1175,23 @@ class GEM5Controller:
         # outcome, not a silicon verdict: it must not become "masked"
         # (clean exit) or "crash" (abort). Hand the classifier its
         # infrastructure-failure marker.
-        if not timed_out and not report:
+        if error_message:
+            pass
+        elif unrecorded_end:
+            crashed = False
+            error_message = (
+                "infrastructure failure: the run left no record of an end it is "
+                "judged at (no fim_exit, limit or crash; exit cause: %s)" % exit_cause)
+        elif missing_a0 and report:
+            crashed = False
+            error_message = (
+                "infrastructure failure: the run stopped at fim_exit but its "
+                "state dump holds no fim_exit_a0, the image's exit code")
+        elif not timed_out and not report:
             error_message = self._no_report_message(
                 crashed, (result.stderr or "")[:500] if result else "")
-        elif result and result.returncode != 0 and not timed_out:
+        elif (result and result.returncode != 0 and not timed_out
+              and fim_exit_a0 is None):
             stderr_excerpt = (result.stderr or "")[:500]
             if completed:
                 # gem5 v23 SE-mode atexit segfault - simulation finished and
@@ -1029,7 +1219,45 @@ class GEM5Controller:
             stats=stats,
             completed=completed,
             rejected=rejected,
+            output_comparable=output_comparable,
+            simulator_abort=_simulator_abort(console),
         )
+
+    def _single_run_end(self, stdout: str, state_dump_path: str
+                        ) -> Tuple[Optional[str], Optional[int]]:
+        """(exit cause, a0) of a single-run image. The cause is the config
+        script's FIM_EXIT_CAUSE line. Without it (gem5's stdout is a file,
+        and a teardown that fails can lose its last lines), the state dump
+        is the record: the FIMController writes it once, at the first
+        commit of fim_exit, with that commit's count and a0, so a dump with
+        fim_exit_icount set says the run reached fim_exit. None: nothing
+        says how the run ended."""
+        cause = self.explicit_exit_cause(stdout or "")
+        try:
+            with open(state_dump_path) as fh:
+                dump = json.load(fh)
+        except (OSError, ValueError):
+            dump = {}
+        if not isinstance(dump, dict):
+            dump = {}
+        a0 = _exit_a0(dump)
+        icount = dump.get("fim_exit_icount")
+        reached = (isinstance(icount, int) and not isinstance(icount, bool)
+                   and icount != ICOUNT_UNSET)
+        if cause is None and reached:
+            cause = EXIT_CAUSE_FIM_EXIT
+        return cause, a0
+
+    @staticmethod
+    def _read_fim_exit_a0(state_dump_path: str) -> Optional[int]:
+        """fim_exit_a0 of a state dump (a0 at the first commit of
+        fim_exit), or None when the dump or the value is missing."""
+        try:
+            with open(state_dump_path) as fh:
+                dump = json.load(fh)
+        except (OSError, ValueError):
+            return None
+        return _exit_a0(dump) if isinstance(dump, dict) else None
 
     def parse_stats(self, stats_file: str) -> Dict[str, str]:
         """Parse gem5 stats.txt into a dictionary.
@@ -1065,6 +1293,48 @@ class GEM5Controller:
 
         return stats
 
+    def guest_output(self, output_dir: str, result=None) -> Tuple[str, Optional[bool]]:
+        """The guest's output of a run and whether it is the guest's own
+        stream. run_golden and run_injection both read it here, so the
+        golden and every injection read it alike.
+
+        Full-system platform: the script publishes the guest's UART in
+        <outdir>/simout when the run ends (empty when the image printed
+        nothing). Without it the run has no output to compare (False).
+
+        SE: the package's scripts write the program's stdout and stderr to
+        their own files in the outdir (guest_output_files; hfim-sim-gem5
+        23.5.0 and later), read in that order. A package that declares the
+        files and a run without them: no output to compare (False). An
+        older package writes the program's output into gem5's console, with
+        gem5's banner, the config script's lines and gem5's diagnostics:
+        the console is then the output, compared as before (None).
+
+        Without a guest stream the console is returned, so the run's
+        markers are still read there."""
+        console = ((result.stdout or "") + (result.stderr or "")) if result else ""
+        if self.gem5_platform:
+            simout_path = os.path.join(output_dir, "simout")
+            try:
+                with open(simout_path, "r", errors="replace") as fh:
+                    return fh.read(), True
+            except OSError as exc:
+                logger.warning("No guest output published at %s: %s", simout_path, exc)
+            return console, False
+        names = self.guest_output_files or list(GUEST_OUTPUT_FILES)
+        try:
+            parts = []
+            for name in names:
+                with open(os.path.join(output_dir, name), "r", errors="replace") as fh:
+                    parts.append(fh.read())
+            return "".join(parts), True
+        except OSError:
+            pass
+        if self.guest_output_files:
+            logger.warning("No guest output (%s) in %s", ", ".join(names), output_dir)
+            return console, False
+        return console, None
+
     def get_uart_output(self, output_dir: str) -> str:
         """Read simulated program output from gem5 simout file.
 
@@ -1089,6 +1359,20 @@ class GEM5Controller:
             logger.warning("Failed to read simout %s: %s", simout_path, exc)
             return ""
 
+    @staticmethod
+    def explicit_exit_cause(text: str) -> Optional[str]:
+        """The cause of the first FIM_EXIT_CAUSE line of text, or None.
+        gem5's own wording of the instruction limit (a package older than
+        23.5.0 prints it as the cause) is max_insts."""
+        for line in (text or "").splitlines():
+            match = FIM_EXIT_CAUSE_PATTERN.search(line)
+            if match:
+                cause = match.group(1).strip()
+                if GEM5_MAX_INSTS_TEXT in cause:
+                    return EXIT_CAUSE_MAX_INSTS
+                return cause
+        return None
+
     def get_exit_cause(self, simout_content: str) -> str:
         """Parse exit cause from gem5 simulation output.
 
@@ -1112,10 +1396,9 @@ class GEM5Controller:
             return EXIT_CAUSE_UNKNOWN
 
         # Check for FIM-specific exit cause first (from FIMController SimObject)
-        for line in simout_content.splitlines():
-            fim_match = FIM_EXIT_CAUSE_PATTERN.search(line)
-            if fim_match:
-                return fim_match.group(1).strip()
+        explicit = self.explicit_exit_cause(simout_content)
+        if explicit is not None:
+            return explicit
 
         # Fall back to gem5 standard exit line
         for line in simout_content.splitlines():
@@ -1126,7 +1409,7 @@ class GEM5Controller:
                     return EXIT_CAUSE_NORMAL
                 if "simulate() limit reached" in cause:
                     return EXIT_CAUSE_TIMEOUT
-                if "a thread reached the max instruction count" in cause:
+                if GEM5_MAX_INSTS_TEXT in cause:
                     return EXIT_CAUSE_MAX_INSTS
                 return cause
 
@@ -1191,7 +1474,8 @@ class GEM5Controller:
         return clock + self._cache_args()
 
     def _ruby_route(self) -> bool:
-        return bool(self.inject_config) and self.inject_config.endswith("fim_inject_ruby.py")
+        from fim.core.gem5_launch import is_ruby_script
+        return is_ruby_script(self.inject_config)
 
     def _read_injection_report(self, report_path: str) -> Optional[Dict]:
         """Read JSON injection report from FIMController SimObject.

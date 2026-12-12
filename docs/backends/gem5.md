@@ -27,7 +27,7 @@ flowchart LR
   ctrl -- "fault and observable values" --> out
 ```
 
-The FIM controller counts committed instructions and fires at the drawn count. Each arrow into a structure is labelled with the `fault` values that reach it. At `fim_exit` the controller writes the observable variables to `state_dump.json`, each one whole, at the size its symbol has in the ELF's symbol table; the classifier compares them with the golden run.
+The FIM controller counts committed instructions and fires at the drawn count. Each arrow into a structure is labelled with the `fault` values that reach it. At `fim_exit` the controller writes the observable variables to `state_dump.json`, each one whole, at the size its symbol has in the ELF's symbol table; the classifier compares them with the golden run. Without observable variables the classifier compares the program's output; on SE, hfim-sim-gem5 23.5.0 and later write it to its own files in the outdir (see Limitations for older packages).
 
 ## Setup
 
@@ -104,13 +104,16 @@ A board-driven run needs hfim-sim-gem5 23.0.3 or later. Version 23.0.2 rejects `
 
 By default gem5 runs a benchmark in syscall-emulation mode: a static Linux ELF built for gem5, in user mode. `gem5_platform: d1` runs a bare-metal image built for the Allwinner D1 board (the XuanTie C906 of the Nezha) instead, unmodified, in full system, with the T-Head instructions the C906 adds. The package's `golden_d1` and `inject_d1` scripts replace the SE ones; hfim-sim-gem5 23.1.0 and later ship them.
 
-The golden boots the image and takes a checkpoint at the first instruction of a symbol you name. The golden and every injection start from that checkpoint, so a run does not repeat the boot, and the injection instant counts from there. A campaign whose golden left no checkpoint stops before the first injection and asks you to measure the golden again.
+With `--checkpoint-symbol`, the golden boots the image and takes a checkpoint at the first instruction of the symbol you name. The golden and every injection start from that checkpoint, so a run does not repeat the boot, and the injection instant counts from there. A campaign whose golden left no checkpoint stops before the first injection and asks you to measure the golden again.
+
+gem5's classic caches keep no lines in a checkpoint: a run restored from one starts with empty L1 caches, and everything written before the checkpoint is clean in memory. On the board the L1D at that point holds what the code before it wrote, dirty. For cache faults, leave `--checkpoint-symbol` out: the golden and every injection then boot the image from reset, the instant counts from reset, and the window opens at the first commit of `fim_init` (or `--window-start`). Each injection repeats the boot, which costs the instructions before the window.
 
 A board image usually has no `fim_init` and `fim_exit` and loops over its work. `gem5_args` passes the run controls the D1 scripts take, each one string:
 
 | Argument | What it does |
 |---|---|
 | `--checkpoint-symbol=SYM` | the golden checkpoints at the first commit of `SYM`; every run starts there |
+| `--stop-at-fim-exit` | for a single-run image (`init(); fim_init(); test(); fim_exit(code)`): the run stops at the first commit of `fim_exit`, a0 is the exit code (1 = detected, above 1 = crash), and `observable_outputs` are read as a load reads them (the L1D's lines first). No fault lands and nothing is read after that commit. Every injection reads a0, with or without `observable_outputs`; a run stopped at `fim_exit` with no a0 is an infrastructure failure. How the run ended is the script's `FIM_EXIT_CAUSE` line, or, when gem5 lost that line, the state dump, which is written once at the first commit of `fim_exit`; a run with neither is an infrastructure failure, whatever statistics it left, unless gem5 reports a limit or a crash. Any other end is a timeout (`max_insts`, no commit for 1 ms, `max_ticks`) or a crash; an end of gem5's own that is neither (its `simulate()` limit, the program's last thread exiting) says nothing about what the image computed and is an infrastructure failure too. Not with `--stop-after-lines`. hfim-sim-gem5 23.5.0 and later |
 | `--window-start=SYM`, `--window-end=SYM` | the first commit of each symbol after the checkpoint opens and closes the injection window |
 | `--poke=VAR=VALUE@PC[:SIZE]` | every commit of `PC` writes `VALUE` to `VAR` (symbols or numbers), for example to end the image's loop early |
 | `--stop-after-lines=N` | the run stops after `N` UART lines, counted from the checkpoint |
@@ -133,7 +136,7 @@ fault_model: single_bit_flip
 num_injections: 2000
 ```
 
-The output the classifier compares is the UART text of the image, without the dropped columns. The machine is the board's, as for SE: the Nezha C906 board gives MinorCPU at 1 GHz, a 32 kB 2-way L1I, a 32 kB 4-way L1D and no L2.
+The output the classifier compares is the UART text of the image, without the dropped columns, read the same way for the golden run and every injection; an image that prints nothing has an empty output in both. gem5's own console is never part of it. The script writes that output to `simout` when the run ends: a golden without it is refused, and an injection without it (the script failed after the run, before writing it) is `infrastructure_failure` unless its exit code, a limit, a crash or its observables decide it. The machine is the board's, as for SE: the Nezha C906 board gives MinorCPU at 1 GHz, a 32 kB 2-way L1I, a 32 kB 4-way L1D and no L2.
 
 ## Parameters
 
@@ -317,9 +320,11 @@ Outcome values beyond the five common ones:
 
 | Outcome | Target |
 |---|---|
-| `latent_clean`, `latent_dirty`, `ecc_false_correct` | cache with ECC |
+| `latent_clean`, `latent_dirty`, `ecc_false_correct` | cache with ECC; `latent_*` also for a `--stop-at-fim-exit` cache flip (below) |
 | `tag_false_hit`, `tag_false_miss`, `tag_latent` | `cache_tag_parity` |
 | `stuck_after_wear` | `mem_backend: nvmain` |
+
+With `--stop-at-fim-exit`, a masked row whose cache flip is still in the array at `fim_exit` is `latent_dirty` (its line is dirty there: a writeback would carry the flip to memory) or `latent_clean` (an eviction would drop it). Still in the array means the same line holds the flipped byte and nothing wrote that line after the flip: a store anywhere in it, a refill or an invalidation ends the latent class, because a store of the very value the flip left would leave no trace. The rule errs toward `masked`.
 
 Definitions: [Cache ECC check bits](../manual/fault-targets/cache-ecc.md#what-you-see-in-the-results). Every column: [Output files](../reference/output-files.md#injectionscsv).
 
@@ -334,5 +339,6 @@ A `register` fault on `DerivO3CPU` ends with gem5's message `Program aborted at 
 - A `register` fault on `DerivO3CPU` aborts gem5; use `phys_reg`.
 - No interconnect model: router buffers and network-on-chip state are out of reach.
 - One fault per run. `multi_bit_count` flips several bits in one word, not two separate events.
+- In SE mode, hfim-sim-gem5 23.5.0 and later write the program's stdout and stderr to `guest_stdout.txt` and `guest_stderr.txt` in the run's outdir, the files the package's `guest_output` key names, and HFIM compares, and reads `detection_string` and `crash_patterns` in, those files only, for the golden run and every injection. A package that declares them and a run that left them out gives `infrastructure_failure`, and a golden without them is refused. Older packages write the program's output into gem5's own console, between gem5's banner (start time, process id, command line), the configuration script's lines and gem5's warnings, and HFIM compares that whole console as before: the banner differs from run to run, so a plain console comparison on them reports `sdc` for most rows. Use 23.5.0 or later, or `observable_outputs`, for SE campaigns without a detection string.
 - SDC rates describe the simulated workload and machine. Estimating a silicon error rate requires calibration against physical measurements.
 - The server's distributed workers run QEMU only; a gem5 campaign runs on one machine. `num_workers` above 1 runs several gem5 processes at once on that machine.
