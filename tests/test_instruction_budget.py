@@ -5,8 +5,8 @@
 
 The factor is an instruction budget: a run that commits more than factor x
 the golden's instructions is a hang. A backend that cannot stop a run there
-(gem5 SE and Ruby, whose inject scripts take only --max-ticks, and real
-hardware) would run without the cutoff, so a campaign that states the factor
+(gem5, which this core does not hand the budget yet, and real hardware)
+would run without the cutoff, so a campaign that states the factor
 there is refused at setup. No gem5 starts.
 """
 
@@ -140,4 +140,6 @@ def test_which_backends_enforce_a_budget(tmp_path, monkeypatch):
     fs.setup({"simulator": "hfim-sim-gem5@23.2.0", "simulator_manifest": str(manifest),
               "runtime": "docker", "simulator_backend": "gem5",
               "fault_target": "cache_l1d", "gem5_platform": "d1"})
-    assert fs.enforces_instruction_budget is True
+    # The full-system script takes --max-insts, but this core does not hand
+    # it the budget yet: the factor is refused there too.
+    assert fs.enforces_instruction_budget is False

@@ -241,7 +241,7 @@ timeout=auto resolved to 30s (1.5x golden 3.048s, floor 30s)
 | `injection_timeout: 120` | exact limit in seconds; replaces `timeout`, `auto` included |
 | `hang_icount_factor: 3.0` | also stop a run that executes more than 3 times the golden instruction count |
 
-A wall-clock limit depends on host load: the same injection can finish on an idle host and time out on a loaded one. `hang_icount_factor` is deterministic and comparable across machines. It is unset by default. On QEMU it needs `injection_mode: icount`. On gem5 it sets `--max-insts` on a full-system platform (`gem5_platform`); the SE and Ruby inject scripts take no instruction limit, so a gem5 SE or Ruby campaign that sets it is refused before the first injection, as is a hardware campaign. Keep `timeout` as well: a run stalled on a device executes no instructions, so only the wall-clock limit ends it.
+A wall-clock limit depends on host load: the same injection can finish on an idle host and time out on a loaded one. `hang_icount_factor` is deterministic and comparable across machines. It is unset by default. On QEMU it needs `injection_mode: icount`. OVP requires it. gem5 and hardware campaigns cannot use it yet: HFIM does not pass the budget to gem5, and a board has none, so a gem5 or hardware campaign that sets it is refused before the first injection. Keep `timeout` as well: a run stalled on a device executes no instructions, so only the wall-clock limit ends it.
 
 ## Workers
 
