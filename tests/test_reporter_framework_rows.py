@@ -9,6 +9,8 @@ import re
 
 from fim.analysis.classifier import outcome_statistics
 from fim.analysis.reporter import generate_report
+from pathlib import Path
+from fim.analysis.reporter import CampaignReporter
 
 
 def _campaign(tmp_path, outcomes):
@@ -46,3 +48,19 @@ def test_report_chart_sums_to_total_with_infrastructure_failure(tmp_path):
     assert "Infrastructure failure" in html
     assert "of 4 valid runs" in html
     assert "of 6 runs" in html
+
+
+def test_html_legacy_percentages_match_displayed_denominator(tmp_path):
+    # HFIM v1.9.0 OutcomeClassifier.get_statistics divided by total for every outcome.
+    d = tmp_path / "old"
+    d.mkdir()
+    from fim.analysis.classifier import Outcome
+    stats = {o.value: {"count":0, "percentage":0.0} for o in Outcome}
+    stats.update(total=2, masked={"count":1,"percentage":50.0},
+                 unknown={"count":1,"percentage":50.0}, dmr_effectiveness=0.0)
+    (d / "metadata.json").write_text(json.dumps({"statistics": stats}))
+    (d / "injections.csv").write_text("injection_id,outcome\n1,masked\n2,unknown\n")
+    html = Path(CampaignReporter("old",str(tmp_path)).generate_report()).read_text()
+    card = [line.strip() for line in html.splitlines() if "% of 1 valid" in line]
+    print("legacy report silicon card:", card)
+    assert "50.0% of 1 valid runs" not in html
