@@ -10,6 +10,12 @@ extent -- unlike a time-sampled trace, which sees only a few stops.
 
 Instructions that can only raise sp (``addi sp,sp,+N``) cannot create a new
 minimum and are skipped to keep the number of stops small.
+
+Which instructions write sp depends on the instruction set, so the patterns
+are per architecture (SP_ARCHS): RISC-V, where sp is the destination
+operand, and AArch64, where a pre- or post-indexed access also writes its
+sp base back. For any other architecture the minimum cannot be shown to be
+exact, and sp_probe_addresses refuses rather than return a partial set.
 """
 
 import re
@@ -68,7 +74,55 @@ def writes_sp_downward(inst: str) -> bool:
     return True
 
 
-def sp_probe_addresses(insns: Iterable[Tuple[int, str]]) -> List[int]:
+# -- AArch64 ------------------------------------------------------------------
+
+# First operand is sp but only read (flags from a comparison).
+_A64_COMPARE = {"cmp", "cmn", "tst", "ccmp", "ccmn"}
+_A64_SP = {"sp", "wsp"}
+# [sp, #imm]! (pre-index) and [sp], #imm (post-index) write sp back.
+_A64_PRE = re.compile(r"\[\s*w?sp\s*,\s*#?([^\]]+)\]!")
+_A64_POST = re.compile(r"\[\s*w?sp\s*\]\s*,\s*#?(\S+)")
+
+
+def _a64_imm(text: str):
+    """The integer of an immediate operand (#-64, #0x10), or None."""
+    text = text.strip().lstrip("#").strip()
+    return int(text, 0) if _IMM_RE.match(text) else None
+
+
+def writes_sp_downward_aarch64(inst: str) -> bool:
+    """True if the AArch64 ``inst`` writes sp and might lower it."""
+    text = inst.split("//", 1)[0].split("<", 1)[0].strip()
+    parts = text.split(None, 1)
+    if len(parts) < 2:
+        return False
+    mnem, rest = parts[0].lower(), parts[1]
+    for pattern in (_A64_PRE, _A64_POST):
+        m = pattern.search(rest)
+        if m:
+            imm = _a64_imm(m.group(1))
+            return imm is None or imm < 0
+    ops = [o.strip() for o in rest.split(",")]
+    if ops[0] not in _A64_SP or mnem in _A64_COMPARE:
+        return False
+    if mnem in ("add", "sub") and len(ops) >= 3 and ops[1] in _A64_SP:
+        imm = _a64_imm(ops[2])
+        if imm is not None:
+            return (imm < 0) if mnem == "add" else (imm > 0)
+    return True
+
+
+class UnsupportedArch(ValueError):
+    """No sp-write patterns for this architecture: an exact stack envelope
+    cannot be measured on it."""
+
+
+# The architectures whose sp writes are recognised.
+SP_ARCHS = ("riscv64", "riscv32", "aarch64")
+
+
+def sp_probe_addresses(insns: Iterable[Tuple[int, str]],
+                       arch: str = "riscv64") -> List[int]:
     """Addresses of the instruction following every sp-lowering write.
 
     ``insns`` is an address-ordered (address, text) sequence; the successor
@@ -76,9 +130,19 @@ def sp_probe_addresses(insns: Iterable[Tuple[int, str]]) -> List[int]:
     A ``lui``/``auipc`` into sp is probed only after the instruction that
     completes the address (the next one, when it writes sp), so the partial
     upper-immediate value is never observed.
+
+    Raises UnsupportedArch for an architecture outside SP_ARCHS.
     """
     seq = list(insns)
     probes: Set[int] = set()
+    if arch == "aarch64":
+        for i in range(len(seq) - 1):
+            if writes_sp_downward_aarch64(seq[i][1]):
+                probes.add(seq[i + 1][0])
+        return sorted(probes)
+    if arch not in ("riscv64", "riscv32"):
+        raise UnsupportedArch(
+            f"no sp-write patterns for {arch!r} (supported: {', '.join(SP_ARCHS)})")
     for i in range(len(seq) - 1):
         inst = seq[i][1]
         if i > 0 and _is_upper_imm_to_sp(seq[i - 1][1]) and _writes_sp(inst):

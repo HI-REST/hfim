@@ -296,3 +296,61 @@ def test_budget_cut_wait_names_the_budget(monkeypatch):
     spec.golden_completion_patterns.return_value = None
     with pytest.raises(GoldenRunError, match="budget"):
         r._measure_sp_envelope(spec)
+
+
+# -- per architecture -----------------------------------------------------------
+#
+# What gdb-multiarch 15 (hfim-sim-qemu:9.2.4) prints for an AArch64 object
+# assembled from: sub sp,sp,#16; stp x29,x30,[sp,#-64]!; mov x29,sp;
+# str x19,[sp,#-16]!; sub sp,sp,x1; add sp,sp,#32; str x0,[sp,#8];
+# stp x1,x2,[sp,#16]; ldp x29,x30,[sp],#64; ldr x19,[sp],#16; mov sp,x29;
+# add x0,sp,#16; ret; nop.
+_GDB_AARCH64 = [
+    (0x00, "sub\tsp, sp, #0x10"),
+    (0x04, "stp\tx29, x30, [sp, #-64]!"),
+    (0x08, "mov\tx29, sp"),
+    (0x0c, "str\tx19, [sp, #-16]!"),
+    (0x10, "sub\tsp, sp, x1"),
+    (0x14, "add\tsp, sp, #0x20"),
+    (0x18, "str\tx0, [sp, #8]"),
+    (0x1c, "stp\tx1, x2, [sp, #16]"),
+    (0x20, "ldp\tx29, x30, [sp], #64"),
+    (0x24, "ldr\tx19, [sp], #16"),
+    (0x28, "mov\tsp, x29"),
+    (0x2c, "add\tx0, sp, #0x10"),
+    (0x30, "ret"),
+    (0x34, "nop"),
+]
+
+
+def _arch_runner(arch, insns):
+    r = GoldenRunner.__new__(GoldenRunner)
+    r._arch_name = arch
+    r.fim_exit_addr = None
+    r.logger = Mock()
+    r.elf_parser = Mock()
+    r.elf_parser.get_executable_sections.return_value = {".text": (0, 0x38)}
+    r.gdb = Mock()
+    r.gdb.disassemble_range.return_value = insns
+    return r
+
+
+def test_aarch64_pre_indexed_stores_and_sub_are_probed():
+    """A pre-indexed store lowers sp as it writes back; the probe follows
+    it. Plain stores, post-indexed loads and add #imm cannot lower sp."""
+    r = _arch_runner("aarch64", _GDB_AARCH64)
+    assert r._sp_probe_addresses() == [0x04, 0x08, 0x10, 0x14, 0x2c]
+
+
+def test_riscv_probes_are_unchanged_by_the_arch_dispatch():
+    r = _arch_runner("riscv64", _GDB13_MICRO_CNN)
+    assert r._sp_probe_addresses() == [0x8000002a, 0x80000036, 0x800001c6]
+
+
+@pytest.mark.parametrize("arch", ["arm", "x86_64", "mips"])
+def test_an_arch_without_sp_patterns_refuses_the_exact_envelope(arch):
+    """An instruction set whose sp writes HFIM does not recognise cannot
+    give an exact minimum: the golden stops instead of publishing one."""
+    r = _arch_runner(arch, _GDB_AARCH64)
+    with pytest.raises(GoldenRunError, match="exact stack envelope"):
+        r._sp_probe_addresses()

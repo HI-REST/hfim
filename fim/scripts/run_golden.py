@@ -35,7 +35,7 @@ from fim.core.gdb_controller import GDBError
 from fim.utils import get_logger, initialize_logging, ELFParser
 from fim.utils.config import load_config, ConfigError
 from fim.utils.sp_probes import (GDB_REPORT, gdb_tracker_commands, parse_gdb_report,
-                                 sp_probe_addresses)
+                                 UnsupportedArch, sp_probe_addresses)
 from fim.campaigns.fault_plan import needs_stack_envelope
 from fim.analysis import ObservableState, StateCaptureError
 
@@ -708,8 +708,16 @@ class GoldenRunner:
         for name, (addr, size) in sections.items():
             insns.extend(self.gdb.disassemble_range(addr, addr + size))
         insns.sort()
+        arch = getattr(self, "_arch_name", None) or "riscv64"
+        try:
+            lowering = sp_probe_addresses(insns, arch)
+        except UnsupportedArch as e:
+            raise GoldenRunError(
+                f"sp envelope: cannot measure an exact stack envelope: {e}. "
+                f"A .stack-live campaign in icount or timer mode needs one; "
+                f"use breakpoint mode or another memory target.") from e
         # The pass ends at fim_exit, whose own stop must stay a stop.
-        addrs = [a for a in sp_probe_addresses(insns) if a != self.fim_exit_addr]
+        addrs = [a for a in lowering if a != self.fim_exit_addr]
         if not addrs:
             raise GoldenRunError("sp envelope: no sp-lowering instruction found")
         self.logger.info(f"sp envelope: {len(addrs)} probes over {len(insns)} instructions")
