@@ -65,8 +65,8 @@ Backends column: **all** = QEMU, gem5 and hardware; **QEMU**, **gem5** = that ba
 
 | Key | Type / values | Default | Backends | Meaning | Manual |
 |---|---|---|---|---|---|
-| `cache_set` | integer >= 0 | random | gem5 | restrict a cache fault to one set | [gem5 backend](../backends/gem5.md#parameters) |
-| `cache_way` | integer >= 0 | random | gem5 | restrict a cache fault to one way | [gem5 backend](../backends/gem5.md#parameters) |
+| `cache_set` | integer >= 0 | random | gem5 | the set of the slot a cache fault hits; needs `cache_way` unless `cache_lines: all` | [gem5 backend](../backends/gem5.md#parameters) |
+| `cache_way` | integer >= 0 | random | gem5 | the way of the slot a cache fault hits; needs `cache_set` unless `cache_lines: all` | [gem5 backend](../backends/gem5.md#parameters) |
 | `cache_lines` | `valid`, `all` | `valid` | gem5 | pick the line among those holding data at the injection, or draw set and way over the whole array | [Cache data](../manual/fault-targets/cache-data.md) |
 | `cache_level_sweep` | list of `l1d`, `l1i`, `l2` | none | gem5 | inject across these cache levels | [gem5 backend](../backends/gem5.md#parameters) |
 | `cache_ecc_enabled` | boolean | `false` | gem5 | model ECC on the caches; single-core only | [gem5 backend](../backends/gem5.md#parameters) |
@@ -106,7 +106,7 @@ Backends column: **all** = QEMU, gem5 and hardware; **QEMU**, **gem5** = that ba
 | `timeout_factor` | number > 0 | `1.5` | all | `auto`: multiple of the golden run time | [Time limits](../manual/campaign-configuration.md#time-limits) |
 | `timeout_floor` | number > 0, seconds | `30` | all | `auto`: minimum limit | [Time limits](../manual/campaign-configuration.md#time-limits) |
 | `injection_timeout` | number > 0, seconds | none | all | exact limit; replaces `timeout` | [Time limits](../manual/campaign-configuration.md#time-limits) |
-| `hang_icount_factor` | number > 0 | none | QEMU (`icount` only), gem5 | stop a run past this multiple of the golden instruction count; outcome `timeout` | [Time limits](../manual/campaign-configuration.md#time-limits) |
+| `hang_icount_factor` | number > 0 | none | QEMU (`icount` only), OVP | stop a run past this multiple of the golden instruction count; outcome `timeout` | [Time limits](../manual/campaign-configuration.md#time-limits) |
 | `crash_patterns` | list of strings | none | all | console text that ends the run as `crash` | [Fault classification](../manual/fault-classification.md) |
 | `completion_patterns` | list of strings | derived from `observable_outputs` | all | console text that means the program has finished | |
 | `detection_string` | string | none | all | console text that ends the run as `detected` | [Fault classification](../manual/fault-classification.md) |

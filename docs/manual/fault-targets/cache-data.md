@@ -37,7 +37,7 @@ The three levels differ in who reads the byte and whether the line can become di
 
 The default geometry applies when neither the board nor the campaign describes the caches. A board's `cache:` section replaces it. The `nezha-c906-gem5` template's board gives the L1D 32 kB in 4 ways (128 sets), the L1I 32 kB in 2 ways (256 sets), and no L2.
 
-To aim at one slot instead of a drawn line, set both `cache_set` and `cache_way`; only the byte is drawn. HFIM checks both against the cache geometry before the first run. With `cache_lines: all`, a stated `cache_set` or `cache_way` is kept and the other one is drawn. `cache_lines: valid` stated together with `cache_set` or `cache_way` is refused, since the two name the line in different ways.
+To aim at one slot instead of a drawn line, set both `cache_set` and `cache_way`; only the byte is drawn. HFIM checks both against the cache geometry before the first run. With `cache_lines: all`, a stated `cache_set` or `cache_way` is kept and the other one is drawn. `cache_lines: valid` stated together with `cache_set` or `cache_way` is refused, since the two name the line in different ways. Without `cache_lines`, one of `cache_set` and `cache_way` alone is refused, since it names no slot.
 
 ### Valid lines or the whole array
 
@@ -94,6 +94,7 @@ Each run adds one row to [`injections.csv`](../../reference/output-files.md#inje
 | `original_value`, `faulty_value` | the byte before and after the fault, as gem5 read and wrote it |
 | `bit_position`, `bit_positions` | the bit that changed, or the `;`-separated bits of a multi-bit fault |
 | `set`, `way` | the values of `cache_set` and `cache_way` when you set them, empty otherwise |
+| `cache_set`, `cache_way`, `cache_byte`, `cache_valid_pick` | the cell gem5 was given: set and way when drawn with `cache_lines: all` or stated with `cache_set` and `cache_way`, the byte always, the valid-line pick with `cache_lines: valid`. `cache_check_bit` says whether the fault was on the check bits. A replay of the file runs the same cells ([Replaying exact faults](../running-campaigns.md#replaying-exact-faults)) |
 | `outcome` | what the run ended as |
 
 The line and byte gem5 picked are recorded in the run's own folder, `injection_NNNN/injection_report.json`. Its `target` field reads `cache[set=S,way=W,off=B]`: the set, the way and the byte offset of the fault. With `cache_lines: valid` it ends `,valid=K/LINES`, the number of valid lines at the injection out of all the lines of the cache. With `cache_lines: all` a fault in an invalid line ends `,invalid`. The `block_offset` column is not filled for this target, so read the offset there.
@@ -122,7 +123,7 @@ A cache data fault often ends `masked`. Many valid lines are never read again be
 - **No caches on the atomic CPU.** A campaign that states `cpu_model: AtomicSimpleCPU` is refused with `cpu_model: AtomicSimpleCPU cannot reach target 'cache_l1d': gem5 builds no caches for an Atomic CPU and Atomic never touches Ruby state.` Leave `cpu_model` unset or name a timing CPU.
 - **`cache_l2` needs an L2.** On a machine without one, the campaign stops with `fault_target: 'cache_l2' rejected: the machine gem5 builds has no L2 cache (chosen by board.yaml (cache)). Use cache_l1d or cache_l1i, or select a board with L2.` Give the campaign an L2 through `cache_config` (`l2_size` and `l2_assoc` are enough), or use a board that has one.
 - **Out-of-range slots are refused.** For example `cache_set=200 out of range for l1d as gem5 builds it, from board.yaml (cache) (n_sets=128).`
-- **Set both `cache_set` and `cache_way`.** gem5 aims at a slot only when it has both. With only one of them, it still picks a random valid line, while the CSV's `set` or `way` column repeats the value you set.
+- **Set both `cache_set` and `cache_way`.** gem5 aims at a slot only when it has both. Without `cache_lines`, a campaign that sets only one of them is refused when it loads: `cache_set alone does not name a slot: gem5 would pick a valid line and ignore it. State both cache_set and cache_way, or cache_lines: all to draw the other one.`
 - **An aimed slot may be empty.** If the line at `cache_set` and `cache_way` is not valid at the instant, the fault is recorded with `,invalid` at the end of `target` in `injection_report.json` and has no effect, because nothing reads an invalid line and the next fill overwrites it.
 - **No fault, no verdict.** If the cache holds no valid line at the instant, or a stuck-at fault finds its bits already at the stuck value, gem5 writes no fault. The run is then `infrastructure_failure`, not `masked`. A stuck-at campaign on a byte that is often zero therefore shows many such rows for `stuck_at_0`.
 - **Applied once.** `fault_persistence: permanent` is accepted but has no effect here: gem5 re-applies a permanent fault only to registers, so a cache fault is written once and the program may overwrite it.

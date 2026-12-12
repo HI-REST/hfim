@@ -97,6 +97,20 @@ class Gem5SimulatorController(SimulatorController):
         or None for the explicit paths."""
         return self._simulator
 
+    # Whether this core hands gem5 the instruction budget (--max-insts via
+    # run_injection's hang_max_insts, in the sequential run and the workers)
+    # and classifies a run stopped there (exit cause max_insts) as a
+    # timeout. Neither is wired yet: the SE and Ruby inject scripts take
+    # only --max-ticks, and the full-system wiring lands with the D1
+    # single-run work. The change that wires both sets this to True (or to
+    # a rule on the platform), and hang_icount_factor is then accepted.
+    FORWARDS_INSTRUCTION_BUDGET = False
+
+    @property
+    def enforces_instruction_budget(self) -> bool:
+        """See FORWARDS_INSTRUCTION_BUDGET. Read before setup()."""
+        return self.FORWARDS_INSTRUCTION_BUDGET
+
     @property
     def launch(self):
         """The Gem5Launch this controller was set up with (None before setup).
@@ -724,3 +738,9 @@ class Gem5SimulatorController(SimulatorController):
     def pending_fault(self) -> Optional[FaultSpec]:
         """Access pending fault spec (testing / debugging)."""
         return self._pending_fault
+
+    def take_pending_fault(self) -> Optional[FaultSpec]:
+        """The staged fault spec, cleared from the controller. A parallel
+        worker runs it in place of continue_and_wait()."""
+        spec, self._pending_fault = self._pending_fault, None
+        return spec

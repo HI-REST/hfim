@@ -2622,10 +2622,12 @@ class _FakeInjectionRun:
 
 
 def _gem5_run_gem5_campaign_source():
-    """Source of _run_gem5_campaign - used by the dispatch static check."""
+    """Source of _run_gem5_campaign and the staging it calls
+    (_gem5_stage_fault) - used by the dispatch static check."""
     import inspect
     from fim.campaigns.base_campaign import BaseCampaign
-    return inspect.getsource(BaseCampaign._run_gem5_campaign)
+    return (inspect.getsource(BaseCampaign._run_gem5_campaign)
+            + inspect.getsource(BaseCampaign._gem5_stage_fault))
 
 
 def test_gem5_dispatches_through_controller_interface():

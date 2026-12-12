@@ -22,7 +22,7 @@ import os
 from datetime import datetime
 from typing import Callable, List, Optional, Tuple
 
-from fim.campaigns.base_campaign import CampaignSetupError, FaultSpec
+from fim.campaigns.base_campaign import CampaignSetupError, FaultSpec, cache_row_family
 from fim.utils.config import INJECTION_MODE_DEFAULT, memory_word_bytes
 
 # Duplicate candidates tolerated for one entry when sampling without
@@ -500,6 +500,7 @@ class FaultlistBuilder:
             raise CampaignSetupError(
                 f"Invalid row in faultlist_csv {csv_path}: {e}"
             )
+        self._check_cache_family(csv_path, rows)
 
         # Authoritative order is injection_id; the file may be unsorted.
         faultlist.sort(key=lambda fs: fs.index)
@@ -528,6 +529,51 @@ class FaultlistBuilder:
             len(faultlist), csv_path,
         )
         return faultlist
+
+    def _check_cache_family(self, csv_path: str, rows) -> None:
+        """A cache_<level> or ecc_parity_<level> row replays the fault it
+        recorded, so the campaign must not change it: it must be a cache
+        campaign that faults the same bits (data or check bits, from the
+        row's cache_check_bit, else its family), and a cache_set or
+        cache_way it states must be the row's own, since gem5 would aim the
+        fault there instead of at the recorded cell."""
+        from fim.core.gem5_launch import effective_check_bit_fault
+        target = self._plan.fault_target
+        if not target:
+            types = self._plan.target_types
+            target = types[0] if isinstance(types, (list, tuple)) and types else types
+        target = target if isinstance(target, str) else None
+        config = dict(self._campaign.config or {}, fault_target=target)
+        check_bit = effective_check_bit_fault(config)
+        cache_rows = [row for row in rows
+                      if cache_row_family(str(row.get('target_type') or '').strip())]
+        if not cache_rows:
+            return
+        stated = {key: getattr(self._plan, key, None) for key in ('cache_set', 'cache_way')}
+        stated = {key: int(value) for key, value in stated.items() if value is not None}
+        for row in cache_rows:
+            family = cache_row_family(str(row['target_type']).strip())
+            row_bit = _row_check_bit(row, family)
+            for key, value in stated.items():
+                recorded = str(row.get(key) or '').strip()
+                if recorded != str(value):
+                    raise CampaignSetupError(
+                        f"faultlist_csv {csv_path}: injection_id "
+                        f"{row['injection_id']} names its cache cell "
+                        f"({key}={recorded or 'none'}), and this campaign "
+                        f"states {key}: {value}, which would aim it at "
+                        f"another one. Remove cache_set and cache_way from "
+                        f"the replay campaign, or replay rows of that slot.")
+            if cache_row_family(target) is None or row_bit != check_bit:
+                raise CampaignSetupError(
+                    f"faultlist_csv {csv_path}: injection_id {row['injection_id']} "
+                    f"is a {row['target_type']} row on the "
+                    f"{'check bits' if row_bit else 'data bits'} and this is a "
+                    f"{target} campaign on the "
+                    f"{'check bits' if check_bit else 'data bits'}; a cache data "
+                    f"fault and a check-bit fault are different faults, so "
+                    f"replay it in a campaign that faults the same bits "
+                    f"(check_bit_fault, or an ecc_parity_<level> fault)")
 
     def save(self, faultlist: List[FaultSpec], campaign_id: Optional[str] = None) -> None:
         """
@@ -565,3 +611,18 @@ class FaultlistBuilder:
 
         except Exception as e:
             raise CampaignSetupError(f"Failed to save faultlist: {e}")
+
+
+def _row_check_bit(row, family: str) -> bool:
+    """The bit type a cache row recorded in cache_check_bit; a row without
+    the column takes its family's (check bits for ecc_parity_<level>)."""
+    raw = str(row.get('cache_check_bit') or '').strip().lower()
+    if raw in ('true', '1'):
+        return True
+    if raw in ('false', '0'):
+        return False
+    if raw:
+        raise CampaignSetupError(
+            f"faultlist row (injection_id={row['injection_id']}) has "
+            f"cache_check_bit {row['cache_check_bit']!r}, not True or False")
+    return family == 'ecc_parity'

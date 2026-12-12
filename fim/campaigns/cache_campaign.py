@@ -148,6 +148,16 @@ class CacheCampaign(BaseCampaign):
                 "cache_lines: valid picks the line among the valid ones; "
                 "cache_set and cache_way name one slot instead. State one "
                 "or the other.")
+        # gem5 aims at a slot only with both coordinates. Under the default
+        # valid lines one alone would be dropped (gem5 picks a valid line)
+        # while the CSV repeats it; cache_lines: all draws the other one.
+        if (stated is None and not self._is_ultra
+                and (self._cache_set is None) != (self._cache_way is None)):
+            given = "cache_set" if self._cache_set is not None else "cache_way"
+            raise CampaignExecutionError(
+                f"{given} alone does not name a slot: gem5 would pick a valid "
+                "line and ignore it. State both cache_set and cache_way, or "
+                "cache_lines: all to draw the other one.")
         if self._cache_lines == "all" and not self._is_ultra:
             for level in self._levels():
                 if self._cache_geometry(level) is None:

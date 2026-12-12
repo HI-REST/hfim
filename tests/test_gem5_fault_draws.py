@@ -217,6 +217,23 @@ def test_valid_lines_refuse_a_stated_slot(tmp_path):
         _cache_campaign(tmp_path, "cache_l1d", cache_lines="valid", cache_set=3)
 
 
+@pytest.mark.parametrize("coordinate", [{"cache_set": 3}, {"cache_way": 1}])
+def test_one_coordinate_without_cache_lines_is_refused(tmp_path, coordinate):
+    """gem5 aims at a slot only with both coordinates: one alone, under the
+    default valid lines, would be dropped while the CSV repeats it."""
+    from fim.campaigns.base_campaign import CampaignExecutionError
+    with pytest.raises(CampaignExecutionError,
+                       match="State both cache_set and cache_way, or cache_lines: all"):
+        _cache_campaign(tmp_path, "cache_l1d", **coordinate)
+
+
+@pytest.mark.parametrize("coordinate", [{"cache_set": 3}, {"cache_way": 1}])
+def test_one_coordinate_with_all_lines_is_kept(tmp_path, coordinate):
+    faults = _faultlist(_cache_campaign(tmp_path, "cache_l1d", cache_lines="all", **coordinate))
+    (key, value), = coordinate.items()
+    assert {getattr(f, key) for f in faults} == {value}
+
+
 def _package(tmp_path, version):
     """The hfim-sim-gem5 package of `version`, resolved from its manifest."""
     from fim import __version__

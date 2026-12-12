@@ -443,6 +443,15 @@ def machine_text(launch: Gem5Launch, config: Mapping[str, Any]) -> str:
     return ", ".join(out)
 
 
+def effective_check_bit_fault(config: Mapping[str, Any]) -> bool:
+    """Whether a cache fault lands on the check bits: check_bit_fault when
+    stated, else true for an ecc_parity_* fault_target."""
+    stated = config.get("check_bit_fault")
+    if stated is not None:
+        return bool(stated)
+    return str(config.get("fault_target") or "").startswith("ecc_parity_")
+
+
 @dataclass(frozen=True)
 class Gem5View:
     """Everything the gem5 Consumer acts on, for one campaign: the
@@ -512,8 +521,7 @@ def gem5_view(config: Mapping[str, Any], simulator=None,
         cache_ecc_policy_l1i=g("cache_ecc_policy_l1i"),
         cache_ecc_policy_l2=g("cache_ecc_policy_l2"),
         # Derived from the fault_target prefix unless stated.
-        check_bit_fault=bool(g("check_bit_fault",
-                               str(g("fault_target", "")).startswith("ecc_parity_"))),
+        check_bit_fault=effective_check_bit_fault(config),
         fault_persistence=g("fault_persistence", "transient"),
         ruby_target_addr=int(g("ruby_target_addr", 0) or 0),
         ruby_target_symbol=g("ruby_target_symbol", "pingpong_var"),

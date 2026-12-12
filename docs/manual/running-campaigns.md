@@ -453,7 +453,7 @@ Replay is how you run the same faults twice. For example, you inject the faults 
 
 ### Replay an earlier campaign
 
-The `injections.csv` of any campaign is a valid fault list. This campaign file replays one campaign's faults with the settings of `register.yaml`:
+The `injections.csv` of a register, memory or gem5 cache data or check-bit campaign is a valid fault list; [Limits](#limits) names the rows that do not replay. This campaign file replays one campaign's faults with the settings of `register.yaml`:
 
 ```yaml
 # campaigns/fibonacci/replay.yaml
@@ -482,12 +482,14 @@ HFIM reads the columns in this table and ignores every other column, so the resu
 |---|---|---|
 | `injection_id` | yes | integer; sets the order of the runs and the id of the result row. The ids do not need to run from 1 to N |
 | `instruction_count` | yes | the instant: a retired-instruction count in `icount` mode, the program counter (in decimal) in `breakpoint` mode, a committed-instruction count on gem5 |
-| `target_type` | yes | `register` or `memory` |
-| `target_name` | yes | a register name (`x14`) or a memory address (`0x80000210`) |
+| `target_type` | yes | `register`, `memory` or `cache`; in a row from a gem5 cache campaign, the campaign's fault, such as `cache_l1d` or `ecc_parity_l2` |
+| `target_name` | yes | a register name (`x14`), a memory address (`0x80000210`) or a cache level (`l1d`, `l1i`, `l2`) |
 | `bit_position` | yes | the bit to change |
 | `bit_positions` | no | the bits of a multi-bit fault, separated by `;` (`3;17;40`) |
 | `hit_instance` | no | `breakpoint` mode: which execution of the address the fault fires on, `0` for the first. Empty means `0` |
 | `target_core` | no | multicore: the hart that takes the fault. Empty means the campaign's `target_core` decides |
+| `cache_set`, `cache_way`, `cache_byte`, `cache_valid_pick` | no | cache rows: the cell of the fault. Empty leaves that part to the campaign's settings or to gem5. A `cache_<level>` or `ecc_parity_<level>` row needs `cache_byte` |
+| `cache_check_bit` | no | `cache_<level>` and `ecc_parity_<level>` rows: `True` when the fault was on the check bits. Empty means the row's family decides: check bits for `ecc_parity_<level>` |
 
 A fault list that you write by hand needs only the five required columns. This one holds a single register fault, taken from a real `fibonacci` campaign in `icount` mode: flip bit 12 of `x10` after 108 retired instructions.
 
@@ -517,6 +519,10 @@ The contents of the CSV belong to the injection plan. Editing the fault list cha
 
 ### Limits
 
-- Only `register` and `memory` rows replay. A row from a gem5 cache, DRAM or pipeline campaign has another `target_type` and is refused: `faultlist row target_type must be 'register' or 'memory', got '<type>'`.
+- `register`, `memory` and cache rows replay. A row from a gem5 cache data campaign (`cache_l1d`, `cache_l1i`, `cache_l2`) or check-bit campaign (`ecc_parity_<level>`) replays the cell and the bits it recorded:
+  - The replay campaign must fault the same bits as the row (`cache_check_bit`): a data-bit row in a campaign that faults the check bits, or the reverse, is refused, since they are different faults. `check_bit_fault: true` on a `cache_<level>` campaign faults the check bits, as an `ecc_parity_<level>` campaign does.
+  - A `cache_set` or `cache_way` that the replay campaign states must equal the row's, or the campaign is refused: gem5 would aim the fault at the stated slot instead of the recorded cell. Leave both unset to replay the recorded cells.
+  - A `cache_<level>` or `ecc_parity_<level>` row without `cache_byte`, for example from an `injections.csv` written before HFIM recorded the cell, is refused because gem5 would pick the byte. A hand-written `cache` row may leave it empty.
+  - Rows from tag, DRAM, Ruby or pipeline campaigns have another `target_type` and are refused: `faultlist row target_type must be 'register', 'memory', 'cache', a cache data or check-bit fault (cache_<level>, ecc_parity_<level>) or 'csr' (OVP only), got '<type>'`.
 - A replay repeats the instant and the target of each fault, not the state of the machine around it. A replay on a different simulator or build can give a different outcome for the same row, which is usually the point of the comparison.
 - `--allow-stale` lets you replay a list drawn from another build, but its addresses and instruction counts still name places in the old program. Use it only when you know the two builds place the code and data at the same addresses.
