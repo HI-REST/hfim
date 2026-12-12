@@ -1,10 +1,11 @@
 # SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
 # SPDX-License-Identifier: MIT
 
-"""A fleet campaign writes one injections.csv per index with the campaign
-runner's own writer, which drops the columns empty in that file. The merge
-must keep every column some index recorded, in the order a single-process
-run writes them, so the merged file equals the single-process one."""
+"""The fleet merge reads one injections.csv per index. A file written by
+the campaign runner's own writer drops the columns empty in that file, and
+an index can also be unreadable. The merge keeps the core schema and every
+column some index recorded, in the order a single-process run writes them,
+so the merged file equals the single-process one."""
 
 from __future__ import annotations
 
@@ -83,7 +84,15 @@ def test_merge_keeps_every_column_an_index_recorded(tmp_path, order):
             assert g[col] == w[col], col
 
 
-def test_an_unreadable_index_keeps_its_diagnostic_in_the_merge(tmp_path):
+def _unreadable(path: Path, monkeypatch) -> None:
+    """A cell over the reader's field limit: csv raises on it on every
+    supported Python (a NUL byte stopped raising in 3.11)."""
+    import fim.analysis.csv_io as csv_io
+    monkeypatch.setattr(csv_io, "INJECTIONS_CSV_FIELD_LIMIT", 64)
+    path.write_text("injection_id,outcome,sdc_details\n2,masked," + "x" * 200 + "\n")
+
+
+def test_an_unreadable_index_keeps_its_diagnostic_in_the_merge(tmp_path, monkeypatch):
     """An index whose CSV cannot be read becomes a stand-in row carrying an
     error_message. Its columns are part of the merge like any written row,
     even when every readable index pruned error_message."""
@@ -98,10 +107,10 @@ def test_an_unreadable_index_keeps_its_diagnostic_in_the_merge(tmp_path):
     assert "error_message" not in _read(good / "injections.csv")[0]
     bad = fleet / "injections" / "0002"
     bad.mkdir(parents=True)
-    # A NUL byte makes the csv reader raise.
-    (bad / "injections.csv").write_bytes(b"injection_id,outcome\n2,\x00masked\n")
+    _unreadable(bad / "injections.csv", monkeypatch)
     consolidate(str(fleet), config={"num_injections": 2})
     header, rows = _read(fleet / "injections.csv")
     assert "error_message" in header
     stand_in = [r for r in rows if r["outcome"] == "infrastructure_failure"]
     assert len(stand_in) == 1 and stand_in[0]["error_message"]
+
