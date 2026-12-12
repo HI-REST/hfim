@@ -2435,7 +2435,9 @@ def main(argv=None) -> int:
         "run", help="run one campaign inline",
         epilog="Also accepted, and passed through:\n"
                "  --workers N        run N injections in parallel\n"
-               "  --inject-index I   run only injection I, for reproducing one row\n"
+               "  --inject-index I   run only the faultlist entry at 0-based position I\n"
+               "                     (QEMU only): the row with injection_id I+1 of a\n"
+               "                     drawn faultlist\n"
                "  --campaign-id CID  name the results directory\n"
                "  --log-level LEVEL  DEBUG, INFO, WARNING or ERROR\n"
                "  -v                 same as --log-level DEBUG\n"
