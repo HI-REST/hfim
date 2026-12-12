@@ -166,6 +166,9 @@ class GEM5Controller:
         # The campaign's gem5_args, appended to every golden and injection
         # command after the derived arguments.
         extra_args: Optional[List[str]] = None,
+        # The platform the image runs on (gem5_platform, resolved by
+        # gem5_launch): "" for SE, else a full-system board.
+        gem5_platform: str = "",
     ):
         """Initialize GEM5Controller.
 
@@ -201,6 +204,7 @@ class GEM5Controller:
         self._package_image = docker_image
         self._package_env = dict(docker_env or {})
         self.extra_args = list(extra_args or [])
+        self.gem5_platform = "" if gem5_platform == "se" else (gem5_platform or "")
         self.nvmain_config = nvmain_config
         self._docker_image = ""  # set by _detect_execution_mode if MODE_DOCKER_HOSTBIN
 
@@ -1018,7 +1022,7 @@ class GEM5Controller:
         # MINOR_ERROR_RESPONSE_FATAL), not a crash of the image. Only after
         # the fault was written; the SE route keeps its crash.
         access_fault = (
-            self._is_platform_script()
+            bool(self.gem5_platform)
             and result is not None
             and any(m in (result.stderr or "") for m in ERROR_RESPONSE_ABORTS)
             and "FIM_EXIT_CAUSE" not in (result.stdout or ""))
@@ -1101,14 +1105,6 @@ class GEM5Controller:
             completed=completed,
             rejected=rejected,
         )
-
-    def _is_platform_script(self) -> bool:
-        """True when the injection script is a full-system platform's
-        (fim_inject_<platform>.py, e.g. fim_inject_d1.py), not the SE
-        fim_inject.py or its Ruby variant."""
-        name = os.path.basename(self.inject_config or "")
-        return (name.startswith("fim_inject_") and name.endswith(".py")
-                and name != "fim_inject_ruby.py")
 
     @staticmethod
     def _read_fim_exit_a0(state_dump_path: str) -> Optional[int]:

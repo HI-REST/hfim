@@ -231,9 +231,10 @@ _ERROR_RESPONSE = ("src/cpu/minor/execute.cc:370: fatal: Received error response
                    "packet for inst: 0/3681 pc: 0x40000698 (c_ld)\n")
 
 
-def _run_fatal(tmp_path, inject_config, report=True, stderr=_ERROR_RESPONSE):
+def _run_fatal(tmp_path, platform, report=True, stderr=_ERROR_RESPONSE,
+               inject_config="/opt/x/inject.py"):
     controller = GEM5Controller(gem5_binary=str(tmp_path / "gem5.opt"),
-                                inject_config=inject_config,
+                                inject_config=inject_config, gem5_platform=platform,
                                 memory_size="256MB", timeout_seconds=60)
     out = tmp_path / "injection_0001"
 
@@ -255,26 +256,36 @@ def _run_fatal(tmp_path, inject_config, report=True, stderr=_ERROR_RESPONSE):
 
 
 def test_an_error_response_on_the_d1_board_is_a_hang(tmp_path):
-    run = _run_fatal(tmp_path, "/opt/x/fim_inject_d1.py")
+    run = _run_fatal(tmp_path, "d1")
     assert run.timed_out and not run.crashed
     assert run.error_message is None
 
 
 def test_an_error_response_before_the_fault_is_an_infrastructure_failure(tmp_path):
-    run = _run_fatal(tmp_path, "/opt/x/fim_inject_d1.py", report=False)
+    run = _run_fatal(tmp_path, "d1", report=False)
     assert not run.timed_out
     assert run.error_message and "infrastructure failure" in run.error_message
 
 
 def test_an_error_response_in_se_mode_stays_a_crash(tmp_path):
-    run = _run_fatal(tmp_path, "/opt/x/fim_inject.py")
+    run = _run_fatal(tmp_path, "")
     assert run.crashed and not run.timed_out
+    assert _run_fatal(tmp_path, "se").crashed
+
+
+def test_the_platform_not_the_script_name_decides(tmp_path):
+    """The resolved platform rules: an SE script named fim_inject_<x>.py
+    keeps its crash, a board script of any name gets the hang."""
+    se = _run_fatal(tmp_path, "", inject_config="/opt/x/fim_inject_application.py")
+    assert se.crashed and not se.timed_out
+    board = _run_fatal(tmp_path, "d1", inject_config="/opt/x/inject_d1.py")
+    assert board.timed_out and not board.crashed
 
 
 def test_an_error_response_in_the_cache_miss_path_is_a_hang_too(tmp_path):
     stderr = ("gem5.opt: src/mem/cache/cache.cc:905: virtual void gem5::Cache::"
               "serviceMSHRTargets(...): Assertion `!is_error' failed.\n")
-    run = _run_fatal(tmp_path, "/opt/x/fim_inject_d1.py", stderr=stderr)
+    run = _run_fatal(tmp_path, "d1", stderr=stderr)
     assert run.timed_out and not run.crashed
 
 
@@ -291,3 +302,15 @@ def test_the_budget_needs_a_full_system_platform_and_a_capable_package():
     assert not C.enforces_instruction_budget_for({"gem5_platform": "d1"}, pkg("23.2.0"))
     # An explicit gem5 path names no version and is taken at its word.
     assert C.enforces_instruction_budget_for({"gem5_platform": "d1"}, None)
+
+
+def test_the_launch_hands_the_platform_to_every_controller(tmp_path):
+    """Sequential runs and parallel workers both build their controller
+    from the launch (gem5_parallel_runner.controller_for)."""
+    from fim.core.gem5_launch import gem5_launch
+    base = {"simulator_backend": "gem5", "gem5_binary": str(tmp_path / "gem5.opt"),
+            "inject_config": "/x/inject.py", "golden_config": "/x/golden.py"}
+    board = gem5_launch({**base, "gem5_platform": "d1"})
+    assert GEM5Controller(**board.controller_kwargs()).gem5_platform == "d1"
+    se = gem5_launch({**base, "gem5_platform": "se"})
+    assert GEM5Controller(**se.controller_kwargs()).gem5_platform == ""

@@ -135,6 +135,7 @@ class Gem5Launch:
             docker_image=self.docker_image,
             docker_env=dict(self.docker_env) if self.docker_env else None,
             extra_args=list(self.gem5_args),
+            gem5_platform=self.gem5_platform,
         )
         kwargs.update(overrides)
         return kwargs
