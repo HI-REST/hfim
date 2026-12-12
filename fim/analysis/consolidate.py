@@ -151,9 +151,14 @@ def consolidate(out_dir: str,
     provided, populate metadata fields that aren't in the per-index rows
     (benchmark, seed, fault_model); they default sensibly when absent.
     """
-    from fim.analysis.csv_io import raise_injections_field_limit
-    raise_injections_field_limit()
+    from fim.analysis.csv_io import injections_field_limit
+    with injections_field_limit():
+        return _consolidate(out_dir, config, campaign_id, expected_count)
 
+
+def _consolidate(out_dir: str, config: Optional[dict],
+                 campaign_id: Optional[str],
+                 expected_count: Optional[int]) -> Tuple[str, dict, int]:
     pattern = os.path.join(out_dir, "injections", "*", "injections.csv")
     rows = []
     headers: list = []
