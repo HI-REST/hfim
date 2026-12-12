@@ -344,17 +344,25 @@ def test_an_error_response_in_the_cache_miss_path_is_a_hang_too(tmp_path):
 
 # --- which gem5 campaigns get the instruction budget ---
 
-def test_the_budget_needs_a_full_system_platform_and_a_capable_package():
-    from fim.core.gem5_simulator import Gem5SimulatorController as C
+def test_the_budget_needs_a_full_system_platform_and_a_capable_package(tmp_path):
+    from fim.core.gem5_launch import _enforces_instruction_budget, gem5_launch
     pkg = lambda v: SimpleNamespace(name="hfim-sim-gem5", version=v)
-    assert C.enforces_instruction_budget is False          # the class default (SE, Ruby)
-    assert not C.enforces_instruction_budget_for({})
-    assert not C.enforces_instruction_budget_for({"gem5_platform": "se"}, pkg("23.3.0"))
-    assert C.enforces_instruction_budget_for({"gem5_platform": "d1"}, pkg("23.3.0"))
-    assert C.enforces_instruction_budget_for({"gem5_platform": "d1"}, pkg("23.4.1"))
-    assert not C.enforces_instruction_budget_for({"gem5_platform": "d1"}, pkg("23.2.0"))
+    base = {"simulator_backend": "gem5", "gem5_binary": str(tmp_path / "gem5.opt"),
+            "inject_config": "/x/inject.py", "golden_config": "/x/golden.py"}
+
+    def enforces(platform, simulator=None):
+        if simulator is not None:
+            return _enforces_instruction_budget(platform, simulator)
+        config = dict(base, gem5_platform=platform) if platform else dict(base)
+        return gem5_launch(config).enforces_instruction_budget
+
+    assert not enforces("")                          # SE, Ruby: --max-ticks only
+    assert not enforces("se", pkg("23.3.0"))
+    assert enforces("d1", pkg("23.3.0"))
+    assert enforces("d1", pkg("23.4.1"))
+    assert not enforces("d1", pkg("23.2.0"))
     # An explicit gem5 path names no version and is taken at its word.
-    assert C.enforces_instruction_budget_for({"gem5_platform": "d1"}, None)
+    assert enforces("d1")
 
 
 def test_the_launch_hands_the_platform_to_every_controller(tmp_path):
@@ -492,3 +500,26 @@ def test_a_uart_only_campaign_detects_fim_exit_one(tmp_path, monkeypatch):
         rows, _ = _campaign(run_dir, monkeypatch, workers, a0=1)
         OutcomeClassifier(golden_output="done\n").classify_batch(rows)
         assert [r.outcome for r in rows] == ["detected", "detected"], workers
+
+
+def test_a_max_insts_in_gem5_args_cannot_lift_the_budget(tmp_path, monkeypatch):
+    """The config script keeps the last --max-insts; the budget is last."""
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--max-insts", type=int, default=0)
+    for workers in (1, 2):
+        run_dir = tmp_path / f"w{workers}"
+        run_dir.mkdir()
+        _, launches = _campaign(run_dir, monkeypatch, workers,
+                                extra={"hang_icount_factor": 3.0},
+                                gem5_args=("--stop-at-fim-exit", "--max-insts=0"))
+        assert [parser.parse_known_args(a)[0].max_insts for a in launches] == [3000, 3000]
+
+
+def test_a_budget_the_package_cannot_enforce_is_refused(tmp_path, monkeypatch):
+    import pytest
+    from fim.campaigns.base_campaign import CampaignSetupError
+    from fim.core import gem5_launch as gl
+    monkeypatch.setattr(gl, "_enforces_instruction_budget", lambda platform, simulator: False)
+    with pytest.raises(CampaignSetupError, match="hang_icount_factor"):
+        _campaign(tmp_path, monkeypatch, 1, extra={"hang_icount_factor": 3.0})

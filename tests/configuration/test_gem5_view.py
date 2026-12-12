@@ -56,7 +56,7 @@ def test_every_view_field_is_a_setting_a_machine_fact_or_a_run_fact():
     fields = {f.name for f in dataclasses.fields(Gem5View)} - others
     assert not fields - declared, sorted(fields - declared)
     launch_extra = {"timeout_seconds", "num_cpus", "docker_image", "docker_env", "is_ruby",
-                    "cpu_model_reason"}
+                    "cpu_model_reason", "enforces_instruction_budget"}
     launch_fields = {f.name for f in dataclasses.fields(Gem5Launch)} - launch_extra
     assert not launch_fields - declared, sorted(launch_fields - declared)
 
