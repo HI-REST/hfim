@@ -264,9 +264,14 @@ async def stage(ws: str, mhash: str, request: Request):
 # -- Submissions ------------------------------------------------------------------------
 
 def _job_shape(cfg) -> str:
-    """One Campaign Job for a backend without --inject-index (gem5), else
-    Injection Jobs."""
-    from hfim_server.campaign_config import is_gem5
+    """One Campaign Job for a backend without --inject-index (gem5), or for
+    a campaign with `sampling:`, else Injection Jobs. A sampled campaign
+    stops on the outcomes of a contiguous prefix of its faultlist, which
+    only one runner sees; one Job per index of the cap would run the whole
+    cap and write no sampling report."""
+    from hfim_server.campaign_config import is_gem5, is_sampled
+    if is_sampled(cfg):
+        return "campaign"
     return "campaign" if is_gem5(cfg) else "injections"
 
 

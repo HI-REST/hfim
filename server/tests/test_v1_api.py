@@ -411,3 +411,36 @@ def test_goldens_of_a_workspace(gw, monkeypatch):
     monkeypatch.setenv("FIM_QUEUE_NS", "bob")
     other = gw.client.get("/v1/workspaces/ws-1/goldens").json()
     assert all(g["campaigns"] == [] for g in other["goldens"])
+
+
+def _one_campaign_job(gw, yaml_text: bytes):
+    """Submit one campaign, run every Job with a runner that succeeds, and
+    return (the Submission view, the extra runner arguments of each Job)."""
+    files = dict(FILES)
+    files["campaigns/fib.yaml"] = yaml_text
+    mh = _snapshot(gw, files)
+    body = _body(mh)
+    gw.client.post("/v1/submissions", json=body,
+                   headers={"Idempotency-Key": body["submission_id"]})
+    seen = []
+    from hfim_server.worker.agent import WorkerAgent
+    w = WorkerAgent(gw.r, worker_index=0, ledger=gw.ledger,
+                    runner_cmd=lambda cfg, *a: seen.append(a) or ["true"])
+    for _ in range(10):
+        if not w.run_once(block_ms=10):
+            break
+    return gw.client.get(f"/v1/submissions/{body['submission_id']}").json(), seen
+
+
+def test_a_sampled_campaign_is_one_campaign_job(gw):
+    """A campaign with sampling: stops on the outcomes of a contiguous
+    prefix, which only one runner sees: it runs as one Campaign Job, never
+    as one Injection Job per index of the cap."""
+    view, seen = _one_campaign_job(gw, (
+        b"benchmark: fibonacci\nseed: 1\nnum_injections: 40\n"
+        b"fault_model: single_bit_flip\ntarget_types: [register]\n"
+        b"target_registers: [a0]\ntimeout: 30\n"
+        b"sampling: {margin: 0.05, min_injections: 10, batch: 10}\n"))
+    assert view["campaigns"][0]["job_shape"] == "campaign"
+    assert [j["kind"] for j in view["jobs"]] == ["prepare", "campaign"]
+    assert seen == [()] and view["state"] == "succeeded"
