@@ -1,0 +1,162 @@
+# SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
+# SPDX-License-Identifier: MIT
+
+"""gem5 full-system single-run images (hfim-sim-gem5 >= 23.0.7,
+--stop-at-fim-exit): what the core reads from a run that stopped at
+fim_exit, from a hang, and from a cache flip still in the array.
+
+Offline: the gem5 run is replaced by the files the D1 scripts write.
+"""
+
+import json
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from fim.analysis.classifier import (
+    Outcome,
+    override_outcome_for_resident_cache_fault,
+)
+from fim.core.gem5_controller import FaultSpec, GEM5Controller
+from fim.core.gem5_producers import parse_resident_cache_fault
+
+
+def _run(tmp_path, stdout, dump=None, report=True, returncode=0, **kwargs):
+    """run_injection against a fake gem5 that leaves the given artifacts."""
+    controller = GEM5Controller(gem5_binary=str(tmp_path / "gem5.opt"),
+                                inject_config="/tmp/fim_inject_d1.py",
+                                memory_size="256MB", timeout_seconds=60)
+    out = tmp_path / "injection_0001"
+
+    def fake(self, config_script, outdir, extra_args, timeout, volume_mounts=None):
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "stats.txt").write_text("simInsts 1000 # n\n")
+        (out / "simout").write_text("")  # the image prints nothing
+        if report:
+            (out / "injection_report.json").write_text(json.dumps(
+                {"fault_mask": "0x0000000000000001", "mask_source": "explicit",
+                 "instruction_count": 10}))
+        if dump is not None:
+            (out / "state_dump.json").write_text(json.dumps(dump))
+        return (SimpleNamespace(returncode=returncode, stdout=stdout, stderr=""),
+                False, 0.1)
+
+    spec = FaultSpec(target_type="cache", target_name="l1d", fault_mask=1, fault_model="bit_flip",
+                     instruction_count=10)
+    with patch.object(GEM5Controller, "_run_subprocess", fake):
+        return controller.run_injection(
+            benchmark_elf="/tmp/elf", checkpoint_dir="", fault_spec=spec,
+            output_dir=str(out), state_dump=True, **kwargs)
+
+
+def test_the_exit_code_is_a0_at_fim_exit(tmp_path):
+    run = _run(tmp_path, "FIM_EXIT_CAUSE: fim_exit\n",
+               dump={"fim_exit_a0": 1, "variables": {}})
+    assert run.exit_code == 1
+    assert not run.crashed and not run.timed_out and run.completed
+
+
+def test_a_clean_exit_is_code_zero_whatever_gem5_returned(tmp_path):
+    run = _run(tmp_path, "FIM_EXIT_CAUSE: fim_exit\n",
+               dump={"fim_exit_a0": 0}, returncode=139)
+    assert run.exit_code == 0
+    assert not run.crashed and run.error_message is None
+
+
+def test_fim_exit_above_one_is_a_crash(tmp_path):
+    run = _run(tmp_path, "FIM_EXIT_CAUSE: fim_exit\n", dump={"fim_exit_a0": 2})
+    assert run.exit_code == 2 and run.crashed
+
+
+def test_a0_is_read_only_when_the_run_stopped_at_fim_exit(tmp_path):
+    # An SE run's dump carries a0 as well; its exit code stays gem5's.
+    run = _run(tmp_path, "Exiting @ tick 5 because exiting with last active "
+               "thread context\n", dump={"fim_exit_a0": 1}, returncode=0)
+    assert run.exit_code == 0
+
+
+def test_the_instruction_budget_is_a_hang(tmp_path):
+    run = _run(tmp_path, "FIM_EXIT_CAUSE: max_insts\n",
+               dump={"fim_exit_a0": None}, hang_max_insts=3000)
+    assert run.timed_out and not run.crashed
+
+
+def test_max_insts_without_a_budget_is_not_a_hang(tmp_path):
+    run = _run(tmp_path, "FIM_EXIT_CAUSE: max_insts\n", dump={})
+    assert not run.timed_out
+
+
+def test_the_budget_reaches_the_gem5_command_line(tmp_path):
+    captured = {}
+
+    def capture(self, config_script, outdir, extra_args, timeout, volume_mounts=None):
+        captured["args"] = list(extra_args)
+        return (SimpleNamespace(returncode=0, stdout="", stderr=""), False, 0.1)
+
+    controller = GEM5Controller(gem5_binary=str(tmp_path / "gem5.opt"),
+                                inject_config="/tmp/fim_inject_d1.py",
+                                memory_size="256MB", timeout_seconds=60)
+    spec = FaultSpec(target_type="cache", target_name="l1d", fault_mask=1, fault_model="bit_flip",
+                     instruction_count=10)
+    with patch.object(GEM5Controller, "_run_subprocess", capture):
+        controller.run_injection(benchmark_elf="/tmp/elf", checkpoint_dir="",
+                                 fault_spec=spec, output_dir=str(tmp_path / "o"),
+                                 hang_max_insts=4321)
+    assert "--max-insts=4321" in captured["args"]
+
+
+def test_the_simulator_passes_its_budget():
+    from fim.core.gem5_simulator import Gem5SimulatorController
+    sim = Gem5SimulatorController()
+    sim._view = SimpleNamespace(**{k: None for k in (
+        "dram_error_model", "dram_multi_bit_count", "dram_row_size",
+        "dram_ecc_enabled", "cache_ecc_enabled", "cache_ecc_scope",
+        "cache_ecc_policy_l1d", "cache_ecc_policy_l1i", "cache_ecc_policy_l2",
+        "check_bit_fault", "fault_persistence")})
+    assert sim.injection_settings()["hang_max_insts"] == 0
+    sim.set_instruction_budget(9000)
+    assert sim.injection_settings()["hang_max_insts"] == 9000
+
+
+def test_resident_cache_fault_is_read_from_the_dump(tmp_path):
+    (tmp_path / "state_dump.json").write_text(json.dumps(
+        {"cache_fault": {"addr": "0x4000d040", "resident": True, "dirty": True}}))
+    assert parse_resident_cache_fault(str(tmp_path)) == {
+        "cache_fault_resident": True, "cache_fault_dirty": True}
+    (tmp_path / "state_dump.json").write_text(json.dumps({"variables": {}}))
+    assert parse_resident_cache_fault(str(tmp_path)) == {}
+    assert parse_resident_cache_fault(str(tmp_path / "missing")) == {}
+
+
+def _row(outcome, resident=None, dirty=None):
+    return SimpleNamespace(outcome=outcome, cache_fault_resident=resident,
+                           cache_fault_dirty=dirty)
+
+
+def test_a_masked_row_with_its_flip_still_in_the_cache_is_latent():
+    r = _row(Outcome.MASKED.value, True, True)
+    override_outcome_for_resident_cache_fault(r)
+    assert r.outcome == Outcome.LATENT_DIRTY.value
+    r = _row(Outcome.MASKED.value, True, False)
+    override_outcome_for_resident_cache_fault(r)
+    assert r.outcome == Outcome.LATENT_CLEAN.value
+
+
+def test_an_sdc_stays_an_sdc_and_a_gone_flip_stays_masked():
+    r = _row(Outcome.SDC.value, True, True)
+    override_outcome_for_resident_cache_fault(r)
+    assert r.outcome == Outcome.SDC.value
+    r = _row(Outcome.MASKED.value, False, False)
+    override_outcome_for_resident_cache_fault(r)
+    assert r.outcome == Outcome.MASKED.value
+    r = SimpleNamespace(outcome=Outcome.MASKED.value)  # no cache_fault block
+    override_outcome_for_resident_cache_fault(r)
+    assert r.outcome == Outcome.MASKED.value
+
+
+def test_latent_rows_leave_the_sdc_rate_unchanged():
+    from fim.analysis.sampling import outcome_counts
+    before = ["masked"] * 8 + ["sdc"] * 2
+    after = ["masked"] * 5 + ["latent_dirty", "latent_clean", "latent_clean"] + ["sdc"] * 2
+    c0, n0, _ = outcome_counts(before)
+    c1, n1, _ = outcome_counts(after)
+    assert (c0["sdc"], n0) == (c1["sdc"], n1) == (2, 10)
