@@ -354,3 +354,48 @@ def test_an_arch_without_sp_patterns_refuses_the_exact_envelope(arch):
     r = _arch_runner(arch, _GDB_AARCH64)
     with pytest.raises(GoldenRunError, match="exact stack envelope"):
         r._sp_probe_addresses()
+
+
+from pathlib import Path
+
+_FIB = str(Path(__file__).resolve().parent / "fixtures" / "ovp" / "fibonacci_riscv64.elf")
+
+# -- RISC-V Zcmp ---------------------------------------------------------------
+#
+# GDB 13.1 (hfim-sim-qemu) prints cm.push {ra,s0},-32 (0xb856) as the
+# compressed FP store with the same encoding.
+_GDB_ZCMP = [
+    (0x80000000, "add\tsp,sp,-16"),
+    (0x80000002, "fsd\tfs5,48(sp)"),
+    (0x80000004, "nop"),
+]
+_RV_D = "rv64i2p1_m2p0_a2p1_f2p2_d2p2_c2p0_zicsr2p0"
+
+
+@pytest.mark.parametrize("isa,expected", [
+    (None, [0x80000002, 0x80000004]),                  # ISA unknown: may be cm.push
+    (_RV_D + "_zcmp1p0", [0x80000002, 0x80000004]),    # Zcmp: it is cm.push
+    (_RV_D, [0x80000002]),                             # D, no Zcmp: a real FP store
+])
+def test_a_compressed_sp_fp_store_is_probed_unless_the_isa_rules_out_zcmp(isa, expected):
+    assert sp_probe_addresses(_GDB_ZCMP, "riscv64", isa) == expected
+
+
+def test_a_four_byte_fsd_is_never_a_push():
+    insns = [(0x0, "fsd\tfs5,48(sp)"), (0x4, "nop"), (0x6, "nop")]
+    assert sp_probe_addresses(insns, "riscv64", None) == []
+
+
+def test_the_golden_reads_the_isa_of_its_elf():
+    from fim.utils.sp_probes import program_patterns
+    arch, isa, patterns = program_patterns(_FIB)
+    assert arch == "riscv64" and isa.startswith("rv64i") and "_d2p2" in isa
+    assert patterns is None                      # the first pattern set: key unchanged
+
+
+def test_the_golden_probes_a_possible_push_of_an_elf_without_isa(tmp_path):
+    elf = tmp_path / "noattr.elf"
+    elf.write_bytes(open(_FIB, "rb").read()[:64])
+    r = _arch_runner("riscv64", _GDB_ZCMP)
+    r.elf_path = str(elf)
+    assert r._sp_probe_addresses() == [0x80000002, 0x80000004]

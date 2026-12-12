@@ -290,7 +290,24 @@ class StalenessService:
             return None
         fps = (InputFingerprint("measurement", "stack_envelope", "sp-write-probes"),
                InputFingerprint("measurement", "envelope_version", str(ENVELOPE_VERSION)))
+        # The sp-write patterns the probes use on this program, where they
+        # differ from the first release's: an envelope measured with older
+        # patterns is measured again, and a RISC-V program without Zcmp
+        # keeps its key.
+        patterns = self._probe_patterns(lc)
+        if patterns is not None:
+            fps += (InputFingerprint("measurement", "sp_probe_patterns", patterns),)
         return InputRecord("envelope", fps, golden_key)
+
+    def _probe_patterns(self, lc: LoadedCampaign) -> Optional[str]:
+        elf = self.outputs.files(lc).get("program_elf")
+        if elf is None or not Path(elf).is_file():
+            return None
+        from fim.utils.sp_probes import program_patterns
+        try:
+            return program_patterns(elf)[2]
+        except OSError:
+            return None
 
     def _checkpoint(self, lc: LoadedCampaign, golden_key: str) -> Optional[InputRecord]:
         # An empty checkpoint_locations (the loader's default) asks for no

@@ -19,7 +19,7 @@ exact, and sp_probe_addresses refuses rather than return a partial set.
 """
 
 import re
-from typing import Iterable, List, Set, Tuple
+from typing import Iterable, List, Optional, Set, Tuple
 
 _SP_NAMES = {"sp", "x2"}
 
@@ -121,8 +121,56 @@ class UnsupportedArch(ValueError):
 SP_ARCHS = ("riscv64", "riscv32", "aarch64")
 
 
+# -- RISC-V Zcmp ----------------------------------------------------------------
+#
+# Zcmp's cm.push lowers sp, and it is encoded in the space of the compressed
+# FP store c.fsdsp (the two extensions exclude each other). A disassembler
+# that does not know the program's ISA prints cm.push {ra,s0},-32 as
+# fsd fs5,48(sp). Unless the ELF's ISA rules Zcmp out, every 2-byte
+# sp-relative fsd is probed too: a probe after a real store only reads sp.
+
+_CM_PUSH = {"cm.push"}
+_C_FSDSP = {"fsd", "c.fsdsp"}
+
+
+def _may_be_cm_push(inst: str, length: int) -> bool:
+    mnem, ops = _split(inst)
+    if mnem in _CM_PUSH:
+        return True
+    return (length == 2 and mnem in _C_FSDSP and len(ops) == 2
+            and ops[1].replace(" ", "").endswith("(sp)"))
+
+
+def riscv_isa(attributes: bytes) -> Optional[str]:
+    """The ISA string (Tag_RISCV_arch, e.g. rv64i2p1_m2p0_zcmp1p0) in the
+    contents of a .riscv.attributes section, or None."""
+    m = re.search(rb"(rv(?:32|64)[a-z0-9_]+)\x00", attributes or b"")
+    return m.group(1).decode() if m else None
+
+
+def rules_out_zcmp(isa: Optional[str]) -> bool:
+    """Whether an ISA string settles that the program has no Zcmp. None
+    (no attributes) settles nothing."""
+    if not isa:
+        return False
+    return "zcmp" not in isa.split("_")[0] and not any(
+        p.startswith("zcmp") for p in isa.split("_")[1:])
+
+
+def probe_patterns(arch: str, isa: Optional[str] = None) -> Optional[str]:
+    """The sp-write pattern set a measurement on this program uses, when it
+    differs from the first release's (RISC-V without Zcmp): it names the
+    Envelope's Record, so an envelope measured with older patterns is
+    measured again, and the rest keep their keys. None for the first set."""
+    if arch in ("riscv64", "riscv32"):
+        return None if rules_out_zcmp(isa) else "riscv-zcmp-1"
+    if arch == "aarch64":
+        return "aarch64-1"
+    return f"{arch}-unsupported"
+
+
 def sp_probe_addresses(insns: Iterable[Tuple[int, str]],
-                       arch: str = "riscv64") -> List[int]:
+                       arch: str = "riscv64", isa: Optional[str] = None) -> List[int]:
     """Addresses of the instruction following every sp-lowering write.
 
     ``insns`` is an address-ordered (address, text) sequence; the successor
@@ -130,6 +178,9 @@ def sp_probe_addresses(insns: Iterable[Tuple[int, str]],
     A ``lui``/``auipc`` into sp is probed only after the instruction that
     completes the address (the next one, when it writes sp), so the partial
     upper-immediate value is never observed.
+
+    `isa` is the RISC-V ISA string of the program (riscv_isa); unless it
+    rules out Zcmp, a compressed sp-relative fsd is probed too.
 
     Raises UnsupportedArch for an architecture outside SP_ARCHS.
     """
@@ -143,9 +194,12 @@ def sp_probe_addresses(insns: Iterable[Tuple[int, str]],
     if arch not in ("riscv64", "riscv32"):
         raise UnsupportedArch(
             f"no sp-write patterns for {arch!r} (supported: {', '.join(SP_ARCHS)})")
+    zcmp = not rules_out_zcmp(isa)
     for i in range(len(seq) - 1):
         inst = seq[i][1]
-        if i > 0 and _is_upper_imm_to_sp(seq[i - 1][1]) and _writes_sp(inst):
+        if zcmp and _may_be_cm_push(inst, seq[i + 1][0] - seq[i][0]):
+            probes.add(seq[i + 1][0])
+        elif i > 0 and _is_upper_imm_to_sp(seq[i - 1][1]) and _writes_sp(inst):
             probes.add(seq[i + 1][0])
         elif _is_upper_imm_to_sp(inst):
             if not _writes_sp(seq[i + 1][1]):
@@ -203,3 +257,23 @@ def parse_gdb_report(text: str) -> Tuple[int, "int | None"]:
         raise ValueError(f"no HFIM_SP line in {text!r}")
     hits, low = int(m.group(1)), int(m.group(2))
     return hits, (low or None)
+
+
+def program_patterns(elf_path) -> Tuple[str, Optional[str], Optional[str]]:
+    """(arch, RISC-V ISA string or None, probe_patterns) of an ELF."""
+    from fim.utils.elf_parser import ARCH_NAMES
+    with open(elf_path, "rb") as f:
+        head = f.read(0x14)
+    arch = ARCH_NAMES.get(int.from_bytes(head[0x12:0x14], "little"), "unknown")
+    if arch == "riscv64" and head[4:5] == b"\x01":
+        arch = "riscv32"
+    isa = None
+    if arch.startswith("riscv"):
+        try:
+            from elftools.elf.elffile import ELFFile
+            with open(elf_path, "rb") as f:
+                section = ELFFile(f).get_section_by_name(".riscv.attributes")
+                isa = riscv_isa(section.data()) if section is not None else None
+        except Exception:
+            isa = None
+    return arch, isa, probe_patterns(arch, isa)
