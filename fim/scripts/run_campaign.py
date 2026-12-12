@@ -719,11 +719,18 @@ class CampaignRunner:
         # program was doing. Re-apply the hook AFTER classification so
         # STUCK_AFTER_WEAR survives. Pure function, idempotent.
         from fim.analysis.classifier import (
+            Outcome,
             override_outcome_for_endurance,
             override_outcome_for_cache_ecc,
             override_outcome_for_tag_parity,
         )
         for r in results:
+            # An infrastructure failure is terminal: the row measured no
+            # fault outcome (a rejected injection, a fault never written),
+            # so device evidence on it describes nothing this row
+            # documents, and it stays out of every rate's denominator.
+            if r.outcome == Outcome.INFRASTRUCTURE_FAILURE.value:
+                continue
             override_outcome_for_endurance(r)
             # Cache ECC verdict overrides masked when the
             # decoder detected uncorrectable or the line evicted unread.

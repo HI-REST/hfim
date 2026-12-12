@@ -4,7 +4,9 @@
 """The injection integrity verdict: a run whose report says the fault went in
 at another instruction, or with another mask, than the faultlist asked for
 measured a different fault. Its row is an infrastructure failure on every
-path (serial, parallel workers, a run with gem5 teardown noise).
+path (serial, parallel workers, a run with gem5 teardown noise), and no
+outcome override (cache ECC, tag parity, endurance) turns it back into a
+fault outcome.
 
 The gem5 binary is a stand-in script that answers the real command line the
 controller builds; everything above it (GEM5Controller, the simulator
@@ -21,7 +23,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from fim.analysis.classifier import OutcomeClassifier
+from fim.analysis.classifier import OutcomeClassifier, outcome_statistics
 from fim.campaigns.base_campaign import BaseCampaign, FaultSpec
 from fim.core.gem5_simulator import Gem5SimulatorController
 from fim.scripts.run_campaign import CampaignRunner
@@ -145,3 +147,28 @@ def test_an_agreeing_report_is_a_fault_outcome(tmp_path, monkeypatch,
                                exit_status=exit_status)
     results = campaign._run_gem5_campaign()
     assert _classify(path, campaign, results) == ["masked"] * 2
+
+
+@pytest.mark.parametrize("evidence", [
+    {"cache_ecc_engaged": True, "cache_ecc_detected_bits": 2},
+    {"cache_ecc_engaged": True, "cache_evicted_unread": True},
+    {"cache_ecc_engaged": True, "ecc_false_correct": True},
+    {"tag_fault_engaged": True, "tag_verdict_snapshot": "tag_false_hit"},
+    {"endurance_failed": True},
+], ids=["ecc-due", "ecc-evicted-unread", "ecc-false-correct", "tag-parity",
+        "endurance"])
+def test_no_override_turns_a_rejected_row_into_a_fault_outcome(
+        tmp_path, monkeypatch, evidence):
+    """A63-36: device evidence on a rejected cache row (here a SECDED double
+    error, an unread eviction, a false correction, a tag verdict, a worn
+    cell) must not launder it into a valid outcome or the rate
+    denominator."""
+    campaign, path = _campaign(tmp_path, monkeypatch, workers=1,
+                               fault_target="cache_l1d", icount_skew=1)
+    results = campaign._run_gem5_campaign()
+    for r in results:
+        for key, value in evidence.items():
+            setattr(r, key, value)
+    outcomes = _classify(path, campaign, results)
+    assert outcomes == ["infrastructure_failure"] * 2
+    assert outcome_statistics(outcomes)["valid_total"] == 0
