@@ -167,8 +167,8 @@ def classify_copy(classify: Callable[[List[Any]], None]) -> Callable[[Any], str]
     def outcome_of(result: Any) -> str:
         if result is None:
             return "infrastructure_failure"
-        if getattr(result, "outcome", None) == "infrastructure_failure":
-            return "infrastructure_failure"
+        # A pre-classified infrastructure_failure is kept by the classify
+        # step itself (CampaignRunner._apply_classification).
         c = copy.copy(result)
         classify([c])
         return str(getattr(c, "outcome", None) or "unknown")
