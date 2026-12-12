@@ -100,6 +100,10 @@ class RepoBuildOutputs:
         spec = lc.campaign
         if spec.elf_path:
             return resolve(lc, spec.elf_path)
+        if sdk_target(lc) is None:
+            # A board image is named, never found: the SDK's files in
+            # benchmarks/<b>/build are builds for another target.
+            return None
         import glob
         from fim.utils.config import pick_benchmark_elf
         b = lc.benchmark

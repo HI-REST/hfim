@@ -76,19 +76,34 @@ class QemuSession:
     checkpoint_base_dir: str
 
 
+def _package_archs(params: Mapping[str, Any]) -> Mapping[str, Mapping[str, Any]]:
+    """The machine and CPU per arch that the pinned simulator package says
+    its build implements; {} when no package is pinned or it cannot be
+    resolved (the Simulator Install refuses that one, with the reason)."""
+    if not params.get("simulator"):
+        return {}
+    from fim import __version__
+    from fim.core.simulator_manifest import SimulatorManifestError, resolve_simulator
+    try:
+        sim = resolve_simulator(params, __version__)
+    except SimulatorManifestError:
+        return {}
+    return sim.archs if sim is not None else {}
+
+
 def qemu_session(params: Mapping[str, Any]) -> QemuSession:
     """What QEMUSimulatorController.setup launches. Its own `machine` and
     `cpu` and `memory` keys come first; otherwise they follow the chain the
     campaign and the golden run use (qemu_launch): the campaign's
-    qemu_machine / qemu_cpu / qemu_memory, the board's, then the ELF's
-    arch."""
+    qemu_machine / qemu_cpu / qemu_memory, the board's, then the pinned
+    package's entry for the ELF's arch, then the toolchain table's."""
     g = params.get
     machine, cpu, memory = g("machine"), g("cpu"), g("memory")
     if not (machine and cpu and memory):
         from fim.utils.elf_parser import detect_elf_arch
         elf = params.get("elf_path")
         _, default_machine, default_cpu = default_machine_cpu(
-            detect_elf_arch(elf) if elf else {})
+            detect_elf_arch(elf) if elf else {}, _package_archs(params))
         view = qemu_launch(params, default_machine, default_cpu)
         machine, cpu = machine or view.machine, cpu or view.cpu
         memory = memory or view.memory
