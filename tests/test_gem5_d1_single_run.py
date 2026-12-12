@@ -223,3 +223,49 @@ def test_injection_without_checkpoint_does_not_ask_for_a_restore(tmp_path):
 
     assert "--checkpoint-restore=1" not in args_for("")
     assert "--checkpoint-restore=1" in args_for(str(tmp_path / "ckpt"))
+
+
+# --- MinorCPU's fatal on an error response is the board's access fault: a hang ---
+
+_ERROR_RESPONSE = ("src/cpu/minor/execute.cc:370: fatal: Received error response "
+                   "packet for inst: 0/3681 pc: 0x40000698 (c_ld)\n")
+
+
+def _run_fatal(tmp_path, inject_config, report=True):
+    controller = GEM5Controller(gem5_binary=str(tmp_path / "gem5.opt"),
+                                inject_config=inject_config,
+                                memory_size="256MB", timeout_seconds=60)
+    out = tmp_path / "injection_0001"
+
+    def fake(self, config_script, outdir, extra_args, timeout, volume_mounts=None):
+        out.mkdir(parents=True, exist_ok=True)
+        if report:
+            (out / "injection_report.json").write_text(json.dumps(
+                {"fault_mask": "0x10", "mask_source": "explicit", "instruction_count": 10}))
+        # gem5 aborted: no stats, no state dump, no FIM_EXIT_CAUSE.
+        return (SimpleNamespace(returncode=1, stdout="FIM Injection Run: x\n",
+                                stderr=_ERROR_RESPONSE), False, 0.1)
+
+    spec = FaultSpec(target_type="cache", target_name="l1i", fault_mask=0x10,
+                     fault_model="bit_flip", instruction_count=10)
+    with patch.object(GEM5Controller, "_run_subprocess", fake):
+        return controller.run_injection(benchmark_elf="/tmp/elf", checkpoint_dir="",
+                                        fault_spec=spec, output_dir=str(out),
+                                        state_dump=True)
+
+
+def test_an_error_response_on_the_d1_board_is_a_hang(tmp_path):
+    run = _run_fatal(tmp_path, "/opt/x/fim_inject_d1.py")
+    assert run.timed_out and not run.crashed
+    assert run.error_message is None
+
+
+def test_an_error_response_before_the_fault_is_an_infrastructure_failure(tmp_path):
+    run = _run_fatal(tmp_path, "/opt/x/fim_inject_d1.py", report=False)
+    assert not run.timed_out
+    assert run.error_message and "infrastructure failure" in run.error_message
+
+
+def test_an_error_response_in_se_mode_stays_a_crash(tmp_path):
+    run = _run_fatal(tmp_path, "/opt/x/fim_inject.py")
+    assert run.crashed and not run.timed_out
