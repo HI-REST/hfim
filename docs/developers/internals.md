@@ -78,11 +78,11 @@ platforms:
 
 | Key | Value | A campaign is stopped when |
 |---|---|---|
-| `faults` | the `fault` values the platform accepts | its `fault` (every entry of `target_types`) is not listed |
-| `caches` | the cache levels the platform builds | gem5 would be asked for an L2 (from `cache_config`, the board or by default) and `l2` is not listed |
+| `faults` | the `fault` values the platform accepts | a target it can select is not listed: its `fault`, every entry of `target_types`, and `cache_<level>` for every level of `cache_level_sweep` |
+| `caches` | the cache levels the platform builds | the command line gem5 gets asks for an L2 and `l2` is not listed: the L2 of `cache_config`, the board or the default, unless `gem5_args` ends it with `--no-l2` |
 | `observable_outputs` | `true` or `false` | it states `observable_outputs` and the value is `false` |
 
-`hfim run` checks the campaign against the declaration of the pinned package before it builds anything, and the gem5 controller checks it again when the campaign starts. The declaration belongs to the package version, so a later version that supports more says so in its own manifest. HFIM knows no platform by name; a campaign that names its own `golden_config` and `inject_config` is not checked.
+`hfim run` and `hfim prepare` (which a Server runs for every campaign of a Submission) check the campaign against the declaration of the pinned package before they build anything, and the gem5 controller checks it again when the campaign starts. The declaration belongs to the package version, so a later version that supports more says so in its own manifest. HFIM knows no platform by name; a campaign that pins no package and names its own `golden_config` and `inject_config` is not checked.
 
 ### SDK build targets
 

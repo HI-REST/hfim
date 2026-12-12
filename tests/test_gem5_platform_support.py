@@ -157,3 +157,31 @@ def test_a_malformed_declaration_is_named(repo):
     sim = resolve_simulator(resolver.resolve(path), __version__)
     with pytest.raises(SimulatorManifestError, match="platforms.board.faults must be a list"):
         platform_support(sim, "board")
+
+
+def test_a_trailing_no_l2_in_gem5_args_turns_the_l2_off(repo):
+    """gem5_args come after the cache options core writes, so a --no-l2
+    there leaves gem5 without an L2: the campaign runs."""
+    assert _run_refusal(_campaign(repo, cache_config=None, gem5_args=["--no-l2"],
+                                  **REGISTER)) is None
+
+
+def test_each_level_of_an_explicit_cache_sweep_is_checked(repo):
+    refused = _run_refusal(_campaign(repo, fault="cache_l1d", observable_outputs=None,
+                                     cache_level_sweep=["l1d", "l2"]))
+    assert refused is not None and "fault cache_l2 is not supported" in refused
+
+
+def test_hfim_prepare_refuses_before_the_build(repo, monkeypatch):
+    """A Server prepares every campaign of a Submission with `hfim prepare`:
+    it stops there too, before it builds or measures a Golden."""
+    import argparse
+    from fim import cli
+    monkeypatch.setenv("HFIM_WORKSPACE", str(repo.parent / "workspace"))
+    monkeypatch.setattr(cli, "_build_local", lambda args: pytest.fail("built"))
+    monkeypatch.setattr(cli, "_golden_local", lambda args: pytest.fail("measured a Golden"))
+    monkeypatch.setattr(cli, "_prepare_campaign", lambda *a, **k: pytest.fail("prepared"))
+    rc = cli._cmd_prepare(argparse.Namespace(
+        campaign=_campaign(repo, **MEMORY), json=False, no_build=False, no_golden=False,
+        allow_stale=False))
+    assert rc == 1

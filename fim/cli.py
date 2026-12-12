@@ -1763,6 +1763,13 @@ def _cmd_prepare(args: argparse.Namespace) -> int:
             print(f"{campaign}: {e}")
             report["error"] = str(e)
             return 1
+        # What the pinned package's platform does not support stops the
+        # Preparation here, before a build or a Golden, as it stops `hfim run`.
+        refused = _platform_refusal(loaded)
+        if refused:
+            print(f"{campaign}: {refused}")
+            report["error"] = refused
+            return 1
         from fim.utils.board import harts_per_injection
         from fim.campaigns.campaign_view import campaign_spec
         report.update({"benchmark": campaign_spec(loaded).benchmark,
