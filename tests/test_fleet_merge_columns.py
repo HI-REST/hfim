@@ -114,3 +114,29 @@ def test_an_unreadable_index_keeps_its_diagnostic_in_the_merge(tmp_path, monkeyp
     stand_in = [r for r in rows if r["outcome"] == "infrastructure_failure"]
     assert len(stand_in) == 1 and stand_in[0]["error_message"]
 
+
+def test_an_all_unreadable_fleet_keeps_the_core_schema(tmp_path, monkeypatch):
+    """When no index could be read, the merged header is still the core
+    injections.csv schema, plus the stand-ins' diagnostics."""
+    from fim.analysis.consolidate import _CSV_CORE_COLUMNS
+    fleet = tmp_path / "fleet"
+    for i in (1, 2):
+        d = fleet / "injections" / str(i)
+        d.mkdir(parents=True)
+        _unreadable(d / "injections.csv", monkeypatch)
+    consolidate(str(fleet), config={"num_injections": 2})
+    header, rows = _read(fleet / "injections.csv")
+    assert set(_CSV_CORE_COLUMNS) <= set(header)
+    assert "error_message" in header
+    assert [c for c in header if c in _CSV_CORE_COLUMNS] == [
+        c for c in InjectionResult.csv_columns() if c in _CSV_CORE_COLUMNS]
+    assert [r["outcome"] for r in rows] == ["infrastructure_failure"] * 2
+
+
+def test_an_empty_fleet_writes_the_core_schema(tmp_path):
+    from fim.analysis.consolidate import _CSV_CORE_COLUMNS
+    fleet = tmp_path / "fleet"
+    (fleet / "injections").mkdir(parents=True)
+    consolidate(str(fleet), config={"num_injections": 0})
+    header, rows = _read(fleet / "injections.csv")
+    assert set(_CSV_CORE_COLUMNS) <= set(header) and rows == []
