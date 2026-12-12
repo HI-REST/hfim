@@ -139,6 +139,8 @@ With the `stop_witness` feature the plugin also says where the stop really lande
 
 HFIM launches QEMU with `-d plugin`, so the plugin's messages reach QEMU's stderr, which the run keeps. A hang cutoff counts when its file exists or when stderr carries the plugin's `HANG cutoff` line, so a file the plugin could not write does not turn the cutoff into a clean exit. A `-d` in the campaign's `qemu_args` replaces `-d plugin`, and then the file is the only witness.
 
+QEMU's stdout (the guest's console) and stderr are read by one thread each, a line at a time; a last line with no newline is kept when the reading ends. The reading does not wait for EOF: a process that inherited the pipes can hold them open long after QEMU has gone. Once QEMU is reaped, everything it wrote is already in the pipes, so the readers take what is there and stop. A run reads its final console output only after that; if a reader could not finish, the row is an `infrastructure_failure` rather than a shorter output classified as the program's.
+
 | `injection_mode` | Stop mechanism |
 |---|---|
 | `icount` (default) | plugin `target_icount` |
