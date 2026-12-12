@@ -305,9 +305,10 @@ def test_elf_pick_follows_arch_not_sort_order():
 def test_breakpoint_counts_hits_from_fim_init(register_campaign):
     c = register_campaign
     c.gdb = Mock()
-    c.gdb.set_breakpoint.side_effect = [1, 2]
+    c.gdb.set_breakpoint.side_effect = [1, 2, 3]
     c.gdb.continue_execution.return_value = "breakpoint-hit"
     c.gdb.get_pc.return_value = 0x80000100
+    c.gdb.exit_code_at.return_value = None
     c.elf_parser = Mock()
     c.elf_parser.get_symbol_address.return_value = 0x80000010
     c.qemu = Mock()
@@ -329,8 +330,11 @@ def test_breakpoint_after_checkpoint_skips_window_run(register_campaign):
     c.elf_parser.get_symbol_address.return_value = 0x80000010
     c.qemu = Mock()
     c._restored_from_checkpoint = True
+    c.gdb.exit_code_at.return_value = None
     c._execute_to_injection_point_breakpoint(0x80000100, hit_instance=3)
-    assert c.gdb.set_breakpoint.call_count == 1
+    # The target, and fim_exit (the window's end); no fim_init leg.
+    assert [k.args[0] for k in c.gdb.set_breakpoint.call_args_list] == [
+        "*0x80000100", "*0x80000010"]
 
 
 def _stack_live_campaign(tmp_path, extra):

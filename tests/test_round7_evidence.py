@@ -136,13 +136,26 @@ def test_without_the_count_a_pause_on_the_target_is_still_the_stop(stopper, tmp_
 
 # -- retries -------------------------------------------------------------------
 
-def _drive_counted(campaign, monkeypatch, outcomes):
+MISS = ("Program reached fim_exit without hitting breakpoint at 0x800000a0 "
+        "(hit 12000 does not occur in this run)")
+
+
+def _drive_counted(campaign, monkeypatch, outcomes, fired=True, tmp=None):
+    """outcomes[i] is what attempt i's arrival does (None = arrives).
+    fired: the plugin's witness records an early fire on each counted try.
+    Returns the result and, per attempt, (pc_hit, rung)."""
     started = []
+    witness = (tmp or campaign.output_dir) + "/w"
 
     def start(**kw):
-        started.append(kw.get("pc_hit"))
-        campaign._pc_trigger_path = "/tmp/t" if kw.get("pc_hit") else None
-        campaign._pc_hit_count = (K - PC_HIT_COUNT_MARGIN, K) if kw.get("pc_hit") else None
+        started.append((kw.get("pc_hit"), campaign._stop_rung))
+        on = kw.get("pc_hit") is not None
+        campaign._pc_trigger_path = "/tmp/t" if on else None
+        campaign._pc_hit_count = ((K - PC_HIT_COUNT_MARGIN if campaign._stop_rung == "counted"
+                                   else K, K) if on else None)
+        campaign._stop_witness_path = witness if on else None
+        with open(witness, "w") as fh:
+            fh.write(f"fired pc_hit {K - PC_HIT_COUNT_MARGIN}\nreleased\n" if fired else "")
 
     def to_point(instruction_count, hit_instance):
         err = outcomes[len(started) - 1]
@@ -167,26 +180,56 @@ def _drive_counted(campaign, monkeypatch, outcomes):
 
 @pytest.fixture
 def campaign(tmp_path, monkeypatch):
-    return _campaign(tmp_path, monkeypatch, _Flip)
+    c = _campaign(tmp_path, monkeypatch, _Flip)
+    os.makedirs(c.output_dir, exist_ok=True)
+    return c
 
 
 def test_a_certified_counted_stop_says_so(campaign, monkeypatch):
     result, started = _drive_counted(campaign, monkeypatch, [None])
-    assert started == [(PC, K)]
+    assert started == [((PC, K), "counted")]
     assert result.stop_path == "pc_hit_counted"
 
 
-def test_a_refused_counted_stop_runs_again_the_same_way_first(campaign, monkeypatch):
-    result, started = _drive_counted(campaign, monkeypatch, [REFUSED, REFUSED, None])
-    assert started == [(PC, K)] * 3
-    assert result.error_message is None and result.stop_path == "pc_hit_counted"
-    assert result.hit_instance == K and result.bit_position == 7
+@pytest.mark.parametrize("outcomes,rungs,path", [
+    ([None], ["counted"], "pc_hit_counted"),
+    ([REFUSED, None], ["counted", "at_k"], "pc_hit_at_k"),
+    ([MISS, None], ["counted", "at_k"], "pc_hit_at_k"),           # exit before K
+    ([REFUSED, REFUSED, None], ["counted", "at_k", "at_k"], "gdb_ignore_count"),
+    ([REFUSED, MISS, None], ["counted", "at_k", "at_k"], "gdb_ignore_count"),  # miss on the next boot
+    ([MISS, REFUSED, None], ["counted", "at_k", "at_k"], "gdb_ignore_count"),
+])
+def test_the_drawn_fault_is_the_injected_fault_on_every_path(
+        campaign, monkeypatch, outcomes, rungs, path):
+    result, started = _drive_counted(campaign, monkeypatch, outcomes)
+    assert [r for _, r in started] == rungs
+    # gdb's count runs without the plugin: no PC hit armed for it.
+    assert [p for p, _ in started] == [(PC, K)] * (len(outcomes) - (path == "gdb_ignore_count")) + (
+        [None] if path == "gdb_ignore_count" else [])
+    assert result.error_message is None and result.stop_path == path
+    assert (result.instruction_count, result.hit_instance, result.target_name,
+            result.bit_position) == (PC, K, "x31", 7)
 
 
-def test_then_on_gdbs_own_count(campaign, monkeypatch):
-    result, started = _drive_counted(campaign, monkeypatch, [REFUSED] * 3 + [None])
-    assert started == [(PC, K)] * 3 + [None]
-    assert result.stop_path == "gdb_ignore_count"
+@pytest.mark.parametrize("outcomes", [
+    [MISS, MISS, MISS],
+    [REFUSED, REFUSED, MISS],
+    [MISS, REFUSED, "Program exited (code=0) before reaching target hit 12000"],
+])
+def test_a_fault_that_cannot_be_reached_is_an_infrastructure_failure_not_a_redraw(
+        campaign, monkeypatch, outcomes):
+    with pytest.raises(CampaignExecutionError, match="^infrastructure failure"):
+        _drive_counted(campaign, monkeypatch, outcomes)
+
+
+def test_a_miss_before_any_early_fire_is_main_s_miss(campaign, monkeypatch):
+    """The program ended before the plugin fired at all (no hold yet): the
+    run is main's, and so is the miss, which draws another point."""
+    campaign.window_hits = {PC + 8: 1}
+    monkeypatch.setattr(campaign, "_select_injection_address", lambda: PC + 8)
+    result, started = _drive_counted(campaign, monkeypatch, [MISS, None], fired=False)
+    assert started[0] == ((PC, K), "counted")
+    assert started[1][0] != (PC, K)
 
 
 # -- live ----------------------------------------------------------------------
