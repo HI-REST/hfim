@@ -393,7 +393,7 @@ class Gem5SimulatorController(SimulatorController):
         at a distinct time.
 
         When random_fallback=True the C++ side
-        ignores the Python address and picks a random DRAM byte per
+        ignores the Python address and picks a random DRAM word per
         injection. Wire it through by emitting an empty target_name
         so FIMController.cc:521 sees targetName.empty() and falls
         through to the random-DRAM branch.
@@ -403,8 +403,12 @@ class Gem5SimulatorController(SimulatorController):
         lie inside them. The run's report is checked against that width
         (fim.core.injection_integrity.report_rejection).
         """
-        from fim.core.fault_models import check_fault_mask, memory_fault_width
-        check_fault_mask(faulty_value, 8 * int(size), memory_fault_width(size))
+        from fim.core.fault_models import FaultWidthError, check_fault_mask, memory_fault_width
+        try:
+            check_fault_mask(faulty_value, 8 * int(size), memory_fault_width(size))
+        except FaultWidthError as e:
+            raise FaultWidthError(
+                f"memory fault not staged (infrastructure failure): {e}") from e
         py_model = self.view.fault_model
         cpp_model = "bit_flip" if py_model == "single_bit_flip" else py_model
         target_name = "" if random_fallback else f"0x{address:x}"

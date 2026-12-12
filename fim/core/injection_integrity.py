@@ -83,7 +83,7 @@ def report_rejection(requested: Any,
 
     want_mask = int(getattr(requested, "fault_mask", 0) or 0)
     if not want_mask:
-        return None
+        return memory_write_rejection(requested, report)
     reported = _as_int(report.get("fault_mask"))
     source = report.get("mask_source")
     if reported is None:
@@ -99,6 +99,83 @@ def report_rejection(requested: Any,
             f"0x{want_mask:x} for {target}; the injected bit is not the one "
             "injections.csv documents"
         )
+    return memory_write_rejection(requested, report)
+
+
+def memory_write_rejection(requested: Any,
+                           report: Mapping[str, Any]) -> Optional[str]:
+    """Why a memory write is not the memory fault requested, or None.
+
+    Applies to a requested memory fault that names its width (fault_size,
+    the memory_access_size bytes). The report must say, in the injector's
+    own words, that it wrote those bytes at that address and that the
+    value before and after differ by exactly the fault:
+      - fault_size: the bytes the injector read and wrote. An injector
+        that does not report it predates --fault-size (hfim-sim-gem5
+        23.4.0) and may have written another width: its run cannot be
+        trusted, whatever its version string says.
+      - target: the address it wrote; the faultlist's for a targeted
+        fault, an address aligned to the access for the random fallback.
+      - original_value and faulty_value: no bit at or above the width, no
+        bit outside the mask changed, every mask bit holds the model's
+        value (fault_models.written_fault_error). A flip that changed
+        nothing is a rejection; a stuck-at whose bits already held the
+        value is not.
+    """
+    if getattr(requested, "target_type", "") != "memory":
+        return None
+    size = getattr(requested, "fault_size", None)
+    if size is None:
+        return None
+    from fim.core.fault_models import memory_fault_width, written_fault_error
+    size = int(size)
+    width = 8 * size
+    what = f"memory fault ({memory_fault_width(size)})"
+
+    got_size = _as_int(report.get("fault_size"))
+    if got_size != size:
+        stated = "states no fault_size" if got_size is None else f"fault_size {got_size}"
+        return (
+            f"{REJECTION_PREFIX}: injection_report {stated} for a {size}-byte "
+            f"{what}; the injector does not take --fault-size (hfim-sim-gem5 "
+            "23.4.0 or newer) or wrote another width"
+        )
+
+    target = str(report.get("target") or "")
+    address = None
+    if target.startswith("mem[") and target.endswith("]"):
+        address = _as_int(target[4:-1])
+    if address is None:
+        return (
+            f"{REJECTION_PREFIX}: injection_report target {target!r} names no "
+            f"memory address for the {what}"
+        )
+    want_name = str(getattr(requested, "target_name", "") or "").strip()
+    if want_name:
+        want = _as_int(want_name)
+        if want != address:
+            return (
+                f"{REJECTION_PREFIX}: injection_report wrote 0x{address:x}, the "
+                f"faultlist names {want_name} for the {what}"
+            )
+    elif address % size:
+        return (
+            f"{REJECTION_PREFIX}: injection_report wrote 0x{address:x}, which "
+            f"is not aligned to the {what}"
+        )
+
+    mask = _as_int(report.get("fault_mask"))
+    original = _as_int(report.get("original_value"))
+    written = _as_int(report.get("faulty_value"))
+    if mask is None or original is None or written is None:
+        return (
+            f"{REJECTION_PREFIX}: injection_report does not state the mask and "
+            f"the values before and after for the {what}"
+        )
+    model = str(getattr(requested, "fault_model", "") or report.get("fault_model") or "")
+    wrong = written_fault_error(model, original, written, mask, width)
+    if wrong:
+        return f"{REJECTION_PREFIX}: the {what} at 0x{address:x} was not written: {wrong}"
     return None
 
 
