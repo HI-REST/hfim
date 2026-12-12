@@ -5193,19 +5193,23 @@ class BaseCampaign(ABC):
         if _qsim.form == "docker":
             from fim.core.machine_binding import docker_image_id
             self._qemu_docker_image_id = docker_image_id(_qsim.image)
-        if "stop_witness" in features and _qsim.form == "docker":
+        # The same holds for pc_hit_count (target_pc_last=), which an older
+        # plugin would not understand.
+        checked = [f for f in ("stop_witness", "pc_hit_count") if f in features]
+        if checked and _qsim.form == "docker":
             from fim.core.machine_binding import image_plugin_features
             root = (((_qsim.raw.get("runtime") or {}).get("docker") or {})
                     .get("root") or "/opt/qemu")
             in_image = (image_plugin_features(self._qemu_docker_image_id, root)
                         if self._qemu_docker_image_id else None)
-            if in_image is None or "stop_witness" not in in_image:
-                features.discard("stop_witness")
-                self.logger.warning(
-                    "image %s does not list stop_witness in its own manifest "
-                    "(%s/manifest.yaml): its plugin is older than the package "
-                    "checkout's; rebuild the image for the witness",
-                    _qsim.image, root)
+            for feature in checked:
+                if in_image is None or feature not in in_image:
+                    features.discard(feature)
+                    self.logger.warning(
+                        "image %s does not list %s in its own manifest "
+                        "(%s/manifest.yaml): its plugin is older than the "
+                        "package checkout's; rebuild the image for it",
+                        _qsim.image, feature, root)
         return features
 
     def _qemu_launch_image(self) -> Optional[str]:
