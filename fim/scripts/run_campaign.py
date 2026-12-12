@@ -1343,9 +1343,12 @@ class CampaignRunner:
     def _save_results_txt(self, results: List) -> None:
         """Generate a human-readable results.txt with table, stats, and provenance."""
         from fim.analysis.results_txt import write_results_txt
-        ran = getattr(getattr(self, "campaign", None), "resolved_simulator", None)
+        campaign = getattr(self, "campaign", None)
+        ran = getattr(campaign, "resolved_simulator", None)
+        elf_path = getattr(campaign, "elf_path", None)
         txt_path = write_results_txt(self.output_dir, self.campaign_id, self.config, results,
-                                     self.classifier.get_statistics(results), ran)
+                                     self.classifier.get_statistics(results), ran,
+                                     elf_path=elf_path if isinstance(elf_path, str) else None)
         sampling_path = os.path.join(self.output_dir, "sampling.json")
         if getattr(getattr(self, "campaign", None), "_sampling_controller", None) is not None \
                 and os.path.isfile(sampling_path):
