@@ -1175,3 +1175,22 @@ def test_a_golden_without_the_guest_streams_decides_no_row(tmp_path, monkeypatch
             ["masked"] * 2, workers
         assert _classify(run_dir, rows, golden_output="row 1\r\nsum=42\n",
                          golden_streams=None) == ["infrastructure_failure"] * 2, workers
+
+
+def test_a_marker_is_read_within_one_stream(tmp_path, monkeypatch):
+    """The program wrote "MISMATCH\\n" to stderr, then "DMR " to stdout, in
+    the golden and in every injection: no stream holds "DMR MISMATCH", so
+    neither marker matches and the equal output is masked. The same marker
+    whole on stderr is the guest's own report."""
+    for marker in ("detection_string", "crash_patterns"):
+        extra = {marker: "DMR MISMATCH" if marker == "detection_string" else ["DMR MISMATCH"]}
+        whole = "detected" if marker == "detection_string" else "crash"
+        for workers in (1, 2):
+            split, *_ = _se(tmp_path, monkeypatch, f"split{marker}{workers}", workers,
+                            "DMR ", "DMR ", extra=extra, golden_stderr="MISMATCH\n",
+                            guest_stderr="MISMATCH\n")
+            assert split == ["masked"] * 2, (marker, workers)
+            own, *_ = _se(tmp_path, monkeypatch, f"own{marker}{workers}", workers,
+                          "answer=42\n", "answer=42\n", extra=extra,
+                          guest_stderr="DMR MISMATCH\n")
+            assert own == [whole] * 2, (marker, workers)

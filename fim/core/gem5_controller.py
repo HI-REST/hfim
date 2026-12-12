@@ -117,9 +117,11 @@ from fim.core.machine_binding import gem5_machine  # noqa: E402
 class GuestOutput(NamedTuple):
     """The guest's output of a run (GEM5Controller.guest_output).
 
-    text: decoded for display and for the guest's markers (detection_string,
-    crash_patterns); "" when the run has no guest stream, so host text never
-    stands in for the guest's. comparable: True for the guest's own stream,
+    text: the streams decoded and joined, for display, and for the guest's
+    markers (detection_string, crash_patterns) only when there are no
+    streams (the classifier searches each stream on its own); "" when the
+    run has no guest stream, so host text never stands in for the guest's.
+    comparable: True for the guest's own stream,
     False when the run has none where the package writes one, None for an
     SE package that writes the program into gem5's console. streams: the
     bytes of each guest stream as written (simout; or stdout, stderr), the

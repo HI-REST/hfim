@@ -241,6 +241,17 @@ GOLDEN_STREAMS_MISMATCH = (
     "measure the golden again")
 
 
+def _guest_texts(output: str, output_streams: Optional[Sequence[bytes]]) -> List[str]:
+    """Where the guest's markers (detection_string, crash_patterns) are
+    searched: each guest output stream on its own when the run has them, so
+    a marker never spans the end of one stream and the start of the next
+    (the joined text puts stdout before stderr, whatever order the program
+    wrote them in); else the output text."""
+    if output_streams is None:
+        return [output] if output else []
+    return [s.decode("utf-8", errors="replace") for s in output_streams]
+
+
 def looks_like_simulator_abort(output: str) -> bool:
     """Return True iff `output` contains a known simulator-abort
     signature. Used by classify() to disambiguate
@@ -643,7 +654,8 @@ class OutcomeClassifier:
         Classification follows strict priority order:
         1. TIMEOUT: timed_out flag is True
         2. CRASH: exit_code > 1 OR (crashed flag is True OR error_message present)
-        3. DETECTED: exit_code == 1 OR detection_string found in output
+        3. DETECTED: exit_code == 1 OR detection_string found in output (in
+           one of output_streams, each on its own, when the run has them)
         4. SDC vs MASKED: Determined by state comparison or output comparison
            - If state_comparator is configured AND observed_state provided:
              * MASKED: observed_state matches golden state (regardless of UART)
@@ -721,8 +733,9 @@ class OutcomeClassifier:
 
         # Priority 1: the guest printed its own crash report. A halted OS
         # then runs into the timeout, so this comes before it.
-        if self.crash_patterns and output and any(
-                p in output for p in self.crash_patterns):
+        texts = _guest_texts(output, output_streams)
+        if self.crash_patterns and any(
+                p in t for t in texts for p in self.crash_patterns):
             return Outcome.CRASH
 
         # Priority 2: TIMEOUT
@@ -748,7 +761,7 @@ class OutcomeClassifier:
         # Check exit_code == 1 (benchmark detected error) or detection string in output
         if exit_code == 1:
             return Outcome.DETECTED
-        if self.detection_string and self.detection_string in output:
+        if self.detection_string and any(self.detection_string in t for t in texts):
             return Outcome.DETECTED
 
         # Priority 4 & 5: SDC vs MASKED
