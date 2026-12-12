@@ -1029,21 +1029,24 @@ class GEM5Controller:
         stats_file = os.path.join(output_dir, "stats.txt")
         stats = self.parse_stats(stats_file)
 
-        # gem5 SE-mode prints to the launching shell's stdout/stderr, not to
-        # m5out/simout (which only exists for FS mode with a console redirect).
-        # Use captured subprocess output when the file is empty, so completion
-        # detection ("Exiting @ tick") works for our SE-mode runs.
+        # The output compared with the golden's is read as run_golden reads
+        # it: the guest's own stream in simout (a full-system platform's
+        # UART, empty when the image printed nothing), never gem5's console.
+        # The console carries gem5's banner, the config script's lines and
+        # its diagnostics, which differ run to run; on the SE route, whose
+        # scripts write no simout, the guest's console text is mixed into
+        # it, so neither run has a compared output and the observable
+        # variables decide.
         simout = self.get_uart_output(output_dir)
-        if not simout and result is not None:
-            simout = (result.stdout or "") + (result.stderr or "")
-        # The config script's own record (a FIM_EXIT_CAUSE line on gem5's
-        # stdout) outranks anything in the image's output: a full-system
-        # image writes its UART to simout, and text there (a "fatal:" log
-        # line, a FIM_EXIT_CAUSE of its own) must not hide the limit or
-        # the stop the simulator reported.
+        console = ((result.stdout or "") + (result.stderr or "")) if result else ""
+        # How the run ended is the simulator's record, on gem5's console:
+        # the config script's FIM_EXIT_CAUSE line first, else gem5's own exit
+        # line or abort. Text in the image's output (a "fatal:" log line, a
+        # FIM_EXIT_CAUSE of its own) must not hide the limit or the stop
+        # the simulator reported.
         exit_cause = self.explicit_exit_cause(result.stdout or "") if result else None
         if exit_cause is None:
-            exit_cause = self.get_exit_cause(simout)
+            exit_cause = self.get_exit_cause(console)
 
         # Merge injection report into stats if available
         report = self._read_injection_report(injection_report)

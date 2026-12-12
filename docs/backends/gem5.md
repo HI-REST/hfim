@@ -27,7 +27,7 @@ flowchart LR
   ctrl -- "fault and observable values" --> out
 ```
 
-The FIM controller counts committed instructions and fires at the drawn count. Each arrow into a structure is labelled with the `fault` values that reach it. At `fim_exit` the controller writes the observable variables to `state_dump.json`, each one whole, at the size its symbol has in the ELF's symbol table; the classifier compares them with the golden run.
+The FIM controller counts committed instructions and fires at the drawn count. Each arrow into a structure is labelled with the `fault` values that reach it. At `fim_exit` the controller writes the observable variables to `state_dump.json`, each one whole, at the size its symbol has in the ELF's symbol table; the classifier compares them with the golden run. On SE the program's console text reaches only gem5's own console, between gem5's banner, the config script's lines and gem5's diagnostics, which differ from run to run, so it is not the compared output: an SE campaign is judged by its observable variables.
 
 ## Setup
 
@@ -136,7 +136,7 @@ fault_model: single_bit_flip
 num_injections: 2000
 ```
 
-The output the classifier compares is the UART text of the image, without the dropped columns. The machine is the board's, as for SE: the Nezha C906 board gives MinorCPU at 1 GHz, a 32 kB 2-way L1I, a 32 kB 4-way L1D and no L2.
+The output the classifier compares is the UART text of the image, without the dropped columns, read the same way for the golden run and every injection; an image that prints nothing has an empty output in both. gem5's own console is never part of it. The machine is the board's, as for SE: the Nezha C906 board gives MinorCPU at 1 GHz, a 32 kB 2-way L1I, a 32 kB 4-way L1D and no L2.
 
 ## Parameters
 
