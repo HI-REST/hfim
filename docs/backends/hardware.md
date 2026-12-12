@@ -135,7 +135,7 @@ Same files as [QEMU](qemu.md#results). In `results.txt` the `PROVENANCE` block n
 hardware: the board, through the probe hfim-probe-openocd@0.12.0
 ```
 
-The golden run is `golden_repeats` runs of the program. It records the window from `fim_init` to `fim_exit` and, in `breakpoint` mode, how often each hart reaches the breakpoint. The golden run is measured again when the probe package (its manifest or the server program it starts) or the content of the board's `hardware.probe.config` file changes. A probe server started by hand is outside HFIM's view, so only the probe configuration file identifies it. No QEMU binary enters a hardware golden run's key.
+The golden run is `golden_repeats` runs of the program. It records the window from `fim_init` to `fim_exit` and, in `breakpoint` mode, how often each hart reaches the breakpoint. The golden run is measured again when the probe package (its manifest or the server program it starts, found on the `PATH` its manifest gives the launch) or the content of the board's `hardware.probe.config` file changes. With `hardware.probe.managed: false` the probe server is started outside HFIM: no probe package enters the key, even one the template pins, and only the probe configuration file identifies the setup. With `managed: true` and no `probe:` package the campaign is refused. No QEMU binary enters a hardware golden run's key.
 
 ## Limitations
 
