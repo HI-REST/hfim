@@ -1263,7 +1263,10 @@ class BaseCampaign(ABC):
                 snapshot_mode=snapshot_mode,
                 plugin_path=plugin_path,
                 plugin_args=plugin_args,
-                docker_image=self._qemu_docker_image,
+                # The image ID the plugin's features were read from, so
+                # the image that runs is the one that was asked; the tag
+                # stays in resolved_simulator for provenance.
+                docker_image=self._qemu_launch_image(),
                 docker_env=self._qemu_docker_env,
                 **self._qemu_view.controller_kwargs(),
             )
@@ -1286,7 +1289,7 @@ class BaseCampaign(ABC):
                 # Same package, same form: under docker the gdb that runs
                 # is the image's own, so a campaign needs nothing installed
                 # on this host either.
-                docker_image=self._qemu_docker_image,
+                docker_image=self._qemu_launch_image(),
                 docker_mounts=[self.elf_path],
             )
 
@@ -5026,13 +5029,23 @@ class BaseCampaign(ABC):
         has it: the image's own manifest says what its plugin is, and a
         prebuilt image can carry an older plugin than the package checkout
         lists. An image whose manifest cannot be read is not trusted with
-        it; the stops then go unverified as before (warned at setup)."""
+        it; the stops then go unverified as before (warned at setup).
+
+        The image is asked by its ID, resolved from the tag now, and the
+        campaign launches that same ID (_qemu_docker_image_id): a tag moved
+        to another image while the process runs is read again, and the
+        image that runs is the one that was asked."""
         features = set(_qsim.raw.get("plugin_features") or [])
+        self._qemu_docker_image_id = None
+        if _qsim.form == "docker":
+            from fim.core.machine_binding import docker_image_id
+            self._qemu_docker_image_id = docker_image_id(_qsim.image)
         if "stop_witness" in features and _qsim.form == "docker":
             from fim.core.machine_binding import image_plugin_features
             root = (((_qsim.raw.get("runtime") or {}).get("docker") or {})
                     .get("root") or "/opt/qemu")
-            in_image = image_plugin_features(_qsim.image, root)
+            in_image = (image_plugin_features(self._qemu_docker_image_id, root)
+                        if self._qemu_docker_image_id else None)
             if in_image is None or "stop_witness" not in in_image:
                 features.discard("stop_witness")
                 self.logger.warning(
@@ -5041,6 +5054,13 @@ class BaseCampaign(ABC):
                     "checkout's; rebuild the image for the witness",
                     _qsim.image, root)
         return features
+
+    def _qemu_launch_image(self) -> Optional[str]:
+        """The docker image QEMU and GDB run in: the ID its features were
+        read from when it resolved, else the configured name."""
+        if not self._qemu_docker_image:
+            return self._qemu_docker_image
+        return getattr(self, "_qemu_docker_image_id", None) or self._qemu_docker_image
 
     def _stop_witness_arg(self, trigger_path: str) -> str:
         """The plugin argument that asks for a stop witness, when the

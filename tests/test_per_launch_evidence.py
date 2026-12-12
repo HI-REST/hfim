@@ -230,15 +230,26 @@ def test_a_late_ack_and_a_rejected_resume_is_an_infrastructure_failure(campaign)
 # ---- S2: the stop witness only for an image whose plugin has it ------------
 
 FAKE_DOCKER = """#!/bin/sh
-# image inspect <img>: known when $FAKE_IMAGES/<img> exists.
-# run --rm --entrypoint cat <img> <path>: prints $FAKE_IMAGES/<img>.
+# Images: $FAKE_IMAGES/tags/<tag> holds the ID the tag names now, and
+# $FAKE_IMAGES/ids/<id> the manifest that image carries.
+# image inspect [--format {{.Id}}] <tag|id>: known when it resolves.
+# run --rm --entrypoint cat <tag|id> <path>: prints that image's manifest.
+resolve() {
+  if [ -f "$FAKE_IMAGES/tags/$1" ]; then cat "$FAKE_IMAGES/tags/$1"
+  elif [ -f "$FAKE_IMAGES/ids/$1" ]; then echo "$1"
+  else return 1; fi
+}
 case "$1 $2" in
-  "image inspect") [ -f "$FAKE_IMAGES/$3" ] ; exit $? ;;
+  "image inspect")
+    eval img=\\${$#}
+    id=$(resolve "$img") || exit 1
+    [ "$3" = --format ] && echo "$id"
+    exit 0 ;;
 esac
 if [ "$1" = run ]; then
-  img="$5"
-  [ -f "$FAKE_IMAGES/$img" ] && cat "$FAKE_IMAGES/$img" && exit 0
-  exit 1
+  id=$(resolve "$5") || exit 1
+  cat "$FAKE_IMAGES/ids/$id"
+  exit 0
 fi
 exit 2
 """
@@ -249,16 +260,27 @@ NEW_IMAGE_MANIFEST = OLD_IMAGE_MANIFEST + "  - stop_witness\n"
 
 @pytest.fixture
 def fake_docker(tmp_path, monkeypatch):
+    """tag(name, manifest) points a tag at an image carrying manifest
+    (its ID derived from the manifest), as `docker build -t` would."""
+    import hashlib
     from fim.core import machine_binding
     bin_dir, images = tmp_path / "bin", tmp_path / "images"
     bin_dir.mkdir()
-    images.mkdir()
+    (images / "tags").mkdir(parents=True)
+    (images / "ids").mkdir()
     (bin_dir / "docker").write_text(FAKE_DOCKER)
     (bin_dir / "docker").chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("FAKE_IMAGES", str(images))
+
+    def tag(name, manifest):
+        image_id = "sha256:" + hashlib.sha256(manifest.encode()).hexdigest()
+        (images / "ids" / image_id).write_text(manifest)
+        (images / "tags" / name).write_text(image_id + "\n")
+        return image_id
+
     machine_binding.image_plugin_features.cache_clear()
-    yield images
+    yield tag
     machine_binding.image_plugin_features.cache_clear()
 
 
@@ -274,16 +296,35 @@ def test_an_image_with_the_older_plugin_is_not_asked_for_a_witness(campaign, fak
     """The pinned prebuilt image carries the older plugin and its own
     manifest does not list stop_witness: asking it for a witness that it
     ignores turned every good stop into an infrastructure failure."""
-    (fake_docker / "hfim-sim-qemu:9.2.4").write_text(OLD_IMAGE_MANIFEST)
+    fake_docker("hfim-sim-qemu:9.2.4", OLD_IMAGE_MANIFEST)
     features = campaign._package_plugin_features(_package("hfim-sim-qemu:9.2.4"))
     assert "stop_witness" not in features
     assert "pc_hit_trigger" in features
 
 
 def test_an_image_built_with_the_witness_plugin_is_asked_for_one(campaign, fake_docker):
-    (fake_docker / "hfim-sim-qemu:9.2.4").write_text(NEW_IMAGE_MANIFEST)
+    fake_docker("hfim-sim-qemu:9.2.4", NEW_IMAGE_MANIFEST)
     assert "stop_witness" in campaign._package_plugin_features(_package("hfim-sim-qemu:9.2.4"))
 
 
 def test_an_image_that_is_not_here_is_not_trusted_with_the_witness(campaign, fake_docker):
     assert "stop_witness" not in campaign._package_plugin_features(_package("absent:1"))
+
+
+def test_a_tag_moved_to_another_image_is_read_again(campaign, fake_docker):
+    """The answer was cached by tag for the whole process: a tag rebuilt
+    onto an image without the witness plugin was still asked for one."""
+    fake_docker("hfim-sim-qemu:9.2.4", NEW_IMAGE_MANIFEST)
+    assert "stop_witness" in campaign._package_plugin_features(_package("hfim-sim-qemu:9.2.4"))
+    fake_docker("hfim-sim-qemu:9.2.4", OLD_IMAGE_MANIFEST)
+    assert "stop_witness" not in campaign._package_plugin_features(_package("hfim-sim-qemu:9.2.4"))
+
+
+def test_the_campaign_launches_the_image_it_asked(campaign, fake_docker):
+    """QEMU and GDB run the image ID the features were read from, so a tag
+    moved between the question and the launch cannot swap the plugin."""
+    asked = fake_docker("hfim-sim-qemu:9.2.4", NEW_IMAGE_MANIFEST)
+    campaign._package_plugin_features(_package("hfim-sim-qemu:9.2.4"))
+    campaign._qemu_docker_image = "hfim-sim-qemu:9.2.4"
+    fake_docker("hfim-sim-qemu:9.2.4", OLD_IMAGE_MANIFEST)
+    assert campaign._qemu_launch_image() == asked
