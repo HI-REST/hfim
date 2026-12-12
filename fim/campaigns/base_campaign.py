@@ -5082,13 +5082,14 @@ class BaseCampaign(ABC):
         "released" when the campaign released its hold in time or "expired"
         when the hold ran out (the vCPU ran on), and "overshot <n>" when an
         instruction after the one that fired started before the pause took
-        effect. A stop is good only on fired + released with neither of the
+        effect ("overshot pc_hit <n>" when the vCPU a PC-hit fired on reached
+        the PC again). A stop is good only on fired + released with neither of the
         others: a missing record, a missing file or a record the plugin
         says it could not write is an unverified stop, never a good one.
         With precise stops off for this run (the HFIM_NO_ONE_INSN_PER_TB
         escape hatch, or a pre-armed switch) a stop at the end of its block
-        is the documented trade and is only logged; an expired hold is
-        refused either way. A plugin without the feature gets no witness
+        is the documented trade and is only logged; an expired hold and a
+        repeat PC hit are refused either way. A plugin without the feature gets no witness
         and its stops are taken as before."""
         path = getattr(self, '_stop_witness_path', None)
         if not path:
@@ -5123,6 +5124,13 @@ class BaseCampaign(ABC):
         if overshot is None:
             return
         at = overshot[-1] if len(overshot) > 1 else "?"
+        if len(overshot) > 2 and overshot[1] == "pc_hit":
+            # The vCPU the PC-hit fired on reached the PC again: the pause
+            # came after the hit, not at a block end, whatever the
+            # precision setting.
+            raise CampaignExecutionError(
+                f"infrastructure failure: stop off target at {what}: the "
+                f"target PC was hit again (hit {at}) before the pause took effect")
         precise = getattr(self.qemu, "_icount_targeted", None)
         if callable(precise) and precise() is True:
             raise CampaignExecutionError(

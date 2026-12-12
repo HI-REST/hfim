@@ -119,6 +119,19 @@ def test_an_overshoot_without_precise_stops_is_the_documented_trade(campaign, tm
     _stop(campaign, tmp_path, GOOD + ["overshot 107"], precise=False)
 
 
+def test_a_repeat_pc_hit_is_refused_without_precise_stops(campaign, tmp_path):
+    """A QMP stop that came late: the PC-hit witness said fired + released
+    while the vCPU ran on through millions of instructions. The plugin
+    records the fired vCPU's next hit of the PC; that is never a block-end
+    trade, so it is refused whatever the precision setting."""
+    for precise in (True, False):
+        with pytest.raises(CampaignExecutionError) as exc:
+            _stop(campaign, tmp_path, ["fired pc_hit 12000", "released",
+                                       "overshot pc_hit 12001"], precise=precise)
+        assert "infrastructure failure: stop off target" in str(exc.value)
+        assert "12001" in str(exc.value)
+
+
 def test_a_missing_witness_is_not_a_good_stop(campaign, tmp_path):
     # The plugin could not record (the judge's unwritable directory): no
     # witness at all must not read as a stop on the fired instruction.
