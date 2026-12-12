@@ -783,6 +783,13 @@ ROOTED_SETTINGS: FrozenSet[str] = PATH_SETTINGS | frozenset({
     "output_dir", "golden_dir", "checkpoint_dir", "dramsim3_ini", "nvmain_config",
     "gem5_binary", "inject_config", "golden_config", "gdb_path",
     "mcpat_template", "mcpat_binary", "mcpat_translator"})
+# Of those, the files a run reads as configuration (a memory model's config,
+# a gem5 script, a McPAT template). Their Record holds the file's content
+# when the file exists, so an edit in place changes the key and the same
+# bytes at another path do not; a value naming no file stays a value.
+CONTENT_FILE_SETTINGS: FrozenSet[str] = frozenset({
+    "dramsim3_ini", "nvmain_config", "golden_config", "inject_config",
+    "mcpat_template", "mcpat_translator"})
 # Of those, the ones that name a program: a bare name is looked up on PATH.
 EXECUTABLE_SETTINGS: FrozenSet[str] = frozenset({"qemu_path", "gdb_path", "gem5_binary",
                                                 "mcpat_binary"})

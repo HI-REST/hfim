@@ -282,6 +282,8 @@ Every campaign key belongs to one group (`fim/core/artifacts/classification.py`)
 | `injection_plan` | the campaign result only | `seed`, `num_injections`, `fault`, `target_registers`, `fault_model` |
 | `neutral` | nothing; listed in provenance | `campaign_label`, `num_workers`, `gdb_port`, `log_level` |
 
+The `execution_setup` keys that name a configuration file the run reads (`dramsim3_ini`, `nvmain_config`, `golden_config`, `inject_config`, `mcpat_template`, `mcpat_translator`) enter the Golden Record by the file's content when the file exists: editing the file asks for a new golden run, and the same file at another path does not. A file inside the campaign repository also travels with a server Snapshot. A value that names no file is fingerprinted as written.
+
 A key outside the table counts as `execution_setup`, so an unclassified key measures the golden run again. `tests/artifacts/test_classification.py` fails on any accepted key without an entry.
 
 A golden directory is `golden/<benchmark>/<record key>/`. It is written into a temporary directory, its `input-record.json` is written last, and the directory is renamed into place. A published golden is never rewritten. A checkpoint lives in `golden/<benchmark>/<golden key>/checkpoints/<key>/` and a stack envelope in `golden/<benchmark>/<golden key>/envelopes/<key>/`. The envelope is a child of the Golden, not part of its key: every campaign of one binary and execution setup, `.stack-live` or not, binds the same Golden, which `hfim sampling combine` requires.

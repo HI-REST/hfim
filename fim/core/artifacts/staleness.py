@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
 
 from fim.core.configuration.groups import grouped
 
-from .classification import PATH_SETTINGS, Group, classify
+from .classification import CONTENT_FILE_SETTINGS, PATH_SETTINGS, Group, classify
 from .hashing import ContentHasher
 from .inputs import (ENVIRONMENT_INPUTS, BoardDescription, BuildOutputs, BuildRefused,
                      ConfigLoader, Environment, LoadedCampaign, ProgramInputs,
@@ -176,6 +176,14 @@ class PreparationPlan:
         }
 
 
+def _inside(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(Path(root).resolve())
+        return True
+    except ValueError:
+        return False
+
+
 class _Collector:
     """Fingerprints for one Record, and the repository files they read."""
 
@@ -256,7 +264,18 @@ class StalenessService:
         for key, value, group in grouped(lc.config):
             if (value is not None and key not in PATH_SETTINGS
                     and group is Group.EXECUTION_SETUP):
-                c.add("execution_setup", key, setting_value(value))
+                path = (self._path(lc, value)
+                        if key in CONTENT_FILE_SETTINGS and isinstance(value, str) else None)
+                if path is not None and path.is_file():
+                    # A file in the repository is an Input file a
+                    # Snapshot carries; one elsewhere (an install) is
+                    # fingerprinted without being carried.
+                    if _inside(path, lc.root):
+                        c.file("execution_setup", key, path)
+                    else:
+                        c.add("execution_setup", key, self.hasher.hash_file(path))
+                else:
+                    c.add("execution_setup", key, setting_value(value))
         for prop, value in self.board.properties(lc).items():
             if classify(prop, "board") is Group.EXECUTION_SETUP:
                 c.add("board", prop, setting_value(value))

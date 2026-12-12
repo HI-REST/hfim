@@ -33,6 +33,9 @@ CONFIG_CLASSIFICATION: Dict[str, Group] = _schema.CONFIG_CLASSIFICATION
 # never the path string, so the Record Key does not depend on where the
 # repository or the install lives.
 PATH_SETTINGS = _schema.PATH_SETTINGS
+# Settings naming a configuration file the run reads: by content when it
+# exists (staleness._golden).
+CONTENT_FILE_SETTINGS = _schema.CONTENT_FILE_SETTINGS
 
 # Board Description properties, by dotted path, that hfim reads
 # (fim/utils/board.py). Descriptive sections the core does not read are
