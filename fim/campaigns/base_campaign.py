@@ -2172,8 +2172,10 @@ class BaseCampaign(ABC):
             if attempt > 1 or self.run_context.fresh_ports_per_launch:
                 self._take_fresh_ports()
             try:
+                # start() returns once this launch's QMP answers, so no
+                # settling wait follows; a QEMU that died in between is
+                # caught here.
                 self.qemu.start()
-                time.sleep(0.5)  # Allow QEMU to initialize
                 exited, code = self.qemu.get_exit_status()
                 if exited:
                     raise RuntimeError(
@@ -3383,16 +3385,9 @@ class BaseCampaign(ABC):
             timed_out = True
             result.hang_cutoff = True
 
-        result.uart_output = uart_output
         result.exit_code = exit_code
         result.timed_out = timed_out
         self._flag_qemu_self_exit(result)
-
-        # Write output.txt after execution
-        try:
-            self.injection_file_writer.write_output(injection_id, uart_output)
-        except InjectionFileWriterError as e:
-            self.logger.warning(f"Failed to write output.txt for injection {injection_id}: {e}")
 
         # Capture ObservableState fallback (if breakpoint approach didn't capture it)
         if result.observed_state is None and not timed_out and not result.error_message:
@@ -3402,8 +3397,19 @@ class BaseCampaign(ABC):
                 # NOTE: state.json is NOT written here.
                 # It will be written after classification, only for SDC outcomes.
 
-        # Cleanup after injection (QEMU may have already exited via fim_exit)
+        # Cleanup after injection (QEMU may have already exited via fim_exit).
+        # The final output is read after it: stopping QEMU lets its readers
+        # reach EOF, so the output holds everything the guest printed, with
+        # no fixed wait for the reader to catch up.
         self._cleanup_injection()
+        uart_output = self._final_uart_output(uart_output)
+        result.uart_output = uart_output
+
+        # Write output.txt after execution
+        try:
+            self.injection_file_writer.write_output(injection_id, uart_output)
+        except InjectionFileWriterError as e:
+            self.logger.warning(f"Failed to write output.txt for injection {injection_id}: {e}")
 
         # Record execution time
         result.execution_time = time.time() - start_time
@@ -3738,16 +3744,9 @@ class BaseCampaign(ABC):
             timed_out = True
             result.hang_cutoff = True
 
-        result.uart_output = uart_output
         result.exit_code = exit_code
         result.timed_out = timed_out
         self._flag_qemu_self_exit(result)
-
-        # Write output.txt after execution
-        try:
-            self.injection_file_writer.write_output(injection_id, uart_output)
-        except InjectionFileWriterError as e:
-            self.logger.warning(f"Failed to write output.txt for injection {injection_id}: {e}")
 
         # Capture ObservableState fallback (if breakpoint approach didn't capture it)
         if result.observed_state is None and not timed_out and not result.error_message:
@@ -3757,8 +3756,19 @@ class BaseCampaign(ABC):
                 # NOTE: state.json is NOT written here.
                 # It will be written after classification, only for SDC outcomes.
 
-        # Cleanup after injection (QEMU may have already exited via fim_exit)
+        # Cleanup after injection (QEMU may have already exited via fim_exit).
+        # The final output is read after it: stopping QEMU lets its readers
+        # reach EOF, so the output holds everything the guest printed, with
+        # no fixed wait for the reader to catch up.
         self._cleanup_injection()
+        uart_output = self._final_uart_output(uart_output)
+        result.uart_output = uart_output
+
+        # Write output.txt after execution
+        try:
+            self.injection_file_writer.write_output(injection_id, uart_output)
+        except InjectionFileWriterError as e:
+            self.logger.warning(f"Failed to write output.txt for injection {injection_id}: {e}")
 
         # Record execution time
         result.execution_time = time.time() - start_time
@@ -3769,6 +3779,20 @@ class BaseCampaign(ABC):
         )
 
         return result
+
+    def _final_uart_output(self, uart_output: str) -> str:
+        """The run's whole console output, read once QEMU has stopped.
+
+        get_uart_output() always returns the whole boot's buffer; after the
+        stop that buffer is complete. Without a controller, the output
+        already read stands."""
+        if not self.qemu:
+            return uart_output
+        try:
+            return self.qemu.get_uart_output(wait_time=0)
+        except Exception as e:
+            self.logger.warning(f"Could not read the final console output: {e}")
+            return uart_output
 
     def _create_error_result(self, injection_id: int, error_msg: str, outcome: str = "error") -> InjectionResult:
         """
@@ -5055,6 +5079,9 @@ class BaseCampaign(ABC):
         Raises:
             CampaignExecutionError: If execution fails unexpectedly.
         """
+        # The output returned here is what the run has printed so far, read
+        # without waiting: the injection reads the final output again after
+        # QEMU has stopped, through EOF (_final_uart_output).
         timeout = self._timeout_s()
         crash_patterns = list(self.classification.crash_patterns or ())
         self._ended_by_crash_report = False
@@ -5070,11 +5097,11 @@ class BaseCampaign(ABC):
             # output, so stop here instead of waiting out the timeout.
             if stop_reason == "crash-reported":
                 self._ended_by_crash_report = True
-                return (self.qemu.get_uart_output(), None, False)
+                return (self.qemu.get_uart_output(wait_time=0), None, False)
 
             # UART pattern detected: CPU is paused, caller should capture state
             if stop_reason == "uart-pattern-detected":
-                uart_output = self.qemu.get_uart_output()
+                uart_output = self.qemu.get_uart_output(wait_time=0)
                 return (uart_output, None, False)
 
             # Check for QEMU exit (fim_exit() was called)
@@ -5082,11 +5109,11 @@ class BaseCampaign(ABC):
                 exited, exit_code = self.qemu.get_exit_status()
                 if exited:
                     # Get UART output before QEMU cleanup
-                    uart_output = self.qemu.get_uart_output()
+                    uart_output = self.qemu.get_uart_output(wait_time=0)
                     return (uart_output, exit_code, False)
 
             # Normal GDB-based exit
-            uart_output = self.qemu.get_uart_output()
+            uart_output = self.qemu.get_uart_output(wait_time=0)
 
             # Check if QEMU exited even if GDB didn't report it
             exited, exit_code = self.qemu.get_exit_status()
@@ -5098,14 +5125,14 @@ class BaseCampaign(ABC):
             # Check if it's a timeout
             if "Timeout" in error_str:
                 # Try to get whatever output we have
-                uart_output = self.qemu.get_uart_output() if self.qemu else ""
+                uart_output = self.qemu.get_uart_output(wait_time=0) if self.qemu else ""
                 return (uart_output, None, True)
 
             # Check if QEMU exited (might have happened during GDB timeout)
             if self.qemu:
                 exited, exit_code = self.qemu.get_exit_status()
                 if exited:
-                    uart_output = self.qemu.get_uart_output()
+                    uart_output = self.qemu.get_uart_output(wait_time=0)
                     return (uart_output, exit_code, False)
 
             raise CampaignExecutionError(f"Execution failed: {e}")
