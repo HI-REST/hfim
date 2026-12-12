@@ -2370,141 +2370,7 @@ class BaseCampaign(ABC):
                         sim, injection_id, fault_spec,
                     )
                 else:
-                    # Stage the fault on the sim controller
-                    if fault_target in (
-                        # Ultra Injector tier-3 targets. The
-                        # C++ side dispatches on --fault-type= directly
-                        # so we just pass the type through verbatim.
-                        # cache_tag_parity rides the same path.
-                        # ruby_* coherence targets reach
-                        # FIMController::injectRubyControllerFault via the
-                        # same verbatim pass-through; the gem5 controller
-                        # picks fim_inject_ruby.py at setup() time when
-                        # the binary is the MESI_Two_Level build.
-                        "cache_tag", "cache_tag_parity",
-                        "coherence", "branch_pred", "tlb",
-                        "phys_reg", "rename_map", "rob", "lsq", "dram",
-                        "ruby_mshr", "ruby_tbe",
-                        "ruby_directory", "ruby_message_buffer",
-                        "nvm_tags", # NVM-resident tag store
-                    ):
-                        # Without fault_mask in this dict the launcher emits
-                        # --fault-mask=0, and the C++ mask-0 fallback draws
-                        # from gem5's default-seeded global RNG, i.e. the SAME
-                        # bit every fresh subprocess, while injections.csv
-                        # reports the faultlist's varied bit_positions.
-                        # Pass the real mask to every target whose C++
-                        # injector consumes faultMask as a bit mask. The sim
-                        # layer folds ruby_* masks to the byte domain; the
-                        # others take the faultlist's domain unchanged
-                        # (phys_reg/lsq are 64-bit; cache_tag* draw from the
-                        # bit_width<=8 cap above, inside any tag width).
-                        #
-                        # Deliberately NOT in the set: rob / rename_map /
-                        # coherence / branch_pred / tlb ignore faultMask
-                        # entirely; dram has its own error-model draw,
-                        # seeded per injection (dram_seed); nvm_tags
-                        # uses the mask's LSB as a MODE selector (arm-drop
-                        # vs statistical), so the faultlist's
-                        # bit_position must not drive it - it takes the
-                        # config's explicit fault_mask when present.
-                        _ultra_params = {
-                            'fault_model': self.campaign_spec.fault_model or 'bit_flip',
-                            'instruction_count': fault_spec.instruction_count,
-                        }
-                        if fault_target in MASK_CONSUMING_ULTRA_TARGETS:
-                            _ultra_params['fault_mask'] = fault_spec.fault_mask
-                        elif fault_target == 'nvm_tags' and self.campaign_spec.fault_mask is not None:
-                            _ultra_params['fault_mask'] = int(self.campaign_spec.fault_mask)
-                        if fault_target == 'dram':
-                            _ultra_params['dram_seed'] = _dram_seed(
-                                self.campaign_spec.seed or 0, injection_id)
-                        sim.inject_ultra_fault(fault_target, _ultra_params)
-                    elif (fault_target.startswith('cache_') or
-                          fault_target.startswith('ecc_parity_')):
-                        # When cache_level_sweep is set, each
-                        # faultspec's target_name carries its level (per
-                        # CacheCampaign._select_injection_target). Use that
-                        # over fault_target's static value.
-                        # ecc_parity_* dispatches identically;
-                        # fim_inject.py + base_campaign FaultSpec ctor
-                        # rewrite the type and set check_bit_fault=true on
-                        # the FIMController C++ Param.
-                        spec_level = getattr(fault_spec, 'target_name', None)
-                        if spec_level and spec_level in ('l1d', 'l1i', 'l2'):
-                            cache_level = spec_level
-                        else:
-                            # Strip whichever prefix matched.
-                            cache_level = fault_target.split('_')[-1]
-                        # Translate Python's single_bit_flip
-                        # to the C++ enum name bit_flip. Without this the
-                        # gem5 CLI rejects --fault-model=single_bit_flip
-                        # (only bit_flip / stuck_at_0 / stuck_at_1 are
-                        # valid) and every cache injection crashes
-                        # before writeReport can fire, leaving an empty
-                        # injection_report.json.
-                        py_cache_model = self.campaign_spec.fault_model or 'bit_flip'
-                        cpp_cache_model = 'bit_flip' if py_cache_model == 'single_bit_flip' else py_cache_model
-                        # Pass the faultlist-resolved mask
-                        # through to the C++ side. Without this the
-                        # C++ injectCacheFault falls back to its own
-                        # random PRNG bit pick (mask=0 -> random) and
-                        # the CSV's bit_position column documents a
-                        # different bit than the one actually flipped,
-                        # which breaks stuck_at_0 / stuck_at_1 semantics.
-                        cache_params = {
-                            'fault_model': cpp_cache_model,
-                            'fault_mask': fault_spec.fault_mask,
-                            'instruction_count': fault_spec.instruction_count,
-                        }
-                        # The cell the faultlist drew, when it drew one.
-                        for key in CACHE_CELL_KEYS:
-                            if getattr(fault_spec, key, None) is not None:
-                                cache_params[key] = getattr(fault_spec, key)
-                        sim.inject_cache_fault(cache_level, cache_params)
-                    elif fault_target == 'memory':
-                        # target_name is a hex address string from the faultlist
-                        # (e.g. "0x7de68"). Convert to int for the controller API.
-                        # When memory_random_fallback is
-                        # set the faultlist emits empty target_name; pass
-                        # random_fallback=True so the C++ side sees an empty
-                        # target_name and falls through to the random-DRAM
-                        # branch (fim_controller.cc:583+).
-                        target_name = fault_spec.target_name
-                        empty_target = not target_name or (
-                            isinstance(target_name, str) and not target_name.strip()
-                        )
-                        if empty_target:
-                            address = 0
-                        else:
-                            address = int(target_name, 16) if isinstance(target_name, str) else int(target_name)
-                        # Same explicit mask as the register
-                        # path below. Without it, mask=0 falls through to the
-                        # C++ random-bit fallback and the CSV's bit_position
-                        # disagrees with which bit actually flipped.
-                        # fault_mask is multi-bit-aware
-                        # (single-bit mask for backward compat).
-                        sim.inject_memory_fault(
-                            address,
-                            fault_spec.fault_mask,
-                            size=memory_word_bytes(self.config),
-                            instruction_count=fault_spec.instruction_count,
-                            random_fallback=empty_target,
-                        )
-                    else:
-                        # Pass the explicit bit-mask via
-                        # FaultSpec.fault_mask. On mask=0 the C++ side generates
-                        # its own random bit via gem5's internal PRNG, so the CSV's
-                        # Python-side bit_position would disagree with the bit
-                        # actually corrupted.
-                        # FaultSpec.fault_mask carries multi-bit
-                        # mask when multi_bit_count > 1.
-                        sim.inject_register_fault(
-                            fault_spec.target_name,
-                            fault_spec.fault_mask,
-                            instruction_count=fault_spec.instruction_count,
-                        )
-
+                    self._gem5_stage_fault(sim, fault_target, fault_spec, injection_id)
                     # Run gem5
                     injection_run = sim.continue_and_wait(timeout=timeout)
 
@@ -2789,6 +2655,148 @@ class BaseCampaign(ABC):
                     sampler.record(spec.index, self.results[-1])
             pos = end
 
+    def _gem5_stage_fault(self, sim, fault_target: str, fault_spec, injection_id: int) -> None:
+        """Stage one faultlist entry on the gem5 sim controller.
+
+        The sequential loop and the parallel prerun both stage through here,
+        so a worker runs the FaultSpec the sequential path would run: the
+        same target type, the same mask (folded for ruby_*, the mode selector
+        for nvm_tags, none for targets that ignore it) and the same cell.
+        """
+        if fault_target in (
+            # Ultra Injector tier-3 targets. The
+            # C++ side dispatches on --fault-type= directly
+            # so we just pass the type through verbatim.
+            # cache_tag_parity rides the same path.
+            # ruby_* coherence targets reach
+            # FIMController::injectRubyControllerFault via the
+            # same verbatim pass-through; the gem5 controller
+            # picks fim_inject_ruby.py at setup() time when
+            # the binary is the MESI_Two_Level build.
+            "cache_tag", "cache_tag_parity",
+            "coherence", "branch_pred", "tlb",
+            "phys_reg", "rename_map", "rob", "lsq", "dram",
+            "ruby_mshr", "ruby_tbe",
+            "ruby_directory", "ruby_message_buffer",
+            "nvm_tags", # NVM-resident tag store
+        ):
+            # Without fault_mask in this dict the launcher emits
+            # --fault-mask=0, and the C++ mask-0 fallback draws
+            # from gem5's default-seeded global RNG, i.e. the SAME
+            # bit every fresh subprocess, while injections.csv
+            # reports the faultlist's varied bit_positions.
+            # Pass the real mask to every target whose C++
+            # injector consumes faultMask as a bit mask. The sim
+            # layer folds ruby_* masks to the byte domain; the
+            # others take the faultlist's domain unchanged
+            # (phys_reg/lsq are 64-bit; cache_tag* draw from the
+            # bit_width<=8 cap above, inside any tag width).
+            #
+            # Deliberately NOT in the set: rob / rename_map /
+            # coherence / branch_pred / tlb ignore faultMask
+            # entirely; dram has its own error-model draw,
+            # seeded per injection (dram_seed); nvm_tags
+            # uses the mask's LSB as a MODE selector (arm-drop
+            # vs statistical), so the faultlist's
+            # bit_position must not drive it - it takes the
+            # config's explicit fault_mask when present.
+            _ultra_params = {
+                'fault_model': self.campaign_spec.fault_model or 'bit_flip',
+                'instruction_count': fault_spec.instruction_count,
+            }
+            if fault_target in MASK_CONSUMING_ULTRA_TARGETS:
+                _ultra_params['fault_mask'] = fault_spec.fault_mask
+            elif fault_target == 'nvm_tags' and self.campaign_spec.fault_mask is not None:
+                _ultra_params['fault_mask'] = int(self.campaign_spec.fault_mask)
+            if fault_target == 'dram':
+                _ultra_params['dram_seed'] = _dram_seed(
+                    self.campaign_spec.seed or 0, injection_id)
+            sim.inject_ultra_fault(fault_target, _ultra_params)
+        elif (fault_target.startswith('cache_') or
+              fault_target.startswith('ecc_parity_')):
+            # When cache_level_sweep is set, each
+            # faultspec's target_name carries its level (per
+            # CacheCampaign._select_injection_target). Use that
+            # over fault_target's static value.
+            # ecc_parity_* dispatches identically;
+            # fim_inject.py + base_campaign FaultSpec ctor
+            # rewrite the type and set check_bit_fault=true on
+            # the FIMController C++ Param.
+            spec_level = getattr(fault_spec, 'target_name', None)
+            if spec_level and spec_level in ('l1d', 'l1i', 'l2'):
+                cache_level = spec_level
+            else:
+                # Strip whichever prefix matched.
+                cache_level = fault_target.split('_')[-1]
+            # Translate Python's single_bit_flip
+            # to the C++ enum name bit_flip. Without this the
+            # gem5 CLI rejects --fault-model=single_bit_flip
+            # (only bit_flip / stuck_at_0 / stuck_at_1 are
+            # valid) and every cache injection crashes
+            # before writeReport can fire, leaving an empty
+            # injection_report.json.
+            py_cache_model = self.campaign_spec.fault_model or 'bit_flip'
+            cpp_cache_model = 'bit_flip' if py_cache_model == 'single_bit_flip' else py_cache_model
+            # Pass the faultlist-resolved mask
+            # through to the C++ side. Without this the
+            # C++ injectCacheFault falls back to its own
+            # random PRNG bit pick (mask=0 -> random) and
+            # the CSV's bit_position column documents a
+            # different bit than the one actually flipped,
+            # which breaks stuck_at_0 / stuck_at_1 semantics.
+            cache_params = {
+                'fault_model': cpp_cache_model,
+                'fault_mask': fault_spec.fault_mask,
+                'instruction_count': fault_spec.instruction_count,
+            }
+            # The cell the faultlist drew, when it drew one.
+            for key in CACHE_CELL_KEYS:
+                if getattr(fault_spec, key, None) is not None:
+                    cache_params[key] = getattr(fault_spec, key)
+            sim.inject_cache_fault(cache_level, cache_params)
+        elif fault_target == 'memory':
+            # target_name is a hex address string from the faultlist
+            # (e.g. "0x7de68"). Convert to int for the controller API.
+            # When memory_random_fallback is
+            # set the faultlist emits empty target_name; pass
+            # random_fallback=True so the C++ side sees an empty
+            # target_name and falls through to the random-DRAM
+            # branch (fim_controller.cc:583+).
+            target_name = fault_spec.target_name
+            empty_target = not target_name or (
+                isinstance(target_name, str) and not target_name.strip()
+            )
+            if empty_target:
+                address = 0
+            else:
+                address = int(target_name, 16) if isinstance(target_name, str) else int(target_name)
+            # Same explicit mask as the register
+            # path below. Without it, mask=0 falls through to the
+            # C++ random-bit fallback and the CSV's bit_position
+            # disagrees with which bit actually flipped.
+            # fault_mask is multi-bit-aware
+            # (single-bit mask for backward compat).
+            sim.inject_memory_fault(
+                address,
+                fault_spec.fault_mask,
+                size=memory_word_bytes(self.config),
+                instruction_count=fault_spec.instruction_count,
+                random_fallback=empty_target,
+            )
+        else:
+            # Pass the explicit bit-mask via
+            # FaultSpec.fault_mask. On mask=0 the C++ side generates
+            # its own random bit via gem5's internal PRNG, so the CSV's
+            # Python-side bit_position would disagree with the bit
+            # actually corrupted.
+            # FaultSpec.fault_mask carries multi-bit
+            # mask when multi_bit_count > 1.
+            sim.inject_register_fault(
+                fault_spec.target_name,
+                fault_spec.fault_mask,
+                instruction_count=fault_spec.instruction_count,
+            )
+
     def _gem5_parallel_prerun(
         self,
         *,
@@ -2801,17 +2809,13 @@ class BaseCampaign(ABC):
         sequential consumer loop. Returns {injection_id: InjectionRun}.
 
         The parallel runner is per-injection stateless: each worker
-        builds its own FaultSpec from the faultlist entry plus the
-        active fault_model + fault_target, constructs a fresh
-        GEM5Controller, and runs one injection. Same fault_model name
-        translation as gem5_simulator.inject_*_fault applies here
-        (single_bit_flip -> bit_flip).
+        gets the FaultSpec the sim controller builds when the entry is
+        staged through _gem5_stage_fault, as in the sequential loop,
+        constructs a fresh GEM5Controller, and runs one injection.
         """
         from fim.campaigns.gem5_parallel_runner import (
             GEM5ParallelExecutor, build_worker_spec,
         )
-        from fim.core.gem5_controller import FaultSpec
-        from fim.core.gem5_launch import ultra_fault_target
 
         sim = self._sim_controller
         # Workers launch gem5 from the setup's own launch
@@ -2824,82 +2828,21 @@ class BaseCampaign(ABC):
         fim_init_addr = int(getattr(sim, "_fim_init_addr", 0) or 0)
         fim_exit_addr = int(getattr(sim, "_fim_exit_addr", 0) or 0)
 
-        py_model = self.campaign_spec.fault_model or "single_bit_flip"
-        cpp_model = "bit_flip" if py_model == "single_bit_flip" else py_model
-
         campaign_root = self.output_dir
         # The injection settings the sequential path hands run_injection
         # (DRAM model, cache ECC, persistence, Ruby address): one source,
         # so a parallel campaign runs the same faults.
         settings = sim.injection_settings()
-        view = sim.view
 
         faults = self.faultlist if specs is None else specs
         specs = []
         for fs in faults:
             injection_id = fs.index + 1
-            # fault_mask carries multi-bit OR-mask when
-            # bit_positions is set, falls back to (1 << bit_position)
-            # for single-bit (the default).
-            mask = fs.fault_mask
-
-            if fault_target in (
-                # Ultra Injector tier-3 targets pass the
-                # type string through unchanged.
-                # cache_tag_parity follows the same
-                # pass-through pattern; the C++ side dispatches to
-                # UltraInjector::injectCacheTagShadow.
-                # ruby_* targets pass through verbatim;
-                # FIMController::injectRubyControllerFault keys on
-                # the fault_type string.
-                "cache_tag", "cache_tag_parity",
-                "coherence", "branch_pred", "tlb",
-                "phys_reg", "rename_map", "rob", "lsq", "dram",
-                "ruby_mshr", "ruby_tbe",
-                "ruby_directory", "ruby_message_buffer",
-            ):
-                target_type = fault_target
-                target_name = ultra_fault_target(fault_target)
-            elif fault_target.startswith("cache_"):
-                target_type = "cache"
-                target_name = fault_target.replace("cache_", "")
-            elif fault_target.startswith("ecc_parity_"):
-                # ECC check-bit (parity) injection. From the
-                # gem5 cmdline POV this is identical to a cache fault;
-                # fim_inject.py rewrites fault_type→cache + sets
-                # check_bit_fault=true on the FIMController Param.
-                target_type = "cache"
-                target_name = fault_target.replace("ecc_parity_", "")
-            elif fault_target == "memory":
-                target_type = "memory"
-                tn = fs.target_name
-                # FaultSpec expects target_name as the raw hex/decimal string;
-                # the C++ side parses it. Pass through as-is.
-                target_name = tn if isinstance(tn, str) else f"0x{int(tn):x}"
-            else:
-                target_type = "register"
-                target_name = fs.target_name
-
-            cell = {}
-            if target_type == "cache":
-                # cache_level_sweep: the faultlist entry names its level.
-                if fs.target_name in ("l1d", "l1i", "l2"):
-                    target_name = fs.target_name
-                cell = {key: getattr(fs, key, None) for key in CACHE_CELL_KEYS}
-                for key in ("cache_set", "cache_way"):
-                    if cell[key] is None:
-                        cell[key] = getattr(view, key)
-            fault_spec = FaultSpec(
-                target_type=target_type,
-                target_name=target_name,
-                fault_model=cpp_model,
-                fault_mask=mask,
-                instruction_count=fs.instruction_count,
-                warmup_instructions=view.warmup_instructions,
-                dram_seed=(_dram_seed(self.campaign_spec.seed or 0, injection_id)
-                           if fault_target == "dram" else None),
-                **cell,
-            )
+            # Stage the entry exactly as the sequential loop does and hand
+            # the worker the FaultSpec the sim controller built from it.
+            sim.prepare_injection(fs)
+            self._gem5_stage_fault(sim, fault_target, fs, injection_id)
+            fault_spec = sim.take_pending_fault()
             specs.append(build_worker_spec(
                 injection_id=injection_id,
                 fault_spec=fault_spec,

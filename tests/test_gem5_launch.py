@@ -213,6 +213,8 @@ def test_the_prerun_hands_every_worker_the_setup_launch(tmp_path, no_gem5_env, m
         faultlist=[fault, SimpleNamespace(**{**fault.__dict__, "index": 1})],
         output_dir=str(tmp_path / "out"),
         logger=SimpleNamespace(info=lambda *a, **k: None))
+    campaign._gem5_stage_fault = (
+        lambda *args: BaseCampaign._gem5_stage_fault(campaign, *args))
     BaseCampaign._gem5_parallel_prerun(campaign, fault_target="cache_l1d",
                                        num_workers=2, timeout=600)
     assert len(seen) == 2

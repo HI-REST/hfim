@@ -724,3 +724,9 @@ class Gem5SimulatorController(SimulatorController):
     def pending_fault(self) -> Optional[FaultSpec]:
         """Access pending fault spec (testing / debugging)."""
         return self._pending_fault
+
+    def take_pending_fault(self) -> Optional[FaultSpec]:
+        """The staged fault spec, cleared from the controller. A parallel
+        worker runs it in place of continue_and_wait()."""
+        spec, self._pending_fault = self._pending_fault, None
+        return spec
