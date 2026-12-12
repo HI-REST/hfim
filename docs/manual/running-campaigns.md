@@ -455,7 +455,7 @@ Replay is how you run the same faults twice. For example, you inject the faults 
 
 ### Replay an earlier campaign
 
-The `injections.csv` of any campaign is a valid fault list. This campaign file replays one campaign's faults with the settings of `register.yaml`:
+The `injections.csv` of any campaign is a valid fault list. An `infrastructure_failure` row keeps the instant, target and bit the campaign planned for it, so a replay runs those faults again. This campaign file replays one campaign's faults with the settings of `register.yaml`:
 
 ```yaml
 # campaigns/fibonacci/replay.yaml

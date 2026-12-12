@@ -132,13 +132,14 @@ class InjectionResult:
         instruction_count: int,
         target_type: str,
         target_name: str,
-        original_value: int,
-        faulty_value: int,
+        original_value: Optional[int],
+        faulty_value: Optional[int],
         bit_position: int,
         bit_positions: Optional[List[int]] = None,
         hit_instance: int = 0,
     ):
-        """Initialize injection result."""
+        """Initialize injection result. original_value and faulty_value are
+        None when they were never read (a framework failure)."""
         self.injection_id = injection_id
         self.timestamp = datetime.now().isoformat()
         self.instruction_count = instruction_count
@@ -180,6 +181,10 @@ class InjectionResult:
         self.outcome: Optional[str] = None
         self.execution_time: float = 0.0
         self.error_message: Optional[str] = None
+        # True for a row the framework could not complete
+        # (_create_error_result): the classifier files it as
+        # infrastructure_failure.
+        self.harness_failure: bool = False
         self.uart_output: str = ""
         self.exit_code: Optional[int] = None  # QEMU exit code from fim_exit()
         self.timed_out: bool = False  # True if execution timed out
@@ -264,8 +269,10 @@ class InjectionResult:
             'instruction_count': self.instruction_count,
             'target_type': self.target_type,
             'target_name': self.target_name,
-            'original_value': f"0x{self.original_value:x}",
-            'faulty_value': f"0x{self.faulty_value:x}",
+            'original_value': (f"0x{self.original_value:x}"
+                               if self.original_value is not None else ''),
+            'faulty_value': (f"0x{self.faulty_value:x}"
+                             if self.faulty_value is not None else ''),
             'bit_position': self.bit_position,
             # Multi-bit positions, semicolon-separated.
             # Empty for single-bit campaigns.
@@ -1889,6 +1896,7 @@ class BaseCampaign(ABC):
 
             for fault_spec in self.faultlist:
                 injection_id = fault_spec.index + 1  # Convert 0-based to 1-based ID
+                attempt_started = time.time()
 
                 try:
                     result = self._run_single_injection_from_spec(fault_spec)
@@ -1917,7 +1925,7 @@ class BaseCampaign(ABC):
                         if rid >= injection_id:
                             r = self._create_error_result(
                                 rid, f"not run (campaign aborted: {e})",
-                                outcome='infrastructure_failure')
+                                outcome='infrastructure_failure', fault_spec=rest)
                             self.results.append(r)
                     break
 
@@ -1925,7 +1933,9 @@ class BaseCampaign(ABC):
                     if self.results_plan.continue_on_error:
                         self.logger.warning(f"Injection {injection_id} failed: {e}")
                         # Create error result
-                        result = self._create_error_result(injection_id, str(e))
+                        result = self._create_error_result(
+                            injection_id, str(e), fault_spec=fault_spec,
+                            elapsed_s=time.time() - attempt_started)
                         self.results.append(result)
                         # Ensure cleanup after error
                         self._cleanup_injection()
@@ -2346,6 +2356,7 @@ class BaseCampaign(ABC):
 
         for fault_spec in self._gem5_specs(prerun_cache, prerun):
             injection_id = fault_spec.index + 1
+            attempt_started = time.time()
 
             try:
                 # The hart this entry drew (multicore); _stamp_target_core
@@ -2629,7 +2640,9 @@ class BaseCampaign(ABC):
             except Exception as exc:
                 if self.results_plan.continue_on_error:
                     self.logger.warning(f"{backend} injection {injection_id} failed: {exc}")
-                    self.results.append(self._create_error_result(injection_id, str(exc)))
+                    self.results.append(self._create_error_result(
+                        injection_id, str(exc), fault_spec=fault_spec,
+                        elapsed_s=time.time() - attempt_started))
                 else:
                     raise
 
@@ -2664,6 +2677,7 @@ class BaseCampaign(ABC):
 
         for fault_spec in self.faultlist:
             injection_id = fault_spec.index + 1
+            attempt_started = time.time()
             try:
                 if getattr(self, 'lifecycle', None) is not None:
                     values = self.lifecycle.injection_values(injection_id, '')
@@ -2671,7 +2685,8 @@ class BaseCampaign(ABC):
                                                     values['injection_outdir']):
                         self.results.append(self._create_error_result(
                             injection_id, 'hooks.injection_start failed',
-                            outcome='infrastructure_failure'))
+                            outcome='infrastructure_failure', fault_spec=fault_spec,
+                            elapsed_s=time.time() - attempt_started))
                         continue
                     if self.lifecycle.coproc is not None:
                         self.lifecycle.injection_begin(injection_id, '')
@@ -2747,12 +2762,14 @@ class BaseCampaign(ABC):
                     if rid >= injection_id:
                         self.results.append(self._create_error_result(
                             rid, f"not run (campaign aborted: {e})",
-                            outcome='infrastructure_failure'))
+                            outcome='infrastructure_failure', fault_spec=rest))
                 break
             except Exception as exc:
                 if self.results_plan.continue_on_error:
                     self.logger.warning(f"{backend} injection {injection_id} failed: {exc}")
-                    self.results.append(self._create_error_result(injection_id, str(exc)))
+                    self.results.append(self._create_error_result(
+                        injection_id, str(exc), fault_spec=fault_spec,
+                        elapsed_s=time.time() - attempt_started))
                 else:
                     raise
 
@@ -3203,7 +3220,8 @@ class BaseCampaign(ABC):
                             self._cleanup_injection()
                             return self._create_error_result(
                                 injection_id, 'hooks.injection_start failed',
-                                outcome='infrastructure_failure')
+                                outcome='infrastructure_failure',
+                                elapsed_s=time.time() - start_time)
                     if self.lifecycle.coproc is not None:
                         if not self.lifecycle.injection_begin(
                                 injection_id, _pty):
@@ -3531,7 +3549,8 @@ class BaseCampaign(ABC):
                             self._cleanup_injection()
                             return self._create_error_result(
                                 injection_id, 'hooks.injection_start failed',
-                                outcome='infrastructure_failure')
+                                outcome='infrastructure_failure',
+                                elapsed_s=time.time() - start_time)
                     if self.lifecycle.coproc is not None:
                         if not self.lifecycle.injection_begin(
                                 injection_id, _pty):
@@ -3770,29 +3789,74 @@ class BaseCampaign(ABC):
 
         return result
 
-    def _create_error_result(self, injection_id: int, error_msg: str, outcome: str = "error") -> InjectionResult:
+    def _create_error_result(self, injection_id: int, error_msg: str, outcome: str = "error",
+                             fault_spec: Optional[FaultSpec] = None,
+                             elapsed_s: Optional[float] = None) -> InjectionResult:
         """
-        Create an error result for a failed injection.
+        Create the row of an injection the framework could not complete.
+
+        The row keeps the fault the campaign planned for this injection
+        (from `fault_spec`, else the faultlist entry with this ID), so a
+        prior run's injections.csv replays every row, failed ones included.
+        Values that were never read (original and faulty value) stay blank.
+        execution_time is the time spent on the attempt (`elapsed_s`); a row
+        for work that never started records 0.
+
+        harness_failure marks the row for the classifier, which files it as
+        infrastructure_failure rather than reading a silicon outcome from
+        the exception text. Only when no plan is known (a legacy caller)
+        does target_type fall back to the "error" sentinel.
 
         Args:
-            injection_id: Injection ID.
+            injection_id: Injection ID (1-based).
             error_msg: Error message.
+            outcome: Outcome before classification.
+            fault_spec: The planned fault, when the caller holds it.
+            elapsed_s: Seconds spent on the attempt.
 
         Returns:
-            InjectionResult marked as error.
+            InjectionResult marked as a framework failure.
         """
-        result = InjectionResult(
-            injection_id=injection_id,
-            instruction_count=0,
-            target_type="error",
-            target_name="none",
-            original_value=0,
-            faulty_value=0,
-            bit_position=0,
-        )
+        if fault_spec is None:
+            fault_spec = self._planned_fault_spec(injection_id)
+        if fault_spec is not None:
+            result = InjectionResult(
+                injection_id=injection_id,
+                instruction_count=fault_spec.instruction_count,
+                target_type=fault_spec.target_type,
+                target_name=fault_spec.target_name,
+                original_value=None,
+                faulty_value=None,
+                bit_position=fault_spec.bit_position,
+                bit_positions=(list(fault_spec.bit_positions)
+                               if fault_spec.bit_positions else None),
+                hit_instance=fault_spec.hit_instance or 0,
+            )
+            if fault_spec.target_core is not None:
+                result.target_core = fault_spec.target_core
+        else:
+            result = InjectionResult(
+                injection_id=injection_id,
+                instruction_count=0,
+                target_type="error",
+                target_name="none",
+                original_value=None,
+                faulty_value=None,
+                bit_position=0,
+            )
+        result.harness_failure = True
         result.error_message = error_msg
         result.outcome = outcome
+        if elapsed_s is not None:
+            result.execution_time = max(0.0, float(elapsed_s))
         return result
+
+    def _planned_fault_spec(self, injection_id: int) -> Optional[FaultSpec]:
+        """The faultlist entry of a 1-based injection ID, or None."""
+        for spec in getattr(self, 'faultlist', None) or ():
+            if getattr(spec, 'index', None) == injection_id - 1:
+                return spec
+        return None
 
     def _get_point_selector(self):
         """Lazily construct the InjectionPointSelector collaborator.

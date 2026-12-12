@@ -65,13 +65,13 @@ One row per injection, sorted by `injection_id`. The header is the union of ever
 | `instruction_count` | all | `icount` mode: the retired-instruction count at which the fault was applied. `breakpoint` mode: the drawn program counter, in decimal. gem5: committed-instruction count |
 | `target_type` | all | `register`, `memory`, or a gem5 target such as `cache`, `dram`, `phys_reg` |
 | `target_name` | all | register name (`x14`, `fa0`), byte address (`0x80000210`), or gem5 structure (`cache_l1d`) |
-| `original_value` | all | value read before the fault, hex |
-| `faulty_value` | all | value written after the fault, hex |
+| `original_value` | all | value read before the fault, hex; empty when the run never read it (`infrastructure_failure`) |
+| `faulty_value` | all | value written after the fault, hex; empty when the run never wrote it (`infrastructure_failure`) |
 | `bit_position` | all | the bit that was flipped or forced; the first one for a multi-bit fault |
 | `hit_instance` | all | `breakpoint` mode: which execution of the drawn address the fault fired on, 0 = first. `0` in other modes |
 | `actual_pc` | QEMU | address where execution stopped. QEMU honours a pending stop only at the end of a translation block, so in a tight loop it can differ from the requested point. Empty for a backend that reports no stop address |
 | `outcome` | classifier | `masked`, `sdc`, `detected`, `crash`, `timeout`, or one of the [other outcomes](#other-outcome-values) |
-| `execution_time` | all | wall-clock seconds of the run |
+| `execution_time` | all | wall-clock seconds of the run, or of the failed attempt; `0.000` for an injection that never started |
 | `exit_code` | all | the program's exit code; empty when the run did not end (timeout, crash pattern) |
 | `timed_out` | all | `True` when the run was stopped by a time or instruction limit |
 | `hang_cutoff` | QEMU | `True` when the instruction limit (`hang_icount_factor`) stopped the run, `False` otherwise |

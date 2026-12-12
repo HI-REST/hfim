@@ -777,7 +777,8 @@ class OutcomeClassifier:
                 # turns "GDB MI response timeout" into a silicon TIMEOUT
                 # and a KeyError into a CRASH, so these rows are framework
                 # failures and never reach classify().
-                if getattr(result, 'target_type', None) == 'error':
+                if (getattr(result, 'harness_failure', False)
+                        or getattr(result, 'target_type', None) == 'error'):
                     result.outcome = Outcome.INFRASTRUCTURE_FAILURE.value
                     result.state_match = None
                     continue

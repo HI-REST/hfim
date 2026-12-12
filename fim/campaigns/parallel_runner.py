@@ -272,6 +272,7 @@ class InjectionWorker:
         """Loop over assigned specs, push results to collector."""
         for fault_spec in self.fault_specs:
             injection_id = fault_spec.index + 1
+            attempt_started = time.time()
             try:
                 result = campaign._run_single_injection_from_spec(fault_spec)
                 self.collector.put(result)
@@ -280,7 +281,9 @@ class InjectionWorker:
                     f"Injection {injection_id} failed on worker {self.worker_id}: {e}"
                 )
                 if campaign.results_plan.continue_on_error:
-                    err_result = campaign._create_error_result(injection_id, str(e))
+                    err_result = campaign._create_error_result(
+                        injection_id, str(e), fault_spec=fault_spec,
+                        elapsed_s=time.time() - attempt_started)
                     self.collector.put(err_result)
                     try:
                         campaign._cleanup_injection()

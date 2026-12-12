@@ -228,6 +228,7 @@ class CampaignRunner:
                     injection_id = fault_spec.index + 1
                     if sampler is not None and sampler.stopped:
                         break
+                    attempt_started = time.time()
                     try:
                         result = self.campaign._run_single_injection_from_spec(fault_spec)
                         results.append(result)
@@ -245,12 +246,14 @@ class CampaignRunner:
                             if rid >= injection_id:
                                 results.append(self.campaign._create_error_result(
                                     rid, f"not run (campaign aborted: {e})",
-                                    outcome='infrastructure_failure'))
+                                    outcome='infrastructure_failure', fault_spec=rest))
                         break
                     except Exception as e:
                         if results_spec(self.config).continue_on_error:
                             self.logger.warning(f"Injection {injection_id} failed: {e}")
-                            results.append(self.campaign._create_error_result(injection_id, str(e)))
+                            results.append(self.campaign._create_error_result(
+                                injection_id, str(e), fault_spec=fault_spec,
+                                elapsed_s=time.time() - attempt_started))
                             self.campaign._cleanup_injection()
                             if sampler is not None:
                                 sampler.record(fault_spec.index, results[-1])
@@ -448,12 +451,15 @@ class CampaignRunner:
                 "run_single_index is QEMU-only today; gem5 per-injection "
                 "extraction from _run_gem5_campaign is not yet implemented"
             )
+        attempt_started = time.time()
         try:
             results = [self.campaign._run_single_injection_from_spec(fault_spec)]
         except Exception as e:  # match the sequential loop's tolerance
             if results_spec(self.config).continue_on_error:
                 self.logger.warning("Injection %d failed: %s", injection_id, e)
-                results = [self.campaign._create_error_result(injection_id, str(e))]
+                results = [self.campaign._create_error_result(
+                    injection_id, str(e), fault_spec=fault_spec,
+                    elapsed_s=time.time() - attempt_started)]
                 self.campaign._cleanup_injection()
             else:
                 raise
@@ -1179,8 +1185,8 @@ class CampaignRunner:
                         result.target_name,
                         str(result.instruction_count),
                         str(result.bit_position),
-                        f"0x{result.original_value:x}",
-                        f"0x{result.faulty_value:x}",
+                        '' if result.original_value is None else f"0x{result.original_value:x}",
+                        '' if result.faulty_value is None else f"0x{result.faulty_value:x}",
                         result.outcome or 'unknown',
                         str(result.exit_code) if result.exit_code is not None else '',
                         f"{result.execution_time:.3f}",
