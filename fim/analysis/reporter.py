@@ -197,7 +197,10 @@ class CampaignReporter:
 
         Silicon outcomes are rates over the valid rows; framework rows
         (unknown, infrastructure_failure) are shares of every row, as
-        outcome_statistics computes them. Listing every outcome present
+        outcome_statistics computes them. The percentage is computed here
+        from the count and the denominator shown beside it, not read from
+        the stored statistics: metadata written by an older HFIM stored
+        shares of every row for all outcomes. Listing every outcome present
         keeps the displayed counts summing to the total.
         """
         stats = self.statistics or {}
@@ -221,12 +224,13 @@ class CampaignReporter:
             if not count:
                 continue
             is_framework = outcome in NON_SILICON_OUTCOMES
+            base = total if is_framework else valid_total
             rows.append({
                 'name': outcome,
                 'label': outcome.replace('_', ' ').capitalize()
                 if outcome not in ('sdc',) else 'SDC',
                 'count': count,
-                'percentage': entry.get('percentage', 0.0),
+                'percentage': round(100.0 * count / base, 2) if base else 0.0,
                 'base': (f"of {total} runs" if is_framework
                          else f"of {valid_total} valid runs"),
                 'framework': is_framework,
