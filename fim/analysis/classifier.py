@@ -778,6 +778,15 @@ class OutcomeClassifier:
                     result.outcome = Outcome.INFRASTRUCTURE_FAILURE.value
                     result.state_match = None
                     continue
+                # A run whose report says another fault went in (another
+                # instruction, another mask) measured a fault this row does
+                # not document. Its timeout, crash or output describe that
+                # other fault, so none of them is a verdict on this one
+                # (fim.core.injection_integrity).
+                if getattr(result, 'injection_rejected', None):
+                    result.outcome = Outcome.INFRASTRUCTURE_FAILURE.value
+                    result.state_match = None
+                    continue
 
                 # Determine execution status flags
                 # Prefer timed_out attribute if available, fallback to error_message parsing

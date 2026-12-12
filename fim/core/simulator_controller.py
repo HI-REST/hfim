@@ -61,6 +61,11 @@ class InjectionRun:
     # run finish (gem5: stats.txt AND injection_report.json present),
     # False when it did not, None when the backend cannot tell.
     completed: Optional[bool] = None
+    # The integrity verdict (fim.core.injection_integrity): why the fault
+    # the backend reports applying is not the fault it was asked for, or
+    # None. Set, the run measured another fault and its row is an
+    # infrastructure failure whatever else the run shows.
+    rejected: Optional[str] = None
 
 
 class SimulatorController(ABC):

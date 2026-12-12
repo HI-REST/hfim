@@ -15,7 +15,6 @@ via C++ SimObjects compiled into the binary. The workflow is:
 5. cleanup(): nothing to kill (subprocess already exited)
 """
 
-import json
 import os
 import logging
 from typing import Dict, List, Optional, Tuple
@@ -577,18 +576,9 @@ class Gem5SimulatorController(SimulatorController):
         self._last_output_dir = injection_outdir
         self._last_output = result.output
 
-        # injections.csv and injection_report.json can
-        # never silently disagree about the injected mask. When we handed
-        # the C++ a nonzero mask, the report must echo it and must not be
-        # stamped rng_fallback. A disagreement means the fault that ran is
-        # not the fault the CSV documents - that is a framework failure,
-        # not a silicon verdict, so surface it through the classifier's
-        # INFRASTRUCTURE_FAILURE marker rather than letting the row count
-        # as masked/sdc.
-        mismatch = self._check_report_mask_agreement(
-            self._pending_fault, injection_outdir)
-        if mismatch and not result.error_message:
-            result.error_message = mismatch
+        # The integrity verdict (report vs requested fault) rides on
+        # result.rejected: GEM5Controller.run_injection sets it, for this
+        # sequential run and for the parallel workers alike.
 
         # Parse the FIMController state dump (if produced) so the campaign
         # loop can attach an ObservableState to InjectionResult and the
@@ -604,57 +594,6 @@ class Gem5SimulatorController(SimulatorController):
 
         self._pending_fault = None
         return result
-
-    @staticmethod
-    def _check_report_mask_agreement(pending, injection_outdir: str):
-        """Return an infrastructure-failure message when the C++ report's
-        fault_mask disagrees with the mask the launcher passed, else None.
-
-        Only enforced when a nonzero mask was passed: an explicit zero keeps
-        the documented "C++ picks" contract (and the report says so via
-        mask_source=rng_fallback)."""
-        if pending is None or not getattr(pending, "fault_mask", 0):
-            return None
-        report_path = os.path.join(injection_outdir, "injection_report.json")
-        if not os.path.isfile(report_path):
-            return None  # no injection landed; crash/timeout paths own this
-        try:
-            with open(report_path) as fh:
-                report = json.load(fh)
-        except (OSError, ValueError):
-            return None
-        try:
-            reported = int(str(report.get("fault_mask", "0x0")), 0)
-        except ValueError:
-            return None
-        # The report's instruction_count is the absolute
-        # retired count at the instant the fault landed; it must be the
-        # instant the faultlist asked for (the CSV's instruction_count).
-        want_ic = int(getattr(pending, "instruction_count", 0) or 0)
-        got_ic = report.get("instruction_count")
-        if want_ic and got_ic is not None:
-            try:
-                got_ic = int(got_ic)
-            except (TypeError, ValueError):
-                got_ic = None
-            if got_ic is not None and got_ic != want_ic:
-                return (
-                    "infrastructure failure: injection_report "
-                    f"instruction_count {got_ic} disagrees with the faultlist "
-                    f"instruction_count {want_ic} for {pending.target_type}; "
-                    "the fault landed at a different instant than "
-                    "injections.csv documents"
-                )
-        source = report.get("mask_source")
-        if reported != pending.fault_mask or source == "rng_fallback":
-            return (
-                "infrastructure failure: injection_report fault_mask "
-                f"0x{reported:x} (mask_source={source}) disagrees with the "
-                f"faultlist mask 0x{pending.fault_mask:x} for "
-                f"{pending.target_type}; the injected bit is not the one "
-                "injections.csv documents"
-            )
-        return None
 
     def get_output(self) -> str:
         return self._last_output
