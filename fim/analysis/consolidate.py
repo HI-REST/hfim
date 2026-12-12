@@ -85,6 +85,25 @@ def prune_empty_columns(fieldnames, rows):
     return kept
 
 
+def merge_columns(headers) -> Optional[list]:
+    """The union of several injections.csv headers, in the order the
+    writer emits columns (InjectionResult.csv_columns), so a fleet's
+    merged file has the header a single-process run of the same rows
+    writes. A column the writer does not know keeps its first-seen place
+    after the known ones. None when there is no header at all."""
+    seen: list = []
+    for names in headers:
+        for col in names:
+            if col not in seen:
+                seen.append(col)
+    if not seen:
+        return None
+    from fim.campaigns.base_campaign import InjectionResult
+    order = InjectionResult.csv_columns()
+    known = [c for c in order if c in seen]
+    return known + [c for c in seen if c not in order]
+
+
 def _unreadable_index_row(path: str) -> dict:
     """A stand-in row when one per-index CSV cannot be parsed.
 
@@ -137,7 +156,7 @@ def consolidate(out_dir: str,
 
     pattern = os.path.join(out_dir, "injections", "*", "injections.csv")
     rows = []
-    fieldnames: Optional[list] = None
+    headers: list = []
     for path in glob.glob(pattern):
         try:
             with open(path, newline="") as fh:
@@ -152,8 +171,8 @@ def consolidate(out_dir: str,
             continue
         except OSError:
             continue
-        if fieldnames is None and names:
-            fieldnames = names
+        if names:
+            headers.append(names)
         rows.extend(file_rows)
 
     def _ikey(r: dict) -> int:
@@ -170,6 +189,9 @@ def consolidate(out_dir: str,
         tally[outcome] = tally.get(outcome, 0) + 1
 
     consolidated = os.path.join(out_dir, "injections.csv")
+    # Each index's writer dropped the columns empty in its own file, so
+    # the headers differ: merge over every column some index recorded.
+    fieldnames = merge_columns(headers)
     if fieldnames is None:
         # No per-index rows found; write a header-only file so downstream
         # readers don't choke on a missing artifact.

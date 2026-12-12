@@ -261,6 +261,13 @@ class InjectionResult:
         # Blank for non-tag-fault campaigns.
         self.tag_fault_engaged: Optional[bool] = None
 
+    @classmethod
+    def csv_columns(cls) -> List[str]:
+        """Every injections.csv column, in the order the writer emits them
+        (to_dict's keys). A writer drops the ones empty in its rows; this is
+        the order any set of them is merged back into."""
+        return list(cls(0, 0, "", "", 0, 0, 0).to_dict())
+
     def to_dict(self) -> Dict[str, Any]:
         """Convert result to dictionary for CSV/JSON serialization."""
         return {
