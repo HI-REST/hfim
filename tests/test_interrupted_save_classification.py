@@ -302,3 +302,54 @@ def test_a_reused_runner_saves_its_second_interrupted_run(tmp_path, monkeypatch)
     assert got["distinct"] and got["first_unchanged"]
     assert got["finished"] == 2 and got["saved"] == 2
     assert got["outcomes"] == ["sdc", "masked"]
+
+
+# -- round 4 ---------------------------------------------------------------
+
+
+@pytest.mark.skipif(not _riscv_compiler(),
+                    reason="the fake OVP golden builds fibonacci with a riscv64 compiler")
+@pytest.mark.golden_gate  # an in-process run binds the Golden it ran against
+def test_an_interrupt_while_the_next_run_is_built_leaves_the_last_run_alone(
+        tmp_path, monkeypatch):
+    """Ctrl-C while a reused runner builds its next campaign: the next run
+    has no rows and no outputs yet, so nothing is saved, and no file of
+    the finished run (signed by its provenance.json) is rewritten."""
+    import hashlib
+    import json
+    from tests.ovp_support import install_package
+    from tests.test_ovp_outputs import _repo, _run
+
+    install_package(tmp_path, monkeypatch, {"golden_count": 1200, "init_count": 40,
+                                            "corrupt_on_bits": [3]})
+    root, elf = _repo(tmp_path)
+    path = root / "campaigns" / "ovp.yaml"
+    cfg = yaml.safe_load(path.read_text())
+    cfg["hooks"] = {"injection_end": "test {injection_id} != 2"}
+    path.write_text(yaml.safe_dump(cfg))
+    g = _run(root, "fim.scripts.run_golden", "fibonacci", "--backend", "ovp",
+             "--config", "campaigns/ovp.yaml", "--elf", str(elf))
+    assert g.returncode == 0, g.stdout[-2000:] + g.stderr[-2000:]
+    monkeypatch.chdir(root)
+
+    runner = CampaignRunner("campaigns/ovp.yaml")
+    runner.run()
+    out = Path(runner.output_dir)
+
+    def files():
+        return {p.name: (p.stat().st_mtime_ns, hashlib.sha256(p.read_bytes()).hexdigest())
+                for p in out.iterdir() if p.is_file()}
+
+    before = files()
+    assert _outcomes(out / "injections.csv") == ["sdc", "infrastructure_failure", "masked"]
+
+    def interrupted(self):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(CampaignRunner, "_create_campaign", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        runner.run()
+    assert runner.save_partial() == 0
+    assert files() == before
+    signed = json.loads((out / "provenance.json").read_text())["outputs"]
+    assert signed["injections_csv"]["sha256"] == before["injections.csv"][1]

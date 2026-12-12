@@ -1059,9 +1059,11 @@ results:
         mock_results[0].outcome = "masked"
         mock_campaign.run.return_value = mock_results
 
-        # Mock classifier and methods
-        runner.classifier = Mock()
-        runner.classifier.get_statistics = Mock(return_value={
+        # Mock classifier and methods. run() starts each run with no
+        # classifier; _load_golden_data builds it, so the stand-in for
+        # _load_golden_data installs this one.
+        classifier = Mock()
+        classifier.get_statistics = Mock(return_value={
             'total': 1,
             'masked': {'count': 1, 'percentage': 100.0},
             'sdc': {'count': 0, 'percentage': 0.0},
@@ -1072,7 +1074,10 @@ results:
             'dmr_effectiveness': 0.0,
         })
 
-        with patch.object(runner, '_load_golden_data'):
+        def load_golden_data():
+            runner.classifier = classifier
+
+        with patch.object(runner, '_load_golden_data', side_effect=load_golden_data):
             with patch.object(runner, '_classify_outcomes'):
                 with patch.object(runner, '_write_state_files'):
                     # Run campaign

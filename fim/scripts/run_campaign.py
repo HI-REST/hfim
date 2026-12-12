@@ -90,15 +90,32 @@ class CampaignRunner:
         self.run_context = RunContext()
         self.logger = get_logger("fim.runner")
 
-        # Will be set during run()
+        self._start_run_state()
+
+    def _start_run_state(self) -> None:
+        """Give the runner the empty state of a run that has not started.
+
+        Everything one run builds lives here: its campaign and rows, its
+        output directory, its classification and provenance, and the
+        marker that its files are final. run() calls this before anything
+        else, so a reused runner never holds the previous run's state, and
+        an interrupt before the new run has outputs (save_partial) finds
+        nothing to write instead of the previous run's directory.
+        run_single_index assigns its own campaign, output directory and
+        provenance before it writes, and its classifier comes from
+        _load_golden_data, so it does not need the reset.
+        """
         self.campaign = None
         self.campaign_id = None
         self.output_dir = None
         self.comparator = None
         self.state_comparator = None
         self.classifier = None
-        # The size of the result run() finalized (signed by provenance.json),
-        # reset at the start of every run().
+        self.provenance = None
+        self.injected_nothing = None
+        self._sampling_population = None
+        self._single_index_csv = None
+        # The size of the result run() finalized (signed by provenance.json).
         self._results_finalized: Optional[int] = None
 
     def run(self, shared_campaign_id: Optional[str] = None) -> str:
@@ -111,6 +128,7 @@ class CampaignRunner:
         Raises:
             CampaignRunnerError: If campaign execution or classification fails.
         """
+        self._start_run_state()
         self.logger.info("=" * 80)
         self.logger.info("FIM CAMPAIGN RUNNER")
         self.logger.info("=" * 80)
@@ -121,10 +139,6 @@ class CampaignRunner:
         self.logger.info(f"Fault model: {self.campaign_spec.fault_model}")
         self.logger.info("=" * 80)
 
-        # Per-run state: a runner used for a second run must not carry the
-        # first run's finalized marker, or an interrupt in the second run
-        # would skip saving its rows.
-        self._results_finalized: Optional[int] = None
         try:
             # Create campaign instance
             self.campaign = self._create_campaign()
