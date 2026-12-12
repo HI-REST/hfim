@@ -131,9 +131,11 @@ The `icount_breakpoint` TCG plugin (`plugins/icount_breakpoint.c` in hfim-sim-qe
 | icount trigger | `target_icount`, `trigger` | writes the trigger file at that instruction count and holds the vCPU |
 | PC-hit trigger | `target_pc`, `target_pc_hits`, `trigger` | fires on the n-th execution of one PC, counted over every vCPU |
 | early signal | `prearm_icount`, `prearm_file` | signals ahead of the target without stopping |
-| hang cutoff | `hang_icount`, `hang_trigger` | past that count, writes the file and ends QEMU |
+| hang cutoff | `hang_icount`, `hang_trigger` | past that count, writes the file, prints `HANG cutoff` and ends QEMU |
 
 The trigger file says what fired: `instruction <n>`, `pc_hit <n>` or `fim_exit <n>`. The campaign polls it, pauses the VM over QMP, removes the file and writes the fault through GDB. Unknown plugin arguments are ignored.
+
+HFIM launches QEMU with `-d plugin`, so the plugin's messages reach QEMU's stderr, which the run keeps. A hang cutoff counts when its file exists or when stderr carries the plugin's `HANG cutoff` line, so a file the plugin could not write does not turn the cutoff into a clean exit. A `-d` in the campaign's `qemu_args` replaces `-d plugin`, and then the file is the only witness.
 
 | `injection_mode` | Stop mechanism |
 |---|---|

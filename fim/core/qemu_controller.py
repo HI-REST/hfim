@@ -535,7 +535,11 @@ class QEMUController:
                 plugin_spec = f"{self.plugin_path},{self.plugin_args}"
             else:
                 plugin_spec = self.plugin_path
-            cmd.extend(["-plugin", plugin_spec])
+            # QEMU prints a plugin's messages (qemu_plugin_outs) only under
+            # -d plugin. They are evidence the run reads from stderr: the
+            # icount plugin's hang cutoff and fim_init lines. Before
+            # extra_args, so a campaign's own -d still decides.
+            cmd.extend(["-plugin", plugin_spec, "-d", "plugin"])
 
         cmd += self.extra_args
         return cmd
@@ -609,7 +613,7 @@ class QEMUController:
         if self.plugin_path:
             plugin_spec = (f"{self.plugin_path},{self.plugin_args}"
                            if self.plugin_args else self.plugin_path)
-            cmd += ["-plugin", plugin_spec]
+            cmd += ["-plugin", plugin_spec, "-d", "plugin"]
         cmd += self.extra_args
         return cmd
 
@@ -1195,6 +1199,17 @@ class QEMUController:
                 continue
             return line.strip()
         return None
+
+    # The line the icount plugin prints when its hang cutoff ends the run.
+    HANG_CUTOFF_LINE = "[icount] HANG cutoff at instruction"
+
+    def hang_cutoff_reported(self) -> bool:
+        """True when this boot's stderr carries the icount plugin's hang
+        cutoff line. The plugin also writes a marker file; this is the
+        second witness for a cutoff whose marker could not be written, which
+        would otherwise look like a clean exit."""
+        self._drain_if_exited()
+        return any(self.HANG_CUTOFF_LINE in line for line in self._stderr_lines)
 
     def get_uart_output(self, wait_time: float = 0.5) -> str:
         """
