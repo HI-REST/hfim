@@ -325,6 +325,8 @@ class QEMUController:
         self._reader_wake: Optional[Tuple[int, int]] = None
         self._plugin_log_file: Optional[str] = None
         self.output_complete: bool = True
+        # Per launch: what stopped a reader before the end of its pipe.
+        self._reader_errors: List[BaseException] = []
         self._exit_code: Optional[int] = None  # Exit code if QEMU exited
         self._serial_pty_path: Optional[str] = None
         self._serial_pty_ready = threading.Event()
@@ -716,17 +718,20 @@ class QEMUController:
         self._close_reader_wake()
         self._reader_wake = os.pipe()
         self.output_complete = True
+        self._reader_errors = []
         wake_fd = self._reader_wake[0]
         self._reader_thread = threading.Thread(
             target=self._read_output_thread,
             args=(self._process.stdout, self._uart_output),
-            kwargs={"wake_fd": wake_fd}, daemon=True)
+            kwargs={"wake_fd": wake_fd, "errors": self._reader_errors},
+            daemon=True)
         self._reader_thread.start()
 
         self._stderr_reader_thread = threading.Thread(
             target=self._read_stderr_thread,
             args=(self._process.stderr, self._stderr_lines),
-            kwargs={"wake_fd": wake_fd}, daemon=True)
+            kwargs={"wake_fd": wake_fd, "errors": self._reader_errors},
+            daemon=True)
         self._stderr_reader_thread.start()
 
         # Readiness is QMP answering with this launch's name
@@ -1092,7 +1097,8 @@ class QEMUController:
         except Exception as e:
             raise QMPError(f"Failed to restore snapshot '{name}': {e}") from e
 
-    def _pump_lines(self, stream, sink: List[str], on_line=None, wake_fd=None) -> None:
+    def _pump_lines(self, stream, sink: List[str], on_line=None, wake_fd=None,
+                    errors: Optional[List[BaseException]] = None) -> None:
         """Copy a child's pipe into sink, one line at a time, until EOF or
         until stop() says the child has ended and the pipe is empty.
 
@@ -1108,8 +1114,25 @@ class QEMUController:
         import select
         if wake_fd is None:
             wake_fd = self._reader_wake[0] if self._reader_wake else None
+        if errors is None:
+            errors = self._reader_errors
         fd = stream.fileno()
         pending = b""
+        # poll, not select: select refuses a descriptor at or above
+        # FD_SETSIZE (1024), which a worker with many open files hands QEMU.
+        pipe_only = select.poll()
+        pipe_only.register(fd, select.POLLIN)
+        watched = select.poll()
+        watched.register(fd, select.POLLIN)
+        if wake_fd is not None:
+            watched.register(wake_fd, select.POLLIN)
+
+        def ready_fds(poller, timeout_ms=None):
+            events = poller.poll(timeout_ms)
+            for f, ev in events:
+                if ev & select.POLLNVAL:
+                    raise OSError(f"descriptor {f} is not open")
+            return [f for f, _ in events]
 
         def emit(raw: bytes) -> None:
             text = raw.decode('utf-8', errors='replace')
@@ -1122,15 +1145,14 @@ class QEMUController:
         try:
             while True:
                 if draining:
-                    ready, _, _ = select.select([fd], [], [], 0)
+                    ready = ready_fds(pipe_only, 0)
                     # Empty with the child reaped: all of QEMU's output has
                     # been read. A holder that keeps writing is not QEMU,
                     # and the bound keeps it from holding the run.
                     if not ready or time.monotonic() > drain_until:
                         break
                 else:
-                    watch = [fd] if wake_fd is None else [fd, wake_fd]
-                    ready, _, _ = select.select(watch, [], [])
+                    ready = ready_fds(watched)
                     if fd not in ready:
                         draining = True
                         drain_until = time.monotonic() + self.DRAIN_DEADLINE_S
@@ -1145,14 +1167,16 @@ class QEMUController:
                         break
                     emit(pending[:nl + 1])
                     pending = pending[nl + 1:]
-        except (OSError, ValueError):
-            pass
+        except (OSError, ValueError) as e:
+            # The output was not read to its end: say so, so stop() leaves
+            # output_complete False instead of handing a shorter output on.
+            errors.append(e)
         finally:
             if pending:
                 emit(pending)
 
     def _read_output_thread(self, stream=None, sink: Optional[List[str]] = None,
-                            wake_fd=None) -> None:
+                            wake_fd=None, errors=None) -> None:
         """Read QEMU stdout (the guest's UART) into sink; see _pump_lines."""
         import re
         if stream is None:
@@ -1170,10 +1194,10 @@ class QEMUController:
                     self._serial_pty_path = match.group(0)
                     self._serial_pty_ready.set()
 
-        self._pump_lines(stream, sink, on_line, wake_fd)
+        self._pump_lines(stream, sink, on_line, wake_fd, errors)
 
     def _read_stderr_thread(self, stream=None, sink: Optional[List[str]] = None,
-                            wake_fd=None) -> None:
+                            wake_fd=None, errors=None) -> None:
         """Read QEMU stderr into sink and detect the serial PTY path."""
         import re
         if stream is None:
@@ -1190,7 +1214,7 @@ class QEMUController:
                 self._serial_pty_path = match.group(0)
                 self._serial_pty_ready.set()
 
-        self._pump_lines(stream, sink, on_line, wake_fd)
+        self._pump_lines(stream, sink, on_line, wake_fd, errors)
 
     def _request_drain(self) -> None:
         """Tell this launch's readers the child has ended: read what is in
@@ -1226,7 +1250,8 @@ class QEMUController:
                 continue
             t.join(timeout=max(0.0, end - time.monotonic()))
             done = done and not t.is_alive()
-        return done
+        # A reader that ended on an error did not read its pipe to the end.
+        return done and not self._reader_errors
 
     def _discover_serial_pty(self) -> Optional[str]:
         """Discover serial PTY path via QMP query-chardev command."""
