@@ -23,9 +23,14 @@ def resolve_input_path(path: str) -> str:
 
 def faultlist_rowcount(path: str) -> Optional[int]:
     """Data rows (header excluded, blank lines ignored) in a faultlist CSV,
-    or None if it cannot be read."""
+    or None if it cannot be read. A replay CSV is often a prior
+    injections.csv, whose SDC detail cells may exceed the default csv
+    field limit, so the limit is raised before reading."""
     import csv as _csv  # noqa: PLC0415
 
+    from hfim_server.csv_fields import raise_injections_field_limit
+
+    raise_injections_field_limit()
     try:
         with open(path, newline="") as fh:
             rows = [r for r in _csv.reader(fh) if any(c.strip() for c in r)]
