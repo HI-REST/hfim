@@ -2366,13 +2366,22 @@ class BaseCampaign(ABC):
         mcpat_translator = self.campaign_spec.mcpat_translator
         timeout = self._timeout_s(300)
 
-        # A full-system platform's golden counts its window from the
-        # checkpoint it took (fim_golden_<platform>.py), so every injection
-        # must restore that checkpoint, or its instruction count lands in
-        # the boot. The SE route keeps not restoring. A missing checkpoint
-        # stops the campaign rather than degrading to a cold boot.
-        platform = getattr(getattr(sim, "launch", None), "gem5_platform", "") or ""
-        if platform and not getattr(sim, "_checkpoint_dir", ""):
+        # A full-system platform's golden with --checkpoint-symbol counts
+        # its window from the checkpoint it took (fim_golden_<platform>.py),
+        # so every injection must restore that checkpoint, or its
+        # instruction count lands in the boot. A missing checkpoint stops
+        # the campaign rather than degrading to a cold boot. Without
+        # --checkpoint-symbol the golden takes no checkpoint and counts
+        # from reset, and every injection boots from reset as well: gem5's
+        # classic caches keep no lines in a checkpoint, so this is the way
+        # to inject into the cache the board has at the window (the data
+        # init left there, dirty). The SE route keeps not restoring.
+        launch = getattr(sim, "launch", None)
+        platform = getattr(launch, "gem5_platform", "") or ""
+        gem5_args = getattr(launch, "gem5_args", ())
+        wants_checkpoint = isinstance(gem5_args, (list, tuple)) and any(
+            str(a).startswith("--checkpoint-symbol") for a in gem5_args)
+        if platform and wants_checkpoint and not getattr(sim, "_checkpoint_dir", ""):
             ckpt = os.path.abspath(os.path.join(self._golden_dir(), "checkpoints"))
             if not os.path.isfile(os.path.join(ckpt, "m5.cpt")):
                 raise CampaignSetupError(
@@ -2380,13 +2389,19 @@ class BaseCampaign(ABC):
                     f"{ckpt}; measure the golden again")
             sim.restore_checkpoint(ckpt)
             self.logger.info("gem5 %s: injections restore %s", platform, ckpt)
+        elif platform and not wants_checkpoint:
+            # The golden may have handed over the path of its (empty)
+            # checkpoint directory: no injection restores anything.
+            sim.restore_checkpoint("")
+            self.logger.info("gem5 %s: no --checkpoint-symbol; every injection "
+                             "boots from reset, as the golden did", platform)
 
         # hang_icount_factor: gem5 stops an injection at the instruction
         # budget (--max-insts) and the run is a hang, a timeout, as the
         # QEMU icount cutoff makes it. Only a full-system platform's
         # scripts take --max-insts; the SE fim_inject.py does not, so an
         # SE campaign keeps running without the cutoff, as before.
-        if platform and self._hang_icount and hasattr(sim, "set_instruction_budget"):
+        if platform and getattr(self, "_hang_icount", None) and hasattr(sim, "set_instruction_budget"):
             sim.set_instruction_budget(self._hang_icount)
             self.logger.info("gem5 hang cutoff: %d instructions", self._hang_icount)
 

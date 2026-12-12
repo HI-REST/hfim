@@ -181,3 +181,45 @@ def test_latent_rows_leave_the_sdc_rate_unchanged():
     c0, n0, _ = outcome_counts(before)
     c1, n1, _ = outcome_counts(after)
     assert (c0["sdc"], n0) == (c1["sdc"], n1) == (2, 10)
+
+
+# --- D1 campaigns without --checkpoint-symbol boot every injection from reset ---
+
+def _platform_campaign_source():
+    import inspect
+    from fim.campaigns.base_campaign import BaseCampaign
+    return inspect.getsource(BaseCampaign._run_gem5_campaign)
+
+
+def test_platform_checkpoint_required_only_with_checkpoint_symbol():
+    """The checkpoint is required only when gem5_args asks for one; without
+    --checkpoint-symbol the injections boot from reset (gem5's classic caches
+    keep no lines in a checkpoint, so a restore starts with an empty L1)."""
+    src = _platform_campaign_source()
+    assert 'startswith("--checkpoint-symbol")' in src
+    assert "if platform and wants_checkpoint and not" in src
+    assert 'sim.restore_checkpoint("")' in src
+
+
+def test_injection_without_checkpoint_does_not_ask_for_a_restore(tmp_path):
+    """An empty checkpoint_dir passes no --checkpoint-restore=1, so
+    fim_inject_d1 boots from reset; a checkpoint dir asks for the restore."""
+    def args_for(ckpt):
+        captured = {}
+
+        def capture(self, config_script, outdir, extra_args, timeout, volume_mounts=None):
+            captured["args"] = list(extra_args)
+            return (SimpleNamespace(returncode=0, stdout="", stderr=""), False, 0.1)
+
+        controller = GEM5Controller(gem5_binary=str(tmp_path / "gem5.opt"),
+                                    inject_config="/tmp/fim_inject_d1.py",
+                                    memory_size="256MB", timeout_seconds=60)
+        spec = FaultSpec(target_type="cache", target_name="l1d", fault_mask=1,
+                         fault_model="bit_flip", instruction_count=10)
+        with patch.object(GEM5Controller, "_run_subprocess", capture):
+            controller.run_injection(benchmark_elf="/tmp/elf", checkpoint_dir=ckpt,
+                                     fault_spec=spec, output_dir=str(tmp_path / "o"))
+        return captured["args"]
+
+    assert "--checkpoint-restore=1" not in args_for("")
+    assert "--checkpoint-restore=1" in args_for(str(tmp_path / "ckpt"))
