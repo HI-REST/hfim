@@ -456,3 +456,91 @@ def test_a_hardware_campaign_is_one_campaign_job(gw):
     assert view["campaigns"][0]["job_shape"] == "campaign"
     assert [j["kind"] for j in view["jobs"]] == ["prepare", "campaign"]
     assert seen == [()] and view["state"] == "succeeded"
+
+
+def _pending_idle(r):
+    """{message id: idle ms} of every pending entry of the jobs stream."""
+    from hfim_server.worker.agent import GROUP, JOBS_STREAM
+    rows = r.xpending_range(JOBS_STREAM, GROUP, min="-", max="+", count=100)
+    return {row["message_id"]: row["time_since_delivered"] for row in rows}
+
+
+def test_a_long_preparation_keeps_its_delivery(gw, monkeypatch):
+    """While a v1 Job runs, its worker renews the delivery, so another
+    worker never reclaims a long but healthy Preparation as abandoned and
+    prepares the campaign a second time."""
+    import time
+    from hfim_server.v1 import jobs
+    from hfim_server.worker import agent as agent_mod
+    monkeypatch.setattr(agent_mod, "_HEARTBEAT_S", 0.1)
+    stolen, calls = [], []
+
+    def slow_prepare(argv, env, cwd, on_line, cancelled):
+        calls.append(argv)
+        time.sleep(1.0)
+        # Another worker looks for entries idle longer than 0.5 s.
+        res = gw.r.xautoclaim(agent_mod.JOBS_STREAM, agent_mod.GROUP, "worker-9",
+                              min_idle_time=500, start_id="0-0", count=10)
+        stolen.extend(res[1])
+        return 0, json.dumps({"ok": True, "injections": 0, "harts": 1,
+                              "keys": {"build": "b1", "golden": "g1"}})
+    monkeypatch.setattr(jobs, "run_streamed", slow_prepare)
+    mh = _snapshot(gw, FILES)
+    body = _body(mh)
+    gw.client.post("/v1/submissions", json=body,
+                   headers={"Idempotency-Key": body["submission_id"]})
+    drain(gw)
+    assert stolen == [] and len(calls) == 1
+    assert gw.client.get(f"/v1/submissions/{body['submission_id']}").json()["state"] \
+        == "succeeded"
+
+
+def test_a_long_injection_keeps_its_delivery(gw, monkeypatch):
+    """The same renewal covers an Injection Job from its start to its
+    acknowledgement."""
+    import threading
+    import time
+    from hfim_server.worker import agent as agent_mod
+    monkeypatch.setattr(agent_mod, "_HEARTBEAT_S", 0.1)
+    monkeypatch.setenv("FAKE_SLEEP", "1.0")
+    gw.reports["fib.yaml"] = {"ok": True, "injections": 1, "harts": 1,
+                              "keys": {"build": "b1", "golden": "g1"}}
+    mh = _snapshot(gw, FILES)
+    body = _body(mh)
+    gw.client.post("/v1/submissions", json=body,
+                   headers={"Idempotency-Key": body["submission_id"]})
+    worst, done = [0], threading.Event()
+
+    def sample():
+        while not done.wait(0.05):
+            worst[0] = max([worst[0], *_pending_idle(gw.r).values()])
+    t = threading.Thread(target=sample)
+    t.start()
+    try:
+        drain(gw)
+    finally:
+        done.set()
+        t.join()
+    assert gw.client.get(f"/v1/submissions/{body['submission_id']}").json()["state"] \
+        == "succeeded"
+    assert worst[0] < 500, worst[0]
+
+
+def test_a_stopped_owner_stops_renewing(gw, monkeypatch):
+    """When its owner stops, a delivery goes idle and another worker can
+    reclaim it."""
+    import time
+    from hfim_server.worker import agent as agent_mod
+    monkeypatch.setattr(agent_mod, "_HEARTBEAT_S", 0.05)
+    w = gw.worker(0)
+    gw.r.xadd(agent_mod.JOBS_STREAM, {"job": "{}"})
+    (_s, [(msg_id, _f)]), = gw.r.xreadgroup(agent_mod.GROUP, w.consumer,
+                                            {agent_mod.JOBS_STREAM: ">"}, count=1)
+    with w.heartbeat(msg_id):
+        time.sleep(0.4)
+        assert _pending_idle(gw.r)[msg_id] < 200
+    time.sleep(0.4)
+    assert _pending_idle(gw.r)[msg_id] >= 300
+    res = gw.r.xautoclaim(agent_mod.JOBS_STREAM, agent_mod.GROUP, "worker-9",
+                          min_idle_time=300, start_id="0-0", count=10)
+    assert [m for m, _ in res[1]] == [msg_id]
