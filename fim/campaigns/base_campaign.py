@@ -519,8 +519,12 @@ class FaultSpec:
         fault writes: memory_bits (8 * memory_access_size) for memory, one
         byte for a cache fault.
         """
+        # A memory row may leave target_name blank: the random-DRAM fallback
+        # row a memory_random_fallback campaign writes. Whether the campaign
+        # allows it is the faultlist builder's call (check_memory_fault).
+        blank_ok = {'target_name'} if str(row.get('target_type') or '').strip() == 'memory' else set()
         missing = [c for c in cls.CSV_REQUIRED_COLUMNS
-                   if row.get(c) in (None, '')]
+                   if c not in blank_ok and row.get(c) in (None, '')]
         if missing:
             raise ValueError(
                 f"faultlist row missing required column(s): "
@@ -542,7 +546,22 @@ class FaultSpec:
                 f"faultlist row target_type must be 'register', 'memory', "
                 f"'cache' or 'csr' (OVP only), got {target_type!r}"
             )
-        target_name = str(row['target_name']).strip()
+        target_name = str(row.get('target_name') or '').strip()
+        if target_type == 'memory' and target_name:
+            # One spelling of an address for every backend: the C++ injector,
+            # the GDB and board paths all read it as a C integer literal
+            # (0x-prefixed hex or decimal). Normalized here, a row means the
+            # same address whichever backend replays it.
+            try:
+                address = int(target_name, 0)
+            except ValueError:
+                address = -1
+            if address < 0:
+                raise ValueError(
+                    f"memory faultlist row (injection_id={injection_id}) has "
+                    f"target_name {target_name!r}, which is not an address: "
+                    "write it 0x-prefixed hex (0x1000) or decimal (4096)")
+            target_name = f"0x{address:x}"
 
         # Optional multi-bit column: ';'-separated, same convention as
         # to_dict()/the injections.csv writer.
@@ -2507,7 +2526,7 @@ class BaseCampaign(ABC):
                         if empty_target:
                             address = 0
                         else:
-                            address = int(target_name, 16) if isinstance(target_name, str) else int(target_name)
+                            address = int(target_name, 0) if isinstance(target_name, str) else int(target_name)
                         # Same explicit mask as the register
                         # path below. Without it, mask=0 falls through to the
                         # C++ random-bit fallback and the CSV's bit_position

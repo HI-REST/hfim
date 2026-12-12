@@ -235,16 +235,8 @@ class FaultlistBuilder:
         # slice per hart of the cluster, in hart order (a per-CPU stack or
         # structure). The slice count is every hart of the cluster, even
         # when target_core draws from fewer.
-        memory_slices = 0
-        if multicore and self._plan.memory_per_core:
-            from fim.utils.board import core_candidates
-            try:
-                from dataclasses import replace
-                from fim.utils.board_view import board_settings
-                memory_slices = len(core_candidates(
-                    replace(board_settings(self._config), target_core=None)))
-            except ValueError as e:
-                raise CampaignSetupError(str(e)) from e
+        memory_slices = self._memory_slice_count() if multicore else 0
+        if memory_slices:
             # A golden marked unread (the program publishes the map, the
             # golden could not record it; OVP) is no "no map": the identity
             # would put a fault in another CPU's slice. Explicit replay does
@@ -399,6 +391,7 @@ class FaultlistBuilder:
                     continue
                 sampled.add(identity)
             rejected = 0
+            self.check_memory_fault(fault_spec, f"Faultlist entry {i}")
             faultlist.append(fault_spec)
 
         self._logger.info(f"Faultlist generated: {len(faultlist)} entries")
@@ -411,6 +404,14 @@ class FaultlistBuilder:
         slice is kept, so the draw stays uniform and the PRNG stream is the
         one any memory campaign uses.
         """
+        lo, hi = self._core_slice(core, slices)
+        offset = (int(target_name, 0) - self._campaign._memory_start) % (hi - lo)
+        return f"0x{lo + offset:x}"
+
+    def _core_slice(self, core: int, slices: int) -> Tuple[int, int]:
+        """The bytes [start, end) of the memory target that belong to
+        target_core `core`, when the target splits into `slices` equal
+        slices of whole accesses."""
         lo = getattr(self._campaign, '_memory_start', None)
         hi = getattr(self._campaign, '_memory_end', None)
         if lo is None or hi is None:
@@ -433,8 +434,60 @@ class FaultlistBuilder:
                 f"split into {slices} equal slices (one per hart) of whole "
                 f"{access}-byte accesses")
         width = size // slices
-        offset = (int(target_name, 0) - lo) % width
-        return f"0x{lo + self._slice_of(core, slices) * width + offset:x}"
+        start = lo + self._slice_of(core, slices) * width
+        return start, start + width
+
+    def _memory_slice_count(self) -> int:
+        """How many per-hart slices a memory_per_core target splits into:
+        every hart of the cluster, even when target_core draws from fewer.
+        0 when the campaign does not split its memory target."""
+        if not (self._plan.memory_per_core and self._plan.num_cores > 1):
+            return 0
+        from dataclasses import replace
+        from fim.utils.board import core_candidates
+        from fim.utils.board_view import board_settings
+        try:
+            return len(core_candidates(
+                replace(board_settings(self._config), target_core=None)))
+        except ValueError as e:
+            raise CampaignSetupError(str(e)) from e
+
+    def check_memory_fault(self, fault: FaultSpec, where: str) -> None:
+        """Refuse a memory fault the backends would write outside its target.
+
+        One rule for a drawn and a replayed fault: the memory_access_size
+        bytes at the address lie inside the campaign's memory target and,
+        with memory_per_core, inside the slice of the fault's target_core.
+        Nothing is remapped: a replayed row runs at the address it names or
+        not at all. An empty address is the random-DRAM fallback, legal only
+        when the campaign opts into it (memory_random_fallback)."""
+        if fault.target_type != 'memory':
+            return
+        self.validate_target(fault.index, 'memory', fault.target_name)
+        if not fault.target_name:
+            return                  # random-DRAM fallback: gem5 draws in its range
+        address = int(fault.target_name, 0)
+        access = memory_word_bytes(self._config)
+        lo = getattr(self._campaign, '_memory_start', None)
+        hi = getattr(self._campaign, '_memory_end', None)
+        live = getattr(self._campaign, '_is_stack_live', None)
+        if (lo is None or hi is None or self._plan.memory_random_fallback
+                or (callable(live) and live()
+                    and self._plan.injection_mode == 'breakpoint')):
+            # No fixed bounds to hold it to: the live stack window is read
+            # per injection, and the random fallback has none.
+            return
+        what = "the memory target"
+        slices = self._memory_slice_count()
+        if slices and fault.target_core is not None:
+            lo, hi = self._core_slice(fault.target_core, slices)
+            what = f"the slice of target_core {fault.target_core}"
+        if not (lo <= address and address + access <= hi):
+            raise CampaignSetupError(
+                f"{where}: the {access}-byte memory fault at 0x{address:x} "
+                f"(bytes 0x{address:x}-0x{address + access - 1:x}) is outside "
+                f"{what} [0x{lo:x}, 0x{hi:x}); a backend would write bytes the "
+                f"campaign never named")
 
     def _slice_of(self, core: int, slices: int) -> int:
         """Which slice of a per-CPU array belongs to target_core `core`.
@@ -533,6 +586,12 @@ class FaultlistBuilder:
             raise CampaignSetupError(
                 f"faultlist_csv {csv_path} repeats {shown}{more}; every row needs "
                 "its own injection_id. The CSV was not modified.")
+        # The same rule a drawn fault meets: an address only where the
+        # campaign allows one, and every byte of the access inside the
+        # target (and the target_core's slice). Checked before anything runs.
+        for fault in faultlist:
+            self.check_memory_fault(
+                fault, f"faultlist_csv {csv_path} row injection_id={fault.index + 1}")
         if not self._plan.sampling_with_replacement:
             seen = {}
             for fault in faultlist:
