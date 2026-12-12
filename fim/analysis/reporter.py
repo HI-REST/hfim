@@ -13,7 +13,8 @@ import csv
 import json
 import os
 
-from fim.analysis.classifier import REPORT_OUTCOME_ORDER
+from fim.analysis.classifier import (NON_SILICON_OUTCOMES, REPORT_OUTCOME_ORDER,
+                                     Outcome)
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Any, Optional
@@ -103,8 +104,18 @@ class CampaignReporter:
             self._load_metadata()
             self._load_injections()
 
-            # Extract statistics from metadata
-            self.statistics = self.metadata.get('statistics', {})
+            # The outcome counts come from injections.csv, the rows the
+            # report shows: metadata written by an older HFIM (or an older
+            # consolidator) lists only the outcomes it knew and stores
+            # percentages over every row. The other statistics (DMR
+            # effectiveness, sampling) stay as stored.
+            self.statistics = dict(self.metadata.get('statistics', {}))
+            if self.statistics and self.injections and 'outcome' in self.injections[0]:
+                from fim.analysis.classifier import outcome_statistics
+                recount = outcome_statistics(
+                    (row.get('outcome') or 'unknown').strip() for row in self.injections)
+                recount.pop('dmr_effectiveness', None)
+                self.statistics.update(recount)
 
             # Generate HTML report
             html_content = self._render_html()
@@ -178,6 +189,65 @@ class CampaignReporter:
 
         return sdc_injections[:limit]
 
+    # Outcome colors (matching standard severity levels). Outcomes not
+    # listed here, such as the target-specific ones, use FALLBACK_COLOR.
+    OUTCOME_COLORS = {
+        'masked': '#28a745',    # Green - good (fault had no effect)
+        'detected': '#ffc107',  # Yellow - acceptable (detected by DMR)
+        'sdc': '#dc3545',       # Red - critical (silent corruption)
+        'crash': '#fd7e14',     # Orange - serious (system failure)
+        'timeout': '#6c757d',   # Gray - inconclusive
+        'unknown': '#adb5bd',   # Light gray - unclassified
+        'infrastructure_failure': '#343a40',  # Dark gray - framework
+    }
+    FALLBACK_COLOR = '#17a2b8'
+
+    def _get_outcome_rows(self) -> List[Dict[str, Any]]:
+        """Every populated outcome, in report order, with its denominator.
+
+        Silicon outcomes are rates over the valid rows; framework rows
+        (unknown, infrastructure_failure) are shares of every row, as
+        outcome_statistics computes them. The percentage is computed here
+        from the count and the denominator shown beside it, not read from
+        the stored statistics: metadata written by an older HFIM stored
+        shares of every row for all outcomes. Listing every outcome present
+        keeps the displayed counts summing to the total.
+        """
+        stats = self.statistics or {}
+        total = stats.get('total', 0)
+        valid_total = stats.get('valid_total')
+        if valid_total is None:
+            valid_total = total - sum(
+                (stats.get(o) or {}).get('count', 0) for o in NON_SILICON_OUTCOMES)
+        order = list(REPORT_OUTCOME_ORDER)
+        order += [o.value for o in Outcome if o.value not in order]
+        # Report order puts severe silicon outcomes first; target-specific
+        # outcomes go after them and before the framework rows.
+        framework = [o for o in order if o in NON_SILICON_OUTCOMES]
+        silicon = [o for o in order if o not in NON_SILICON_OUTCOMES]
+        rows = []
+        for outcome in silicon + framework:
+            entry = stats.get(outcome)
+            if not isinstance(entry, dict):
+                continue
+            count = entry.get('count', 0)
+            if not count:
+                continue
+            is_framework = outcome in NON_SILICON_OUTCOMES
+            base = total if is_framework else valid_total
+            rows.append({
+                'name': outcome,
+                'label': outcome.replace('_', ' ').capitalize()
+                if outcome not in ('sdc',) else 'SDC',
+                'count': count,
+                'percentage': round(100.0 * count / base, 2) if base else 0.0,
+                'base': (f"of {total} runs" if is_framework
+                         else f"of {valid_total} valid runs"),
+                'framework': is_framework,
+                'color': self.OUTCOME_COLORS.get(outcome, self.FALLBACK_COLOR),
+            })
+        return rows
+
     def _get_outcome_data_for_chart(self) -> Dict[str, List]:
         """
         Prepare outcome data for pie chart visualization.
@@ -185,35 +255,11 @@ class CampaignReporter:
         Returns:
             Dictionary with labels, values, and colors for chart (all as lists).
         """
-        # Outcome colors (matching standard severity levels)
-        outcome_colors = {
-            'masked': '#28a745',    # Green - good (fault had no effect)
-            'detected': '#ffc107',  # Yellow - acceptable (detected by DMR)
-            'sdc': '#dc3545',       # Red - critical (silent corruption)
-            'crash': '#fd7e14',     # Orange - serious (system failure)
-            'timeout': '#6c757d',   # Gray - inconclusive
-            'unknown': '#e9ecef',   # Light gray - unclassified
-        }
-
-        labels: List[str] = []
-        values: List[int] = []
-        colors: List[str] = []
-
-        # Order outcomes by criticality
-        outcome_order = list(REPORT_OUTCOME_ORDER)
-
-        for outcome in outcome_order:
-            outcome_stats = self.statistics.get(outcome, {})
-            count = outcome_stats.get('count', 0)
-            if count > 0:  # Only include outcomes that occurred
-                labels.append(outcome.upper())
-                values.append(count)
-                colors.append(outcome_colors.get(outcome, '#6c757d'))
-
+        rows = self._get_outcome_rows()
         return {
-            'labels': labels,
-            'values': values,
-            'colors': colors,
+            'labels': [r['name'].upper() for r in rows],
+            'values': [r['count'] for r in rows],
+            'colors': [r['color'] for r in rows],
         }
 
     def _render_html(self) -> str:
@@ -269,6 +315,7 @@ class CampaignReporter:
             chart_labels_json=chart_labels_json,
             chart_values_json=chart_values_json,
             chart_colors_json=chart_colors_json,
+            outcome_rows=self._get_outcome_rows(),
             top_sdc=top_sdc,
             dmr_effectiveness=dmr_effectiveness,
         )
@@ -530,46 +577,19 @@ class CampaignReporter:
             {% if statistics and statistics.total > 0 %}
 
             <div class="stats-grid">
-                {% if statistics.masked.count > 0 %}
-                <div class="stat-card masked">
-                    <div class="stat-value">{{ statistics.masked.count }}</div>
-                    <div class="stat-label">Masked</div>
-                    <div class="stat-percentage">{{ "%.1f"|format(statistics.masked.percentage) }}%</div>
+                {% for row in outcome_rows %}
+                <div class="stat-card {{ row.name }}" style="background: {{ row.color }};">
+                    <div class="stat-value">{{ row.count }}</div>
+                    <div class="stat-label">{{ row.label }}</div>
+                    <div class="stat-percentage">{{ "%.1f"|format(row.percentage) }}% {{ row.base }}</div>
                 </div>
-                {% endif %}
-
-                {% if statistics.detected.count > 0 %}
-                <div class="stat-card detected">
-                    <div class="stat-value">{{ statistics.detected.count }}</div>
-                    <div class="stat-label">Detected</div>
-                    <div class="stat-percentage">{{ "%.1f"|format(statistics.detected.percentage) }}%</div>
-                </div>
-                {% endif %}
-
-                {% if statistics.sdc.count > 0 %}
-                <div class="stat-card sdc">
-                    <div class="stat-value">{{ statistics.sdc.count }}</div>
-                    <div class="stat-label">SDC</div>
-                    <div class="stat-percentage">{{ "%.1f"|format(statistics.sdc.percentage) }}%</div>
-                </div>
-                {% endif %}
-
-                {% if statistics.crash.count > 0 %}
-                <div class="stat-card crash">
-                    <div class="stat-value">{{ statistics.crash.count }}</div>
-                    <div class="stat-label">Crash</div>
-                    <div class="stat-percentage">{{ "%.1f"|format(statistics.crash.percentage) }}%</div>
-                </div>
-                {% endif %}
-
-                {% if statistics.timeout.count > 0 %}
-                <div class="stat-card timeout">
-                    <div class="stat-value">{{ statistics.timeout.count }}</div>
-                    <div class="stat-label">Timeout</div>
-                    <div class="stat-percentage">{{ "%.1f"|format(statistics.timeout.percentage) }}%</div>
-                </div>
-                {% endif %}
+                {% endfor %}
             </div>
+            <p style="color: #6c757d; margin-bottom: 15px;">
+                Outcome rates are over the valid runs. Unknown and infrastructure
+                failure rows describe the framework, not the chip, and are shown
+                as a share of all runs.
+            </p>
 
             {% if dmr_effectiveness > 0 %}
             <div class="dmr-effectiveness">

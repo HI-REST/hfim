@@ -37,7 +37,7 @@ def test_vocabulary_derives_from_enum():
         Outcome.CRASH.value, Outcome.TIMEOUT.value, Outcome.UNKNOWN.value,
         Outcome.INFRASTRUCTURE_FAILURE.value,
     }
-    assert set(REPORT_OUTCOME_ORDER) == set(CORE_OUTCOME_ORDER) - {Outcome.INFRASTRUCTURE_FAILURE.value}
+    assert set(REPORT_OUTCOME_ORDER) == set(CORE_OUTCOME_ORDER)
     assert REPORT_OUTCOME_ORDER[0] == Outcome.SDC.value
     # every enum member is either silicon or explicitly framework-side
     assert Outcome.INFRASTRUCTURE_FAILURE.value not in SILICON_OUTCOMES

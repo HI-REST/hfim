@@ -203,7 +203,7 @@ Binds the result to the exact inputs and tools that produced it. Two campaigns w
 | `schema_version` | `fim/provenance/v1` |
 | `campaign_id` | the campaign ID |
 | `inputs.benchmark` | `name`, `elf_path`, `elf_sha256`, `elf_size_bytes`, `section_hashes`, `entry_point`, `embedded_provenance` |
-| `inputs.golden_run` | SHA-256 of the golden run's `trace.json`, `expected_output.txt`, `observable_state.json` |
+| `inputs.golden_run` | `path` of the Golden directory the campaign was bound to (in the artifact store, the directory named by the Golden key) and the SHA-256 of its `trace.json`, `expected_output.txt`, `observable_state.json`. `hfim provenance verify` re-hashes the files in that directory, else in `golden/<benchmark>/<golden_key>` of the selected Workspace (`HFIM_WORKSPACE`, also after the Workspace moved) or of the current directory. When neither exists it warns and checks no Golden file: another Golden of the benchmark is not the one recorded |
 | `inputs.config` | path and SHA-256 of the campaign file |
 | `inputs.included_files` | every file of the campaign's include chain, in the order it was read: path and SHA-256 of the content the run used |
 | `inputs.qemu_plugin` | `icount` mode: path and SHA-256 of the icount plugin |
@@ -242,12 +242,12 @@ Sections, in order:
 | Section | Contents |
 |---|---|
 | header | benchmark, architecture, fault model, injection mode, seed, total, duration, average time per injection |
-| `OUTCOME DISTRIBUTION` | count and percentage per outcome, `VALID` and `TOTAL` |
+| `OUTCOME DISTRIBUTION` | count and percentage per outcome, `VALID` and `TOTAL`; `VALID` shows `n/a` instead of a percentage when no row is valid |
 | DMR effectiveness | when the campaign has `detected` rows: `detected / (detected + sdc + crash)` |
 | `PER-REGISTER BREAKDOWN` | outcome counts per `target_name` |
 | `PER-HART BREAKDOWN (target_core)` | multicore: outcome counts per hart, named as in `board.yaml` |
 | `STATISTICAL CONFIDENCE` | sample size, error margin at 95 % and 99 %, injections needed for ±1 % |
-| `PROVENANCE` | campaign ID, date, benchmark, ELF, seed, fault model, targets; what ran: the simulator package with its form and image, the QEMU binary with its machine and CPU (on the hardware backend, the probe), and the GDB; injection mode and timeout |
+| `PROVENANCE` | campaign ID, date, benchmark, the ELF the campaign resolved (also when a Build or the benchmark directory supplied it), seed, fault model, targets; what ran: the simulator package with its form and image, the QEMU binary with its machine and CPU (on the hardware backend, the probe), and the GDB; injection mode and timeout |
 | `STATISTICAL SAMPLING` | campaigns with a `sampling:` block: the rule, the stop index and reason, the [valid rows](glossary.md) and the excluded ones, each outcome's rate and interval, the zones and their sizes, notes. See [sampling.json](#samplingjson) |
 
 ## sampling.json
