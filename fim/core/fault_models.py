@@ -327,11 +327,18 @@ def written_fault_error(fault_model: str, original: int, written: int, mask: int
             check_fault_mask(mask, width_bits)
         except FaultWidthError as e:
             return str(e)
+        for name, value in (("value before", original), ("value written", written)):
+            if value < 0 or value >> width_bits:
+                return (f"the {name} {value:#x} has bits beyond the {width_bits}-bit "
+                        "width: more bytes were read or written than the fault's")
     changed = original ^ written
     if changed & ~mask:
         stray = [b for b in range(changed.bit_length()) if (changed & ~mask) >> b & 1]
         return f"bit(s) {stray} outside the fault mask {mask:#x} changed"
-    expected = apply_fault_mask(fault_model, original, mask)
+    try:
+        expected = apply_fault_mask(fault_model, original, mask)
+    except ValueError as e:
+        return str(e)
     if written != expected:
         missing = [b for b in range(mask.bit_length()) if (written ^ expected) >> b & 1]
         return (f"bit(s) {missing} of the fault mask {mask:#x} do not hold the "
