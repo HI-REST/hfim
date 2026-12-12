@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
+from fim.core import qemu_options
 from fim.utils.elf_parser import ELFParser, ELFParserError
 
 
@@ -625,12 +626,13 @@ class QEMUController:
         QEMU prints a plugin's messages (qemu_plugin_outs) only when its log
         mask has `plugin`, and they are evidence the run reads: the icount
         plugin's hang cutoff and witness lines. QEMU keeps only the last -d
-        it is given, so a campaign's own -d is not overridden but extended
-        with `plugin`; without one, `-d plugin` is added. The log then goes
+        it is given, so the campaign's last -d (in either spelling, see
+        qemu_options) is not overridden but extended with `plugin`; without
+        one, `-d plugin` is added. The log then goes
         to this launch's stderr, never to the guest's output.
 
-        A campaign that names its own log file (-D) gets its arguments
-        unchanged: the plugin's messages would go to that file, which can
+        A campaign that names its own log file (-D, or --D: QEMU takes both)
+        gets its arguments unchanged: the plugin's messages would go to that file, which can
         be the guest's output channel (-D /dev/stdout puts them in the
         UART and makes a false SDC), and HFIM does not read it as
         evidence (workers can share it, QEMU expands a %d in its name, and
@@ -640,21 +642,17 @@ class QEMUController:
         args = list(extra_args)
         if not self.plugin_path or self._has_log_file(args):
             return args
-        has_mask = False
-        for i, arg in enumerate(args[:-1]):
-            if arg == "-d":
-                has_mask = True
-                items = args[i + 1].split(",")
-                if "plugin" not in items:
-                    args[i + 1] = args[i + 1] + ",plugin"
-        if not has_mask:
-            args = ["-d", "plugin"] + args
-        return args
+        mask = qemu_options.last(args, "d")
+        if mask is None:
+            return ["-d", "plugin"] + args
+        if mask.value is None or "plugin" in mask.value.split(","):
+            return args  # QEMU refuses a -d without its argument
+        return qemu_options.with_value(args, mask, mask.value + ",plugin")
 
     @staticmethod
     def _has_log_file(args: List[str]) -> bool:
-        """True when args name a QEMU log file (-D)."""
-        return "-D" in args[:-1]
+        """True when args name a QEMU log file (-D or --D)."""
+        return qemu_options.given(args, "D")
 
     def _plugin_arg(self, key: str) -> Optional[str]:
         for part in (self.plugin_args or "").split(","):
