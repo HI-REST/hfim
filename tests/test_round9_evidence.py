@@ -1,4 +1,5 @@
-"""Round 9: the window and the first hit on a firmware boot.
+"""Round 9: the window and the first hit on a firmware boot, and fim_exit
+on a machine with two harts.
 
 Guests from the round 8 review, each read at the injection hook itself:
 
@@ -12,9 +13,18 @@ Guests from the round 8 review, each read at the injection hook itself:
   also fim_init: gdb counted from reset and stepped over the pending first
   hit unreported (s0 = 1001), and the plugin was not used at fim_init even
   when it counts that first visit.
+- FW_GUARD, a firmware boot without an exit device (arrival also stops at
+  fim_exit): after the plugin's hold on hit 1000 the guest misses hit
+  1000 and the row was redrawn to another PC and hit.
+- SMP_EXIT, two harts: hart 0 reaches fim_exit after 983 of the 984 hits
+  the trigger waits for; hart 1 then takes two more while fim_exit's
+  trigger holds hart 0. The plugin counted them ("fired fim_exit 983",
+  then "hit pc_hit 985").
 
 Each must stop on hit K inside the window as the drawn fault, or be an
-infrastructure failure with nothing injected.
+infrastructure failure with nothing injected; a miss before any hold is
+main's miss and still draws another point, with no hit counted after
+fim_exit.
 """
 import subprocess
 from pathlib import Path
@@ -24,6 +34,7 @@ import pytest
 from fim.campaigns.base_campaign import (BaseCampaign, CampaignExecutionError,
                                          FaultSpec)
 from tests import test_round7_evidence as live
+from tests.test_round8_evidence import CLOSING
 
 K = 1000
 COUNTS = {"pc_hit_trigger", "stop_witness", "pc_hit_count"}
@@ -88,6 +99,55 @@ fim_exit:
     li t1, 0x5555
     sw t1, 0(t0)
 1:  j 1b
+"""
+
+FW_GUARD = CLOSING.replace("li s1, 990", "li s1, 1000")
+
+SMP_EXIT = r"""
+.option norvc
+.text
+.globl _start, fim_init, fim_exit, target
+_start:
+    csrr t0, mhartid
+    la t2, go
+    bnez t0, peer
+    li s0, 0
+    li s1, 983
+    call fim_init
+1:  call target
+    bltu s0, s1, 1b
+    li t3, 1
+    fence
+    sd t3, 0(t2)
+    j fim_exit
+peer:
+2:  ld t3, 0(t2)
+    beqz t3, 2b
+    li s0, 0
+    li t4, 2000
+3:  addi t4, t4, -1
+    bnez t4, 3b
+    call target
+    call target
+    li t3, 2
+    sd t3, 0(t2)
+4:  j 4b
+target:
+    addi s0, s0, 1
+    ret
+fim_init:
+    ret
+fim_exit:
+    li t3, 2
+5:  ld t0, 0(t2)
+    bne t0, t3, 5b
+    li t0, 0x100000
+    li t1, 0x5555
+    sw t1, 0(t0)
+6:  j 6b
+.data
+.align 3
+go: .dword 0
 """
 
 
@@ -187,3 +247,56 @@ def test_a_firmware_loader_that_starts_on_the_target_stops_on_hit_k(
     # The plugin counts the first visit at fim_init itself; an older one
     # leaves the target to gdb, which now counts the pending first hit.
     assert bool(_Hook.launches[0]) == ("pc_hit_count" in features)
+
+
+@pytest.mark.live_simulator
+@live.live
+def test_a_firmware_miss_after_the_hold_keeps_the_fault(tmp_path, monkeypatch):
+    def redraw(self):
+        raise AssertionError("the fault was redrawn after the plugin fired for it")
+    monkeypatch.setattr(BaseCampaign, "_select_injection_address", redraw)
+    try:
+        pc, result = _firmware_row(tmp_path, monkeypatch, FW_GUARD, "none",
+                                   COUNTS, "x18")
+    except CampaignExecutionError as e:
+        assert "infrastructure failure" in str(e) and "not redrawn" in str(e), e
+        assert _Hook.stops == []              # f181985: redrawn to (0x80000058, 0)
+        _same_fault_every_launch()
+        return
+    assert (result.instruction_count, result.hit_instance) == (pc, K)
+    assert [(s["pc"], s["s0"], s["s2"]) for s in _Hook.stops] == [(pc, K, 0)]
+
+
+class _AskedForRedraw(Exception):
+    pass
+
+
+@pytest.mark.live_simulator
+@live.live
+@pytest.mark.parametrize("trial", range(3))
+def test_no_hit_is_counted_after_fim_exit_on_another_hart(tmp_path, monkeypatch, trial):
+    seen = {}
+    run = BaseCampaign._run_to_plugin_trigger
+
+    def watch(self, *args, **kwargs):
+        try:
+            return run(self, *args, **kwargs)
+        except CampaignExecutionError:
+            seen["witness"] = Path(self._stop_witness_path).read_text().splitlines()
+            raise
+
+    def redraw(self):
+        raise _AskedForRedraw()
+
+    def inject(self, *args, **kwargs):
+        raise AssertionError("injected after a fim_exit miss")
+
+    monkeypatch.setattr(BaseCampaign, "_run_to_plugin_trigger", watch)
+    monkeypatch.setattr(BaseCampaign, "_select_injection_address", redraw)
+    monkeypatch.setattr(live._Reader, "inject_fault", inject)
+    monkeypatch.setattr(live, "K", K)
+    with pytest.raises(_AskedForRedraw):     # a miss before any hold: main's
+        live._live_row(tmp_path, monkeypatch, SMP_EXIT, 2, COUNTS)
+    assert seen["witness"][0] == "fired fim_exit 983"
+    # 0589268: "hit pc_hit 985", counted on hart 1 while fim_exit waited.
+    assert not [l for l in seen["witness"][1:] if "pc_hit" in l], seen["witness"]

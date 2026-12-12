@@ -3821,13 +3821,13 @@ class BaseCampaign(ABC):
                 # fim_init like the plugin (_execute_to_injection_point_
                 # breakpoint), so its count would not be the same hit.
                 # A fault whose stop was refused, or for which the plugin
-                # fired early (a counted stop: the early hold can change a
-                # timing-dependent guest's path), is pinned: a refusal or a
-                # miss on it (the program ending before hit K, the window
-                # closing) never draws another point. It runs again as the
-                # same fault: a counted stop with the plugin firing on K
-                # itself, then gdb's count; past that it is an
-                # infrastructure failure.
+                # fired on a hit (early on a counted stop, or on K: its hold
+                # can change a timing-dependent guest's path), is pinned: a
+                # refusal or a miss on it (the program ending before hit K,
+                # the window closing) never draws another point. It runs
+                # again as the same fault: a counted stop with the plugin
+                # firing on K itself, then gdb's count; on a firmware boot
+                # a fresh boot. Past that it is an infrastructure failure.
                 refused = "stop off target" in error_str
                 miss = any(m in error_str for m in (
                     "dead code path", "without hitting breakpoint",
@@ -3835,7 +3835,8 @@ class BaseCampaign(ABC):
                 counted_now = getattr(self, '_pc_hit_count', None) is not None
                 if refused and pc_hit_attempt:
                     pinned = True
-                if counted_now and self._witness_fired():
+                if pc_hit_attempt and (getattr(self, '_pc_hit_fired', False)
+                                       or self._witness_fired()):
                     pinned = True
                 if (pinned and (refused or miss) and not exact_stop
                         and not self.campaign_spec.firmware_path):
@@ -5122,6 +5123,7 @@ class BaseCampaign(ABC):
         self._pc_trigger_path = None
         self._stop_witness_path = None
         self._pc_hit_count = None
+        self._pc_hit_fired = False
         self.qemu.plugin_path = None
         self.qemu.plugin_args = ""
         min_hits = (PC_TRIGGER_MIN_HITS_FIRMWARE if _board.multi_cluster(self.config)
@@ -5317,6 +5319,9 @@ class BaseCampaign(ABC):
                 fired = fh.read().split()
         except OSError:
             fired = []
+        if (fired and fired[0] == "pc_hit"
+                and trigger_path == getattr(self, '_pc_trigger_path', None)):
+            self._pc_hit_fired = True
         if fired and fired[0] == "fim_exit":
             try:
                 os.unlink(trigger_path)
@@ -5463,13 +5468,12 @@ class BaseCampaign(ABC):
 
     def _witness_fired(self) -> bool:
         """Whether the plugin's witness records that its trigger fired on a
-        PC hit (the early hold has happened in this run)."""
+        PC hit (its hold has happened in this run), on any line."""
         try:
-            with open(self._stop_witness_path) as fh:
-                first = fh.readline().split()
+            with open(getattr(self, '_stop_witness_path', None)) as fh:
+                return any(line.split()[:2] == ["fired", "pc_hit"] for line in fh)
         except (OSError, TypeError):
             return False
-        return first[:2] == ["fired", "pc_hit"]
 
     def _witness_pc_hits(self) -> Tuple[int, bool, bool]:
         """The highest PC hit the plugin's witness records (fired, hit or
