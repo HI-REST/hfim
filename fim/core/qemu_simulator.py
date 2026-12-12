@@ -30,6 +30,10 @@ class QEMUSimulatorController(SimulatorController):
     which backend is active.
     """
 
+    # The icount plugin cuts the run at the budget. It is loaded only with
+    # injection_mode: icount, which the configuration check requires.
+    enforces_instruction_budget = True
+
     # Default timeout for continue_and_wait (seconds)
     DEFAULT_TIMEOUT = 60.0
 

@@ -207,16 +207,13 @@ class SimulatorController(ABC):
         fim_init/fim_exit probe icounts (backends with no live icount)."""
         return False
 
-    @property
-    def enforces_instruction_budget(self) -> bool:
-        """Whether the backend stops a run at an instruction budget
-        (hang_icount_factor x the golden's instruction count). A campaign
-        that states hang_icount_factor on a backend that does not is refused
-        at setup rather than run without the cutoff. The campaign reads it
-        before calling setup(), so a refused campaign acquires nothing (a
-        hardware station, for one). The QEMU route arms its icount plugin
-        and is checked when the configuration loads."""
-        return False
+    # Whether the backend stops a run at an instruction budget
+    # (hang_icount_factor x the golden's instruction count). A class
+    # attribute, so the configuration check reads it with no controller
+    # built (fim.core.controller_class): a campaign that states
+    # hang_icount_factor on a backend that does not is refused when it
+    # loads, before a golden or a station lock, and again at setup.
+    enforces_instruction_budget = False
 
     @property
     def honours_drawn_core(self) -> bool:
