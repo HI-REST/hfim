@@ -71,3 +71,22 @@ def test_a_launch_that_fails_readiness_still_removes_its_container(tmp_path, mon
     kills = _kills(run)
     assert len(kills) == 1 and kills[0][2] == c._container_name
     assert c._containers_pending == []
+
+
+def test_an_interrupt_right_after_the_spawn_keeps_the_container_for_stop(tmp_path):
+    """SIGINT lands after docker run was spawned, before start() records
+    anything else: stop() must still ask the daemon to kill the container."""
+    c = _docker_controller(tmp_path)
+
+    def popen(cmd, **kw):
+        raise KeyboardInterrupt  # stands for a signal right at the spawn
+
+    with patch("fim.core.qemu_controller.subprocess.Popen", side_effect=popen), \
+            patch("fim.core.qemu_controller.subprocess.run") as run:
+        run.return_value = subprocess.CompletedProcess([], 0, b"", b"")
+        with pytest.raises(KeyboardInterrupt):
+            c.start()
+        c.stop()
+    kills = _kills(run)
+    assert len(kills) == 1 and kills[0][2] == c._container_name
+    assert c._containers_pending == []

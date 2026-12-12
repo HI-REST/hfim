@@ -643,6 +643,13 @@ class QEMUController:
         # Use unbuffered binary mode to capture early output like PTY path
         from fim.utils.coredump import disable_core_dumps
         disable_core_dumps()
+        # Register the container before spawning its client: an interrupt
+        # (SIGINT) between the spawn and any later statement must still
+        # leave the name for stop(). If the spawn itself fails, the kill of
+        # a container that never existed is answered "No such container"
+        # and the name is dropped.
+        if self.docker_image:
+            self._containers_pending.append(self._container_name)
         try:
             self._process = subprocess.Popen(
                 cmd,
@@ -654,8 +661,6 @@ class QEMUController:
             )
         except Exception as e:
             raise RuntimeError(f"Failed to start QEMU: {e}") from e
-        if self.docker_image:
-            self._containers_pending.append(self._container_name)
 
         # One controller serves every injection of a campaign (and of a
         # parallel worker), so the UART buffer must start empty per boot.
