@@ -4694,6 +4694,15 @@ class BaseCampaign(ABC):
         if (not getattr(self, '_restored_from_checkpoint', False)
                 and not self.campaign_spec.firmware_path):
             window_pc = self._run_to_window_start(bp_arrival_timeout)
+        elif (self.campaign_spec.firmware_path
+                and not getattr(self, '_restored_from_checkpoint', False)):
+            # gdb counts a firmware boot's hits from reset. A loader that
+            # starts on the target itself has that first hit pending, and
+            # gdb steps over it unreported: count it as the window start's.
+            try:
+                window_pc = self.gdb.get_pc()
+            except GDBError:
+                window_pc = None
         if window_pc is not None and window_pc == target_address:
             # Already stopped on the target's first window hit. GDB does not
             # report a breakpoint at the PC it resumes from, so arming one
@@ -5124,14 +5133,21 @@ class BaseCampaign(ABC):
             features = getattr(self, '_plugin_features', set())
             supported = (not getattr(self, '_qemu_sim_package', False)
                          or 'pc_hit_trigger' in features)
-            counts = ('pc_hit_count' in features and 'stop_witness' in features
+            # pc_hit_count is also the plugin that runs the markers' callbacks
+            # before the target's, so it counts a target at fim_init's own
+            # address from its first visit, as the golden's window does.
+            marker_order = 'pc_hit_count' in features
+            # Whether it may fire early (a counted stop): not on a firmware
+            # boot, where gdb counts from reset.
+            counts = (marker_order and 'stop_witness' in features
                       and not self.campaign_spec.firmware_path)
-            # A plugin without pc_hit_count counts a target at fim_init's
-            # own address from its second visit, one late against the
-            # golden's window; gdb counts that one from fim_init instead.
+            # An older plugin counts such a target from its second visit,
+            # one late against the golden's window; gdb counts it instead.
             init = (self.elf_parser.get_symbol_address('fim_init')
                     if self.elf_parser and self.elf_parser.has_symbol('fim_init') else None)
-            if not counts and init is not None and pc_hit[0] == init:
+            at_init = (not marker_order and init is not None and pc_hit[0] == init
+                       and supported)
+            if at_init:
                 supported = False
             if self._pc_trigger_plugin and supported:
                 import tempfile
@@ -5166,7 +5182,9 @@ class BaseCampaign(ABC):
                     "hit instance %d at 0x%x is counted by gdb, one stop per "
                     "hit, since %s; it may not arrive within the timeout",
                     pc_hit[1], pc_hit[0],
-                    "the simulator's plugin does not declare pc_hit_trigger"
+                    "the simulator's plugin counts a target at fim_init one "
+                    "late (it does not declare pc_hit_count)" if at_init
+                    else "the simulator's plugin does not declare pc_hit_trigger"
                     if self._pc_trigger_plugin else "no icount plugin was found")
 
     def _find_icount_plugin(self, qemu_path: str) -> Optional[str]:

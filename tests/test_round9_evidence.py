@@ -1,6 +1,6 @@
-"""Round 9: the window on a firmware boot.
+"""Round 9: the window and the first hit on a firmware boot.
 
-A guest from the round 8 review, read at the injection hook itself:
+Guests from the round 8 review, each read at the injection hook itself:
 
 - FW_EXIT, a firmware boot (the ELF loaded as -device loader, with an exit
   device): the guest times visits 979 to 1000 with rdtime. The plugin's
@@ -8,8 +8,12 @@ A guest from the round 8 review, read at the injection hook itself:
   s2 = 1 and calls the target 100 more times. The plugin recorded
   "closed pc_hit 1000", but the final stop only checked it on a counted
   stop, and HFIM injected during shutdown (s0 = 1000, s2 = 1).
+- FW_ENTRY, a firmware boot whose loader starts on the target, which is
+  also fim_init: gdb counted from reset and stepped over the pending first
+  hit unreported (s0 = 1001), and the plugin was not used at fim_init even
+  when it counts that first visit.
 
-It must stop on hit K inside the window as the drawn fault, or be an
+Each must stop on hit K inside the window as the drawn fault, or be an
 infrastructure failure with nothing injected.
 """
 import subprocess
@@ -23,6 +27,7 @@ from tests import test_round7_evidence as live
 
 K = 1000
 COUNTS = {"pc_hit_trigger", "stop_witness", "pc_hit_count"}
+OLDER = {"pc_hit_trigger", "stop_witness"}
 
 FW_EXIT = r"""
 .option norvc
@@ -64,6 +69,25 @@ fim_exit:
     li t1, 0x5555
     sw t1, 0(t0)
 5:  j 5b
+"""
+
+FW_ENTRY = r"""
+.option norvc
+.text
+.globl _start, fim_init, target, fim_exit
+_start:
+fim_init:
+target:
+    addi s0, s0, 1
+    li s1, 1500
+    bltu s0, s1, target
+    li a0, 0
+    call fim_exit
+fim_exit:
+    li t0, 0x100000
+    li t1, 0x5555
+    sw t1, 0(t0)
+1:  j 1b
 """
 
 
@@ -148,3 +172,18 @@ def test_a_firmware_stop_after_the_window_closed_is_refused(tmp_path, monkeypatc
         return
     assert (result.instruction_count, result.hit_instance) == (pc, K)
     assert [(s["pc"], s["s0"], s["s2"]) for s in _Hook.stops] == [(pc, K, 0)]
+
+
+@pytest.mark.live_simulator
+@live.live
+@pytest.mark.parametrize("features", [COUNTS, OLDER], ids=["plugin", "older-plugin"])
+def test_a_firmware_loader_that_starts_on_the_target_stops_on_hit_k(
+        tmp_path, monkeypatch, features):
+    pc, result = _firmware_row(tmp_path, monkeypatch, FW_ENTRY, "sifive_test",
+                               features, "x8")
+    assert result.error_message is None, result.error_message
+    assert (result.instruction_count, result.hit_instance) == (pc, K)
+    assert [(s["pc"], s["s0"]) for s in _Hook.stops] == [(pc, K)]   # 1001 before
+    # The plugin counts the first visit at fim_init itself; an older one
+    # leaves the target to gdb, which now counts the pending first hit.
+    assert bool(_Hook.launches[0]) == ("pc_hit_count" in features)
