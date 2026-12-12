@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import statistics
 import time
 from dataclasses import dataclass
@@ -715,7 +714,9 @@ class HardwareSimulatorController(SimulatorController):
             memory_region_specs=outputs.get("memory_regions") or None)
 
     def _crash_in(self, text: str) -> bool:
-        return any(re.search(p, text) for p in self.view.crash_patterns)
+        # Literal strings, matched as the classifier matches them.
+        from fim.analysis.classifier import console_shows_crash
+        return console_shows_crash(text, self.view.crash_patterns)
 
     def continue_and_wait(self, timeout: float) -> InjectionRun:
         if self._pending is None:
@@ -778,6 +779,15 @@ class HardwareSimulatorController(SimulatorController):
             report["halt_spread_s"] = round(self.session.halt_spread_s, 6)
             report["counter"] = self.spec.counter_name
             report["harts_at_halt"] = self._snapshot()
+            # A crash the board reported (crash_patterns) between fim_init
+            # and this halt happened without the fault: writing it now would
+            # charge that crash to the fault.
+            if self.console is not None and self._crash_in(self.console.text()):
+                report["crash_before_fault"] = True
+                from fim.analysis.classifier import FAULT_NOT_WRITTEN
+                raise HardwareRunError(
+                    f"the board reported a crash (crash_patterns) at the halt, so "
+                    f"{FAULT_NOT_WRITTEN}")
             original, faulty = self._write_fault(pending)
             report["original_value"] = hex(original)
             report["faulty_value"] = hex(faulty)

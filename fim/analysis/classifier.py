@@ -175,6 +175,20 @@ INFRA_MARKERS = (
 )
 
 
+# The words a controller puts in its infrastructure message when it has
+# evidence that it did not write the fault (the hardware controller: the board
+# reported a crash before the write). Only such a row skips the console
+# crash check below; any other infrastructure message keeps a crash
+# the console shows, which may have followed the write.
+FAULT_NOT_WRITTEN = "the fault was not written"
+
+
+def console_shows_crash(output: Optional[str], crash_patterns) -> bool:
+    """Whether the console text contains one of `crash_patterns`, each a
+    literal string (as the manual documents them)."""
+    return bool(output) and any(p and p in output for p in (crash_patterns or ()))
+
+
 def is_infrastructure_message(error_message: Optional[str]) -> bool:
     if not error_message:
         return False
@@ -583,9 +597,12 @@ class OutcomeClassifier:
         self._last_observed_state = None
 
         # Priority 0: the guest printed its own crash report. A halted OS
-        # then runs into the timeout, so this has to come first.
-        if self.crash_patterns and output and any(
-                p in output for p in self.crash_patterns):
+        # then runs into the timeout, so this has to come first. Not when
+        # the controller says the fault was not written: that crash came
+        # before the injection and is not the fault's.
+        not_written = (is_infrastructure_message(error_message)
+                       and FAULT_NOT_WRITTEN in error_message)
+        if not not_written and console_shows_crash(output, self.crash_patterns):
             return Outcome.CRASH
 
         # Priority 1: TIMEOUT

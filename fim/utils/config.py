@@ -480,6 +480,15 @@ def validate_results_config(results: Dict[str, Any]) -> None:
     if not isinstance(results, dict):
         raise ConfigValidationError("results must be a dictionary")
 
+    # A misspelled field would be merged and never read, so the output it
+    # names keeps its default for the whole campaign.
+    for key in results:
+        if (isinstance(key, str) and (key in _schema.RESULTS_FIELDS
+                                      or key.startswith(_schema.ANNOTATION_PREFIX))):
+            continue
+        raise _unknown_key_error(f"results.{key}", "", sorted(
+            f"results.{f}" for f in _schema.RESULTS_FIELDS))
+
     # Validate save_per_injection (boolean)
     save_per_injection = results.get("save_per_injection")
     if save_per_injection is not None:

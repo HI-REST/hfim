@@ -1763,6 +1763,13 @@ def _cmd_prepare(args: argparse.Namespace) -> int:
             print(f"{campaign}: {e}")
             report["error"] = str(e)
             return 1
+        # What the pinned package's platform does not support stops the
+        # Preparation here, before a build or a Golden, as it stops `hfim run`.
+        refused = _platform_refusal(loaded)
+        if refused:
+            print(f"{campaign}: {refused}")
+            report["error"] = refused
+            return 1
         from fim.utils.board import harts_per_injection
         from fim.campaigns.campaign_view import campaign_spec
         report.update({"benchmark": campaign_spec(loaded).benchmark,
@@ -2048,7 +2055,8 @@ def _resolve_for_run(campaign: str, rest: List[str]) -> Optional[str]:
     """Resolve `campaign` once with the run's Command Options, write the
     resolution to <repository>/.hfim/local/resolved/ and pin it. None when
     the campaign does not resolve (run_campaign then reports why). Raises
-    _RunRefused when the pinned QEMU lacks the CPU the run asks for."""
+    _RunRefused when the pinned QEMU lacks the CPU the run asks for, or the
+    pinned gem5 package's platform does not support what the run asks of it."""
     from fim.core.artifacts.adapters.config import repository_root
     from fim.core.configuration.resolver import pin, resolve, write_resolved
     from fim.utils.config import ConfigError
@@ -2070,7 +2078,7 @@ def _resolve_for_run(campaign: str, rest: List[str]) -> Optional[str]:
     pin(campaign, config)
     for line in _what_runs(config):
         print(line, flush=True)
-    refused = _cpu_refusal(config)
+    refused = _cpu_refusal(config) or _platform_refusal(config)
     if refused:
         raise _RunRefused(refused)
     return str(path)
@@ -2100,6 +2108,32 @@ def _cpu_refusal(config) -> Optional[str]:
     try:
         check_cpu(sim, arch, qemu_launch(config, machine, cpu).cpu, cpu_origin(config),
                   spec.template_simulator)
+    except SimulatorManifestError as e:
+        return str(e)
+    return None
+
+
+def _platform_refusal(config) -> Optional[str]:
+    """The check gem5_launch makes when the campaign starts, made before
+    anything is built: a campaign that asks the pinned package's platform
+    for a fault, a cache or observable outputs its manifest declares the
+    platform does not support stops here. None when it may run, or when
+    the package is not installed (the run says so already)."""
+    from fim import __version__
+    from fim.campaigns.campaign_view import campaign_spec
+    from fim.core.simulator_manifest import SimulatorManifestError, resolve_simulator
+    spec = campaign_spec(config)
+    if not spec.simulator or not spec.backend.startswith("gem5"):
+        return None
+    try:
+        sim = resolve_simulator(config, __version__)
+    except SimulatorManifestError:
+        return None
+    if not sim.drives(spec.backend):
+        return None
+    from fim.core.gem5_launch import gem5_launch
+    try:
+        gem5_launch(config, sim)
     except SimulatorManifestError as e:
         return str(e)
     return None

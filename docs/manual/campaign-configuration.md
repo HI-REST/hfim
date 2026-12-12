@@ -80,7 +80,7 @@ A campaign without any of these is rejected before it runs.
 
 A `register` campaign also needs `target_registers` or `auto_registers: true`. A `memory` campaign also needs `target_symbol`, `section`, or `memory_start` and `memory_end`.
 
-`target_types: [register]` is the list form of `fault: register` and is accepted in its place. Setting both to different values is rejected.
+`target_types: [register]` is the list form of `fault: register` and is accepted in its place. If both are set and the first entry of `target_types` differs from `fault`, `fault` wins and `target_types` is replaced by it; when the first entry is the same, the list is kept, so `fault: cache_l1d` with `target_types: [cache_l1d, cache_l1i]` sweeps both levels. Setting `fault` and its internal name `fault_target` to different values is rejected.
 
 ## Seed and number of injections
 
@@ -331,8 +331,7 @@ results:
 
 Each campaign writes `<output_dir>/<benchmark>[_<campaign_label>]_<timestamp>/`. `campaign_name` is recorded in `provenance.json` and is not part of the directory name.
 
-> [!WARNING]
-> The `save_*` keys are read only inside the `results:` block. At the top level they are ignored and the defaults apply.
+The `save_*` keys and `cleanup_injections` belong inside the `results:` block. At the top level, or misspelled inside the block, they are refused before the campaign starts, with the closest field named.
 
 Every file: [Output files](../reference/output-files.md).
 
@@ -355,7 +354,7 @@ crash_patterns: ["ZEPHYR FATAL ERROR"]
 <details>
 <summary>The campaign is rejected with <code>unknown key '...': did you mean '...'?</code></summary>
 
-A key that is a near-miss of a known key is rejected, because a misspelled key would be ignored and the campaign would run with the default. Correct the spelling.
+A key that is a near-miss of a known key is rejected, because a misspelled key would be ignored and the campaign would run with the default. The same check applies to the fields inside `results:`, named as `results.<field>`. Correct the spelling.
 </details>
 
 <details>

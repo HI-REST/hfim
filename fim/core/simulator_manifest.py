@@ -584,6 +584,79 @@ def providers_of_cpu(arch: str, cpu: str) -> List[str]:
     return found
 
 
+# What a package may declare about one of its platforms (manifest key
+# `platforms.<name>`, `se` for the default one). Each key is optional: a key
+# the package leaves out is not checked, so an older manifest, or a package
+# that declares nothing, runs as before.
+PLATFORM_SUPPORT_KEYS = ("faults", "caches", "observable_outputs")
+
+
+def platform_support(sim: Optional["ResolvedSimulator"], platform: str) -> Dict[str, Any]:
+    """What `sim`'s manifest declares that `platform`'s scripts accept
+    (`platforms.<platform>`), {} when it declares nothing. Raises
+    SimulatorManifestError for a declaration that is not well formed."""
+    if sim is None:
+        return {}
+    me = f"{sim.name}@{sim.version}"
+    platforms = (sim.raw or {}).get("platforms") or {}
+    if not isinstance(platforms, dict):
+        raise SimulatorManifestError(f"{me}: manifest platforms must be a mapping of "
+                                     f"platform name to what it supports")
+    decl = platforms.get(platform) or {}
+    if not isinstance(decl, dict):
+        raise SimulatorManifestError(f"{me}: manifest platforms.{platform} must be a mapping")
+    unknown = sorted(set(decl) - set(PLATFORM_SUPPORT_KEYS))
+    if unknown:
+        raise SimulatorManifestError(
+            f"{me}: manifest platforms.{platform} has unknown key(s) {unknown}; "
+            f"this hfim reads {list(PLATFORM_SUPPORT_KEYS)}")
+    for key in ("faults", "caches"):
+        value = decl.get(key)
+        if value is not None and (isinstance(value, str) or not isinstance(value, list)
+                                  or not all(isinstance(v, str) for v in value)):
+            raise SimulatorManifestError(
+                f"{me}: manifest platforms.{platform}.{key} must be a list of names")
+    if "observable_outputs" in decl and not isinstance(decl["observable_outputs"], bool):
+        raise SimulatorManifestError(
+            f"{me}: manifest platforms.{platform}.observable_outputs must be true or false")
+    return dict(decl)
+
+
+def check_platform(sim: Optional["ResolvedSimulator"], platform: str, faults: List[str],
+                   caches: List[str], observable_outputs: bool) -> None:
+    """Stop a campaign that asks a platform for what its package declares the
+    platform's scripts do not do, before the build and the Golden run,
+    instead of inside the simulator process. `faults` are the campaign's
+    fault targets, `caches` the optional cache levels it enables, and
+    `observable_outputs` whether it compares observable variables."""
+    decl = platform_support(sim, platform)
+    if not decl:
+        return
+    me = f"{sim.name}@{sim.version}"
+    where = f"gem5_platform {platform}" if platform != "se" else "the default platform (se)"
+    listed = decl.get("faults")
+    if listed is not None:
+        bad = [f for f in faults if f and f not in listed]
+        if bad:
+            raise SimulatorManifestError(
+                f"fault {', '.join(bad)} is not supported on {where}: {me} lists "
+                f"{', '.join(listed) or 'no fault'} for it. Choose one of those, or "
+                f"another platform.")
+    built = decl.get("caches")
+    if built is not None:
+        bad = [c for c in caches if c not in built]
+        if bad:
+            raise SimulatorManifestError(
+                f"gem5 would build {', '.join(bad)} (from cache_config, the board or by "
+                f"default), which {where} does not have: {me} builds "
+                f"{', '.join(built) or 'no cache'} on it. Turn it off in cache_config or the "
+                f"board (for an L2: l2_enabled: false and no l2_size).")
+    if observable_outputs and decl.get("observable_outputs") is False:
+        raise SimulatorManifestError(
+            f"observable_outputs are not supported on {where}: {me} compares the console "
+            f"output there. Remove observable_outputs from the campaign.")
+
+
 def check_cpu(sim: Optional["ResolvedSimulator"], arch: str, cpu: str, origin: str,
               template_pin: Optional[str] = None) -> None:
     """Stop a run whose CPU the pinned package does not provide, before QEMU

@@ -22,7 +22,7 @@ import logging
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -255,6 +255,13 @@ def gem5_launch(config: Mapping[str, Any], simulator=None,
         return value if value not in (None, "", {}) else board.get(key, default)
 
     cache = _stated_cache(config, board)
+    if simulator is not None:
+        # What the package declares the platform's scripts accept, checked
+        # here, before a build or a Golden run, not inside gem5.
+        from fim.core.simulator_manifest import check_platform
+        check_platform(simulator, platform or "se", _faults_asked(config, ft),
+                       ["l2"] if _l2_asked(cache, is_ruby, _gem5_args(config)) else [],
+                       bool(config.get("observable_outputs")))
     asked = stated("cpu_model", DEFAULT_CPU_MODEL)
     cpu_model, reason = asked, None
     if needs_cache_hierarchy(ft, is_ruby) and asked == DEFAULT_CPU_MODEL:
@@ -284,6 +291,28 @@ def gem5_launch(config: Mapping[str, Any], simulator=None,
         gem5_args=_gem5_args(config),
         gem5_platform="" if platform == "se" else platform,
     )
+
+
+def _faults_asked(config: Mapping[str, Any], ft: str) -> List[str]:
+    """Every fault target the campaign can select: its target_types (or
+    fault_target), and each level of an explicit cache_level_sweep."""
+    targets = config.get("target_types")
+    faults = [str(t) for t in targets] if isinstance(targets, list) and targets else [ft]
+    sweep = config.get("cache_level_sweep")
+    if isinstance(sweep, list):
+        faults += [f"cache_{level}" for level in sweep if f"cache_{level}" not in faults]
+    return faults
+
+
+def _l2_asked(cache: Optional[Mapping[str, Any]], is_ruby: bool,
+              gem5_args: Tuple[str, ...]) -> bool:
+    """Whether the command line gem5 gets asks for an L2: the cache options
+    core writes (cache_args), then the campaign's gem5_args, which come last,
+    so a --no-l2 there turns the L2 off."""
+    effective = list(cache_args(cache, is_ruby)) + list(gem5_args)
+    if "--no-l2" in effective:
+        return False
+    return any(a.startswith("--l2-size") for a in effective)
 
 
 def _gem5_args(config: Mapping[str, Any]) -> Tuple[str, ...]:

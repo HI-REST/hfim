@@ -7,6 +7,7 @@ Tests for campaign configuration loading and validation.
 
 import os
 import tempfile
+from pathlib import Path
 import pytest
 import yaml
 
@@ -1523,3 +1524,68 @@ class TestKeyAliases:
         out = load_config(self._cfg(tmp_path, target_variable="canonical",
                                     target_symbol="alias"))
         assert out["target_variable"] == "canonical"
+
+
+class TestResultsBlockKeys:
+    """A misspelled key inside `results:` is refused: the campaign would
+    otherwise run for hours and keep the outputs the user meant to turn off
+    (or drop the ones they meant to keep)."""
+
+    def _cfg(self, tmp_path, results):
+        cfg = {"campaign_name": "t", "benchmark": "b", "seed": 1,
+               "num_injections": 1, "timeout": 60, "target_types": ["memory"],
+               "fault_model": "single_bit_flip", "injection_mode": "timer",
+               "target_variable": "result", "results": results}
+        path = tmp_path / "c.yaml"
+        path.write_text(yaml.safe_dump(cfg))
+        return str(path)
+
+    def test_a_misspelled_results_key_is_refused(self, tmp_path):
+        path = self._cfg(tmp_path, {"save_uart_outputt": False})
+        with pytest.raises(ConfigValidationError) as exc:
+            load_config(path)
+        msg = str(exc.value)
+        assert "results.save_uart_outputt" in msg
+        assert "save_uart_output" in msg.replace("save_uart_outputt", "")
+
+    def test_every_results_field_is_accepted(self, tmp_path):
+        from fim.core.configuration.schema import RESULTS_FIELDS
+        out = load_config(self._cfg(tmp_path, {k: False for k in RESULTS_FIELDS}))
+        assert out["results"]["save_uart_output"] is False
+
+    def test_an_annotation_inside_results_is_kept(self, tmp_path):
+        out = load_config(self._cfg(tmp_path, {"x_note": "kept for people"}))
+        assert out["results"]["x_note"] == "kept for people"
+
+
+class TestFaultAndTargetTypesPrecedence:
+    """`fault` and its list form `target_types` set to different values:
+    `fault` decides (the generated key reference says so), while `fault`
+    against a different `fault_target` is refused. The manual describes
+    the same rules."""
+
+    def _cfg(self, tmp_path, **extra):
+        cfg = {"campaign_name": "t", "benchmark": "b", "seed": 1,
+               "num_injections": 1, "timeout": 60,
+               "fault_model": "single_bit_flip", "target_registers": ["x10"]}
+        cfg.update(extra)
+        path = tmp_path / "c.yaml"
+        path.write_text(yaml.safe_dump(cfg))
+        return str(path)
+
+    def test_fault_wins_over_a_different_target_types(self, tmp_path):
+        out = load_config(self._cfg(tmp_path, fault="register", target_types=["memory"]))
+        assert out["fault_target"] == "register"
+        assert out["target_types"] == ["register"]
+
+    def test_fault_against_a_different_fault_target_is_refused(self, tmp_path):
+        with pytest.raises(ConfigValidationError, match="conflicts with"):
+            load_config(self._cfg(tmp_path, fault="register", fault_target="memory"))
+
+    def test_the_manual_states_the_same_precedence(self):
+        manual = (Path(__file__).resolve().parent.parent
+                  / "docs" / "manual" / "campaign-configuration.md").read_text()
+        sentence = next(s for s in manual.split("\n")
+                        if s.startswith("`target_types: [register]`"))
+        assert "`fault` wins" in sentence
+        assert "`fault_target`" in sentence
