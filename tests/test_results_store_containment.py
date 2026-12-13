@@ -806,6 +806,75 @@ def test_a_name_the_file_system_takes_is_fetched_whatever_its_byte_count(
     assert (run / "injections.csv").read_text() == "archive"
 
 
+def test_a_name_is_judged_by_the_directory_that_will_hold_it(
+        pushed_run, monkeypatch, capsys):
+    """states/ is another mount whose file system refuses a name the run's
+    own file system takes. The name goes under states/injection_0001,
+    which does not exist yet: the check asks states/, the deepest directory
+    there is, and refuses before injections.csv is replaced."""
+    args, run, names = pushed_run
+    src = run.parent.parent / "source"
+    name = "n" * 120 + ".csv"
+    (src / "states" / "injection_0001").mkdir()
+    (src / "states" / "injection_0001" / name).write_text("archive")
+    assert main(args[:3] + ["push", CID, str(src)]) == 0
+    states = os.stat(run / "states")
+    real_lstat = os.lstat
+
+    def lstat(path, *, dir_fd=None):
+        if dir_fd is not None and path == name:
+            here = os.fstat(dir_fd)
+            if (here.st_dev, here.st_ino) == (states.st_dev, states.st_ino):
+                raise OSError(errno.ENAMETOOLONG, "File name too long", path)
+        return real_lstat(path, dir_fd=dir_fd)
+    monkeypatch.setattr(os, "lstat", lstat)
+    assert main(args) == 1
+    assert "longer than" in capsys.readouterr().err
+    assert (run / "injections.csv").read_text() == "local"
+    assert not (run / "states" / "injection_0001").exists()
+
+
+def test_a_long_destination_path_does_not_make_a_name_too_long(tmp_path, capsys):
+    """The destination path is close to PATH_MAX; the member name itself
+    is short. The check looks the name up relative to its directory, so the
+    fetch restores it, as main and round 5 did."""
+    src = tmp_path / "source"
+    src.mkdir()
+    name = "m" * 120 + ".csv"
+    (src / name).write_text("archive")
+    cli = ["results", "--store", f"file://{tmp_path / 'store'}"]
+    assert main(cli + ["push", CID, str(src)]) == 0
+    limit = os.pathconf(tmp_path, "PC_PATH_MAX")
+    dest = tmp_path
+    fd = os.open(dest, os.O_RDONLY)
+    try:
+        depth = 0
+        while len(os.fsencode(str(dest))) < limit - 100:
+            os.mkdir("d" * 50, dir_fd=fd)
+            nfd = os.open("d" * 50, os.O_RDONLY, dir_fd=fd)
+            os.close(fd)
+            fd = nfd
+            dest = dest / ("d" * 50)
+            depth += 1
+    finally:
+        os.close(fd)
+    assert main(cli + ["fetch", CID, str(dest)]) == 0, capsys.readouterr().err
+    got = os.open(dest / CID, os.O_RDONLY) if len(os.fsencode(str(dest / CID / name))) < limit else None
+    if got is None:
+        dfd = os.open(str(dest), os.O_RDONLY)
+        try:
+            run_fd = os.open(CID, os.O_RDONLY, dir_fd=dfd)
+            ffd = os.open(name, os.O_RDONLY, dir_fd=run_fd)
+            assert os.read(ffd, 100) == b"archive"
+            for f in (ffd, run_fd):
+                os.close(f)
+        finally:
+            os.close(dfd)
+    else:
+        os.close(got)
+        assert (dest / CID / name).read_text() == "archive"
+
+
 def test_a_run_spelled_otherwise_next_to_the_destination_run(tmp_path, capsys):
     """The destination holds Run1, the fetch asks for run1. Where letter case
     is ignored that is the same directory under another campaign's spelling:

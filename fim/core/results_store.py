@@ -145,17 +145,37 @@ _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _TMP_PREFIX = ".hfim-fetch-"
 
 
-def _name_too_long(directory: str, name: str) -> bool:
-    """Whether the file system of directory refuses name as too long.
+def _name_too_long(start: str, parents: tuple, name: str) -> bool:
+    """Whether the file system that will hold name refuses it as too long.
 
     The file system answers, not a count: PC_NAME_MAX is in bytes on Linux
     but APFS and HFS+ count characters, so a byte count would refuse names
-    they store. lstat writes nothing."""
+    they store. The answer comes from the deepest existing directory of
+    parents below start, opened step by step, because a directory of the
+    run can be another mount with its own limit, and the lookup is relative
+    to that directory so a long destination path does not count. Nothing
+    is written."""
     try:
-        os.lstat(os.path.join(directory, name))
-    except OSError as exc:
-        return exc.errno == errno.ENAMETOOLONG
-    return False
+        fd = os.open(start, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    except OSError:
+        return False
+    try:
+        for part in parents:
+            try:
+                nfd = os.open(part, _DIR_FLAGS, dir_fd=fd)
+            except OSError as exc:
+                if exc.errno == errno.ENAMETOOLONG:
+                    return True
+                break  # not there yet: it is made in the deepest existing one
+            os.close(fd)
+            fd = nfd
+        try:
+            os.lstat(name, dir_fd=fd)
+        except OSError as exc:
+            return exc.errno == errno.ENAMETOOLONG
+        return False
+    finally:
+        os.close(fd)
 
 
 def _stored_spelling(root: str, name: str, st) -> Optional[str]:
@@ -469,12 +489,15 @@ class _FetchPlan:
             for n in range(len(rel)):
                 wanted.setdefault(rel[:n], None)  # a directory above a member
             wanted[rel] = member
-        probe = next((d for d in (self.top, self.root) if os.path.isdir(d)), None)
+        top_there = os.path.isdir(self.top)
+        start = self.top if top_there else self.root
         for rel in wanted:
-            if rel and probe and _name_too_long(probe, rel[-1]):
+            parents = tuple(rel[:-1]) if top_there else (self.cid,) + tuple(rel[:-1])
+            if rel and _name_too_long(start, parents, rel[-1]):
                 raise ResultsStoreError(
                     f"archive member name is longer than the file system of "
-                    f"{probe} takes: {self.cid}/{_show(rel)}")
+                    f"{self.cid}/{_show(rel[:-1]) if rel[:-1] else ''} takes: "
+                    f"{self.cid}/{_show(rel)}")
         for rel in sorted(wanted, key=len):
             member = wanted[rel]
             here = self.path(rel)
