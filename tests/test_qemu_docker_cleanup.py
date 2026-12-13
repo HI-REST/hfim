@@ -389,7 +389,9 @@ def test_an_interrupted_spawn_whose_client_exited_still_removes_its_create(tmp_p
     c = _docker_controller(tmp_path)
     clients = []
     answers = iter([_absent(), _removed("x")])
-    with patch("fim.core.qemu_controller.subprocess.Popen",
+    # A spawn that reached Popen had a `docker` on PATH (the CI host may not).
+    with patch("fim.core.qemu_controller.shutil.which", return_value="/usr/bin/docker"), \
+            patch("fim.core.qemu_controller.subprocess.Popen",
                side_effect=_ended_client_then(KeyboardInterrupt(), clients)), \
             patch("fim.core.qemu_controller.subprocess.run",
                   side_effect=lambda args, **k: (_removed(args[3]) if next(answers).stdout
@@ -410,7 +412,9 @@ def test_no_such_container_is_final_only_when_asked_after_the_window(tmp_path, q
         asked.append(time.monotonic())
         return _absent(args[3])
 
-    with patch("fim.core.qemu_controller.subprocess.Popen",
+    # A spawn that reached Popen had a `docker` on PATH (the CI host may not).
+    with patch("fim.core.qemu_controller.shutil.which", return_value="/usr/bin/docker"), \
+            patch("fim.core.qemu_controller.subprocess.Popen",
                side_effect=_ended_client_then(KeyboardInterrupt(), clients)), \
             patch("fim.core.qemu_controller.subprocess.run", side_effect=run):
         began = time.monotonic()
@@ -813,3 +817,19 @@ def test_an_interrupt_at_any_line_leaves_nothing_after_the_next_stop(tmp_path, m
                     or state["pending"] or state["process"] or state["clients"]):
                 leaks.append((where[0].co_name, where[1], state))
         assert leaks == [], "\n".join(map(repr, leaks))
+
+
+def test_a_closed_launch_disarms_its_finalizer():
+    """Once both lifeline ends are closed the finalizer is detached, so
+    collecting the record runs no weakref callback, in which a Ctrl-C would
+    be printed and lost instead of stopping the campaign."""
+    from fim.core.qemu_controller import _ContainerLaunch
+    launch = _ContainerLaunch()
+    assert launch._finalizer.alive
+    launch.close()
+    assert launch.closed and not launch._finalizer.alive
+
+    launch = _ContainerLaunch()
+    assert launch.clients_alive() is False  # nothing holds the client end
+    assert launch.closed and not launch._finalizer.alive
+
