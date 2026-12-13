@@ -1118,3 +1118,83 @@ def test_an_over_long_name_in_any_script_is_refused_first(tmp_path, capsys):
     assert "longer than" in capsys.readouterr().err
     assert os.listdir(run) == ["injections.csv"]
     assert (run / "injections.csv").read_text() == "local"
+
+
+def _full_run(tmp_path, text):
+    """A run with a subdirectory, a link and a hardlink, pushed."""
+    src = tmp_path / "source"
+    (src / "states" / "injection_0001").mkdir(parents=True, exist_ok=True)
+    for f in (src / "injections.csv", src / "states" / "injection_0001" / "state.json"):
+        f.write_text(text)
+    if not (src / "summary.csv").is_symlink():
+        os.symlink("injections.csv", src / "summary.csv")
+        os.link(src / "injections.csv", src / "states" / "copy.csv")
+    cli = ["results", "--store", f"file://{tmp_path / 'store'}"]
+    assert main(cli + ["push", CID, str(src)]) == 0
+    return cli
+
+
+def test_the_check_and_the_write_name_no_path(tmp_path, monkeypatch, capsys):
+    """Every system call of the check and the write takes one name relative
+    to a directory descriptor, never a path: the length of the destination
+    path cannot matter to any of them. A new run, then the same run again."""
+    from fim.core import results_store
+    names = {"lstat": (0,), "stat": (0,), "open": (0,), "mkdir": (0,),
+             "rename": (0, 1), "replace": (0, 1), "unlink": (0,), "rmdir": (0,),
+             "readlink": (0,), "access": (0,), "listdir": (0,), "scandir": (0,),
+             "symlink": (1,), "link": (0, 1), "chmod": (0,), "utime": (0,)}
+    paths = []
+    recording = []
+
+    def spy(fn, which):
+        def call(*args, **kw):
+            if recording:
+                for i in which:
+                    if i < len(args) and isinstance(args[i], (str, bytes, os.PathLike)) \
+                            and os.sep in os.fsdecode(args[i]):
+                        paths.append((fn.__name__, os.fsdecode(args[i])))
+            return fn(*args, **kw)
+        return call
+    for name, which in names.items():
+        monkeypatch.setattr(os, name, spy(getattr(os, name), which))
+
+    def during(method):
+        def run(self, *a):
+            recording.append(True)
+            try:
+                return method(self, *a)
+            finally:
+                recording.pop()
+        return run
+    monkeypatch.setattr(results_store._FetchPlan, "check",
+                        during(results_store._FetchPlan.check))
+    monkeypatch.setattr(results_store._FetchPlan, "write",
+                        during(results_store._FetchPlan.write))
+    runs = tmp_path / "runs"
+    for text in ("first", "second"):
+        cli = _full_run(tmp_path, text)
+        assert main(cli + ["fetch", CID, str(runs)]) == 0, capsys.readouterr().err
+        assert (runs / CID / "states" / "copy.csv").read_text() == text
+    assert paths == []
+
+
+def test_a_destination_that_cannot_be_opened_is_reached_by_its_path(
+        tmp_path, monkeypatch, capsys):
+    """Where the destination itself cannot be opened, the fetch names the
+    run by the destination path the user gave, as main does, and restores
+    it the same."""
+    from fim.core import results_store
+    real = results_store._open_dir
+
+    def refuse_the_destination(name, follow=False, **at):
+        if follow:
+            raise PermissionError(errno.EACCES, "Permission denied", name)
+        return real(name, follow, **at)
+    monkeypatch.setattr(results_store, "_open_dir", refuse_the_destination)
+    runs = tmp_path / "runs"
+    for text in ("first", "second"):
+        cli = _full_run(tmp_path, text)
+        assert main(cli + ["fetch", CID, str(runs)]) == 0, capsys.readouterr().err
+        assert (runs / CID / "injections.csv").read_text() == text
+        assert os.readlink(runs / CID / "summary.csv") == "injections.csv"
+        assert (runs / CID / "states" / "injection_0001" / "state.json").read_text() == text
