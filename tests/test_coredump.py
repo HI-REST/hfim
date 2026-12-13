@@ -30,4 +30,4 @@ def test_gdb_and_qemu_spawn_after_it():
     src = Path(g.__file__).read_text()
     assert src.index("disable_core_dumps()") < src.index("GdbController(command=")
     src = Path(q.__file__).read_text()
-    assert src.index("disable_core_dumps()") < src.index("process = subprocess.Popen(")
+    assert src.index("disable_core_dumps()") < src.index("self._process = subprocess.Popen(")
