@@ -9,14 +9,12 @@ management via QMP (QEMU Machine Protocol), and graceful shutdown. It provides
 the foundation for fault injection by enabling checkpoint/restore functionality.
 """
 
-import contextlib
 import json
 import os
-import signal
+import select
 import uuid
 import socket
 import subprocess
-import tempfile
 import threading
 import time
 from pathlib import Path
@@ -96,42 +94,56 @@ def alloc_free_port_pair() -> Tuple[int, int]:
     return gdb, qmp
 
 
-@contextlib.contextmanager
-def _signal_handlers_deferred():
-    """Hold back every Python signal handler for the duration of the block.
+class _ContainerLaunch:
+    """A container this controller asked Docker to run, until the daemon
+    confirms it is gone.
 
-    A handler that raises (KeyboardInterrupt on SIGINT, SystemExit from a
-    SIGTERM handler) runs between any two bytecodes of the main thread. If
-    that is after a child process was spawned and before its handle was
-    stored, nothing owns the child any more. Inside this block a signal is
-    only noted; it is delivered again, in arrival order, as the block ends.
-    Python runs signal handlers only in the main thread, so in any other
-    thread there is nothing to hold back.
+    The `docker run` client inherits the write end of a pipe (the
+    lifeline), and the controller keeps only the read end. The read end
+    reaches end of file once no process of this launch holds the write end
+    any more, so whether a client of the launch still runs is known without
+    its Popen handle or its pid: a signal can land in the launch before
+    either was stored, and the client then still creates the container.
     """
-    if threading.current_thread() is not threading.main_thread():
-        yield
-        return
-    held: Dict[int, Any] = {}
-    caught: Dict[int, None] = {}
 
-    def note(signum, _frame):
-        caught[signum] = None
+    def __init__(self) -> None:
+        self.created = False
+        self.clients_gone_at: Optional[float] = None
+        self.lifeline: Optional[int] = None
+        self.lifeline_w: Optional[int] = None
+        self.lifeline, self.lifeline_w = os.pipe()
 
-    try:
-        for signum in signal.valid_signals():
-            try:
-                handler = signal.getsignal(signum)
-            except (OSError, ValueError):
-                continue
-            if callable(handler):
-                signal.signal(signum, note)
-                held[signum] = handler
-        yield
-    finally:
-        for signum, handler in held.items():
-            signal.signal(signum, handler)
-        for signum in caught:
-            signal.raise_signal(signum)
+    def release_write_end(self) -> None:
+        """Close this process's copy of the write end, so only clients
+        hold it. Taken from the record first: an interrupt then leaks the
+        descriptor instead of closing it twice."""
+        fd, self.lifeline_w = self.lifeline_w, None
+        if fd is not None:
+            os.close(fd)
+
+    def clients_alive(self) -> bool:
+        """Whether a process of this launch still holds the lifeline.
+        Nothing ever writes to it, so a readable read end is end of file
+        (poll, not select: select refuses a descriptor at or above
+        FD_SETSIZE, and a campaign process can hold that many)."""
+        self.release_write_end()
+        fd = self.lifeline
+        if fd is None:
+            return False
+        poller = select.poll()
+        poller.register(fd, select.POLLIN)
+        if not poller.poll(0):
+            return True
+        self.lifeline = None
+        os.close(fd)
+        self.clients_gone_at = time.monotonic()
+        return False
+
+    def close(self) -> None:
+        self.release_write_end()
+        fd, self.lifeline = self.lifeline, None
+        if fd is not None:
+            os.close(fd)
 
 
 class _QEMUExitedWhileStarting(QMPError):
@@ -349,11 +361,11 @@ class QEMUController:
         self._container_name = (
             f"hfim-qemu-{os.getpid()}-{self.qmp_port}-{uuid.uuid4().hex[:8]}")
         # Containers this controller launched whose removal the daemon has
-        # not yet confirmed, each with the `docker run` client that creates
-        # it. stop() asks the daemon to remove only these, so a stop with
-        # nothing launched (the reset before every start) costs no daemon
-        # round trip, and a removal that failed is tried again later.
-        self._containers_pending: Dict[str, Optional[subprocess.Popen]] = {}
+        # not yet confirmed. stop() asks the daemon to remove only these, so
+        # a stop with nothing launched (the reset before every start) costs
+        # no daemon round trip, and a removal that failed is tried again
+        # later.
+        self._containers_pending: Dict[str, _ContainerLaunch] = {}
         self._qmp_socket: Optional[socket.socket] = None
         # The -name of the QEMU this controller launched last (start()).
         self.launch_name: Optional[str] = None
@@ -431,11 +443,6 @@ class QEMUController:
             # container then outlives the run holding the fixed gdb and
             # qmp ports, so the next campaign cannot publish them.
             "--name", self._container_name,
-            # The client writes the container ID here once the daemon has
-            # created the container: until then a create request may be
-            # outstanding, and stop() does not end the client
-            # (_await_container_created).
-            "--cidfile", self._cidfile(self._container_name),
             # Run as the caller, so what QEMU writes on the host (the
             # plugin's trigger and icount files, the guest console) belongs
             # to them, and the campaign can remove a trigger to release the
@@ -733,42 +740,18 @@ class QEMUController:
             + (f"and its marker directory {parent!r} is not writable"
                if marker else "and it has no marker (hang_trigger)"))
 
-    @staticmethod
-    def _cidfile(container_name: str) -> str:
-        """Where `docker run --cidfile` writes the ID of this container."""
-        return os.path.join(tempfile.gettempdir(), f"{container_name}.cid")
-
-    def _container_created(self, container_name: str) -> bool:
-        """Whether the daemon has answered the create of this container
-        (the client writes its ID into the cidfile, which is empty before)."""
-        try:
-            return os.path.getsize(self._cidfile(container_name)) > 0
-        except OSError:
-            return False
-
-    def _await_container_created(self, process: subprocess.Popen) -> None:
-        """Before stop() ends a `docker run` client, let it finish a create
-        request it may have sent.
-
-        A client ended while that request is outstanding exits, but the
-        daemon still creates the container, after stop() was told no such
-        container exists; nothing would remove it then. Normally the
-        container exists long before stop(), so this only waits when stop()
-        follows an interrupted launch: until the daemon answered (the
-        cidfile holds the ID) or the client exited, at most
-        TERMINATE_GRACE_S."""
-        deadline = time.monotonic() + self.TERMINATE_GRACE_S
-        while (process.poll() is None
-               and not self._container_created(self._container_name)
-               and time.monotonic() < deadline):
-            time.sleep(0.01)
-
     def start(self) -> None:
         """
         Start QEMU process with GDB server and QMP socket.
 
         The process starts in stopped mode (-S), waiting for GDB to connect
         and continue execution.
+
+        A start that does not complete, whatever ends it (a failed
+        readiness check, or a KeyboardInterrupt or a handler's exception at
+        any point of the launch), runs stop() before the exception leaves:
+        the controller owns the launch from before its client exists, so
+        nothing it started outlives the failed start.
 
         Raises:
             RuntimeError: If QEMU is already running or fails to start.
@@ -794,38 +777,54 @@ class QEMUController:
                 f"hfim-qemu-{os.getpid()}-{self.launch_name[5:]}")
             cmd = self._build_docker_cmd(cmd)
 
-        # Start QEMU process
+        try:
+            self._launch(cmd)
+        except BaseException:
+            self.stop()
+            raise
+
+    def _launch(self, cmd: List[str]) -> None:
+        """Spawn QEMU (or its `docker run` client) and wait until it is
+        ready. start() runs stop() on any exception from here."""
         # Use unbuffered binary mode to capture early output like PTY path
         from fim.utils.coredump import disable_core_dumps
         disable_core_dumps()
-        # The controller owns the container before its client exists: the
-        # name is registered before the spawn, and no signal handler runs
-        # until the client's handle is stored with it. An interrupt anywhere
-        # in the launch therefore leaves stop() both the client to reap and
-        # the container to remove.
-        with _signal_handlers_deferred():
-            if self.docker_image:
-                self._containers_pending[self._container_name] = None
-            try:
-                process = subprocess.Popen(
-                    cmd,
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    cwd=self.working_dir,
-                    bufsize=0,  # Unbuffered
-                )
-            except Exception as e:
-                # No client runs: Popen reaps a child whose exec failed
-                # before reporting it, and its other errors precede the
-                # spawn. Nothing can create the container, so the name is
-                # not kept for stop() (a missing docker binary would
-                # otherwise add one per failed start).
-                self._containers_pending.pop(self._container_name, None)
+        # A container is owned before its client exists: its name is
+        # registered first, and the client inherits the launch's lifeline,
+        # so stop() can tell whether a client may still create it even if
+        # an interrupt lands before the Popen handle is stored.
+        launch = None
+        spawn_kwargs: Dict[str, Any] = {}
+        if self.docker_image:
+            launch = _ContainerLaunch()
+            self._containers_pending[self._container_name] = launch
+            spawn_kwargs["pass_fds"] = (launch.lifeline_w,)
+        try:
+            process = subprocess.Popen(
+                cmd,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                cwd=self.working_dir,
+                bufsize=0,  # Unbuffered
+                **spawn_kwargs,
+            )
+        except BaseException as e:
+            # Popen ended without returning a handle. If nothing holds the
+            # lifeline now, no client exists: the spawn failed before the
+            # fork, or the child's exec failed and Popen reaped it. Nothing
+            # can create the container, so its name is not kept for stop()
+            # (a missing docker binary would otherwise add a daemon call per
+            # failed start). A client that does run keeps the name.
+            if launch is not None and not launch.clients_alive():
+                self._forget_container(self._container_name)
+            if isinstance(e, Exception):
                 raise RuntimeError(f"Failed to start QEMU: {e}") from e
-            self._process = process
-            if self.docker_image:
-                self._containers_pending[self._container_name] = process
+            raise
+        finally:
+            if launch is not None:
+                launch.release_write_end()
+        self._process = process
 
         # One controller serves every injection of a campaign (and of a
         # parallel worker), so the UART buffer must start empty per boot.
@@ -870,11 +869,15 @@ class QEMUController:
         try:
             self._connect_qmp()
         except _QEMUExitedWhileStarting as e:
-            self.stop()
             raise RuntimeError(str(e)) from e
         except Exception as e:
-            self.stop()
             raise QMPError(f"Failed to establish QMP connection: {e}") from e
+        if launch is not None:
+            # QMP answered with this launch's name from inside the
+            # container, so the daemon created it: stop() need not wait for
+            # a create any more, and the lifeline is no longer needed.
+            launch.created = True
+            launch.close()
 
         # If serial PTY mode, discover PTY path via QMP query-chardev
         if self.serial_pty:
@@ -885,7 +888,6 @@ class QEMUController:
             else:
                 # Fallback: check if stdout/stderr reader found it
                 if not self._serial_pty_ready.wait(timeout=2.0):
-                    self.stop()
                     raise RuntimeError(
                         "QEMU did not report serial PTY path. "
                         "Check that -serial pty is supported."
@@ -1528,7 +1530,15 @@ class QEMUController:
         return out
 
     # How long stop() lets QEMU exit after SIGTERM before it sends SIGKILL.
+    # Also how long stop() waits, before it ends the client of a launch that
+    # was not confirmed, for the daemon to create the container it removes.
     TERMINATE_GRACE_S = 3.0
+    # How long after the last client of an unconfirmed launch ended a
+    # create it sent may still reach the daemon. A `docker run` ended by a
+    # signal (even one it turns into exit 130 or 143) does not cancel a
+    # create already sent: the container appears up to ~0.2 s later on an
+    # idle host, created and never started.
+    CREATE_ANSWER_S = 2.0
     # How long a reader keeps taking bytes after the child has ended, for a
     # pipe some other process keeps writing to (QEMU's own bytes are read
     # at once: they are already in the pipe).
@@ -1572,10 +1582,13 @@ class QEMUController:
             finally:
                 self._qmp_socket = None
 
+        # A launch that never confirmed its container is settled with the
+        # daemon BEFORE its client is ended: a client ended while its create
+        # request is outstanding leaves a container nothing removes.
+        self._remove_pending_containers(unconfirmed_only=True)
+
         if process is not None:
             try:
-                if self.docker_image:
-                    self._await_container_created(process)
                 if process.poll() is None:
                     process.terminate()
                 try:
@@ -1628,7 +1641,35 @@ class QEMUController:
 
         self._remove_pending_containers()
 
-    def _remove_pending_containers(self) -> None:
+    def _forget_container(self, name: str) -> None:
+        launch = self._containers_pending.pop(name, None)
+        if launch is not None:
+            launch.close()
+
+    def _ask_daemon_to_remove(self, name: str) -> str:
+        """`docker rm -f` one container: "removed", "absent" or "error".
+
+        Only a removal echoes the name on stdout; a missing container is
+        answered on stderr, with exit 0 or (older clients) 1. A removal
+        already in progress is --rm removing a container that existed."""
+        try:
+            r = subprocess.run(["docker", "rm", "-f", name],
+                               capture_output=True, timeout=10)
+        except Exception:
+            return "error"  # daemon unreachable or slow: try again later
+        out, err = (r.stdout or b""), (r.stderr or b"")
+        if isinstance(out, bytes):
+            out = out.decode(errors="replace")
+        if isinstance(err, bytes):
+            err = err.decode(errors="replace")
+        if "already in progress" in err or (
+                r.returncode == 0 and name in out.split()):
+            return "removed"
+        if "No such container" in err:
+            return "absent"
+        return "error"
+
+    def _remove_pending_containers(self, unconfirmed_only: bool = False) -> None:
         """Ask the daemon to remove every container this controller launched
         whose removal it has not confirmed yet.
 
@@ -1640,32 +1681,39 @@ class QEMUController:
         removes the container in either state.
 
         A name leaves the list once the daemon confirms the removal, or
-        answers that no such container exists while no client that could
-        still create it is alive: stop() reaps the client first, and one
-        that outlived even SIGKILL keeps its name. A request that failed or
-        timed out keeps it for the next stop()."""
-        for name, client in list(self._containers_pending.items()):
-            try:
-                r = subprocess.run(["docker", "rm", "-f", name],
-                                   capture_output=True, timeout=10)
-            except Exception:
-                continue  # daemon unreachable or slow: try again next stop
-            err = (r.stderr or b"")
-            if isinstance(err, bytes):
-                err = err.decode(errors="replace")
-            # Docker answers a missing container on stderr, with exit 0 or
-            # (older clients) 1; a container that already exited is being
-            # removed by --rm.
-            absent = "No such container" in err
-            removing = "already in progress" in err
-            client_alive = client is not None and client.poll() is None
-            if ((r.returncode == 0 and not absent) or removing
-                    or (absent and not client_alive)):
-                del self._containers_pending[name]
-                try:
-                    os.unlink(self._cidfile(name))
-                except OSError:
-                    pass
+        answers that no such container exists while no create can still
+        come: the launch was confirmed (QMP answered from inside the
+        container), or no client of it has held the lifeline for
+        CREATE_ANSWER_S. Until then the daemon is asked again: every
+        _POLL_S while a client runs (it is about to create the container,
+        and the next answer removes it), once more when the grace is over.
+        A request that failed, or a client that has not created the
+        container within TERMINATE_GRACE_S, keeps the name for the next
+        stop()."""
+        for name, launch in list(self._containers_pending.items()):
+            if unconfirmed_only and launch.created:
+                continue
+            give_up = time.monotonic() + self.TERMINATE_GRACE_S
+            while True:
+                answer = self._ask_daemon_to_remove(name)
+                if answer == "error":
+                    break
+                if answer == "removed" or launch.created:
+                    self._forget_container(name)
+                    break
+                if launch.clients_alive():
+                    if time.monotonic() >= give_up:
+                        break
+                    time.sleep(self._POLL_S)
+                    continue
+                final_at = launch.clients_gone_at + self.CREATE_ANSWER_S
+                now = time.monotonic()
+                if now >= final_at:
+                    self._forget_container(name)
+                    break
+                time.sleep(final_at - now)
+
+    _POLL_S = 0.05
 
     def is_running(self) -> bool:
         """
@@ -1852,9 +1900,20 @@ class QEMUController:
             )
 
     def __enter__(self):
-        """Context manager entry."""
-        self.start()
-        return self
+        """Context manager entry.
+
+        Python runs __exit__ only once __enter__ has returned, so an
+        exception between a completed start() and that return (a
+        KeyboardInterrupt) is cleaned up here. An entry refused because
+        this controller already runs leaves that instance alone."""
+        if self._process is not None:
+            raise RuntimeError("QEMU is already running")
+        try:
+            self.start()
+            return self
+        except BaseException:
+            self.stop()
+            raise
 
     def __exit__(self, exc_type, exc_val, exc_tb):
         """Context manager exit with cleanup."""
