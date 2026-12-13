@@ -5,12 +5,14 @@
 forwards the Gateway socket to a local socket:
 
     ssh -N -o ExitOnForwardFailure=yes -o BatchMode=yes [options]
-        -L {local_socket}:{socket} {ssh}
+        -L {local_socket}:{socket} -- {ssh}
 
 with `ready: socket`. The ssh login proves the Member, so `peer` pairs with
 it. Host keys are checked as ssh checks them: an option that turns host key
 checking off is refused, and BatchMode keeps ssh from ever
-asking for a password.
+asking for a password. The destination follows `--`, and one that starts
+with '-' is refused, so it is never read as an option (which would bypass
+that check).
 
 Settings: `ssh` (destination or alias), `socket` (the Gateway socket on the
 Server), `options` (extra ssh arguments, a list), `timeout` (seconds).
@@ -42,6 +44,9 @@ class SshTunnelTransport(CommandTransport):
         errors = []
         if not s.get("ssh"):
             errors.append("transport.ssh: the ssh destination (user@host or an alias) is missing")
+        elif str(s["ssh"]).startswith("-"):
+            errors.append(f"transport.ssh: {s['ssh']} starts with '-'; ssh options go in "
+                          "transport.options")
         sock = s.get("socket")
         if not sock:
             errors.append("transport.socket: the Gateway socket path on the Server is missing")
@@ -63,7 +68,7 @@ class SshTunnelTransport(CommandTransport):
         options = [os.path.expanduser(o) if o.startswith("~") else o
                    for o in (s.get("options") or [])]
         return ["ssh", "-N", "-o", "ExitOnForwardFailure=yes", "-o", "BatchMode=yes",
-                *options, "-L", f"{{local_socket}}:{s['socket']}", str(s["ssh"])]
+                *options, "-L", f"{{local_socket}}:{s['socket']}", "--", str(s["ssh"])]
 
     def command(self) -> str:
         # {local_socket} is filled in after quoting, inside the quotes; the
