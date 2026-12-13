@@ -73,7 +73,7 @@ def test_site_examples_validate_and_command_examples_run(gateway, member, repo,
     assert access.render_command(tunnel) == (
         "exec ssh -N -o ExitOnForwardFailure=yes -o BatchMode=yes -i "
         f"{member.home}/.ssh/fim-labowner "
-        "-L '{local_socket}:/run/fim-labowner/api.sock' fim-labowner@192.0.2.42")
+        "-L '{local_socket}:/run/fim-labowner/api.sock' -- fim-labowner@192.0.2.42")
 
     gateway.tokens = {TOKEN}
     gateway.allow_anonymous = False
@@ -228,3 +228,18 @@ def test_runs_commands(gateway, member, repo, monkeypatch, capsys):
     assert parse_qs(deletes[0]["query"])["manifest_hash"] == [sub.fetched[sub.campaigns[0].campaign_id]]
     assert fim.cli.main(["runs", "cancel", sid]) == 0            # terminal: its state comes back
     assert FileJournal(repo.root).load(sid).state == "succeeded"
+
+
+def test_ssh_tunnel_destination_is_never_an_option():
+    from fim.remote.access.transports.ssh_tunnel import SshTunnelTransport
+
+    class Spec:
+        settings = {"ssh": "-oStrictHostKeyChecking=no", "socket": "/run/fim-a/api.sock"}
+    errors = SshTunnelTransport.validate(Spec, None)
+    assert any("starts with '-'" in e for e in errors), errors
+
+    Spec.settings = {"ssh": "fim-a@host", "socket": "/run/fim-a/api.sock"}
+    t = SshTunnelTransport.__new__(SshTunnelTransport)
+    t.spec = Spec
+    argv = t.argv()
+    assert argv[-2:] == ["--", "fim-a@host"]
