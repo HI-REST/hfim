@@ -934,3 +934,187 @@ def test_a_run_whose_spelling_cannot_be_read_is_refused(pushed_run, monkeypatch,
         run.parent.chmod(0o755)
     assert "cannot tell" in capsys.readouterr().err
     assert [(run / n).read_text() for n in names] == ["local", "local"]
+
+
+# -- round 9: every system call of a fetch is relative to the destination's --
+# -- descriptor, so no path length counts, wherever the destination is -------
+
+LONG = "m" * 120 + ".csv"
+
+
+def _near_path_max(base: Path) -> Path:
+    """A new directory below base whose absolute path is PC_PATH_MAX minus
+    100 bytes: a 124-byte name below it makes an absolute path longer than
+    PATH_MAX, while every name is far below NAME_MAX."""
+    limit = os.pathconf(base, "PC_PATH_MAX")
+    desired = limit - 100
+    deep = base
+    while len(os.fsencode(str(deep))) + 201 < desired - 1:
+        deep = deep / ("d" * 200)
+    deep = deep / ("e" * (desired - len(os.fsencode(str(deep))) - 1))
+    deep.mkdir(parents=True)
+    assert len(os.fsencode(str(deep))) == desired
+    return deep
+
+
+def _read_at(top: Path, *names: str) -> str:
+    """The text of top/names, opened one name at a time (top/names itself
+    may be longer than PATH_MAX)."""
+    fd = os.open(str(top), os.O_RDONLY)
+    try:
+        for name in names[:-1]:
+            nfd = os.open(name, os.O_RDONLY, dir_fd=fd)
+            os.close(fd)
+            fd = nfd
+        ffd = os.open(names[-1], os.O_RDONLY, dir_fd=fd)
+        try:
+            return os.read(ffd, 1000).decode()
+        finally:
+            os.close(ffd)
+    finally:
+        os.close(fd)
+
+
+def _push(tmp_path, cid, text, name=LONG):
+    src = tmp_path / "source"
+    src.mkdir(exist_ok=True)
+    (src / name).write_text(text)
+    cli = ["results", "--store", f"file://{tmp_path / 'store'}"]
+    assert main(cli + ["push", cid, str(src)]) == 0
+    return cli
+
+
+@pytest.mark.parametrize("mode", [0o755, 0o333], ids=["0755", "0333"])
+def test_a_sibling_destination_near_path_max_is_fetched(tmp_path, monkeypatch, capsys, mode):
+    """R8-FALLBACK-PATH. job/ and runs/ share a parent PATH_MAX - 100 bytes
+    long; the fetch runs in job/ into ../runs, a short relative path to a
+    destination outside the working directory. With runs/ write-and-search
+    only (0333) the fetch must still restore the 124-byte name, as main
+    does: the name is looked up relative to its directory, not by the
+    absolute path."""
+    if mode == 0o333 and os.geteuid() == 0:
+        pytest.skip("root reads any directory")
+    cli = _push(tmp_path, "run1", "archive")
+    parent = _near_path_max(tmp_path.resolve())
+    (parent / "job").mkdir()
+    (parent / "runs").mkdir()
+    monkeypatch.chdir(parent / "job")
+    os.chmod("../runs", mode)
+    try:
+        assert main(cli + ["fetch", "run1", "../runs"]) == 0, capsys.readouterr().err
+    finally:
+        os.chmod("../runs", 0o755)
+    assert _read_at(parent / "runs", "run1", LONG) == "archive"
+
+
+def test_a_run_is_fetched_again_into_a_sibling_near_path_max(tmp_path, monkeypatch, capsys):
+    """R8-SIBLING-REFETCH. The same layout, fetched twice: the second fetch
+    replaces the first one's file, as main does, though the run's files have
+    absolute paths longer than PATH_MAX."""
+    parent = _near_path_max(tmp_path.resolve())
+    (parent / "job").mkdir()
+    (parent / "runs").mkdir()
+    monkeypatch.chdir(parent / "job")
+    for text in ("first", "second"):
+        cli = _push(tmp_path, "run1", text)
+        assert main(cli + ["fetch", "run1", "../runs"]) == 0, capsys.readouterr().err
+        assert _read_at(parent / "runs", "run1", LONG) == text
+
+
+def test_a_run_is_fetched_again_into_a_deep_absolute_destination(
+        tmp_path, monkeypatch, capsys):
+    """The destination is given as an absolute path PATH_MAX - 100 bytes
+    long and the working directory is not above it: both fetches restore
+    the file (main fails both)."""
+    dest = _near_path_max(tmp_path.resolve())
+    (tmp_path / "elsewhere").mkdir()
+    monkeypatch.chdir(tmp_path / "elsewhere")
+    for text in ("first", "second"):
+        cli = _push(tmp_path, "run1", text)
+        assert main(cli + ["fetch", "run1", str(dest)]) == 0, capsys.readouterr().err
+        assert _read_at(dest, "run1", LONG) == text
+
+
+def test_a_new_run_in_a_write_and_search_only_results_directory_is_fetched(tmp_path):
+    """The run does not exist yet and the results directory is 0333: the
+    fetch makes the run and restores it, as main does."""
+    if os.geteuid() == 0:
+        pytest.skip("root reads any directory")
+    cli = _push(tmp_path, CID, "archive", "injections.csv")
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    runs.chmod(0o333)
+    try:
+        assert main(cli + ["fetch", CID, str(runs)]) == 0
+    finally:
+        runs.chmod(0o755)
+    assert (runs / CID / "injections.csv").read_text() == "archive"
+
+
+def _with_member(tmp_path, cid, rel):
+    """A pushed run holding injections.csv, rebuilt to add the member rel
+    (with the directories above it) that no file system may hold."""
+    cli = _push(tmp_path, cid, "archive", "injections.csv")
+    archive = tmp_path / "store" / f"{cid}.tar.gz"
+    with tarfile.open(archive) as tar:
+        kept = [(m, tar.extractfile(m).read() if m.isfile() else None)
+                for m in tar.getmembers()]
+    with tarfile.open(archive, "w:gz", format=tarfile.PAX_FORMAT) as tar:
+        for member, data in kept:
+            tar.addfile(member, io.BytesIO(data) if data is not None else None)
+        parts = rel.split("/")
+        for n in range(1, len(parts)):
+            d = tarfile.TarInfo(f"{cid}/" + "/".join(parts[:n]))
+            d.type, d.mode = tarfile.DIRTYPE, 0o755
+            tar.addfile(d)
+        _file(tar, f"{cid}/{rel}", b"archive")
+    return cli
+
+
+@pytest.mark.parametrize("case", ["new run", "run", "states"])
+def test_a_name_too_long_below_a_write_and_search_only_directory_is_refused_first(
+        tmp_path, capsys, case):
+    """Round 7 (perm_probe A, C, D). The directory that will hold the
+    over-long name, or the results directory of a new run, is 0333. The
+    name is refused before anything is written: no partial new run, the
+    existing run's injections.csv kept."""
+    if os.geteuid() == 0:
+        pytest.skip("root reads any directory")
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    name = "a" * (os.pathconf(runs, "PC_NAME_MAX") + 1)
+    rel = name if case != "states" else f"states/injection_0001/{name}"
+    cli = _with_member(tmp_path, CID, rel)
+    run = runs / CID
+    if case == "new run":
+        closed = runs
+    else:
+        (run / "states").mkdir(parents=True)
+        (run / "injections.csv").write_text("local")
+        closed = run if case == "run" else run / "states"
+    closed.chmod(0o333)
+    try:
+        assert main(cli + ["fetch", CID, str(runs)]) == 1
+    finally:
+        closed.chmod(0o755)
+    assert "longer than" in capsys.readouterr().err
+    if case == "new run":
+        assert not run.exists()
+    else:
+        assert (run / "injections.csv").read_text() == "local"
+        assert sorted(os.listdir(run)) == ["injections.csv", "states"]
+        assert os.listdir(run / "states") == []
+
+
+def test_an_over_long_name_in_any_script_is_refused_first(tmp_path, capsys):
+    """Round 6 (overlong.py cjk): 252 CJK characters and .csv are too long
+    for APFS (characters) and for Linux (bytes) alike."""
+    runs = tmp_path / "runs"
+    run = runs / CID
+    run.mkdir(parents=True)
+    (run / "injections.csv").write_text("local")
+    cli = _with_member(tmp_path, CID, "日" * 252 + ".csv")
+    assert main(cli + ["fetch", CID, str(runs)]) == 1
+    assert "longer than" in capsys.readouterr().err
+    assert os.listdir(run) == ["injections.csv"]
+    assert (run / "injections.csv").read_text() == "local"

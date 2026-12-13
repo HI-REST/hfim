@@ -138,74 +138,134 @@ def _data_mode(mode: int) -> int:
 
 _MAX_LINK_HOPS = 40
 
-_DIR_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+_O_DIRECTORY = getattr(os, "O_DIRECTORY", 0)
+# A directory opened to read its entries (needs read permission).
+_LIST_FLAGS = os.O_RDONLY | _O_DIRECTORY
+# A directory opened only to reach what is in it, through the *at system
+# calls: search permission is enough where the platform has such an open
+# (O_PATH on Linux, O_SEARCH on macOS and the BSDs); elsewhere it reads.
+if hasattr(os, "O_PATH"):
+    _SEARCH_FLAGS = os.O_PATH | _O_DIRECTORY
+elif hasattr(os, "O_SEARCH"):
+    _SEARCH_FLAGS = os.O_SEARCH | _O_DIRECTORY
+else:
+    _SEARCH_FLAGS = _LIST_FLAGS
 # Every temporary name of a fetch has this one length, whatever the name it
 # replaces, so it never exceeds the longest name the file system takes.
 _TMP_PREFIX = ".hfim-fetch-"
 
 
-def _name_too_long(start: str, parents: tuple, name: str) -> bool:
+def _open_dir(name, follow: bool = False, **at) -> int:
+    """A search descriptor of the directory name (relative to at's dir_fd,
+    where given). A link is never followed unless follow; a kernel that
+    refuses the search-only open is asked for a read one instead."""
+    nofollow = 0 if follow else _NOFOLLOW
+    try:
+        return os.open(name, _SEARCH_FLAGS | nofollow, **at)
+    except OSError as exc:
+        if _SEARCH_FLAGS == _LIST_FLAGS or exc.errno not in (
+                errno.EINVAL, errno.EISDIR, errno.EOPNOTSUPP):
+            raise
+    return os.open(name, _LIST_FLAGS | nofollow, **at)
+
+
+def _listdir(name, **at) -> list:
+    """The entry names of the directory name (relative to at's dir_fd)."""
+    fd = os.open(name, _LIST_FLAGS | _NOFOLLOW, **at)
+    try:
+        return os.listdir(fd)
+    finally:
+        os.close(fd)
+
+
+class _Dest:
+    """The fetch destination, opened once. Every system call of a fetch is
+    made relative to this descriptor, or to a descriptor reached from it,
+    so the length of the destination's path never counts: a path near
+    PATH_MAX, inside the working directory or anywhere else, works as a
+    short one does. The open follows a link at the destination itself, as
+    the destination path does; it needs only search permission on the
+    destination where the platform allows (see _SEARCH_FLAGS).
+
+    When the destination cannot be opened at all, calls name entries by
+    path below the destination as the user gave it, as main does."""
+
+    def __init__(self, path: str):
+        self.path = os.fspath(path)
+        try:
+            self.fd: Optional[int] = _open_dir(self.path, follow=True)
+        except OSError:
+            self.fd = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd = None
+
+    def at(self, name: str):
+        """(name, keyword arguments) for a system call on the entry name of
+        the destination."""
+        if self.fd is None:
+            return os.path.join(self.path, name), {}
+        return name, {"dir_fd": self.fd}
+
+
+def _name_too_long(dest: _Dest, parents: tuple, name: str) -> bool:
     """Whether the file system that will hold name refuses it as too long.
 
     The file system answers, not a count: PC_NAME_MAX is in bytes on Linux
     but APFS and HFS+ count characters, so a byte count would refuse names
     they store. The answer comes from the deepest existing directory of
-    parents below start, opened step by step, because a directory of the
-    run can be another mount with its own limit, and the lookup is relative
-    to that directory so a long destination path does not count. Nothing
-    is written."""
-    try:
-        fd = os.open(start, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-    except OSError:
-        # start cannot be read (a write-and-search-only destination): ask
-        # by path instead, which needs search permission only.
-        where = start
-        for part in parents:
-            nxt = os.path.join(where, part)
-            if os.path.islink(nxt) or not os.path.isdir(nxt):
-                break
-            where = nxt
-        try:
-            os.lstat(os.path.join(where, name))
-        except OSError as exc:
-            return exc.errno == errno.ENAMETOOLONG
-        return False
+    parents below the destination, opened step by step, because a
+    directory of the run can be another mount with its own limit. Each
+    lookup is relative to its directory, so the length of the destination
+    path never counts. Nothing is written."""
+    fd = None
     try:
         for part in parents:
+            target, at = dest.at(part) if fd is None else (part, {"dir_fd": fd})
             try:
-                nfd = os.open(part, _DIR_FLAGS, dir_fd=fd)
+                nfd = _open_dir(target, **at)
             except OSError as exc:
                 if exc.errno == errno.ENAMETOOLONG:
                     return True
                 break  # not there yet: it is made in the deepest existing one
-            os.close(fd)
+            if fd is not None:
+                os.close(fd)
             fd = nfd
+        target, at = dest.at(name) if fd is None else (name, {"dir_fd": fd})
         try:
-            os.lstat(name, dir_fd=fd)
+            os.lstat(target, **at)
         except OSError as exc:
             return exc.errno == errno.ENAMETOOLONG
         return False
     finally:
-        os.close(fd)
+        if fd is not None:
+            os.close(fd)
 
 
-def _stored_spelling(root: str, name: str, st) -> Optional[str]:
-    """How the directory root/name (lstat st) is spelled in root, read
-    without listing root: a fetch needs only search permission on the
+def _stored_spelling(dest: _Dest, name: str, st) -> Optional[str]:
+    """How the directory name (lstat st) is spelled in the destination,
+    read without listing it: a fetch needs only search permission on the
     directory that holds the run.
 
     A campaign id is ASCII, so the only other spelling one file system may
     take as the same entry is another letter case. When the swapped case is
     not the same entry, the file system tells the two apart and name is the
-    entry itself. Where it is, the kernel is asked for the stored name
-    (F_GETPATH, macOS); without that, root is listed if it can be; else
-    None: the spelling cannot be told."""
+    entry itself. Where it is, the kernel is asked for the stored name of
+    the directory's descriptor (F_GETPATH, macOS); without that, the
+    destination is listed if it can be; else None: the spelling cannot be
+    told."""
     other = name.swapcase()
     if other == name:
         return name
+    target, at = dest.at(other)
     try:
-        if not os.path.samestat(os.lstat(os.path.join(root, other)), st):
+        if not os.path.samestat(os.lstat(target, **at), st):
             return name
     except OSError:
         return name
@@ -215,20 +275,25 @@ def _stored_spelling(root: str, name: str, st) -> Optional[str]:
     except ImportError:
         getpath = None
     if getpath is not None:
-        fd = os.open(os.path.join(root, name), _DIR_FLAGS)
+        target, at = dest.at(name)
+        fd = _open_dir(target, **at)
         try:
             if os.path.samestat(os.fstat(fd), st):
                 found = fcntl.fcntl(fd, getpath, bytes(1024)).split(b"\0", 1)[0]
                 return os.path.basename(os.fsdecode(found))
+        except OSError:
+            pass  # no stored name from the kernel: list instead
         finally:
             os.close(fd)
     try:
-        listed = os.listdir(root)
+        target, at = dest.at(os.curdir)
+        listed = _listdir(target, **at)
     except OSError:
         return None
     if name in listed:
         return name
     return next((e for e in sorted(listed) if e.lower() == name.lower()), None)
+
 
 
 def _fold(name: str) -> str:
@@ -241,20 +306,6 @@ def _fold(name: str) -> str:
 
 def _show(rel: tuple) -> str:
     return "/".join(rel) or "."
-
-
-def _io_path(real: str) -> str:
-    """real, relative to the working directory when it lies inside it: the
-    same directory under a short name for system calls."""
-    try:
-        here = os.path.realpath(os.getcwd())
-    except OSError:
-        return real
-    if real == here:
-        return os.curdir
-    if _inside(real, here):
-        return os.path.relpath(real, here)
-    return real
 
 
 class _FetchPlan:
@@ -281,20 +332,19 @@ class _FetchPlan:
         replace (not a directory, not a read-only file), in a directory the
         user may write.
 
-    The write (write) does not trust the names either: it reaches every
-    directory from the destination one component at a time, never through
-    a link, and refuses a directory that is not the one checked here.
+    The check and the write make every system call relative to the
+    destination's descriptor (dest) or to a directory descriptor reached
+    from it one component at a time, never through a link (_Dirs); the
+    check verifies each directory it reads in is the one it looked at, and
+    the write refuses a directory that is not the one checked here.
     """
 
-    def __init__(self, root: str, campaign_id: str, io_root: Optional[str] = None):
-        # root/top are the real absolute paths the checks reason about;
-        # io_root/io_top name the same directories for system calls, short
-        # (relative to the working directory) where they can be, so a
-        # destination near PATH_MAX does not make a lookup too long.
+    def __init__(self, root: str, campaign_id: str, dest: _Dest):
+        # root/top are the real absolute paths the checks reason about (link
+        # containment) and the messages name; no system call uses them.
         self.root = root
         self.top = os.path.join(root, campaign_id)
-        self.io_root = io_root or root
-        self.io_top = os.path.join(self.io_root, campaign_id)
+        self.dest = dest
         self.cid = campaign_id
         self.members = []      # (rel, member) in archive order
         self.archive = {}      # rel -> member
@@ -304,6 +354,8 @@ class _FetchPlan:
         self._disk_dirs = {}   # rel -> (st_dev, st_ino) of a directory the run has
         self._listed = {}      # rel of a directory of the run -> fold -> names
         self._top_checked = False
+        self._dirs = _Dirs(self, make=False)  # the directories the check reads
+
 
     # -- names -------------------------------------------------------------
 
@@ -318,9 +370,13 @@ class _FetchPlan:
     def path(self, rel: tuple) -> str:
         return os.path.join(self.top, *rel)
 
-    def iopath(self, rel: tuple) -> str:
-        """path(rel) for a system call: see io_root."""
-        return os.path.join(self.io_top, *rel)
+    def _at(self, rel: tuple):
+        """(name, keyword arguments) for a system call on the entry rel of
+        the run, whose parent the run has as a directory: relative to the
+        descriptor of that directory."""
+        if not rel:
+            return self.dest.at(self.cid)
+        return rel[-1], {"dir_fd": self._dirs.open(rel[:-1])}
 
     def _spelling(self, rel: tuple) -> None:
         """Refuse rel when the archive, or the directory of the run that
@@ -342,7 +398,7 @@ class _FetchPlan:
         where = self.path(parent)
         if parent not in self._listed:
             listed = {}
-            for entry in os.listdir(self.iopath(parent)):
+            for entry in _listdir(os.curdir, dir_fd=self._dirs.open(parent)):
                 listed.setdefault(_fold(entry), set()).add(entry)
             self._listed[parent] = listed
         spellings = self._listed[parent].get(_fold(name), set())
@@ -359,13 +415,14 @@ class _FetchPlan:
         if self._top_checked:
             return
         self._top_checked = True
+        name, at = self.dest.at(self.cid)
         try:
-            st = os.lstat(self.io_top)
+            st = os.lstat(name, **at)
         except FileNotFoundError:
             return
         if not stat.S_ISDIR(st.st_mode):
             return  # check() refuses it
-        stored = _stored_spelling(self.io_root, self.cid, st)
+        stored = _stored_spelling(self.dest, self.cid, st)
         if stored is None:
             raise ResultsStoreError(
                 f"cannot tell whether {self.top} is spelled {self.cid}: the destination "
@@ -387,13 +444,14 @@ class _FetchPlan:
         if rel and self.disk(rel[:-1])[0] != "dir":
             found = (None, None)
         else:
+            name, at = self._at(rel)
             try:
-                st = os.lstat(self.iopath(rel))
+                st = os.lstat(name, **at)
             except FileNotFoundError:
                 found = (None, None)
             else:
                 if stat.S_ISLNK(st.st_mode):
-                    found = ("link", os.readlink(self.iopath(rel)))
+                    found = ("link", os.readlink(name, **at))
                 elif stat.S_ISDIR(st.st_mode):
                     found = ("dir", None)
                     self._disk_dirs[rel] = (st.st_dev, st.st_ino)
@@ -515,21 +573,23 @@ class _FetchPlan:
 
     def check(self) -> None:
         """Check the whole archive against the run as it will be."""
+        try:
+            self._check()
+        finally:
+            self._dirs.close()
+
+    def _check(self) -> None:
         if not self.members:
             raise ResultsStoreError(f"the archive holds no {self.cid} directory")
-        if os.path.islink(self.io_top) or (os.path.lexists(self.io_top)
-                                            and not os.path.isdir(self.io_top)):
+        if self.disk(())[0] not in (None, "dir"):
             raise ResultsStoreError(f"the fetch destination is not a directory: {self.top}")
         wanted = {}
         for rel, member in self.members:
             for n in range(len(rel)):
                 wanted.setdefault(rel[:n], None)  # a directory above a member
             wanted[rel] = member
-        top_there = os.path.isdir(self.io_top)
-        start = self.io_top if top_there else self.io_root
         for rel in wanted:
-            parents = tuple(rel[:-1]) if top_there else (self.cid,) + tuple(rel[:-1])
-            if rel and _name_too_long(start, parents, rel[-1]):
+            if rel and _name_too_long(self.dest, (self.cid,) + tuple(rel[:-1]), rel[-1]):
                 raise ResultsStoreError(
                     f"archive member name is longer than the file system of "
                     f"{self.cid}/{_show(rel[:-1]) if rel[:-1] else ''} takes: "
@@ -555,14 +615,20 @@ class _FetchPlan:
                 if have == "other":
                     raise ResultsStoreError(
                         f"the fetch would replace something that is not a file: {here}")
-                if have == "file" and not os.access(self.iopath(rel), os.W_OK):
-                    raise ResultsStoreError(
-                        f"cannot write the fetch over a read-only file of the run: {here}")
+                if have == "file":
+                    name, at = self._at(rel)
+                    if not os.access(name, os.W_OK, **at):
+                        raise ResultsStoreError(
+                            f"cannot write the fetch over a read-only file of the run: {here}")
             parent = os.path.dirname(here)
             parent_kind = self.disk(rel[:-1])[0] if rel else "dir"
-            io_parent = self.iopath(rel[:-1]) if rel else self.io_root
-            if parent_kind == "dir" and not os.access(io_parent, os.W_OK | os.X_OK):
-                raise ResultsStoreError(f"cannot write the fetch into {parent}")
+            if parent_kind == "dir":
+                if rel:
+                    name, at = os.curdir, {"dir_fd": self._dirs.open(rel[:-1])}
+                else:
+                    name, at = self.dest.at(os.curdir)
+                if not os.access(name, os.W_OK | os.X_OK, **at):
+                    raise ResultsStoreError(f"cannot write the fetch into {parent}")
         for rel, member in self.members:
             if member.issym():
                 start = os.path.dirname(self.path(rel))
@@ -586,7 +652,7 @@ class _FetchPlan:
         cannot be made (another file system, one without hardlinks) becomes
         a copy of the file it names, read from the archive."""
         files = []
-        with _Dirs(self) as dirs:
+        with _Dirs(self, make=True) as dirs:
             for rel, member in self.members:
                 if member.isdir():
                     dirs.open(rel)
@@ -618,16 +684,22 @@ class _FetchPlan:
 
 
 class _Dirs:
-    """The directories of a fetch, opened from the destination one component
-    at a time with O_NOFOLLOW, so the kernel never follows a link on the way
-    whatever names it takes as equal. Each directory must be the one the
-    plan checked (same device and inode, where the run had it) and no two
+    """The directories of a fetch, opened from the destination's descriptor
+    one component at a time with O_NOFOLLOW, so the kernel never follows a
+    link on the way whatever names it takes as equal, and no path longer
+    than one name is ever looked up. Each directory must be the one the
+    plan saw (same device and inode, where the run had it) and no two
     names may reach one directory. Only the current chain is held open.
-    The run directory itself is opened by its path, so the directory that
-    holds it needs only search permission, never read."""
+    Each is opened for search only where the platform allows, so the
+    destination and the run's directories need search permission, never
+    read, to be reached.
 
-    def __init__(self, plan: _FetchPlan):
+    The write (make) makes a missing directory; the check only opens the
+    directories the run has, each after it has looked at it."""
+
+    def __init__(self, plan: _FetchPlan, make: bool):
         self.plan = plan
+        self.make = make
         self.chain = []   # [(part, fd)] from <campaign_id> down
         self.seen = {}    # (st_dev, st_ino) -> rel
 
@@ -635,8 +707,13 @@ class _Dirs:
         return self
 
     def __exit__(self, *exc):
+        self.close()
+
+    def close(self) -> None:
         for _part, fd in self.chain:
             os.close(fd)
+        self.chain = []
+        self.seen = {}
 
     def open(self, rel: tuple) -> int:
         """An fd of the directory <campaign_id>/rel, made where missing."""
@@ -654,18 +731,24 @@ class _Dirs:
         return self.chain[-1][1]
 
     def _one(self, parent: Optional[int], part: str, rel: tuple) -> int:
-        """Open (make where missing) part in the directory parent, or, for
-        the run directory (parent None), the run by its path."""
+        """Open (for the write, make where missing) part in the directory
+        parent, or, for the run directory (parent None), in the
+        destination."""
         where = self.plan.path(rel)
         if parent is None:
-            name, at = self.plan.iopath(rel), {}
+            name, at = self.plan.dest.at(part)
         else:
             name, at = part, {"dir_fd": parent}
+        checked = self.plan._disk_dirs.get(rel)
         try:
-            fd = os.open(name, _DIR_FLAGS, **at)
+            fd = _open_dir(name, **at)
         except FileNotFoundError:
+            if not self.make or checked is not None:
+                raise ResultsStoreError(
+                    f"the fetch found another directory at {where} than the one it checked"
+                ) from None
             os.mkdir(name, 0o777, **at)
-            fd = os.open(name, _DIR_FLAGS, **at)
+            fd = _open_dir(name, **at)
         except OSError as exc:
             if exc.errno in (errno.ELOOP, errno.ENOTDIR, errno.EMLINK):
                 raise ResultsStoreError(
@@ -674,10 +757,9 @@ class _Dirs:
             raise
         st = os.fstat(fd)
         ident = (st.st_dev, st.st_ino)
-        checked = self.plan._disk_dirs.get(rel)
         other = self.seen.setdefault(ident, rel)
         if (checked is not None and checked != ident) or other != rel \
-                or not stat.S_ISDIR(st.st_mode):
+                or (checked is None and not self.make) or not stat.S_ISDIR(st.st_mode):
             os.close(fd)
             raise ResultsStoreError(
                 f"the fetch found another directory at {where} than the one it checked")
@@ -751,8 +833,8 @@ def _unpack(archive: str, dest: str, campaign_id: str) -> str:
     try:
         out.mkdir(parents=True, exist_ok=True)
         root_real = os.path.realpath(out)
-        with tarfile.open(archive, "r:gz") as tar:
-            plan = _FetchPlan(root_real, campaign_id, _io_path(root_real))
+        with _Dest(out) as where, tarfile.open(archive, "r:gz") as tar:
+            plan = _FetchPlan(root_real, campaign_id, where)
             for member in tar.getmembers():
                 plan.add(member)
             plan.check()
