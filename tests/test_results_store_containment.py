@@ -17,6 +17,7 @@ Member runs.
 
 from __future__ import annotations
 
+import errno
 import io
 import os
 import stat
@@ -780,6 +781,29 @@ def test_a_member_name_longer_than_the_file_system_takes_is_refused_first(
     assert "longer than" in capsys.readouterr().err
     assert (run / "injections.csv").read_text() == "local"
     assert not [p for p in os.listdir(run) if "hfim-fetch" in p]
+
+
+def test_a_name_the_file_system_takes_is_fetched_whatever_its_byte_count(
+        pushed_run, capsys):
+    """APFS and HFS+ limit a name to 255 characters, not bytes: 100 CJK
+    characters and .csv (304 bytes) are a valid name there and must be
+    fetched, as main does. Where the file system refuses the name, the
+    test has nothing to check."""
+    args, run, names = pushed_run
+    name = "\u65e5" * 100 + ".csv"
+    try:
+        (run / name).write_text("local")
+    except OSError as exc:
+        if exc.errno == errno.ENAMETOOLONG:
+            pytest.skip("this file system does not take the name")
+        raise
+    src = run.parent.parent / "source"
+    (src / name).write_text("archive")
+    cli = args[:3]
+    assert main(cli + ["push", CID, str(src)]) == 0
+    assert main(args) == 0, capsys.readouterr().err
+    assert (run / name).read_text() == "archive"
+    assert (run / "injections.csv").read_text() == "archive"
 
 
 def test_a_run_spelled_otherwise_next_to_the_destination_run(tmp_path, capsys):

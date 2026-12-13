@@ -143,16 +143,19 @@ _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 # Every temporary name of a fetch has this one length, whatever the name it
 # replaces, so it never exceeds the longest name the file system takes.
 _TMP_PREFIX = ".hfim-fetch-"
-_NAME_MAX_FALLBACK = 255
 
 
-def _name_max(path: str) -> int:
-    """The longest name, in bytes, the file system at path takes."""
+def _name_too_long(directory: str, name: str) -> bool:
+    """Whether the file system of directory refuses name as too long.
+
+    The file system answers, not a count: PC_NAME_MAX is in bytes on Linux
+    but APFS and HFS+ count characters, so a byte count would refuse names
+    they store. lstat writes nothing."""
     try:
-        found = os.pathconf(path, "PC_NAME_MAX")
-    except (OSError, ValueError):
-        return _NAME_MAX_FALLBACK
-    return found if found and found > 0 else _NAME_MAX_FALLBACK
+        os.lstat(os.path.join(directory, name))
+    except OSError as exc:
+        return exc.errno == errno.ENAMETOOLONG
+    return False
 
 
 def _stored_spelling(root: str, name: str, st) -> Optional[str]:
@@ -466,12 +469,12 @@ class _FetchPlan:
             for n in range(len(rel)):
                 wanted.setdefault(rel[:n], None)  # a directory above a member
             wanted[rel] = member
-        longest = _name_max(self.top if os.path.isdir(self.top) else self.root)
+        probe = next((d for d in (self.top, self.root) if os.path.isdir(d)), None)
         for rel in wanted:
-            if rel and len(os.fsencode(rel[-1])) > longest:
+            if rel and probe and _name_too_long(probe, rel[-1]):
                 raise ResultsStoreError(
-                    f"archive member name is longer than the {longest} bytes the "
-                    f"file system of {self.top} takes: {self.cid}/{_show(rel)}")
+                    f"archive member name is longer than the file system of "
+                    f"{probe} takes: {self.cid}/{_show(rel)}")
         for rel in sorted(wanted, key=len):
             member = wanted[rel]
             here = self.path(rel)
