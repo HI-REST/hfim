@@ -124,7 +124,8 @@ class _ContainerLaunch:
     object, which closes it when it is collected, and a close is one C call
     that also marks the object closed, so no descriptor number is ever
     closed twice. A finalizer closes both ends when the record is collected
-    without close() (the controller collected with a launch still pending).
+    without close() (the controller collected with a launch still pending);
+    once both ends are closed it is detached (see _disarm_if_closed).
     """
 
     def __init__(self) -> None:
@@ -166,6 +167,7 @@ class _ContainerLaunch:
         if self.clients_gone_at is None:
             self.clients_gone_at = time.monotonic()
         kept.close()
+        self._disarm_if_closed()
         return False
 
     def client_exited_on_its_own(self) -> bool:
@@ -188,6 +190,15 @@ class _ContainerLaunch:
         # finalizer).
         for end in self._ends:
             end.close()
+        self._disarm_if_closed()
+
+    def _disarm_if_closed(self) -> None:
+        """Detach the finalizer once both ends are closed. Left armed, it
+        runs as a weakref callback when the record is collected, and Python
+        cannot raise from such a callback: a Ctrl-C landing in it would be
+        printed and lost, and the campaign would go on to the next launch."""
+        if self.closed:
+            self._finalizer.detach()
 
     @property
     def closed(self) -> bool:
