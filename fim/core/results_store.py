@@ -158,6 +158,18 @@ def _name_too_long(start: str, parents: tuple, name: str) -> bool:
     try:
         fd = os.open(start, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
     except OSError:
+        # start cannot be read (a write-and-search-only destination): ask
+        # by path instead, which needs search permission only.
+        where = start
+        for part in parents:
+            nxt = os.path.join(where, part)
+            if os.path.islink(nxt) or not os.path.isdir(nxt):
+                break
+            where = nxt
+        try:
+            os.lstat(os.path.join(where, name))
+        except OSError as exc:
+            return exc.errno == errno.ENAMETOOLONG
         return False
     try:
         for part in parents:
@@ -231,6 +243,20 @@ def _show(rel: tuple) -> str:
     return "/".join(rel) or "."
 
 
+def _io_path(real: str) -> str:
+    """real, relative to the working directory when it lies inside it: the
+    same directory under a short name for system calls."""
+    try:
+        here = os.path.realpath(os.getcwd())
+    except OSError:
+        return real
+    if real == here:
+        return os.curdir
+    if _inside(real, here):
+        return os.path.relpath(real, here)
+    return real
+
+
 class _FetchPlan:
     """The run as it will be after a fetch: the archive's members over the
     entries the run already has, which a fetch keeps.
@@ -260,9 +286,15 @@ class _FetchPlan:
     a link, and refuses a directory that is not the one checked here.
     """
 
-    def __init__(self, root: str, campaign_id: str):
+    def __init__(self, root: str, campaign_id: str, io_root: Optional[str] = None):
+        # root/top are the real absolute paths the checks reason about;
+        # io_root/io_top name the same directories for system calls, short
+        # (relative to the working directory) where they can be, so a
+        # destination near PATH_MAX does not make a lookup too long.
         self.root = root
         self.top = os.path.join(root, campaign_id)
+        self.io_root = io_root or root
+        self.io_top = os.path.join(self.io_root, campaign_id)
         self.cid = campaign_id
         self.members = []      # (rel, member) in archive order
         self.archive = {}      # rel -> member
@@ -286,6 +318,10 @@ class _FetchPlan:
     def path(self, rel: tuple) -> str:
         return os.path.join(self.top, *rel)
 
+    def iopath(self, rel: tuple) -> str:
+        """path(rel) for a system call: see io_root."""
+        return os.path.join(self.io_top, *rel)
+
     def _spelling(self, rel: tuple) -> None:
         """Refuse rel when the archive, or the directory of the run that
         holds it, has the same entry under another spelling. Nothing above
@@ -306,7 +342,7 @@ class _FetchPlan:
         where = self.path(parent)
         if parent not in self._listed:
             listed = {}
-            for entry in os.listdir(where):
+            for entry in os.listdir(self.iopath(parent)):
                 listed.setdefault(_fold(entry), set()).add(entry)
             self._listed[parent] = listed
         spellings = self._listed[parent].get(_fold(name), set())
@@ -324,12 +360,12 @@ class _FetchPlan:
             return
         self._top_checked = True
         try:
-            st = os.lstat(self.top)
+            st = os.lstat(self.io_top)
         except FileNotFoundError:
             return
         if not stat.S_ISDIR(st.st_mode):
             return  # check() refuses it
-        stored = _stored_spelling(self.root, self.cid, st)
+        stored = _stored_spelling(self.io_root, self.cid, st)
         if stored is None:
             raise ResultsStoreError(
                 f"cannot tell whether {self.top} is spelled {self.cid}: the destination "
@@ -352,12 +388,12 @@ class _FetchPlan:
             found = (None, None)
         else:
             try:
-                st = os.lstat(self.path(rel))
+                st = os.lstat(self.iopath(rel))
             except FileNotFoundError:
                 found = (None, None)
             else:
                 if stat.S_ISLNK(st.st_mode):
-                    found = ("link", os.readlink(self.path(rel)))
+                    found = ("link", os.readlink(self.iopath(rel)))
                 elif stat.S_ISDIR(st.st_mode):
                     found = ("dir", None)
                     self._disk_dirs[rel] = (st.st_dev, st.st_ino)
@@ -481,16 +517,16 @@ class _FetchPlan:
         """Check the whole archive against the run as it will be."""
         if not self.members:
             raise ResultsStoreError(f"the archive holds no {self.cid} directory")
-        if os.path.islink(self.top) or (os.path.lexists(self.top)
-                                         and not os.path.isdir(self.top)):
+        if os.path.islink(self.io_top) or (os.path.lexists(self.io_top)
+                                            and not os.path.isdir(self.io_top)):
             raise ResultsStoreError(f"the fetch destination is not a directory: {self.top}")
         wanted = {}
         for rel, member in self.members:
             for n in range(len(rel)):
                 wanted.setdefault(rel[:n], None)  # a directory above a member
             wanted[rel] = member
-        top_there = os.path.isdir(self.top)
-        start = self.top if top_there else self.root
+        top_there = os.path.isdir(self.io_top)
+        start = self.io_top if top_there else self.io_root
         for rel in wanted:
             parents = tuple(rel[:-1]) if top_there else (self.cid,) + tuple(rel[:-1])
             if rel and _name_too_long(start, parents, rel[-1]):
@@ -519,12 +555,13 @@ class _FetchPlan:
                 if have == "other":
                     raise ResultsStoreError(
                         f"the fetch would replace something that is not a file: {here}")
-                if have == "file" and not os.access(here, os.W_OK):
+                if have == "file" and not os.access(self.iopath(rel), os.W_OK):
                     raise ResultsStoreError(
                         f"cannot write the fetch over a read-only file of the run: {here}")
             parent = os.path.dirname(here)
             parent_kind = self.disk(rel[:-1])[0] if rel else "dir"
-            if parent_kind == "dir" and not os.access(parent, os.W_OK | os.X_OK):
+            io_parent = self.iopath(rel[:-1]) if rel else self.io_root
+            if parent_kind == "dir" and not os.access(io_parent, os.W_OK | os.X_OK):
                 raise ResultsStoreError(f"cannot write the fetch into {parent}")
         for rel, member in self.members:
             if member.issym():
@@ -621,7 +658,7 @@ class _Dirs:
         the run directory (parent None), the run by its path."""
         where = self.plan.path(rel)
         if parent is None:
-            name, at = where, {}
+            name, at = self.plan.iopath(rel), {}
         else:
             name, at = part, {"dir_fd": parent}
         try:
@@ -715,7 +752,7 @@ def _unpack(archive: str, dest: str, campaign_id: str) -> str:
         out.mkdir(parents=True, exist_ok=True)
         root_real = os.path.realpath(out)
         with tarfile.open(archive, "r:gz") as tar:
-            plan = _FetchPlan(root_real, campaign_id)
+            plan = _FetchPlan(root_real, campaign_id, _io_path(root_real))
             for member in tar.getmembers():
                 plan.add(member)
             plan.check()

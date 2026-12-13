@@ -875,6 +875,30 @@ def test_a_long_destination_path_does_not_make_a_name_too_long(tmp_path, capsys)
         assert (dest / CID / name).read_text() == "archive"
 
 
+def test_a_run_is_fetched_again_into_a_deep_working_directory(
+        tmp_path, monkeypatch, capsys):
+    """The working directory is close to PATH_MAX and the fetch uses the
+    default destination (.). The second fetch replaces the first one's
+    file, as main does: no system call may need the long absolute path."""
+    src = tmp_path / "source"
+    src.mkdir()
+    name = "m" * 120 + ".csv"
+    cli = ["results", "--store", f"file://{tmp_path / 'store'}"]
+    limit = os.pathconf(tmp_path, "PC_PATH_MAX")
+    deep = tmp_path
+    monkeypatch.chdir(tmp_path)
+    while len(os.fsencode(str(deep))) < limit - 100:
+        os.mkdir("d" * 50)
+        os.chdir("d" * 50)
+        deep = deep / ("d" * 50)
+    for text in ("first", "second"):
+        (src / name).write_text(text)
+        assert main(cli + ["push", CID, str(src)]) == 0
+        assert main(cli + ["fetch", CID]) == 0, capsys.readouterr().err
+        with open(os.path.join(CID, name)) as got:
+            assert got.read() == text
+
+
 def test_a_run_spelled_otherwise_next_to_the_destination_run(tmp_path, capsys):
     """The destination holds Run1, the fetch asks for run1. Where letter case
     is ignored that is the same directory under another campaign's spelling:
