@@ -16,6 +16,7 @@ point itself.
 """
 import os
 import subprocess
+import tempfile
 from types import MethodType, SimpleNamespace
 from unittest.mock import MagicMock, Mock
 
@@ -42,7 +43,15 @@ def _armer(features, firmware=None):
         _pc_trigger_path=None, _qemu_sim_package=True, _plugin_features=set(features),
         campaign_spec=SimpleNamespace(firmware_path=firmware))
     c._stop_witness_arg = MethodType(BaseCampaign._stop_witness_arg, c)
+    c._trigger_file = MethodType(BaseCampaign._trigger_file, c)
     return c
+
+
+@pytest.fixture(autouse=True)
+def _trigger_dirs_in_tmp_path(tmp_path, monkeypatch):
+    # The arming code makes its private marker directory with mkdtemp; keep
+    # it under this test's tmp_path so no hfim-triggers-* directory is left.
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
 
 
 def test_a_plugin_that_counts_fires_a_margin_early_and_records_up_to_k():
