@@ -480,3 +480,212 @@ def test_a_link_of_the_run_is_replaced_not_written_through(area):
     assert not (run / "injections.csv").is_symlink()
     assert (run / "injections.csv").read_text() == "ok\n"
     assert (area / "victim" / "keep.txt").read_text() == "precious\n"
+
+
+# -- round 4: names a file system takes as one entry, the directories the --
+# -- write really opens, and hardlinks that cannot be made -----------------
+
+def _case_insensitive(path) -> bool:
+    probe = Path(path) / "hfim-Case-Probe"
+    probe.mkdir()
+    try:
+        return (Path(path) / "HFIM-CASE-PROBE").exists()
+    finally:
+        probe.rmdir()
+
+
+@pytest.mark.parametrize("one, two", [
+    ("Data", "data"),
+    ("café", "café"),   # composed and decomposed e acute
+], ids=["case", "unicode-form"])
+def test_two_names_one_file_system_takes_as_one_are_refused(area, capsys, one, two):
+    def build(tar):
+        _file(tar, f"{CID}/{one}/a.txt")
+        _file(tar, f"{CID}/{two}/b.txt")
+    assert _fetch(area, build) == 1
+    assert "letter case or Unicode form" in capsys.readouterr().err
+    assert not (area / "out" / CID).exists()
+
+
+def test_an_archive_name_the_run_spells_otherwise_is_refused(pushed_run, capsys):
+    """The run has States/, the archive states/: one directory where letter
+    case is ignored, two names to the plan."""
+    args, run, names = pushed_run
+    (run / "states" / "summary.json").unlink()
+    (run / "states").rmdir()
+    (run / "States").mkdir()
+    (run / "States" / "keep.json").write_text("local")
+    assert main(args) == 1
+    assert "letter case or Unicode form" in capsys.readouterr().err
+    assert (run / "injections.csv").read_text() == "local"
+    assert sorted(os.listdir(run)) == ["States", "injections.csv"]
+
+
+def test_a_link_through_another_spelling_of_an_archive_link_is_refused(area, capsys):
+    """L -> y/z/../.. stays in the run if y is nothing, and leaves it where y
+    is the link Y -> '.'. The plan does not guess which: it refuses."""
+    def build(tar):
+        info = tarfile.TarInfo(f"{CID}/z")
+        info.type = tarfile.DIRTYPE
+        info.mode = 0o755
+        tar.addfile(info)
+        _link(tar, f"{CID}/Y", ".")
+        _link(tar, f"{CID}/L", "y/z/../..")
+    assert _fetch(area, build) == 1
+    assert "letter case or Unicode form" in capsys.readouterr().err
+    assert not (area / "out" / CID).exists()
+
+
+def test_a_case_alias_archive_writes_nothing_outside_the_run(tmp_path, capsys):
+    """The round 3 judge's archive: on a case-insensitive file system l is the
+    link L to the fetch destination, so l/run2/injections.csv is another
+    run's file and m/OUTSIDE_DEST.txt lands above the destination."""
+    if not _case_insensitive(tmp_path):
+        pytest.skip("needs a case-insensitive tmp file system (macOS default)")
+    store = tmp_path / "store"
+    store.mkdir()
+    dest = tmp_path / "dest"
+    (dest / "run2").mkdir(parents=True)
+    victim = dest / "run2" / "injections.csv"
+    victim.write_text("other member run, untouched\n")
+    with tarfile.open(store / "run1.tar.gz", "w:gz") as tar:
+        for d in ("run1", "run1/z"):
+            info = tarfile.TarInfo(d)
+            info.type = tarfile.DIRTYPE
+            info.mode = 0o755
+            tar.addfile(info)
+        _link(tar, "run1/Y", ".")
+        _link(tar, "run1/L", "y/z/../..")
+        _link(tar, "run1/M", "y/y/z/../../..")
+        _file(tar, "run1/l/run2/injections.csv", b"WRITTEN BY ARCHIVE\n")
+        _file(tar, "run1/m/OUTSIDE_DEST.txt", b"WRITTEN BY ARCHIVE\n")
+    rc = main(["results", "--store", f"file://{store}", "fetch", "run1", str(dest)])
+    assert rc == 1
+    assert "letter case or Unicode form" in capsys.readouterr().err
+    assert victim.read_text() == "other member run, untouched\n"
+    assert not (tmp_path / "OUTSIDE_DEST.txt").exists()
+    assert not (dest / "run1").exists()
+
+
+def _after_check(monkeypatch, change):
+    """Run change() between the check of a fetch and its write."""
+    from fim.core import results_store
+    checked = results_store._FetchPlan.check
+
+    def check(plan):
+        checked(plan)
+        change()
+    monkeypatch.setattr(results_store._FetchPlan, "check", check)
+
+
+def test_a_directory_swapped_for_a_link_after_the_check_is_not_written_through(
+        pushed_run, monkeypatch, tmp_path, capsys):
+    """Whatever names the file system takes as equal, the write reaches each
+    directory without following a link: a link put in place of states/
+    after the check is refused, and the directory it names is untouched."""
+    args, run, names = pushed_run
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "summary.json").write_text("outside")
+
+    def swap():
+        os.rename(run / "states", tmp_path / "states-moved")
+        os.symlink(outside, run / "states")
+    _after_check(monkeypatch, swap)
+    assert main(args) == 1
+    assert "not a directory of the run" in capsys.readouterr().err
+    assert (outside / "summary.json").read_text() == "outside"
+    assert sorted(os.listdir(outside)) == ["summary.json"]
+
+
+def test_a_directory_replaced_after_the_check_is_refused(pushed_run, monkeypatch,
+                                                         tmp_path, capsys):
+    args, run, names = pushed_run
+
+    def swap():
+        os.rename(run / "states", tmp_path / "states-moved")
+        (run / "states").mkdir()
+    _after_check(monkeypatch, swap)
+    assert main(args) == 1
+    assert "another directory" in capsys.readouterr().err
+    assert os.listdir(run / "states") == []
+
+
+@pytest.fixture
+def pushed_hardlinked_run(tmp_path):
+    """metadata.json and states/metadata.json are one file in the pushed
+    run; the run being restored has its own two files."""
+    src = tmp_path / "source"
+    (src / "states").mkdir(parents=True)
+    names = ("metadata.json", "states/metadata.json")
+    (src / names[0]).write_text("archive")
+    os.link(src / names[0], src / names[1])
+    dest = tmp_path / "runs"
+    run = dest / CID
+    (run / "states").mkdir(parents=True)
+    for name in names:
+        (run / name).write_text("local")
+    cli = ["results", "--store", f"file://{tmp_path / 'store'}"]
+    assert main(cli + ["push", CID, str(src)]) == 0
+    with tarfile.open(tmp_path / "store" / f"{CID}{'.tar.gz'}") as tar:
+        assert tar.getmember(f"{CID}/{names[1]}").islnk()
+    return cli + ["fetch", CID, str(dest)], run, names
+
+
+@pytest.mark.parametrize("code", ["EXDEV", "EPERM", "EMLINK"])
+def test_a_hardlink_the_file_system_refuses_is_restored_as_a_copy(
+        pushed_hardlinked_run, monkeypatch, code):
+    """states/ on another file system (EXDEV), or one without hardlinks: the
+    second name becomes a copy of the file, and no file of the run is lost."""
+    import errno
+    args, run, names = pushed_hardlinked_run
+
+    def link(*a, **kw):
+        raise OSError(getattr(errno, code), os.strerror(getattr(errno, code)))
+    monkeypatch.setattr(os, "link", link)
+    assert main(args) == 0
+    assert [(run / n).read_text() for n in names] == ["archive", "archive"]
+    assert [stat.S_IMODE((run / n).stat().st_mode) for n in names] == [0o644, 0o644]
+    assert not [p for p in os.listdir(run / "states") if "hfim-fetch" in p]
+
+
+def test_a_replacement_that_fails_keeps_the_file_of_the_run(pushed_run, monkeypatch,
+                                                            capsys):
+    """The new file is written beside the old one and renamed over it: a
+    write that fails (a full disk) leaves the run's file as it was."""
+    import errno
+    import shutil
+    args, run, names = pushed_run
+    copy = shutil.copyfileobj
+    calls = []
+
+    def copyfileobj(src, dst, *a, **kw):
+        calls.append(1)
+        if len(calls) == 2:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return copy(src, dst, *a, **kw)
+    monkeypatch.setattr(shutil, "copyfileobj", copyfileobj)
+    assert main(args) == 1
+    assert "No space left" in capsys.readouterr().err
+    assert (run / "injections.csv").read_text() == "archive"
+    assert (run / "states" / "summary.json").read_text() == "local"
+    assert sorted(os.listdir(run / "states")) == ["summary.json"]
+
+
+@pytest.mark.parametrize("order", [
+    ("injections.csv", "states/summary.json", "states"),
+    ("injections.csv", "states", "states/summary.json"),
+], ids=["file-after-child", "file-before-child"])
+def test_a_file_where_the_archive_needs_a_directory_is_refused(tmp_path, capsys, order):
+    store = tmp_path / "store"
+    store.mkdir()
+    run = tmp_path / "runs" / CID
+    run.mkdir(parents=True)
+    (run / "injections.csv").write_bytes(b"local")
+    with tarfile.open(store / f"{CID}.tar.gz", "w:gz") as tar:
+        for name in order:
+            _file(tar, f"{CID}/{name}", b"archive")
+    rc = main(["results", "--store", f"file://{store}", "fetch", CID, str(run.parent)])
+    assert rc == 1
+    assert (run / "injections.csv").read_bytes() == b"local"
+    assert not (run / "states").exists()
