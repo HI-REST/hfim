@@ -355,3 +355,128 @@ def test_ssh_tunnel_destination_is_never_an_option():
     t.spec = Spec
     argv = t.argv()
     assert argv[-2:] == ["--", "fim-a@host"]
+
+
+# -- round 3: a fetch writes the run in place, after checking the whole -----
+# -- archive against the run as it will be ----------------------------------
+
+@pytest.fixture
+def pushed_run(tmp_path):
+    """An archive of injections.csv and states/summary.json, pushed, and an
+    existing run with local copies of both: what `hfim results fetch` sees
+    when a Member restores a run they already have."""
+    src = tmp_path / "source"
+    (src / "states").mkdir(parents=True)
+    dest = tmp_path / "runs"
+    run = dest / CID
+    (run / "states").mkdir(parents=True)
+    names = ("injections.csv", "states/summary.json")
+    for name in names:
+        (src / name).write_text("archive")
+        (run / name).write_text("local")
+    cli = ["results", "--store", f"file://{tmp_path / 'store'}"]
+    assert main(cli + ["push", CID, str(src)]) == 0
+    return cli + ["fetch", CID, str(dest)], run, names
+
+
+def test_a_run_with_a_directory_on_another_mount_is_restored_whole(pushed_run, monkeypatch):
+    """states/ on another file system (a mount in the run): no rename may
+    cross it. Where the test runs on one file system, a rename into states/
+    from anywhere else fails with EXDEV, as it does across a real mount."""
+    import errno
+    args, run, names = pushed_run
+    states = os.path.realpath(run / "states")
+    real_replace, real_rename = os.replace, os.rename
+
+    def guarded(real):
+        def move(src, dst, *a, **kw):
+            inside = [os.path.realpath(p).startswith(states + os.sep) for p in (src, dst)]
+            if inside[0] != inside[1]:
+                raise OSError(errno.EXDEV, "Invalid cross-device link")
+            return real(src, dst, *a, **kw)
+        return move
+    monkeypatch.setattr(os, "replace", guarded(real_replace))
+    monkeypatch.setattr(os, "rename", guarded(real_rename))
+    assert main(args) == 0
+    assert [(run / n).read_text() for n in names] == ["archive", "archive"]
+
+
+def test_a_read_only_file_of_the_run_is_refused_and_kept(pushed_run, capsys):
+    if os.geteuid() == 0:
+        pytest.skip("root may write a read-only file")
+    args, run, names = pushed_run
+    csv = run / "injections.csv"
+    csv.chmod(0o444)
+    try:
+        assert main(args) == 1
+        assert "read-only file" in capsys.readouterr().err
+        assert csv.read_text() == "local"
+        assert stat.S_IMODE(csv.stat().st_mode) == 0o444
+        assert (run / "states" / "summary.json").read_text() == "local"
+    finally:
+        csv.chmod(0o644)
+
+
+def test_a_writable_run_in_a_read_only_results_directory_is_fetched(pushed_run):
+    if os.geteuid() == 0:
+        pytest.skip("root writes any directory")
+    args, run, names = pushed_run
+    run.parent.chmod(0o555)
+    try:
+        assert main(args) == 0
+        assert [(run / n).read_text() for n in names] == ["archive", "archive"]
+        assert sorted(os.listdir(run.parent)) == [CID]
+    finally:
+        run.parent.chmod(0o755)
+
+
+def test_a_link_is_checked_against_the_links_the_run_keeps(tmp_path, capsys):
+    """summary.csv -> data/summary.csv is inside the archive by its text;
+    the run keeps its own data link to a sibling run, so once fetched the
+    alias would name the sibling's file."""
+    src = tmp_path / "source"
+    src.mkdir()
+    (src / "summary.csv").symlink_to("data/summary.csv")
+    dest = tmp_path / "runs"
+    run = dest / CID
+    run.mkdir(parents=True)
+    (dest / "two").mkdir()
+    (dest / "two" / "summary.csv").write_text("run two")
+    (run / "data").symlink_to("../two", target_is_directory=True)
+    cli = ["results", "--store", f"file://{tmp_path / 'store'}"]
+    assert main(cli + ["push", CID, str(src)]) == 0
+    assert main(cli + ["fetch", CID, str(dest)]) == 1
+    assert "link escapes the destination" in capsys.readouterr().err
+    assert not (run / "summary.csv").exists() and not (run / "summary.csv").is_symlink()
+
+
+def test_a_link_is_checked_after_the_later_links_of_the_archive(area, capsys):
+    """x -> y/.. is inside while y is absent; y -> . arrives later and puts
+    x at the fetch destination. Each link is checked against the tree as it
+    will be, not as it is when the link is read."""
+    def build(tar):
+        _link(tar, f"{CID}/x", "y/..")
+        _link(tar, f"{CID}/y", ".")
+    assert _fetch(area, build) == 1
+    assert "link escapes the destination" in capsys.readouterr().err
+    assert not (area / "out" / CID / "x").is_symlink()
+
+
+def test_a_hardlink_to_a_file_the_archive_lacks_is_refused(area, capsys):
+    def build(tar):
+        _link(tar, f"{CID}/hard", f"{CID}/missing.csv", kind=tarfile.LNKTYPE)
+    assert _fetch(area, build) == 1
+    assert "names no earlier file" in capsys.readouterr().err
+    assert not (area / "out" / CID).exists()
+
+
+def test_a_link_of_the_run_is_replaced_not_written_through(area):
+    """A file of the archive where the run has a link replaces the link; the
+    file the link named is not touched."""
+    run = area / "out" / CID
+    run.mkdir(parents=True)
+    os.symlink(area / "victim" / "keep.txt", run / "injections.csv")
+    assert _fetch(area, lambda tar: None) == 0
+    assert not (run / "injections.csv").is_symlink()
+    assert (run / "injections.csv").read_text() == "ok\n"
+    assert (area / "victim" / "keep.txt").read_text() == "precious\n"

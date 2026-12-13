@@ -34,6 +34,7 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import tarfile
 import tempfile
@@ -132,126 +133,271 @@ def _data_mode(mode: int) -> int:
     return mode | 0o600
 
 
-def _check_member(member, root: str, top: str) -> None:
-    """Refuse a member that would leave top (root/<campaign_id>), against
-    the tree as it is on disk at that moment: os.path.realpath follows the
-    links already extracted."""
-    name = member.name
-    if os.path.isabs(name) or ".." in Path(name).parts or "\\" in name:
-        raise ResultsStoreError(f"archive member escapes the destination: {name}")
-    if not (member.isdir() or member.isreg() or member.issym() or member.islnk()):
-        raise ResultsStoreError(f"archive member is not a file or directory: {name}")
-    target = os.path.realpath(os.path.join(root, name))
-    if not _inside(target, top) or (target == top and not member.isdir()):
-        raise ResultsStoreError(f"archive member escapes the destination: {name}")
-    if member.issym():
-        link = member.linkname
-        dest_of_link = os.path.realpath(
-            os.path.join(os.path.dirname(os.path.join(root, name)), link))
-        if os.path.isabs(link) or not _inside(dest_of_link, top):
-            raise ResultsStoreError(
-                f"archive link escapes the destination: {name} -> {link}")
-    elif member.islnk():
-        dest_of_link = os.path.realpath(os.path.join(root, member.linkname))
-        if os.path.isabs(member.linkname) or not _inside(dest_of_link, top):
-            raise ResultsStoreError(
-                f"archive link escapes the destination: {name} -> {member.linkname}")
+_MAX_LINK_HOPS = 40
 
 
-def _extract(archive: str, root: str, campaign_id: str) -> None:
-    """Extract the whole archive into root, an empty directory, refusing it
-    at the first member that would leave root/<campaign_id>.
+class _FetchPlan:
+    """The run as it will be after a fetch: the archive's members over the
+    entries the run already has, which a fetch keeps.
 
-    Only directories, regular files and links are extracted. Attributes are
-    not taken from the archive: directories get the default mode (a
-    read-only directory in the archive never blocks its own files), files
-    and every name of a hardlinked file get _data_mode, ownership is the
-    fetching user's. These are the rules of tarfile's "data" filter, which
-    is also passed where this Python has it; the checks here give every
-    supported Python the same containment and the same modes.
+    The whole archive is checked here, from its metadata only, before
+    anything is written, so a refused fetch changes nothing. A member is
+    accepted only when:
+      - its name is <campaign_id> or below it, with no absolute part, '..'
+        or backslash, and it is a directory, a regular file or a link;
+      - every directory above it is a real directory in the final tree:
+        never a link (from the archive or already in the run), never a file
+        of the run, so a write never goes through a link;
+      - a symbolic link resolves inside the run against the final tree,
+        following the links of the archive and the links the run keeps;
+      - a hardlink names an earlier regular file of the archive;
+      - what it replaces is a file or link of the run the fetching user may
+        replace (not a directory, not a read-only file), in a directory the
+        user may write.
     """
-    top = os.path.join(root, campaign_id)
-    use_filter = {"filter": "data"} if hasattr(tarfile, "data_filter") else {}
-    files = []
-    with tarfile.open(archive, "r:gz") as tar:
-        for member in tar:
-            _check_member(member, root, top)
-            path = os.path.join(root, member.name)
-            if member.isdir():
-                os.makedirs(path, exist_ok=True)
-                continue
-            tar.extract(member, root, set_attrs=False, **use_filter)
-            if member.isreg() or member.islnk():
-                files.append((path, member))
-    for path, member in files:
-        if member.islnk():
-            # A hardlink shares its inode with the file it names; the mode
-            # comes from that member, so every name ends with the same one.
-            continue
-        os.chmod(path, _data_mode(member.mode))
-        os.utime(path, (member.mtime, member.mtime))
 
+    def __init__(self, root: str, campaign_id: str):
+        self.root = root
+        self.top = os.path.join(root, campaign_id)
+        self.cid = campaign_id
+        self.members = []      # (rel, member) in archive order
+        self.archive = {}      # rel -> member
+        self._above = set()    # every directory above a member
+        self._disk = {}
 
-def _publish(staged: str, run: str) -> None:
-    """Move a staged run into place. A new run is one rename. Into an existing
-    run the archive's files replace the run's and the run's other files
-    stay, as a fetch always did; every move is checked first, so a conflict
-    refuses the fetch before anything in the run changes. Only real
-    directories of the run are entered, never a link."""
-    if not os.path.lexists(run):
-        os.rename(staged, run)
-        return
-    if os.path.islink(run) or not os.path.isdir(run):
-        raise ResultsStoreError(f"the fetch destination is not a directory: {run}")
-    moves = []
+    # -- names -------------------------------------------------------------
 
-    def plan(src_dir: str, dst_dir: str) -> None:
-        for name in sorted(os.listdir(src_dir)):
-            src, dst = os.path.join(src_dir, name), os.path.join(dst_dir, name)
-            src_is_dir = os.path.isdir(src) and not os.path.islink(src)
-            dst_is_dir = os.path.isdir(dst) and not os.path.islink(dst)
-            if src_is_dir and dst_is_dir:
-                plan(src, dst)
-            elif src_is_dir and os.path.lexists(dst):
-                raise ResultsStoreError(
-                    f"the fetch would replace a file of the run with a directory: {dst}")
-            elif dst_is_dir:
-                raise ResultsStoreError(
-                    f"the fetch would replace a directory of the run with a file: {dst}")
+    def _rel(self, name: str, what: str = "member") -> tuple:
+        if os.path.isabs(name) or ".." in Path(name).parts or "\\" in name:
+            raise ResultsStoreError(f"archive {what} escapes the destination: {name}")
+        parts = [p for p in name.split("/") if p not in ("", ".")]
+        if not parts or parts[0] != self.cid:
+            raise ResultsStoreError(f"archive {what} escapes the destination: {name}")
+        return tuple(parts[1:])
+
+    def path(self, rel: tuple) -> str:
+        return os.path.join(self.top, *rel)
+
+    # -- the run as it is on disk -------------------------------------------
+
+    def disk(self, rel: tuple):
+        """('dir'|'file'|'link'|'other', link target or None) for the entry
+        the run has at rel, or (None, None). Only reached through real
+        directories: below a link or a file of the run there is nothing."""
+        if rel in self._disk:
+            return self._disk[rel]
+        if rel and self.disk(rel[:-1])[0] != "dir":
+            found = (None, None)
+        else:
+            try:
+                st = os.lstat(self.path(rel))
+            except FileNotFoundError:
+                found = (None, None)
             else:
-                moves.append((src, dst))
+                if stat.S_ISLNK(st.st_mode):
+                    found = ("link", os.readlink(self.path(rel)))
+                elif stat.S_ISDIR(st.st_mode):
+                    found = ("dir", None)
+                elif stat.S_ISREG(st.st_mode):
+                    found = ("file", None)
+                else:
+                    found = ("other", None)
+        self._disk[rel] = found
+        return found
 
-    plan(staged, run)
-    for d in sorted({os.path.dirname(dst) for _src, dst in moves}):
-        if not os.access(d, os.W_OK | os.X_OK):
-            raise ResultsStoreError(f"cannot write the fetch into {d}")
-    for src, dst in moves:
-        os.replace(src, dst)
+    # -- the run after the fetch --------------------------------------------
+
+    def final(self, rel: tuple):
+        """The kind and link target at rel once the archive is extracted."""
+        member = self.archive.get(rel)
+        if member is not None:
+            if member.isdir():
+                return "dir", None
+            if member.issym():
+                return "link", member.linkname
+            return "file", None
+        if rel in self._above:
+            return "dir", None  # made by the fetch for a member below it
+        return self.disk(rel)
+
+    def _kind_at(self, path: str):
+        if path == self.top:
+            return "dir", None
+        if _inside(path, self.top):
+            return self.final(tuple(os.path.relpath(path, self.top).split(os.sep)))
+        try:
+            if os.path.islink(path):
+                return "link", os.readlink(path)
+        except OSError:
+            pass
+        return "other", None  # outside the run the fetch changes nothing
+
+    def resolve(self, start: str, link: str) -> str:
+        """Where link, read in directory start, leads in the final tree: the
+        os.path.realpath rule, with the archive's links in place."""
+        pending = link.split("/")
+        pos = start
+        hops = 0
+        while pending:
+            part = pending.pop(0)
+            if part in ("", "."):
+                continue
+            if part == "..":
+                pos = os.path.dirname(pos)
+                continue
+            nxt = os.path.join(pos, part)
+            kind, target = self._kind_at(nxt)
+            if kind != "link":
+                pos = nxt
+                continue
+            hops += 1
+            if hops > _MAX_LINK_HOPS:
+                raise ResultsStoreError(f"archive link does not resolve: {link}")
+            if os.path.isabs(target):
+                pos = os.sep
+            pending = target.split("/") + pending
+        return pos
+
+    # -- the check ----------------------------------------------------------
+
+    def add(self, member) -> None:
+        name = member.name
+        if not (member.isdir() or member.isreg() or member.issym() or member.islnk()):
+            raise ResultsStoreError(f"archive member is not a file or directory: {name}")
+        rel = self._rel(name)
+        if not rel and not member.isdir():
+            raise ResultsStoreError(f"archive member escapes the destination: {name}")
+        if rel in self.archive:
+            raise ResultsStoreError(f"archive holds {name} twice")
+        for n in range(1, len(rel)):
+            above = self.archive.get(rel[:n])
+            if above is not None and not above.isdir():
+                raise ResultsStoreError(
+                    f"archive member escapes the destination through a link: {name}")
+        if member.islnk():
+            source = self._rel(member.linkname, "link")
+            src = self.archive.get(source)
+            while src is not None and src.islnk():
+                src = self.archive.get(self._rel(src.linkname, "link"))
+            if src is None or not src.isreg():
+                raise ResultsStoreError(
+                    f"archive hardlink names no earlier file of the archive: "
+                    f"{name} -> {member.linkname}")
+        elif member.issym():
+            if not member.linkname or os.path.isabs(member.linkname):
+                raise ResultsStoreError(
+                    f"archive link escapes the destination: {name} -> {member.linkname}")
+        self.archive[rel] = member
+        self.members.append((rel, member))
+        self._above.update(rel[:n] for n in range(len(rel)))
+
+    def check(self) -> None:
+        """Check the whole archive against the run as it will be."""
+        if not self.members:
+            raise ResultsStoreError(f"the archive holds no {self.cid} directory")
+        if os.path.islink(self.top) or (os.path.lexists(self.top)
+                                         and not os.path.isdir(self.top)):
+            raise ResultsStoreError(f"the fetch destination is not a directory: {self.top}")
+        wanted = {}
+        for rel, member in self.members:
+            for n in range(len(rel)):
+                wanted.setdefault(rel[:n], None)  # a directory above a member
+            wanted[rel] = member
+        for rel in sorted(wanted, key=len):
+            member = wanted[rel]
+            here = self.path(rel)
+            have, _target = self.disk(rel)
+            if member is None or member.isdir():
+                if have == "link":
+                    raise ResultsStoreError(
+                        f"the fetch would write through a link of the run: {here}")
+                if have not in (None, "dir"):
+                    raise ResultsStoreError(
+                        f"the fetch would replace a file of the run with a directory: {here}")
+                if have == "dir":
+                    continue
+            else:
+                if have == "dir":
+                    raise ResultsStoreError(
+                        f"the fetch would replace a directory of the run with a file: {here}")
+                if have == "other":
+                    raise ResultsStoreError(
+                        f"the fetch would replace something that is not a file: {here}")
+                if have == "file" and not os.access(here, os.W_OK):
+                    raise ResultsStoreError(
+                        f"cannot write the fetch over a read-only file of the run: {here}")
+            parent = os.path.dirname(here)
+            parent_kind = self.disk(rel[:-1])[0] if rel else "dir"
+            if parent_kind == "dir" and not os.access(parent, os.W_OK | os.X_OK):
+                raise ResultsStoreError(f"cannot write the fetch into {parent}")
+        for rel, member in self.members:
+            if member.issym():
+                start = os.path.dirname(self.path(rel))
+                if not _inside(self.resolve(start, member.linkname), self.top):
+                    raise ResultsStoreError(
+                        f"archive link escapes the destination: "
+                        f"{member.name} -> {member.linkname}")
+
+    # -- the write ----------------------------------------------------------
+
+    def _mkdirs(self, rel: tuple) -> None:
+        for n in range(len(rel) + 1):
+            p = self.path(rel[:n])
+            if not os.path.lexists(p):
+                os.mkdir(p)
+
+    def write(self, tar) -> None:
+        """Extract in archive order, in place. Directories get the default
+        mode (an archived read-only directory never blocks its own files),
+        files and every name of a hardlinked file _data_mode, applied after
+        all contents are written; ownership is the fetching user's."""
+        nofollow = getattr(os, "O_NOFOLLOW", 0)
+        files = []
+        for rel, member in self.members:
+            here = self.path(rel)
+            if member.isdir():
+                self._mkdirs(rel)
+                continue
+            self._mkdirs(rel[:-1])
+            if os.path.lexists(here):
+                os.unlink(here)
+            if member.issym():
+                os.symlink(member.linkname, here)
+            elif member.islnk():
+                os.link(self.path(self._rel(member.linkname, "link")), here)
+            else:
+                fd = os.open(here, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow, 0o600)
+                with os.fdopen(fd, "wb") as out, tar.extractfile(member) as data:
+                    shutil.copyfileobj(data, out)
+                files.append((here, member))
+        for here, member in files:
+            os.chmod(here, _data_mode(member.mode))
+            os.utime(here, (member.mtime, member.mtime))
 
 
 def _unpack(archive: str, dest: str, campaign_id: str) -> str:
     """Extract a store archive into dest/<campaign_id>, and nowhere else.
 
-    The archive comes from a store other people may write to. It is extracted
-    whole into a new staging directory inside dest, each member checked as in
-    _check_member, and only a completely accepted archive is published into
-    dest/<campaign_id>; a refused one leaves dest as it was.
+    The archive comes from a store other people may write to. Its complete
+    member list is read and checked first (_FetchPlan) against the run as
+    it will be, so a refused archive changes nothing; then the members are
+    written in place, into dest/<campaign_id> only. The data of each file is
+    read at the offset the checked metadata gives, so an archive changed in
+    the store meanwhile cannot bring in a member that was not checked.
+    Archive files replace the run's, the run's other entries stay.
     """
     out = Path(dest)
-    out.mkdir(parents=True, exist_ok=True)
-    root_real = os.path.realpath(out)
-    staging = tempfile.mkdtemp(prefix=".hfim-fetch-", dir=root_real)
     try:
-        try:
-            _extract(archive, staging, campaign_id)
-        except (OSError, tarfile.TarError) as exc:
-            raise ResultsStoreError(f"cannot extract {campaign_id}: {exc}") from None
-        staged = os.path.join(staging, campaign_id)
-        if not os.path.isdir(staged):
-            raise ResultsStoreError(f"the archive holds no {campaign_id} directory")
-        _publish(staged, os.path.join(root_real, campaign_id))
-    finally:
-        shutil.rmtree(staging, ignore_errors=True)
+        out.mkdir(parents=True, exist_ok=True)
+        root_real = os.path.realpath(out)
+        with tarfile.open(archive, "r:gz") as tar:
+            plan = _FetchPlan(root_real, campaign_id)
+            for member in tar.getmembers():
+                plan.add(member)
+            plan.check()
+            plan.write(tar)
+    except (OSError, tarfile.TarError) as exc:
+        raise ResultsStoreError(f"cannot extract {campaign_id}: {exc}") from None
     return str(out / campaign_id)
 
 
