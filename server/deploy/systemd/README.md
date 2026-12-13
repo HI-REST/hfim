@@ -76,7 +76,9 @@ workspace directories, `.ssh/authorized_keys` and `.fim_user.json` are
 handled by the account (`runuser`), and a file there is replaced, never
 written through a link. Run without `--workers`, it keeps the worker count
 of `/etc/hfim/<student>.env`, never the one in the account's
-`.fim_user.json`.
+`.fim_user.json`. An `authorized_keys` the account cannot read (an admin made
+it root's) stops the update with the `chown` to run, because replacing it
+would drop the lines it holds.
 
 `fim-redis-acl.sh` talks to redis with the admin password through a host
 `redis-cli` if there is one, else `docker exec` into `FIM_REDIS_CONTAINER`

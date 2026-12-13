@@ -87,8 +87,11 @@ as_member() {  # run a command as the account, with its own home
 }
 member_write() {  # stdin -> file in USER_DIR, written by the account (mode $2)
     # A new file renamed over the old name: a symlink planted there is
-    # replaced, never followed.
-    as_member sh -c 'umask 077; t="$(mktemp "$1.XXXXXX")" && cat >"$t" && chmod "$2" "$t" && mv -f "$t" "$1"' \
+    # replaced, never followed. mv -T takes the name as a file even when it
+    # is a link to a directory (mv alone would put the file inside); a real
+    # directory there stops the script.
+    as_member sh -c 'umask 077; t="$(mktemp "$1.XXXXXX")" && cat >"$t" && chmod "$2" "$t" \
+            && { mv -f -T "$t" "$1" || { rm -f "$t"; echo "cannot replace $1 with a file" >&2; exit 1; }; }' \
         _ "$1" "$2"
 }
 member_dir() {  # a directory in USER_DIR, made by the account
@@ -397,9 +400,18 @@ AUTH_KEYS="$USER_DIR/.ssh/authorized_keys"
 PUB_BLOB=$(awk '{print $2}' "$PUB_FILE")
 # Drop any previous line for this key (with or without options), keep lines an
 # admin added by hand, then append the key with the current options. The
-# account reads and writes the file; root only supplies the key line.
+# account reads and writes the file; root only supplies the key line. A file
+# the account cannot read (an admin made it root's) would lose those lines,
+# so the script stops and names the migration instead of replacing it.
+if ! OLD_KEYS="$(as_member sh -c 'if [ -e "$1" ]; then cat -- "$1"; fi' _ "$AUTH_KEYS")"; then
+    echo "ERROR: ${FIM_USER} cannot read ${AUTH_KEYS}, so updating it would drop" >&2
+    echo "  the lines it holds. Give it to the account and run this script again:" >&2
+    echo "    chown ${FIM_USER}:${FIM_USER} ${AUTH_KEYS} && chmod 600 ${AUTH_KEYS}" >&2
+    echo "  (check first that it is a file, not a link: ls -l ${AUTH_KEYS})" >&2
+    exit 1
+fi
 {
-    as_member cat "$AUTH_KEYS" 2>/dev/null | grep -vF "$PUB_BLOB" || true
+    [ -z "$OLD_KEYS" ] || printf '%s\n' "$OLD_KEYS" | grep -vF "$PUB_BLOB" || true
     printf '%s %s\n' "$KEY_OPTS" "$(cat "$PUB_FILE")"
 } | member_write "$AUTH_KEYS" 600
 
