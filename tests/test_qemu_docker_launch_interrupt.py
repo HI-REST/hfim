@@ -290,3 +290,157 @@ def test_a_runner_cancelled_with_its_process_group_leaves_nothing(tmp_path):
             runner.wait()
         if name and _state(name) != "absent":
             subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+
+
+# -- A terminal Ctrl-C during the create --------------------------------------
+#
+# A Ctrl-C reaches the whole foreground process group, `docker run` too. The
+# runner below pauses itself (SIGSTOP) the moment Popen hands back the client,
+# so the client handles the SIGINT first: it exits 130, and the daemon may
+# still create the container after that. Python then resumes with the
+# KeyboardInterrupt, its caller runs stop(), and no container may remain.
+
+_GROUP_RUNNER = r"""
+import json, os, signal, subprocess, sys
+from fim.core.qemu_controller import QEMUController, alloc_free_port_pair
+gdb, qmp = alloc_free_port_pair()
+c = QEMUController(elf_path=sys.argv[1], qemu_binary=sys.argv[2], docker_image=sys.argv[3],
+                   gdb_port=gdb, qmp_port=qmp, machine="virt", cpu="rv64")
+build = c._build_docker_cmd
+def capped(inner):
+    cmd = build(inner)
+    cmd[2:2] = ["--cpus", "3", "--memory", "3g"]
+    for i, arg in enumerate(cmd[:-1]):
+        if arg == "-p":
+            cmd[i + 1] = "127.0.0.1:" + cmd[i + 1]
+    return cmd
+c._build_docker_cmd = capped
+clients = []
+def at_return(frame, event, arg):
+    if frame.f_code is subprocess.Popen.__init__.__code__:
+        if event == "return" and not clients and list(frame.f_locals["self"].args[:2]) == ["docker", "run"]:
+            clients.append(frame.f_locals["self"])
+            print("SPAWN", c._container_name, flush=True)
+            os.kill(os.getpid(), signal.SIGSTOP)
+        return at_return
+try:
+    sys.settrace(at_return)
+    c.start()
+    print("NOINT", flush=True)
+except KeyboardInterrupt:
+    pass
+finally:
+    sys.settrace(None)
+code = clients[0].poll()
+c.stop()
+print("DONE " + json.dumps(dict(client_exit=code, pending=list(c._containers_pending))), flush=True)
+"""
+
+
+@pytest.mark.parametrize("delay_ms", [18, 20, 22, 30, 60])
+def test_a_group_ctrl_c_during_the_create_leaves_no_container(tmp_path, delay_ms):
+    reason = _missing()
+    if reason:
+        pytest.skip(reason)
+    repo = Path(__file__).resolve().parents[1]
+    env = dict(os.environ,
+               PYTHONPATH=os.pathsep.join([str(repo), os.environ.get("PYTHONPATH", "")]))
+    runner = subprocess.Popen(
+        [sys.executable, "-c", _GROUP_RUNNER, str(ELF), QEMU_IN_IMAGE, IMAGE],
+        stdout=subprocess.PIPE, text=True, env=env, cwd=str(tmp_path),
+        start_new_session=True)
+    name = None
+    try:
+        for line in runner.stdout:
+            if line.startswith("SPAWN "):
+                name = line.split()[1]
+                break
+        assert name
+        pid, status = os.waitpid(runner.pid, os.WUNTRACED)
+        assert os.WIFSTOPPED(status)
+        time.sleep(delay_ms / 1000)
+        os.killpg(runner.pid, signal.SIGINT)        # the terminal's Ctrl-C
+        time.sleep(0.3)                             # the client handles it first
+        os.kill(runner.pid, signal.SIGCONT)
+        rest = runner.communicate(timeout=30)[0]
+        assert "NOINT" not in rest
+        assert runner.returncode == 0, rest
+        done = next(line for line in rest.splitlines() if line.startswith("DONE "))
+        assert '"pending": []' in done
+        _assert_gone_and_stays_gone(name)
+    finally:
+        if runner.poll() is None:
+            os.killpg(runner.pid, signal.SIGKILL)
+            runner.wait()
+        if name and _state(name) != "absent":
+            subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+
+
+def test_a_qemu_that_exits_before_qmp_fails_fast_and_leaves_no_container(controller):
+    """QEMU refuses its command line and exits 1 inside the container: the
+    start fails without the CREATE_ANSWER_S wait, as on main, and the
+    container is gone."""
+    build = controller._build_docker_cmd
+
+    def broken(inner):
+        return build(inner + ["-no-such-option"])
+
+    controller._build_docker_cmd = broken
+    began = time.monotonic()
+    with pytest.raises(RuntimeError, match="exited immediately"):
+        controller.start()
+    took = time.monotonic() - began
+    name = controller._container_name
+    assert took < QEMUController.CREATE_ANSWER_S, took
+    assert controller._containers_pending == {}
+    _assert_gone_and_stays_gone(name)
+
+
+def _open_fds():
+    found = set()
+    for entry in os.listdir("/dev/fd" if sys.platform == "darwin" else "/proc/self/fd"):
+        try:
+            os.fstat(int(entry))
+        except OSError:
+            continue
+        found.add(int(entry))
+    return found
+
+
+def test_failed_launches_without_a_daemon_hold_no_descriptor(tmp_path, monkeypatch):
+    """The real docker CLI with DOCKER_HOST on a socket that does not
+    exist: every launch and every removal fails. The names stay for a later
+    stop(); no descriptor stays, also after the controller is collected."""
+    import gc
+    import weakref
+
+    if shutil.which("docker") is None:
+        pytest.skip("docker is not on PATH")
+    monkeypatch.delenv("DOCKER_CONTEXT", raising=False)
+    monkeypatch.setenv("DOCKER_HOST", f"unix://{tmp_path}/no-such-docker.sock")
+    monkeypatch.setenv("HFIM_QMP_RETRIES", "50")
+    gdb, qmp = alloc_free_port_pair()
+    c = QEMUController(elf_path=str(ELF), qemu_binary=QEMU_IN_IMAGE, docker_image=IMAGE,
+                       gdb_port=gdb, qmp_port=qmp, machine="virt", cpu="rv64")
+    gc.collect()
+    before = _open_fds()
+
+    def extra():
+        for _ in range(40):         # outlast another thread's transient pipes
+            gc.collect()
+            left = _open_fds() - before
+            if not left:
+                break
+            time.sleep(0.05)
+        return left
+
+    for attempt in range(1, 7):
+        with pytest.raises(RuntimeError):
+            c.start()
+        c.stop()
+        assert len(c._containers_pending) == attempt
+        assert extra() == set()
+    ref = weakref.ref(c)
+    del c
+    assert ref() is None or gc.collect() >= 0
+    assert ref() is None and extra() == set()
