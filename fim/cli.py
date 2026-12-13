@@ -2558,21 +2558,23 @@ def main(argv=None) -> int:
     p.add_argument("--store", help="store URI (default: the campaign's results_store, or HFIM_RESULTS_STORE)")
     p.add_argument("--campaign", help="campaign yaml to read results_store from")
     rsub = p.add_subparsers(dest="results_command", required=True)
+    cid_help = ("one name of at most 128 characters: letters, digits, '.', '_' "
+                "and '-', starting with a letter or digit")
     q = rsub.add_parser("list", help="list the campaigns on this machine")
     q.add_argument("--results-dir", default=None,
                    help="where campaigns live (default: $HFIM_RESULTS_DIR or results)")
     q.set_defaults(func=_cmd_results_list)
 
     q = rsub.add_parser("push", help="archive a campaign directory into the store")
-    q.add_argument("campaign_id")
+    q.add_argument("campaign_id", help=cid_help)
     q.add_argument("path", help="the campaign directory")
     q.set_defaults(func=_cmd_results)
     q = rsub.add_parser("fetch", help="restore a campaign from the store")
-    q.add_argument("campaign_id")
+    q.add_argument("campaign_id", help=cid_help)
     q.add_argument("dest", nargs="?", default=".", help="where to restore it")
     q.set_defaults(func=_cmd_results)
     q = rsub.add_parser("url", help="print where a campaign is stored")
-    q.add_argument("campaign_id")
+    q.add_argument("campaign_id", help=cid_help)
     q.set_defaults(func=_cmd_results)
 
     p = sub.add_parser("prepare", help="build, measure the Golden and take the Checkpoint a "

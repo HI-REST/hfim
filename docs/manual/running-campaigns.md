@@ -445,6 +445,12 @@ To move a campaign's bulk files to an archive, set `results_store` in the campai
 | `hfim results fetch <campaign_id> [dest]` | restore it from the store |
 | `hfim results url <campaign_id>` | print where it is stored |
 
+A campaign ID is one name of at most 128 characters: letters, digits, `.`, `_` and `-`, starting with a letter or digit. The Server uses the same rule.
+
+`fetch` writes only inside `<dest>/<campaign_id>`. It refuses an archive with a member or a link that points outside that directory, and anything other than files, directories and links. It checks every member of the archive against the run before it writes anything, so a refused archive leaves an existing `<dest>/<campaign_id>` as it was. It also refuses two names inside the run that differ only in letter case or Unicode form, a run directory that the file system holds under another letter case of `<campaign_id>` (on a file system that ignores case, `Run1` is not fetched as `run1`), and a member name longer than the file system allows. It does not list `<dest>`: `<dest>` needs only search permission when the run directory exists, and write permission only to create it. The one exception is a Linux file system that ignores letter case (a macOS folder shared into a container), where `fetch` lists `<dest>` to read how the run directory is spelled and refuses when it cannot. It writes each file under a short temporary name in the same directory before replacing the old one, so a failed write keeps the run's file. An accepted archive then replaces the files it holds and keeps the other files of the run. Directories get the default mode of the user who fetches. Files lose group and other write permission and keep owner read and write. These rules are the same on every supported Python version.
+
+An `ssh://` store is reached with `ssh` alone, and the store path and the campaign ID are quoted on the store host. The store host needs a POSIX shell for the `ssh` login.
+
 ## Replaying exact faults
 
 A campaign normally draws its faults from `seed`: for each injection, the seed picks the instant, the target and the bit. With `faultlist_csv`, the campaign draws nothing. It injects the faults listed in a CSV (comma-separated values) file instead, one run per row, in the order of their `injection_id`.
