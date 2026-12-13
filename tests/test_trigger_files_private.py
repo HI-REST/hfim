@@ -114,6 +114,16 @@ def test_pc_hit_trigger_is_in_the_private_directory(campaign):
     _assert_private(campaign._pc_trigger_path)
 
 
+def test_stop_witness_is_in_the_private_directory(campaign):
+    campaign._plugin_features = {"pc_hit_trigger", "stop_witness"}
+    campaign._pc_trigger_plugin = "/q/plugins/libicount_breakpoint.so"
+    campaign._arm_pc_hit_trigger((0x80000330, PC_TRIGGER_MIN_HITS + 1))
+    witness = campaign._stop_witness_path
+    assert witness and f"witness={witness}" in campaign.qemu.plugin_args
+    assert os.path.dirname(witness) == os.path.dirname(campaign._pc_trigger_path)
+    _assert_private(witness)
+
+
 def test_teardown_removes_the_directory(campaign):
     args = _arm(campaign, 5000)
     d = os.path.dirname(args["trigger"])

@@ -8,8 +8,11 @@ hot loop PC (hundreds of thousands of hits) that never arrives in time.
 From PC_TRIGGER_MIN_HITS on, QEMU starts with the plugin's PC-hit trigger
 armed; below it, nothing changes.
 """
+import tempfile
 from types import MethodType, SimpleNamespace
 from unittest.mock import MagicMock
+
+import pytest
 
 from fim.campaigns.base_campaign import BaseCampaign, PC_TRIGGER_MIN_HITS
 
@@ -24,8 +27,15 @@ def _campaign(plugin="/q/plugins/libicount_breakpoint.so", fim_init=0x80000444, 
         elf_parser=elf, logger=MagicMock(),
         _pc_trigger_plugin=plugin, _pc_trigger_path="stale")
     c._stop_witness_arg = MethodType(BaseCampaign._stop_witness_arg, c)
-    c._trigger_file = lambda prefix, suffix: BaseCampaign._trigger_file(c, prefix, suffix)
+    c._trigger_file = MethodType(BaseCampaign._trigger_file, c)
     return c
+
+
+@pytest.fixture(autouse=True)
+def _trigger_dirs_in_tmp_path(tmp_path, monkeypatch):
+    # The arming code makes its private marker directory with mkdtemp; keep
+    # it under this test's tmp_path so no hfim-triggers-* directory is left.
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
 
 
 def test_small_hit_instance_stays_with_gdb():
