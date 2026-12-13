@@ -12,6 +12,7 @@ refused when the configuration loads.
 """
 
 import os
+import tempfile
 from typing import Tuple
 
 import pytest
@@ -26,6 +27,14 @@ from fim.utils.config import validate_config, ConfigValidationError
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
+
+@pytest.fixture(autouse=True)
+def _trigger_dirs_in_tmp_path(tmp_path, monkeypatch):
+    # The arming code makes the campaign's private marker directory with
+    # mkdtemp, and these campaigns are never torn down; keep it under the
+    # test's tmp_path so no hfim-triggers-* directory is left.
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+
 
 @pytest.fixture
 def concrete_campaign_class():
