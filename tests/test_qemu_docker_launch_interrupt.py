@@ -19,10 +19,12 @@ These tests launch a real paused QEMU in Docker, limited to 3 CPUs and
 Set HFIM_QEMU_TEST_IMAGE to use another QEMU simulator image.
 """
 
+import contextlib
 import os
 import shutil
 import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 from unittest.mock import patch
@@ -157,3 +159,134 @@ def test_the_controller_launches_again_after_an_interrupted_launch(controller):
     controller.stop()
     _assert_gone_and_stays_gone(second)
     assert _state(first) == "absent"
+
+
+# -- A `with` statement whose entry is interrupted -----------------------------
+#
+# Python runs __exit__ only once __enter__ has returned, so nothing but the
+# controller can clean up a launch interrupted inside `with controller:`.
+# The test checks the container before any explicit stop().
+
+_spawn_signal = {}
+
+
+def _at_docker_spawn(event, args):
+    """Raise SIGINT from CPython's subprocess.Popen audit event, inside the
+    spawn of `docker run`, before the client is forked."""
+    if event == "subprocess.Popen" and _spawn_signal.pop("armed", False) \
+            and list(args[1][:2]) == ["docker", "run"]:
+        os.kill(os.getpid(), signal.SIGINT)
+
+
+sys.addaudithook(_at_docker_spawn)
+
+
+def _interrupted_entry(c, window):
+    real_popen = subprocess.Popen
+    real_identity = c._check_launch_identity
+
+    def popen(args, *a, **kw):
+        process = real_popen(args, *a, **kw)
+        if list(args[:2]) == ["docker", "run"]:
+            signal.raise_signal(signal.SIGINT)
+        return process
+
+    def identity():
+        real_identity()
+        signal.raise_signal(signal.SIGINT)
+
+    with contextlib.ExitStack() as stack:
+        if window == "inside-popen":
+            _spawn_signal["armed"] = True
+            stack.callback(_spawn_signal.clear)
+        elif window == "after-spawn":
+            stack.enter_context(patch.object(qemu_controller.subprocess, "Popen", popen))
+        else:
+            stack.enter_context(patch.object(c, "_check_launch_identity", identity))
+        with pytest.raises(KeyboardInterrupt):
+            with c:
+                pytest.fail("the with body ran")
+
+
+@pytest.mark.parametrize("window", ["inside-popen", "after-spawn", "after-readiness"])
+def test_an_interrupted_with_entry_leaves_no_container(controller, window):
+    _interrupted_entry(controller, window)
+    name = controller._container_name
+    _assert_gone_and_stays_gone(name)
+    assert controller._process is None
+    assert controller._containers_pending == {}
+
+
+def test_a_refused_with_entry_leaves_the_running_instance_alone(controller):
+    controller.start()
+    name = controller._container_name
+    with pytest.raises(RuntimeError, match="already running"):
+        with controller:
+            pytest.fail("the with body ran")
+    assert _state(name) == "running" and controller.is_running()
+
+
+# -- A runner ended with its process group ------------------------------------
+#
+# The gateway cancels a job by SIGTERM to its process group, then SIGKILL
+# after a grace (server/hfim_server/worker/agent.py, kill_process_group).
+# The runner never reaches stop(): nothing the launch made may stay behind,
+# neither the container nor a file in the temporary directory.
+
+_RUNNER = r"""
+import sys, time
+from fim.core.qemu_controller import QEMUController, alloc_free_port_pair
+gdb, qmp = alloc_free_port_pair()
+c = QEMUController(elf_path=sys.argv[1], qemu_binary=sys.argv[2], docker_image=sys.argv[3],
+                   gdb_port=gdb, qmp_port=qmp, machine="virt", cpu="rv64")
+build = c._build_docker_cmd
+def capped(inner):
+    cmd = build(inner)
+    cmd[2:2] = ["--cpus", "3", "--memory", "3g"]
+    for i, arg in enumerate(cmd[:-1]):
+        if arg == "-p":
+            cmd[i + 1] = "127.0.0.1:" + cmd[i + 1]
+    print("NAME", c._container_name, flush=True)
+    return cmd
+c._build_docker_cmd = capped
+c.start()
+print("READY", flush=True)
+time.sleep(120)
+"""
+
+
+def test_a_runner_cancelled_with_its_process_group_leaves_nothing(tmp_path):
+    reason = _missing()
+    if reason:
+        pytest.skip(reason)
+    temp = tmp_path / "tmp"
+    temp.mkdir()
+    repo = Path(__file__).resolve().parents[1]
+    env = dict(os.environ, TMPDIR=str(temp),
+               PYTHONPATH=os.pathsep.join([str(repo), os.environ.get("PYTHONPATH", "")]))
+    runner = subprocess.Popen(
+        [sys.executable, "-c", _RUNNER, str(ELF), QEMU_IN_IMAGE, IMAGE],
+        stdout=subprocess.PIPE, text=True, env=env, cwd=str(tmp_path),
+        start_new_session=True)
+    name = None
+    try:
+        for line in runner.stdout:
+            if line.startswith("NAME "):
+                name = line.split()[1]
+            if line.startswith("READY"):
+                break
+        assert name and _state(name) == "running"
+        os.killpg(runner.pid, signal.SIGTERM)
+        try:
+            runner.wait(timeout=2.0)
+        except subprocess.TimeoutExpired:
+            os.killpg(runner.pid, signal.SIGKILL)
+            runner.wait()
+        assert _await(name, "absent", 10) == "absent"
+        assert sorted(p.name for p in temp.iterdir()) == []
+    finally:
+        if runner.poll() is None:
+            os.killpg(runner.pid, signal.SIGKILL)
+            runner.wait()
+        if name and _state(name) != "absent":
+            subprocess.run(["docker", "rm", "-f", name], capture_output=True)
