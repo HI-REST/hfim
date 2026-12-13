@@ -69,8 +69,8 @@ def safe_campaign_id(campaign_id: str) -> str:
     if not isinstance(campaign_id, str) or not CAMPAIGN_ID.match(campaign_id) \
             or campaign_id in (".", ".."):
         raise ResultsStoreError(
-            f"not a campaign id: {campaign_id!r} (letters, digits, '.', '_' and '-', "
-            "starting with a letter or digit)")
+            f"not a campaign id: {campaign_id!r} (at most 128 letters, digits, '.', "
+            "'_' and '-', starting with a letter or digit)")
     return campaign_id
 
 
@@ -120,49 +120,138 @@ def _inside(path: str, root: str) -> bool:
     return os.path.commonpath([path, root]) == root
 
 
+def _data_mode(mode: int) -> int:
+    """The mode a regular file (or a hardlink to one) gets on fetch: the rule
+    of tarfile's "data" filter, applied here on every Python so the result
+    never depends on which one runs. High bits and group/other write go,
+    the owner keeps read and write, execute stays only where the owner had
+    it."""
+    mode &= 0o755
+    if not mode & 0o100:
+        mode &= ~0o111
+    return mode | 0o600
+
+
+def _check_member(member, root: str, top: str) -> None:
+    """Refuse a member that would leave top (root/<campaign_id>), against
+    the tree as it is on disk at that moment: os.path.realpath follows the
+    links already extracted."""
+    name = member.name
+    if os.path.isabs(name) or ".." in Path(name).parts or "\\" in name:
+        raise ResultsStoreError(f"archive member escapes the destination: {name}")
+    if not (member.isdir() or member.isreg() or member.issym() or member.islnk()):
+        raise ResultsStoreError(f"archive member is not a file or directory: {name}")
+    target = os.path.realpath(os.path.join(root, name))
+    if not _inside(target, top) or (target == top and not member.isdir()):
+        raise ResultsStoreError(f"archive member escapes the destination: {name}")
+    if member.issym():
+        link = member.linkname
+        dest_of_link = os.path.realpath(
+            os.path.join(os.path.dirname(os.path.join(root, name)), link))
+        if os.path.isabs(link) or not _inside(dest_of_link, top):
+            raise ResultsStoreError(
+                f"archive link escapes the destination: {name} -> {link}")
+    elif member.islnk():
+        dest_of_link = os.path.realpath(os.path.join(root, member.linkname))
+        if os.path.isabs(member.linkname) or not _inside(dest_of_link, top):
+            raise ResultsStoreError(
+                f"archive link escapes the destination: {name} -> {member.linkname}")
+
+
+def _extract(archive: str, root: str, campaign_id: str) -> None:
+    """Extract the whole archive into root, an empty directory, refusing it
+    at the first member that would leave root/<campaign_id>.
+
+    Only directories, regular files and links are extracted. Attributes are
+    not taken from the archive: directories get the default mode (a
+    read-only directory in the archive never blocks its own files), files
+    and every name of a hardlinked file get _data_mode, ownership is the
+    fetching user's. These are the rules of tarfile's "data" filter, which
+    is also passed where this Python has it; the checks here give every
+    supported Python the same containment and the same modes.
+    """
+    top = os.path.join(root, campaign_id)
+    use_filter = {"filter": "data"} if hasattr(tarfile, "data_filter") else {}
+    files = []
+    with tarfile.open(archive, "r:gz") as tar:
+        for member in tar:
+            _check_member(member, root, top)
+            path = os.path.join(root, member.name)
+            if member.isdir():
+                os.makedirs(path, exist_ok=True)
+                continue
+            tar.extract(member, root, set_attrs=False, **use_filter)
+            if member.isreg() or member.islnk():
+                files.append((path, member))
+    for path, member in files:
+        if member.islnk():
+            # A hardlink shares its inode with the file it names; the mode
+            # comes from that member, so every name ends with the same one.
+            continue
+        os.chmod(path, _data_mode(member.mode))
+        os.utime(path, (member.mtime, member.mtime))
+
+
+def _publish(staged: str, run: str) -> None:
+    """Move a staged run into place. A new run is one rename. Into an existing
+    run the archive's files replace the run's and the run's other files
+    stay, as a fetch always did; every move is checked first, so a conflict
+    refuses the fetch before anything in the run changes. Only real
+    directories of the run are entered, never a link."""
+    if not os.path.lexists(run):
+        os.rename(staged, run)
+        return
+    if os.path.islink(run) or not os.path.isdir(run):
+        raise ResultsStoreError(f"the fetch destination is not a directory: {run}")
+    moves = []
+
+    def plan(src_dir: str, dst_dir: str) -> None:
+        for name in sorted(os.listdir(src_dir)):
+            src, dst = os.path.join(src_dir, name), os.path.join(dst_dir, name)
+            src_is_dir = os.path.isdir(src) and not os.path.islink(src)
+            dst_is_dir = os.path.isdir(dst) and not os.path.islink(dst)
+            if src_is_dir and dst_is_dir:
+                plan(src, dst)
+            elif src_is_dir and os.path.lexists(dst):
+                raise ResultsStoreError(
+                    f"the fetch would replace a file of the run with a directory: {dst}")
+            elif dst_is_dir:
+                raise ResultsStoreError(
+                    f"the fetch would replace a directory of the run with a file: {dst}")
+            else:
+                moves.append((src, dst))
+
+    plan(staged, run)
+    for d in sorted({os.path.dirname(dst) for _src, dst in moves}):
+        if not os.access(d, os.W_OK | os.X_OK):
+            raise ResultsStoreError(f"cannot write the fetch into {d}")
+    for src, dst in moves:
+        os.replace(src, dst)
+
+
 def _unpack(archive: str, dest: str, campaign_id: str) -> str:
     """Extract a store archive into dest/<campaign_id>, and nowhere else.
 
-    The archive comes from a store other people may write to, so each member
-    is checked as it is extracted, against the tree as it is on disk at that
-    moment (os.path.realpath follows the links already extracted):
-      - its path, and the target of a link, stay inside dest/<campaign_id>;
-      - only directories, regular files and links are extracted;
-      - set-id, sticky and group/other write bits are dropped.
-    These are the rules of tarfile's "data" filter, which is also applied
-    where this Python has it; the check here gives every supported Python
-    the same containment.
+    The archive comes from a store other people may write to. It is extracted
+    whole into a new staging directory inside dest, each member checked as in
+    _check_member, and only a completely accepted archive is published into
+    dest/<campaign_id>; a refused one leaves dest as it was.
     """
     out = Path(dest)
     out.mkdir(parents=True, exist_ok=True)
     root_real = os.path.realpath(out)
-    top = os.path.join(root_real, campaign_id)
-    use_filter = {"filter": "data"} if hasattr(tarfile, "data_filter") else {}
-    with tarfile.open(archive, "r:gz") as tar:
-        for member in tar:
-            name = member.name
-            if os.path.isabs(name) or ".." in Path(name).parts or "\\" in name:
-                raise ResultsStoreError(f"archive member escapes the destination: {name}")
-            if not (member.isdir() or member.isreg() or member.issym() or member.islnk()):
-                raise ResultsStoreError(f"archive member is not a file or directory: {name}")
-            target = os.path.realpath(os.path.join(root_real, name))
-            if not _inside(target, top):
-                raise ResultsStoreError(f"archive member escapes the destination: {name}")
-            if member.issym():
-                link = member.linkname
-                dest_of_link = os.path.realpath(
-                    os.path.join(os.path.dirname(os.path.join(root_real, name)), link))
-                if os.path.isabs(link) or not _inside(dest_of_link, top):
-                    raise ResultsStoreError(
-                        f"archive link escapes the destination: {name} -> {link}")
-            elif member.islnk():
-                dest_of_link = os.path.realpath(os.path.join(root_real, member.linkname))
-                if os.path.isabs(member.linkname) or not _inside(dest_of_link, top):
-                    raise ResultsStoreError(
-                        f"archive link escapes the destination: {name} -> {member.linkname}")
-            if not use_filter and (member.isdir() or member.isreg()):
-                member.mode &= 0o755
-            tar.extract(member, root_real, **use_filter)
+    staging = tempfile.mkdtemp(prefix=".hfim-fetch-", dir=root_real)
+    try:
+        try:
+            _extract(archive, staging, campaign_id)
+        except (OSError, tarfile.TarError) as exc:
+            raise ResultsStoreError(f"cannot extract {campaign_id}: {exc}") from None
+        staged = os.path.join(staging, campaign_id)
+        if not os.path.isdir(staged):
+            raise ResultsStoreError(f"the archive holds no {campaign_id} directory")
+        _publish(staged, os.path.join(root_real, campaign_id))
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
     return str(out / campaign_id)
 
 

@@ -143,6 +143,120 @@ def test_links_inside_the_campaign_and_mode_bits(area, tmp_path):
     assert _outside(area) == []
 
 
+# -- a refused fetch changes nothing; one rule for modes on every Python ------
+
+def _store_cli(area):
+    return ["results", "--store", f"file://{area / 'store'}"]
+
+
+def test_a_refused_fetch_leaves_an_existing_run_as_it_was(area, capsys):
+    """The archive is checked whole before anything reaches the run: a valid
+    member ahead of a refused one does not overwrite the run's own file."""
+    run = area / "out" / CID
+    run.mkdir(parents=True)
+    (run / "injections.csv").write_text("local\n")
+    (run / "notes.txt").write_text("mine\n")
+
+    def build(tar):
+        _file(tar, f"{CID}/metadata.json", b"archived\n")
+        _file(tar, "../rejected.txt")
+    assert _fetch(area, build) == 1
+    assert "escapes the destination" in capsys.readouterr().err
+    assert (run / "injections.csv").read_text() == "local\n"
+    assert sorted(os.listdir(run)) == ["injections.csv", "notes.txt"]
+    assert sorted(os.listdir(area / "out")) == [CID]  # no staging left behind
+    assert not (area / "rejected.txt").exists()
+
+
+def test_a_fetch_into_an_existing_run_updates_it_and_keeps_the_rest(area):
+    """As before: the archive's files replace the run's, files only the run
+    has stay."""
+    run = area / "out" / CID
+    (run / "injection_0001").mkdir(parents=True)
+    (run / "injections.csv").write_text("local\n")
+    (run / "notes.txt").write_text("mine\n")
+
+    def build(tar):
+        _file(tar, f"{CID}/injection_0001/state.json", b"{}")
+        _file(tar, f"{CID}/injection_0002/state.json", b"{}")
+    assert _fetch(area, build) == 0
+    assert (run / "injections.csv").read_text() == "ok\n"
+    assert (run / "notes.txt").read_text() == "mine\n"
+    assert (run / "injection_0001" / "state.json").read_text() == "{}"
+    assert (run / "injection_0002" / "state.json").read_text() == "{}"
+    assert sorted(os.listdir(area / "out")) == [CID]
+
+
+def test_a_run_directory_that_cannot_be_written_is_refused_before_any_move(area, capsys):
+    run = area / "out" / CID
+    (run / "ro").mkdir(parents=True)
+    (run / "injections.csv").write_text("local\n")
+    (run / "ro").chmod(0o555)
+    try:
+        assert _fetch(area, lambda tar: _file(tar, f"{CID}/ro/new.txt")) == 1
+        assert "cannot write" in capsys.readouterr().err
+        assert (run / "injections.csv").read_text() == "local\n"
+        assert os.listdir(run / "ro") == []
+    finally:
+        (run / "ro").chmod(0o755)
+
+
+def test_a_run_that_is_a_link_is_not_written_through(area, capsys):
+    (area / "out").mkdir()
+    os.symlink(area / "victim", area / "out" / CID)
+    assert _fetch(area, lambda tar: None) == 1
+    assert sorted(os.listdir(area / "victim")) == ["keep.txt"]
+
+
+def test_a_read_only_directory_round_trips(tmp_path):
+    """Directory modes are not restored (tarfile's data filter rule), so a
+    read-only directory never blocks its own files; the same on a Python
+    without tarfile.data_filter, where the directory used to be made
+    read-only before its files were written."""
+    src = tmp_path / "run"
+    sub = src / "injection_0001"
+    sub.mkdir(parents=True)
+    (sub / "state.json").write_text("{}")
+    sub.chmod(0o555)
+    out = tmp_path / "out"
+    cli = ["results", "--store", f"file://{tmp_path / 'store'}"]
+    try:
+        assert main(cli + ["push", CID, str(src)]) == 0
+        assert main(cli + ["fetch", CID, str(out)]) == 0
+        restored = out / CID / "injection_0001"
+        assert (restored / "state.json").read_text() == "{}"
+        assert os.access(restored, os.W_OK)
+    finally:
+        sub.chmod(0o755)
+
+
+def test_hardlinks_get_the_same_modes_as_files(tmp_path):
+    """One mode rule for a regular file and every name of a hardlinked one,
+    on every supported Python: group/other write dropped, owner read and
+    write kept, execute only when the owner had it."""
+    src = tmp_path / "run"
+    src.mkdir()
+    for name in ("metadata.json", "injections.csv"):
+        (src / name).write_text("x\n")
+        (src / name).chmod(0o664)
+    os.link(src / "injections.csv", src / "same.csv")
+    (src / "tool.sh").write_text("#!/bin/sh\n")
+    (src / "tool.sh").chmod(0o777)
+    (src / "readonly.txt").write_text("r\n")
+    (src / "readonly.txt").chmod(0o444)
+    cli = ["results", "--store", f"file://{tmp_path / 'store'}"]
+    assert main(cli + ["push", CID, str(src)]) == 0
+    assert main(cli + ["fetch", CID, str(tmp_path / "out")]) == 0
+    got = tmp_path / "out" / CID
+    assert (got / "injections.csv").samefile(got / "same.csv")
+    modes = {n: oct(stat.S_IMODE(os.stat(got / n).st_mode))
+             for n in ("metadata.json", "injections.csv", "same.csv",
+                       "tool.sh", "readonly.txt")}
+    assert modes == {"metadata.json": "0o644", "injections.csv": "0o644",
+                     "same.csv": "0o644", "tool.sh": "0o755",
+                     "readonly.txt": "0o644"}
+
+
 @pytest.mark.parametrize("cid", ["../escape", "/abs/x", "a/b", "..", ".", "x;y", ""])
 def test_campaign_id_must_be_one_name(cid, tmp_path, capsys):
     """push, fetch and url refuse an id that is not one path component,

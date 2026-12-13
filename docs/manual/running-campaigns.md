@@ -445,7 +445,11 @@ To move a campaign's bulk files to an archive, set `results_store` in the campai
 | `hfim results fetch <campaign_id> [dest]` | restore it from the store |
 | `hfim results url <campaign_id>` | print where it is stored |
 
-A campaign ID is one name: letters, digits, `.`, `_` and `-`, starting with a letter or digit. `fetch` writes only inside `<dest>/<campaign_id>`. It refuses an archive with a member or a link that points outside that directory, and anything other than files, directories and links. An `ssh://` store is reached with `ssh` alone, and the store path and the campaign ID are quoted on the store host.
+A campaign ID is one name of at most 128 characters: letters, digits, `.`, `_` and `-`, starting with a letter or digit. The Server uses the same rule.
+
+`fetch` writes only inside `<dest>/<campaign_id>`. It refuses an archive with a member or a link that points outside that directory, and anything other than files, directories and links. It extracts the whole archive into a temporary directory inside `<dest>` first, so a refused archive leaves an existing `<dest>/<campaign_id>` as it was. An accepted archive then replaces the files it holds and keeps the other files of the run. Directories get the default mode of the user who fetches. Files lose group and other write permission and keep owner read and write. These rules are the same on every supported Python version.
+
+An `ssh://` store is reached with `ssh` alone, and the store path and the campaign ID are quoted on the store host. The store host needs a POSIX shell for the `ssh` login.
 
 ## Replaying exact faults
 
