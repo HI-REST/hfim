@@ -140,6 +140,60 @@ _MAX_LINK_HOPS = 40
 
 _DIR_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+# Every temporary name of a fetch has this one length, whatever the name it
+# replaces, so it never exceeds the longest name the file system takes.
+_TMP_PREFIX = ".hfim-fetch-"
+_NAME_MAX_FALLBACK = 255
+
+
+def _name_max(path: str) -> int:
+    """The longest name, in bytes, the file system at path takes."""
+    try:
+        found = os.pathconf(path, "PC_NAME_MAX")
+    except (OSError, ValueError):
+        return _NAME_MAX_FALLBACK
+    return found if found and found > 0 else _NAME_MAX_FALLBACK
+
+
+def _stored_spelling(root: str, name: str, st) -> Optional[str]:
+    """How the directory root/name (lstat st) is spelled in root, read
+    without listing root: a fetch needs only search permission on the
+    directory that holds the run.
+
+    A campaign id is ASCII, so the only other spelling one file system may
+    take as the same entry is another letter case. When the swapped case is
+    not the same entry, the file system tells the two apart and name is the
+    entry itself. Where it is, the kernel is asked for the stored name
+    (F_GETPATH, macOS); without that, root is listed if it can be; else
+    None: the spelling cannot be told."""
+    other = name.swapcase()
+    if other == name:
+        return name
+    try:
+        if not os.path.samestat(os.lstat(os.path.join(root, other)), st):
+            return name
+    except OSError:
+        return name
+    try:
+        import fcntl
+        getpath = getattr(fcntl, "F_GETPATH", None)
+    except ImportError:
+        getpath = None
+    if getpath is not None:
+        fd = os.open(os.path.join(root, name), _DIR_FLAGS)
+        try:
+            if os.path.samestat(os.fstat(fd), st):
+                found = fcntl.fcntl(fd, getpath, bytes(1024)).split(b"\0", 1)[0]
+                return os.path.basename(os.fsdecode(found))
+        finally:
+            os.close(fd)
+    try:
+        listed = os.listdir(root)
+    except OSError:
+        return None
+    if name in listed:
+        return name
+    return next((e for e in sorted(listed) if e.lower() == name.lower()), None)
 
 
 def _fold(name: str) -> str:
@@ -194,6 +248,7 @@ class _FetchPlan:
         self._disk = {}
         self._disk_dirs = {}   # rel -> (st_dev, st_ino) of a directory the run has
         self._listed = {}      # rel of a directory of the run -> fold -> names
+        self._top_checked = False
 
     # -- names -------------------------------------------------------------
 
@@ -210,19 +265,22 @@ class _FetchPlan:
 
     def _spelling(self, rel: tuple) -> None:
         """Refuse rel when the archive, or the directory of the run that
-        holds it, has the same entry under another spelling."""
+        holds it, has the same entry under another spelling. Nothing above
+        the run is listed: the run directory itself is checked by
+        _top_spelling, and other campaigns next to it are not the fetch's
+        concern."""
+        if not rel:
+            self._top_spelling()
+            return
         seen = self._spelled.get(tuple(_fold(p) for p in rel))
         if seen is not None and seen != rel:
             raise ResultsStoreError(
                 f"archive names {self.cid}/{_show(seen)} and {self.cid}/{_show(rel)}, "
                 "one entry where letter case or Unicode form is ignored")
-        if rel:
-            parent, name = rel[:-1], rel[-1]
-            if self.disk(parent)[0] != "dir":
-                return
-            where = self.path(parent)
-        else:
-            parent, name, where = None, self.cid, self.root
+        parent, name = rel[:-1], rel[-1]
+        if self.disk(parent)[0] != "dir":
+            return
+        where = self.path(parent)
         if parent not in self._listed:
             listed = {}
             for entry in os.listdir(where):
@@ -234,6 +292,30 @@ class _FetchPlan:
                 f"the archive names {os.path.join(where, name)} where the run has "
                 f"{os.path.join(where, sorted(spellings)[0])}, one entry where letter "
                 "case or Unicode form is ignored")
+
+    def _top_spelling(self) -> None:
+        """Refuse a run directory the destination has under another
+        spelling of the campaign id (Run1 for run1 where letter case is
+        ignored): that is another campaign's directory."""
+        if self._top_checked:
+            return
+        self._top_checked = True
+        try:
+            st = os.lstat(self.top)
+        except FileNotFoundError:
+            return
+        if not stat.S_ISDIR(st.st_mode):
+            return  # check() refuses it
+        stored = _stored_spelling(self.root, self.cid, st)
+        if stored is None:
+            raise ResultsStoreError(
+                f"cannot tell whether {self.top} is spelled {self.cid}: the destination "
+                "ignores letter case and cannot be listed")
+        if stored != self.cid:
+            raise ResultsStoreError(
+                f"the archive names {self.top} where the destination has "
+                f"{os.path.join(self.root, stored)}, one entry where letter case or "
+                "Unicode form is ignored")
 
     # -- the run as it is on disk -------------------------------------------
 
@@ -384,6 +466,12 @@ class _FetchPlan:
             for n in range(len(rel)):
                 wanted.setdefault(rel[:n], None)  # a directory above a member
             wanted[rel] = member
+        longest = _name_max(self.top if os.path.isdir(self.top) else self.root)
+        for rel in wanted:
+            if rel and len(os.fsencode(rel[-1])) > longest:
+                raise ResultsStoreError(
+                    f"archive member name is longer than the {longest} bytes the "
+                    f"file system of {self.top} takes: {self.cid}/{_show(rel)}")
         for rel in sorted(wanted, key=len):
             member = wanted[rel]
             here = self.path(rel)
@@ -471,11 +559,12 @@ class _Dirs:
     at a time with O_NOFOLLOW, so the kernel never follows a link on the way
     whatever names it takes as equal. Each directory must be the one the
     plan checked (same device and inode, where the run had it) and no two
-    names may reach one directory. Only the current chain is held open."""
+    names may reach one directory. Only the current chain is held open.
+    The run directory itself is opened by its path, so the directory that
+    holds it needs only search permission, never read."""
 
     def __init__(self, plan: _FetchPlan):
         self.plan = plan
-        self.root = os.open(plan.root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
         self.chain = []   # [(part, fd)] from <campaign_id> down
         self.seen = {}    # (st_dev, st_ino) -> rel
 
@@ -485,7 +574,6 @@ class _Dirs:
     def __exit__(self, *exc):
         for _part, fd in self.chain:
             os.close(fd)
-        os.close(self.root)
 
     def open(self, rel: tuple) -> int:
         """An fd of the directory <campaign_id>/rel, made where missing."""
@@ -498,17 +586,23 @@ class _Dirs:
             os.close(fd)
         del self.chain[keep:]
         for n in range(keep, len(parts)):
-            parent = self.chain[-1][1] if self.chain else self.root
+            parent = self.chain[-1][1] if self.chain else None
             self.chain.append((parts[n], self._one(parent, parts[n], rel[:n])))
         return self.chain[-1][1]
 
-    def _one(self, parent: int, part: str, rel: tuple) -> int:
+    def _one(self, parent: Optional[int], part: str, rel: tuple) -> int:
+        """Open (make where missing) part in the directory parent, or, for
+        the run directory (parent None), the run by its path."""
         where = self.plan.path(rel)
+        if parent is None:
+            name, at = where, {}
+        else:
+            name, at = part, {"dir_fd": parent}
         try:
-            fd = os.open(part, _DIR_FLAGS, dir_fd=parent)
+            fd = os.open(name, _DIR_FLAGS, **at)
         except FileNotFoundError:
-            os.mkdir(part, 0o777, dir_fd=parent)
-            fd = os.open(part, _DIR_FLAGS, dir_fd=parent)
+            os.mkdir(name, 0o777, **at)
+            fd = os.open(name, _DIR_FLAGS, **at)
         except OSError as exc:
             if exc.errno in (errno.ELOOP, errno.ENOTDIR, errno.EMLINK):
                 raise ResultsStoreError(
@@ -529,9 +623,11 @@ class _Dirs:
 
 def _replace(fd: int, name: str, make):
     """Make the new entry under a fresh temporary name in the directory fd
-    (make(tmp)), then rename it over name. Returns what make returns."""
+    (make(tmp)), then rename it over name. Returns what make returns. The
+    temporary name has a fixed length and does not hold name, so any name
+    the file system takes has a temporary name it takes too."""
     for _attempt in range(100):
-        tmp = f".{name[:64]}.hfim-fetch-{secrets.token_hex(6)}"
+        tmp = f"{_TMP_PREFIX}{secrets.token_hex(8)}"
         try:
             made = make(tmp)
         except FileExistsError:

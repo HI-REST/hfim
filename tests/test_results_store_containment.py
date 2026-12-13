@@ -385,20 +385,30 @@ def test_a_run_with_a_directory_on_another_mount_is_restored_whole(pushed_run, m
     from anywhere else fails with EXDEV, as it does across a real mount."""
     import errno
     args, run, names = pushed_run
-    states = os.path.realpath(run / "states")
+    states = os.stat(run / "states")
     real_replace, real_rename = os.replace, os.rename
+    into_states = []
+
+    def in_states(path, dir_fd):
+        """Whether path names an entry of states/: resolved against dir_fd
+        when the rename gives one, as the kernel does."""
+        if dir_fd is not None:
+            return os.path.samestat(os.fstat(dir_fd), states)
+        return os.path.samestat(os.stat(os.path.dirname(os.path.realpath(path))), states)
 
     def guarded(real):
-        def move(src, dst, *a, **kw):
-            inside = [os.path.realpath(p).startswith(states + os.sep) for p in (src, dst)]
+        def move(src, dst, *a, src_dir_fd=None, dst_dir_fd=None, **kw):
+            inside = [in_states(src, src_dir_fd), in_states(dst, dst_dir_fd)]
             if inside[0] != inside[1]:
                 raise OSError(errno.EXDEV, "Invalid cross-device link")
-            return real(src, dst, *a, **kw)
+            into_states.append(inside[1])
+            return real(src, dst, *a, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd, **kw)
         return move
     monkeypatch.setattr(os, "replace", guarded(real_replace))
     monkeypatch.setattr(os, "rename", guarded(real_rename))
     assert main(args) == 0
     assert [(run / n).read_text() for n in names] == ["archive", "archive"]
+    assert True in into_states  # the guard saw the move into states/
 
 
 def test_a_read_only_file_of_the_run_is_refused_and_kept(pushed_run, capsys):
@@ -689,3 +699,136 @@ def test_a_file_where_the_archive_needs_a_directory_is_refused(tmp_path, capsys,
     assert rc == 1
     assert (run / "injections.csv").read_bytes() == b"local"
     assert not (run / "states").exists()
+
+
+# -- round 5: a fetch reads nothing above the run, and its temporary names --
+# -- fit any name the file system takes --------------------------------------
+
+def test_a_run_in_a_search_only_results_directory_is_fetched(pushed_run):
+    """The member may reach their run but not list the other runs (0111)."""
+    if os.geteuid() == 0:
+        pytest.skip("root lists any directory")
+    args, run, names = pushed_run
+    run.parent.chmod(0o111)
+    try:
+        assert not os.access(run.parent, os.R_OK)
+        assert main(args) == 0
+    finally:
+        run.parent.chmod(0o755)
+    assert [(run / n).read_text() for n in names] == ["archive", "archive"]
+
+
+def test_a_run_in_a_write_and_search_only_results_directory_is_fetched(pushed_run):
+    if os.geteuid() == 0:
+        pytest.skip("root lists any directory")
+    args, run, names = pushed_run
+    run.parent.chmod(0o333)
+    try:
+        assert main(args) == 0
+    finally:
+        run.parent.chmod(0o755)
+    assert [(run / n).read_text() for n in names] == ["archive", "archive"]
+
+
+def test_a_long_name_the_file_system_takes_is_fetched(tmp_path):
+    """60 four-byte characters and .csv: 244 bytes, under a NAME_MAX of 255.
+    The temporary name must fit too, whatever the member is called."""
+    name = "\U0001d6fc" * 60 + ".csv"
+    src = tmp_path / "source"
+    src.mkdir()
+    run = tmp_path / "runs" / CID
+    run.mkdir(parents=True)
+    names = ("injections.csv", name)
+    for n in names:
+        (src / n).write_text("archive")
+        (run / n).write_text("local")
+    cli = ["results", "--store", f"file://{tmp_path / 'store'}"]
+    assert main(cli + ["push", CID, str(src)]) == 0
+    assert main(cli + ["fetch", CID, str(run.parent)]) == 0
+    assert [(run / n).read_text() for n in names] == ["archive", "archive"]
+    assert sorted(os.listdir(run)) == sorted(names)
+
+
+def test_temporary_names_have_one_length_and_hold_no_member_name(pushed_run, monkeypatch):
+    from fim.core import results_store
+    args, run, names = pushed_run
+    made = []
+    copy = results_store._copy
+
+    def spy(tar, member, fd, tmp):
+        made.append(tmp)
+        return copy(tar, member, fd, tmp)
+    monkeypatch.setattr(results_store, "_copy", spy)
+    assert main(args) == 0
+    assert len(made) == len(names)
+    assert len({len(os.fsencode(t)) for t in made}) == 1
+    assert not [t for t in made for n in names if os.path.basename(n) in t]
+
+
+def test_a_member_name_longer_than_the_file_system_takes_is_refused_first(
+        pushed_run, tmp_path, capsys):
+    """injections.csv comes first in the archive; the over-long name after it
+    must not leave the run with the archive's injections.csv and nothing
+    else: it is refused before anything is written."""
+    args, run, names = pushed_run
+    longest = os.pathconf(run, "PC_NAME_MAX")
+    store = tmp_path / "store" / f"{CID}.tar.gz"
+    with tarfile.open(store, "w:gz", format=tarfile.PAX_FORMAT) as tar:
+        _file(tar, f"{CID}/injections.csv", b"archive")
+        _file(tar, f"{CID}/" + "a" * (longest + 1), b"archive")
+    assert main(args) == 1
+    assert "longer than" in capsys.readouterr().err
+    assert (run / "injections.csv").read_text() == "local"
+    assert not [p for p in os.listdir(run) if "hfim-fetch" in p]
+
+
+def test_a_run_spelled_otherwise_next_to_the_destination_run(tmp_path, capsys):
+    """The destination holds Run1, the fetch asks for run1. Where letter case
+    is ignored that is the same directory under another campaign's spelling:
+    refused, Run1 kept, also when the destination cannot be listed. Where
+    case counts they are two campaigns: run1 is fetched beside Run1."""
+    src = tmp_path / "source"
+    src.mkdir()
+    (src / "injections.csv").write_text("archive")
+    dest = tmp_path / "runs"
+    other = dest / "Run1"
+    other.mkdir(parents=True)
+    (other / "injections.csv").write_text("other campaign")
+    cli = ["results", "--store", f"file://{tmp_path / 'store'}"]
+    assert main(cli + ["push", "run1", str(src)]) == 0
+    fetch = cli + ["fetch", "run1", str(dest)]
+    if _case_insensitive(tmp_path):
+        assert main(fetch) == 1
+        assert "letter case" in capsys.readouterr().err
+        if os.geteuid() != 0:
+            dest.chmod(0o111)
+            try:
+                assert main(fetch) == 1
+                assert "letter case" in capsys.readouterr().err
+            finally:
+                dest.chmod(0o755)
+        assert os.listdir(dest) == ["Run1"]
+        assert os.listdir(other) == ["injections.csv"]
+    else:
+        assert main(fetch) == 0
+        assert sorted(os.listdir(dest)) == ["Run1", "run1"]
+        assert (dest / "run1" / "injections.csv").read_text() == "archive"
+    assert (other / "injections.csv").read_text() == "other campaign"
+
+
+def test_a_run_whose_spelling_cannot_be_read_is_refused(pushed_run, monkeypatch, capsys):
+    """Where letter case is ignored, the kernel gives no stored name (no
+    F_GETPATH, as on Linux) and the destination cannot be listed, the fetch
+    cannot tell the run from another campaign's: it refuses, unchanged."""
+    import fcntl
+    args, run, names = pushed_run
+    if not _case_insensitive(run.parent) or os.geteuid() == 0:
+        pytest.skip("needs a case-insensitive file system and a non-root user")
+    monkeypatch.delattr(fcntl, "F_GETPATH", raising=False)
+    run.parent.chmod(0o111)
+    try:
+        assert main(args) == 1
+    finally:
+        run.parent.chmod(0o755)
+    assert "cannot tell" in capsys.readouterr().err
+    assert [(run / n).read_text() for n in names] == ["local", "local"]
