@@ -38,6 +38,7 @@ import shlex
 import shutil
 import stat
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unicodedata
@@ -151,6 +152,9 @@ elif hasattr(os, "O_SEARCH"):
     _SEARCH_FLAGS = os.O_SEARCH | _O_DIRECTORY
 else:
     _SEARCH_FLAGS = _LIST_FLAGS
+# The errors after which a search-only open is made again as a read open.
+_SEARCH_RETRY = {errno.EINVAL, errno.EISDIR, errno.EOPNOTSUPP,
+                 getattr(errno, "ENOTSUP", errno.EOPNOTSUPP), errno.EACCES}
 # Every temporary name of a fetch has this one length, whatever the name it
 # replaces, so it never exceeds the longest name the file system takes.
 _TMP_PREFIX = ".hfim-fetch-"
@@ -164,8 +168,9 @@ def _open_dir(name, follow: bool = False, **at) -> int:
     try:
         return os.open(name, _SEARCH_FLAGS | nofollow, **at)
     except OSError as exc:
-        if _SEARCH_FLAGS == _LIST_FLAGS or exc.errno not in (
-                errno.EINVAL, errno.EISDIR, errno.EOPNOTSUPP):
+        # EACCES: O_SEARCH needs search permission, which a directory with
+        # read permission only (0444) lacks; the read open main makes works.
+        if _SEARCH_FLAGS == _LIST_FLAGS or exc.errno not in _SEARCH_RETRY:
             raise
     return os.open(name, _LIST_FLAGS | nofollow, **at)
 
@@ -248,6 +253,46 @@ def _name_too_long(dest: _Dest, parents: tuple, name: str) -> bool:
             os.close(fd)
 
 
+def _fd_name(fd: int) -> Optional[str]:
+    """The stored name of the entry open as fd, from fgetattrlist
+    (ATTR_CMN_NAME, macOS), whatever the length of its path; None where
+    the call is not there or fails."""
+    if sys.platform != "darwin":
+        return None
+    import ctypes
+    import ctypes.util
+
+    class _AttrList(ctypes.Structure):
+        _fields_ = [("bitmapcount", ctypes.c_ushort),
+                    ("reserved", ctypes.c_ushort),
+                    ("commonattr", ctypes.c_uint32),
+                    ("volattr", ctypes.c_uint32),
+                    ("dirattr", ctypes.c_uint32),
+                    ("fileattr", ctypes.c_uint32),
+                    ("forkattr", ctypes.c_uint32)]
+
+    try:
+        libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+        fgetattrlist = libc.fgetattrlist
+    except (OSError, AttributeError):
+        return None
+    fgetattrlist.argtypes = [ctypes.c_int, ctypes.POINTER(_AttrList),
+                             ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32]
+    fgetattrlist.restype = ctypes.c_int
+    attrs = _AttrList(bitmapcount=5, commonattr=0x00000001)  # ATTR_CMN_NAME
+    buf = ctypes.create_string_buffer(4 + 8 + 1024 + 1)
+    if fgetattrlist(fd, ctypes.byref(attrs), buf, len(buf), 0) != 0:
+        return None
+    # u_int32 length, then attrreference_t {int32 offset, u_int32 length};
+    # the offset counts from the attrreference_t itself.
+    offset = int.from_bytes(buf.raw[4:8], sys.byteorder, signed=True)
+    length = int.from_bytes(buf.raw[8:12], sys.byteorder)
+    start = 4 + offset
+    if offset <= 0 or length == 0 or start + length > len(buf):
+        return None
+    return os.fsdecode(buf.raw[start:start + length].split(b"\0", 1)[0])
+
+
 def _stored_spelling(dest: _Dest, name: str, st) -> Optional[str]:
     """How the directory name (lstat st) is spelled in the destination,
     read without listing it: a fetch needs only search permission on the
@@ -279,8 +324,15 @@ def _stored_spelling(dest: _Dest, name: str, st) -> Optional[str]:
         fd = _open_dir(target, **at)
         try:
             if os.path.samestat(os.fstat(fd), st):
-                found = fcntl.fcntl(fd, getpath, bytes(1024)).split(b"\0", 1)[0]
-                return os.path.basename(os.fsdecode(found))
+                try:
+                    found = fcntl.fcntl(fd, getpath, bytes(1024)).split(b"\0", 1)[0]
+                    return os.path.basename(os.fsdecode(found))
+                except OSError:
+                    # F_GETPATH returns the whole path, which does not fit
+                    # when it reaches PATH_MAX; ask for the name alone.
+                    found = _fd_name(fd)
+                    if found is not None:
+                        return found
         except OSError:
             pass  # no stored name from the kernel: list instead
         finally:

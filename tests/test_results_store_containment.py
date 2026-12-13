@@ -21,6 +21,7 @@ import errno
 import io
 import os
 import stat
+import sys
 import tarfile
 from pathlib import Path
 
@@ -1198,3 +1199,72 @@ def test_a_destination_that_cannot_be_opened_is_reached_by_its_path(
         assert (runs / CID / "injections.csv").read_text() == text
         assert os.readlink(runs / CID / "summary.csv") == "injections.csv"
         assert (runs / CID / "states" / "injection_0001" / "state.json").read_text() == text
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory modes")
+def test_an_empty_directory_without_search_permission_is_refreshed(tmp_path, capsys):
+    """An empty directory of the run with read permission only (0444) is
+    opened as main opens it when the search-only open is refused, so the
+    fetch restores every file of the run, not only those before it."""
+    src = tmp_path / "source"
+    (src / "states").mkdir(parents=True)
+    for f in ("injections.csv", "summary.json"):
+        (src / f).write_text("archive")
+    cli = ["results", "--store", f"file://{tmp_path / 'store'}"]
+    assert main(cli + ["push", CID, str(src)]) == 0
+    runs = tmp_path / "runs"
+    run = runs / CID
+    (run / "states").mkdir(parents=True)
+    for f in ("injections.csv", "summary.json"):
+        (run / f).write_text("local")
+    (run / "states").chmod(0o444)
+    try:
+        assert main(cli + ["fetch", CID, str(runs)]) == 0, capsys.readouterr().err
+    finally:
+        (run / "states").chmod(0o755)
+    assert (run / "injections.csv").read_text() == "archive"
+    assert (run / "summary.json").read_text() == "archive"
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="fgetattrlist is macOS")
+def test_the_stored_name_comes_without_the_path(tmp_path):
+    """_fd_name gives the stored spelling of a directory opened by another
+    case, where the file system ignores case; it reads no path, so a run
+    whose path reaches PATH_MAX is told apart as a short one is."""
+    from fim.core.results_store import _fd_name
+    (tmp_path / "Run1").mkdir()
+    if not (tmp_path / "run1").exists():
+        pytest.skip("case-sensitive file system")
+    fd = os.open(tmp_path / "run1", os.O_RDONLY)
+    try:
+        assert _fd_name(fd) == "Run1"
+    finally:
+        os.close(fd)
+
+
+@pytest.mark.skipif(sys.platform != "darwin" or os.geteuid() == 0,
+                    reason="F_GETPATH and directory modes, macOS non-root")
+def test_a_refetch_needs_no_whole_path_for_the_spelling(tmp_path, monkeypatch, capsys):
+    """When F_GETPATH cannot return the run's whole path (ENOSPC at
+    PATH_MAX) and the destination cannot be listed (0333), the stored name
+    still comes from the kernel and the refetch restores the run."""
+    import fcntl
+    if not _case_insensitive(tmp_path):
+        pytest.skip("case-sensitive file system")
+    real = fcntl.fcntl
+
+    def no_room(fd, cmd, arg=0):
+        if cmd == getattr(fcntl, "F_GETPATH", None):
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real(fd, cmd, arg)
+    monkeypatch.setattr(fcntl, "fcntl", no_room)
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    runs.chmod(0o333)
+    try:
+        for text in ("first", "second"):
+            cli = _full_run(tmp_path, text)
+            assert main(cli + ["fetch", CID, str(runs)]) == 0, capsys.readouterr().err
+            assert (runs / CID / "injections.csv").read_text() == text
+    finally:
+        runs.chmod(0o755)
