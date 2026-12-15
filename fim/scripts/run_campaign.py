@@ -37,7 +37,7 @@ from fim.analysis.classifier import CORE_OUTCOME_ORDER
 from fim.utils import get_logger, initialize_logging
 from fim.core.configuration.run_context import RunContext
 from fim.core.clock_view import injection_clock
-from fim.core.classifier_view import classifier_spec
+from fim.core.classifier_view import classifier_spec, uses_gem5_state_dump
 from fim.core.results_view import results_spec
 from fim.utils.config import load_config, ConfigError
 from fim.utils.provenance import CampaignProvenance
@@ -667,6 +667,12 @@ class CampaignRunner:
                     tolerances = spec.tolerances()
                     self.state_comparator = StateComparator(
                         golden_dir, variable_tolerances=tolerances)
+                    if uses_gem5_state_dump(self.config):
+                        from fim.core.gem5_observable import require_complete, required_layout
+                        require_complete(
+                            self.state_comparator.get_golden_state(), spec.observable_outputs,
+                            layout=required_layout(self.campaign.elf_path, spec.observable_outputs),
+                        )
                     self.logger.info(
                         f"Loaded observable state: {self.state_comparator.get_variable_count()} variables, "
                         f"{self.state_comparator.get_memory_region_count()} memory regions"

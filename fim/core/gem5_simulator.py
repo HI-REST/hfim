@@ -206,17 +206,11 @@ class Gem5SimulatorController(SimulatorController):
         # now so every injection reuses the same spec string.
         self._observable_outputs = self._view.observable_outputs
         if self._observable_outputs and self._benchmark_elf:
-            from fim.core.gem5_observable import resolve_observable_vars
-            self._observable_vars = resolve_observable_vars(
+            from fim.core.gem5_observable import required_layout
+            self._observable_vars = required_layout(
                 self._benchmark_elf, self._observable_outputs,
             )
-            if self._observable_vars:
-                logger.info("gem5 observable vars: %s", self._observable_vars)
-            else:
-                logger.warning(
-                    "gem5 observable: observable_outputs configured but no "
-                    "variables resolved from ELF, state capture will be empty"
-                )
+            logger.info("gem5 observable vars: %s", self._observable_vars)
 
         # Resolve fim_init / fim_exit symbol addresses from
         # the ELF once. Cached for the rest of the campaign lifecycle.
@@ -627,7 +621,7 @@ class Gem5SimulatorController(SimulatorController):
             from fim.core.gem5_observable import parse_state_dump
             dump_path = os.path.join(injection_outdir, "state_dump.json")
             self._last_observed_state = parse_state_dump(
-                dump_path, self._observable_outputs,
+                dump_path, self._observable_outputs, layout=self._observable_vars,
             )
 
         self._pending_fault = None
@@ -673,7 +667,7 @@ class Gem5SimulatorController(SimulatorController):
             from fim.core.gem5_observable import parse_state_dump
             dump_path = os.path.join(output_dir, "state_dump.json")
             self._last_observed_state = parse_state_dump(
-                dump_path, self._observable_outputs,
+                dump_path, self._observable_outputs, layout=self._observable_vars,
             )
 
     def cleanup(self) -> None:

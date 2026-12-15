@@ -335,7 +335,7 @@ class OVPSimulatorController(SimulatorController):
                 f"{elf} has no fim_init/fim_exit ({e}); an OVP campaign needs an "
                 f"ELF built with the HFIM SDK's fim_init()/fim_exit() markers.") from None
         outputs = self._view.observable_outputs
-        vars_ = resolve_observable_vars(elf, outputs) if outputs else ""
+        vars_ = resolve_observable_vars(elf, outputs, include_witnesses=True) if outputs else ""
         self._observe = [p for p in vars_.split(",") if p]
         if outputs and not self._observe:
             raise OVPSetupError(

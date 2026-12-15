@@ -106,6 +106,29 @@ def test_raising_the_measurement_version_changes_every_golden_key(repo, svc):
     assert later.record("build", req).key == svc.record("build", req).key
 
 
+def test_gem5_observable_version_invalidates_only_gem5_output_captures(repo, svc, monkeypatch):
+    from fim.core.artifacts import staleness
+    _built(repo, svc)
+    obs = {"variables": [{"name": "result"}]}
+    repo.campaign("observed", simulator_backend="gem5", observable_outputs=obs)
+    repo.campaign("uart", simulator_backend="gem5", observable_outputs=None)
+    repo.campaign("other", simulator_backend="qemu", observable_outputs=obs)
+
+    def records(name):
+        return {kind: svc.record(kind, repo.request(name)).key
+                for kind in ("build", "golden", "campaign")}
+
+    before = {name: records(name) for name in ("observed", "uart", "other")}
+    monkeypatch.setattr(staleness, "GEM5_OBSERVABLE_VERSION",
+                        staleness.GEM5_OBSERVABLE_VERSION + 1)
+    after = records("observed")
+    assert before["observed"]["build"] == after["build"]
+    for kind in ("golden", "campaign"):
+        assert before["observed"][kind] != after[kind]
+    for name in ("uart", "other"):
+        assert before[name] == records(name)
+
+
 def test_a_core_release_without_a_raise_keeps_golden_keys(repo, svc):
     _built(repo, svc)
     newer = make_service(repo, core_version="1.11.13")
@@ -148,6 +171,9 @@ def test_measurement_code_changes_need_a_measurement_version_decision():
     someone decides: raise MEASUREMENT_VERSION (the Golden output changes),
     or re-pin (it does not): `python -m tests.artifacts.test_invariants`."""
     guard, now = _measurement_digests()
+    from fim.core.artifacts.records import GEM5_OBSERVABLE_VERSION
+    assert guard["gem5_observable_version"] == GEM5_OBSERVABLE_VERSION, \
+        "gem5 output version changed, re-pin the guard"
     changed = sorted(rel for rel, d in now.items() if guard["files"].get(rel) != d)
     assert guard["measurement_version"] == MEASUREMENT_VERSION or not changed, \
         "MEASUREMENT_VERSION was raised: re-pin the guard"
@@ -162,7 +188,10 @@ def _ovp_measurement_digest():
     golden checks of the OVP controller (fim/core/ovp_simulator.py)."""
     import inspect
     from fim.core.ovp_simulator import OVPSimulatorController as C
-    src = "".join(inspect.getsource(f) for f in (C.run_golden, C._golden_problem))
+    from fim.core.gem5_observable import resolve_observable_vars
+    from fim.core.golden_view import memory_regions
+    src = "".join(inspect.getsource(f) for f in (
+        C.run_golden, C._golden_problem, resolve_observable_vars, memory_regions))
     return "sha256:" + hashlib.sha256(src.encode()).hexdigest()
 
 
@@ -446,6 +475,8 @@ def test_injection_plan_keys_no_golden(repo, svc, key):
 
 def _pin():
     guard = json.loads(GUARD.read_text())
+    from fim.core.artifacts.records import GEM5_OBSERVABLE_VERSION
+    guard["gem5_observable_version"] = GEM5_OBSERVABLE_VERSION
     guard["measurement_version"] = MEASUREMENT_VERSION
     _, guard["files"] = _measurement_digests()
     from fim.core.artifacts.records import OVP_MEASUREMENT_VERSION

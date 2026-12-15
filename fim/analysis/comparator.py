@@ -23,7 +23,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Any, Optional, Tuple
 
-from fim.analysis.observable_state import ObservableState, StateDifference
+from fim.analysis.observable_state import (
+    ObservableState, StateDifference, checked_tolerance, load_state_json,
+)
 from fim.utils.logger import get_logger
 
 logger = get_logger("fim.analysis.comparator")
@@ -604,8 +606,10 @@ class StateComparator:
             GoldenDataNotFoundError: If golden directory or observable_state.json don't exist.
         """
         self.golden_dir = Path(golden_dir)
-        self.tolerance = tolerance
-        self.variable_tolerances = dict(variable_tolerances or {})
+        self.tolerance = checked_tolerance(tolerance)
+        self.variable_tolerances = {
+            k: checked_tolerance(v, k) for k, v in (variable_tolerances or {}).items()
+        }
         self._golden_state: Optional[ObservableState] = None
         self._last_differences: List[StateDifference] = []
 
@@ -637,7 +641,7 @@ class StateComparator:
 
         try:
             with open(self.state_path, 'r') as f:
-                state_data = json.load(f)
+                state_data = load_state_json(f)
 
             self._golden_state = ObservableState.from_dict(state_data)
 

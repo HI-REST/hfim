@@ -22,6 +22,12 @@ from fim.core.golden_view import (compared_variables, default_completion_pattern
                                   memory_regions)
 
 
+def uses_gem5_state_dump(config: Mapping[str, Any]) -> bool:
+    """Only these goldens depend on gem5's observable-state decoder."""
+    return (str(config.get("simulator_backend") or "").startswith("gem5")
+            and bool(config.get("observable_outputs")))
+
+
 def _as_list(value) -> Optional[List[str]]:
     """A Setting that takes one string or a list of them."""
     if value is None:
@@ -68,8 +74,9 @@ class ClassifierSpec:
         obs = self.observable_outputs or {}
         if obs.get("comparison") != "tolerance":
             return {}
-        return {v["name"]: float(v["tolerance"]) for v in obs.get("variables", [])
-                if v.get("name") and v.get("tolerance") is not None}
+        from fim.analysis.observable_state import checked_tolerance
+        return {v["name"]: checked_tolerance(v["tolerance"], v["name"])
+                for v in self.compared_variables() if v.get("name") and v.get("tolerance") is not None}
 
     def campaign_completion_patterns(self) -> Optional[List[str]]:
         """The stated completion_patterns; else, for a benchmark publishing

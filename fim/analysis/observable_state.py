@@ -27,6 +27,49 @@ logger = get_logger("fim.analysis.observable_state")
 
 
 
+def _unique_fields(pairs):
+    fields = {}
+    for key, value in pairs:
+        if key in fields:
+            raise ValueError(f"Duplicate observable field {key!r}")
+        fields[key] = value
+    return fields
+
+
+def _state_float(token: str) -> float:
+    # json.dump writes genuine IEEE special values as NaN or signed Infinity.
+    # Those take a separate decoder path. A numeric token must never turn
+    # into an infinity or silently lose a nonzero significand on input.
+    value = float(token)
+    if not math.isfinite(value) or (
+        value == 0 and any(c in "123456789" for c in token.lower().partition("e")[0])
+    ):
+        raise ValueError("Observable number outside the floating-point range")
+    return value
+
+
+def load_state_json(stream):
+    """Decode saved observations and raw dumps without ambiguous fields."""
+    record = json.load(stream, object_pairs_hook=_unique_fields, parse_float=_state_float)
+    if not isinstance(record, dict):
+        raise ValueError("Expected an observable JSON object")
+    return record
+
+
+def checked_tolerance(value, name=None):
+    """Keep NaN and infinity from turning a real difference into a match."""
+    if value is None:
+        return None
+    try:
+        result = float(value)
+    except (ValueError, TypeError, OverflowError):
+        result = math.nan
+    if isinstance(value, bool) or not math.isfinite(result) or result < 0:
+        suffix = f" for {name}" if name else ""
+        raise ValueError(f"Invalid comparison tolerance{suffix}")
+    return result
+
+
 def _numbers_differ(expected: Any, actual: Any, tolerance: Optional[float]) -> bool:
     """Numeric difference with NaN handled explicitly. `abs(x - nan) > tol`
     is False, so a tolerance comparison read a NaN result as a match; and
@@ -54,6 +97,15 @@ class StateCaptureError(ObservableStateError):
 class StateComparisonError(ObservableStateError):
     """Raised when state comparison fails."""
     pass
+
+
+def _saved_bytes(data: Dict[str, Any], key: str) -> bytes:
+    """Only decode an exact JSON byte list. bytes(n) would invent n zeros."""
+    raw, size = data[key], data['size']
+    if (type(size) is not int or size < 0 or not isinstance(raw, list)
+            or len(raw) != size or any(type(b) is not int or not 0 <= b < 256 for b in raw)):
+        raise StateCaptureError(f"Invalid byte list for {data['name']}")
+    return bytes(raw)
 
 
 @dataclass(frozen=True)
@@ -99,8 +151,10 @@ class VariableValue:
     def from_dict(cls, data: Dict[str, Any]) -> 'VariableValue':
         """Create from dictionary (JSON deserialization)."""
         value = data['value']
+        if type(data.get('value_is_bytes', False)) is not bool:
+            raise StateCaptureError(f"Invalid byte flag for {data['name']}")
         if data.get('value_is_bytes'):
-            value = bytes(value)
+            value = _saved_bytes(data, 'value')
         return cls(
             name=data['name'],
             address=int(data['address'], 16) if isinstance(data['address'], str) else data['address'],
@@ -142,7 +196,7 @@ class MemoryRegion:
             name=data['name'],
             address=int(data['address'], 16) if isinstance(data['address'], str) else data['address'],
             size=data['size'],
-            data=bytes(data['data'])  # Convert list of ints back to bytes
+            data=_saved_bytes(data, 'data')
         )
 
 
@@ -188,6 +242,9 @@ class ObservableState:
     variables: Dict[str, VariableValue] = field(default_factory=dict)
     memory_regions: Dict[str, MemoryRegion] = field(default_factory=dict)
     capture_timestamp: Optional[float] = None
+    # A partial capture can retain useful evidence. Two identical partial
+    # captures do not establish that the requested outputs agree.
+    missing_outputs: Tuple[str, ...] = ()
 
     def __post_init__(self):
         """Ensure internal dicts are copies to maintain immutability."""
@@ -196,6 +253,8 @@ class ObservableState:
             object.__setattr__(self, 'variables', copy.copy(self.variables))
         if self.memory_regions is not None:
             object.__setattr__(self, 'memory_regions', copy.copy(self.memory_regions))
+        if self.missing_outputs:
+            object.__setattr__(self, 'missing_outputs', tuple(self.missing_outputs))
 
     @classmethod
     def capture(
@@ -700,6 +759,16 @@ class ObservableState:
         Raises:
             StateComparisonError: If comparison fails
         """
+        tolerance = checked_tolerance(tolerance)
+        variable_tolerances = {
+            k: checked_tolerance(v, k) for k, v in (variable_tolerances or {}).items()
+        }
+        for side, state in (("golden", self), ("observed", other)):
+            if state.missing_outputs:
+                raise StateComparisonError(
+                    f"Incomplete {side} capture, unavailable outputs "
+                    + ", ".join(state.missing_outputs)
+                )
         differences = []
 
         # Compare variables
@@ -718,7 +787,7 @@ class ObservableState:
             # Compare values
             # A variable's own tolerance (observable_outputs.variables[i]
             # .tolerance) wins over the campaign-wide one.
-            var_tol = (variable_tolerances or {}).get(var_name, tolerance)
+            var_tol = variable_tolerances.get(var_name, tolerance)
             var_diffs = self._compare_values(
                 var_name,
                 expected_var.value,
@@ -882,7 +951,8 @@ class ObservableState:
             'memory_regions': {
                 name: region.to_dict() for name, region in self.memory_regions.items()
             },
-            'capture_timestamp': self.capture_timestamp
+            'capture_timestamp': self.capture_timestamp,
+            **({'missing_outputs': list(self.missing_outputs)} if self.missing_outputs else {}),
         }
 
     @classmethod
@@ -909,7 +979,8 @@ class ObservableState:
         return cls(
             variables=variables,
             memory_regions=memory_regions,
-            capture_timestamp=data.get('capture_timestamp')
+            capture_timestamp=data.get('capture_timestamp'),
+            missing_outputs=tuple(data.get('missing_outputs', ())),
         )
 
     def to_json(self, path: Path) -> None:
@@ -939,7 +1010,7 @@ class ObservableState:
         """
         try:
             with open(path, 'r') as f:
-                data = json.load(f)
+                data = load_state_json(f)
             return cls.from_dict(data)
         except Exception as e:
             raise ObservableStateError(f"Failed to load state from {path}: {e}")

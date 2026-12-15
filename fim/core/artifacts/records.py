@@ -60,6 +60,11 @@ RECORD_VERSION = 2
 #    says which core wrote it).
 MEASUREMENT_VERSION = 5
 
+# Only gem5 goldens with configured outputs depend on the state-dump
+# decoder. Version 1 predates this fingerprint. Version 2 compares the
+# selected variables and named regions and requires their complete bytes.
+GEM5_OBSERVABLE_VERSION = 2
+
 # Rises when the stack Envelope (golden/<benchmark>/<golden key>/envelopes/
 # <key>/envelope.json, a child of the Golden like a Checkpoint) is measured
 # another way. It enters the Envelope's Record, never the Golden's.

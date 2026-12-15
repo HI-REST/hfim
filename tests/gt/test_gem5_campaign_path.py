@@ -61,8 +61,8 @@ class _Parser:
     """An ELF whose `result` is a 512-byte array in the symbol table and an
     8-byte element in DWARF, as gcc's riscv64 build of fibonacci is."""
 
-    def __init__(self, path):
-        pass
+    def __init__(self, path, *, full_dwarf_extent):
+        assert full_dwarf_extent
 
     def get_object_symbol(self, name):
         if name != "result":

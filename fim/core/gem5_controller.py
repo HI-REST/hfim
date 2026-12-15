@@ -19,7 +19,6 @@ Detection logic:
 The caller (GEM5SimulatorController) shouldn't know or care which mode is used.
 """
 
-import json
 import logging
 import os
 import re
@@ -30,6 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple, NamedTuple
 
+from fim.analysis.observable_state import load_state_json
 from fim.core.simulator_controller import GoldenResult, InjectionRun
 from fim.core.injection_integrity import report_rejection, with_rejection
 
@@ -143,11 +143,27 @@ def _simulator_abort(console: str) -> bool:
     return looks_like_simulator_abort(console)
 
 
+def _read_state_dump(path: str) -> Dict:
+    """Decode the one state record used for both its output and its end."""
+    with open(path) as stream:
+        dump = load_state_json(stream)
+    for field in ("fim_init_icount", "fim_exit_icount"):
+        count = dump.get(field, ICOUNT_UNSET)
+        if type(count) is not int or not 0 <= count <= ICOUNT_UNSET:
+            raise ValueError(f"Invalid {field}")
+    start = dump.get("fim_init_icount", ICOUNT_UNSET)
+    stop = dump.get("fim_exit_icount", ICOUNT_UNSET)
+    if start != ICOUNT_UNSET and stop < start:
+        raise ValueError("Inverted gem5 instruction window")
+    return dump
+
+
 def _exit_a0(dump: Dict) -> Optional[int]:
-    """fim_exit_a0 of a state dump: an integer, never a JSON boolean (true
-    is not exit code 1); None when absent."""
+    """The signed 64-bit register recorded at fim_exit, if it was reached."""
+    if dump.get("fim_exit_icount") == ICOUNT_UNSET:
+        return None
     value = dump.get("fim_exit_a0")
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
+    return value if type(value) is int and -(1 << 63) <= value < (1 << 63) else None
 
 @dataclass
 class FaultSpec:
@@ -755,8 +771,7 @@ class GEM5Controller:
         # injection-window upper bound semantics are unchanged.
         fim_exit_icount: Optional[int] = None
         try:
-            with open(state_dump_path, "r") as f:
-                dump = json.load(f)
+            dump = _read_state_dump(state_dump_path)
             raw_init = dump.get("fim_init_icount", ICOUNT_UNSET)
             raw_exit = dump.get("fim_exit_icount", ICOUNT_UNSET)
             if raw_init != ICOUNT_UNSET:
@@ -780,7 +795,7 @@ class GEM5Controller:
                     "stats.txt::simInsts (=%d) as upper bound.",
                     total_insts,
                 )
-        except (FileNotFoundError, json.JSONDecodeError, KeyError) as e:
+        except (FileNotFoundError, ValueError, KeyError) as e:
             logger.warning(
                 "Could not harvest fim_init/fim_exit icount from %s (%s). "
                 "Falling back to bounds [0, simInsts].",
@@ -1263,11 +1278,8 @@ class GEM5Controller:
         says how the run ended."""
         cause = self.explicit_exit_cause(stdout or "")
         try:
-            with open(state_dump_path) as fh:
-                dump = json.load(fh)
+            dump = _read_state_dump(state_dump_path)
         except (OSError, ValueError):
-            dump = {}
-        if not isinstance(dump, dict):
             dump = {}
         a0 = _exit_a0(dump)
         icount = dump.get("fim_exit_icount")
@@ -1282,11 +1294,10 @@ class GEM5Controller:
         """fim_exit_a0 of a state dump (a0 at the first commit of
         fim_exit), or None when the dump or the value is missing."""
         try:
-            with open(state_dump_path) as fh:
-                dump = json.load(fh)
+            dump = _read_state_dump(state_dump_path)
         except (OSError, ValueError):
             return None
-        return _exit_a0(dump) if isinstance(dump, dict) else None
+        return _exit_a0(dump)
 
     def parse_stats(self, stats_file: str) -> Dict[str, str]:
         """Parse gem5 stats.txt into a dictionary.
@@ -1524,8 +1535,8 @@ class GEM5Controller:
 
         try:
             with open(report_path, "r") as f:
-                return json.load(f)
-        except (OSError, json.JSONDecodeError) as exc:
+                return load_state_json(f)
+        except (OSError, ValueError) as exc:
             logger.warning(
                 "Failed to read injection report %s: %s", report_path, exc
             )
