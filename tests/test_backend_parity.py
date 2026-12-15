@@ -237,35 +237,62 @@ def test_gem5_classification_matches_qemu():  # pragma: no cover
     pytest.skip("Requires live QEMU+gem5 - run with -m live_simulator")
 
 
-def _fleet_start_time(directory, manifest):
+def _fleet_start_times(directory, manifest):
     """Bind each row of the roll-up to its producer's output digest and run time."""
     import csv
     import json
 
-    from fim.analysis.consolidate import _provenance_identity
+    from fim.analysis.consolidate import (
+        _CSV_CORE_COLUMNS, _provenance_identity, merge_columns, prune_empty_columns,
+    )
     from fim.core.artifacts.hashing import hex_file
+    from tests.tools.qemu_control_inputs import verify_inputs
 
     identity = _provenance_identity(manifest)
+    workers = directory / "injections"
+    expected = {workers / f"{number:04d}" for number in range(1, manifest["parameters"]["num_injections"] + 1)}
+    for filename in ("injections.csv", "provenance.json"):
+        actual = {p.parent for p in workers.glob("*/" + filename)}
+        assert actual == expected, f"{workers}: unexpected or missing {filename} producers"
     starts = []
+    producers = []
     with (directory / "injections.csv").open(newline="") as stream:
-        for row in csv.DictReader(stream):
-            index = directory / "injections" / f"{int(row['injection_id']):04d}"
+        merged = csv.DictReader(stream, strict=True)
+        for row in merged:
+            index = workers / f"{int(row['injection_id']):04d}"
             path = index / "provenance.json"
             assert path.is_file(), f"{path} missing. Fetch the complete campaign with hfim runs fetch <submission-id>"
             with path.open() as source:
                 entry = json.load(source)
+            assert entry["campaign_id"], f"{path}: missing campaign ID"
+            if index.name == "0001":
+                assert entry["campaign_id"] == manifest["campaign_id"], "wrong fleet reference run"
             assert _provenance_identity(entry) == identity, f"{path}: differs from fleet provenance"
             assert entry["artifacts"]["campaign_key"] == manifest["artifacts"]["campaign_key"], path
+            width = manifest["parameters"]["bit_width"]
+            verify_inputs(entry["artifacts"], width, _RELEASE_CAMPAIGN_KEYS[width],
+                          entry["parameters"])
             assert entry["inputs"]["benchmark"]["elf_sha256"] == _RELEASE_ELF_SHA256, path
             csv_path = index / "injections.csv"
             assert entry["outputs"]["injections_csv"]["sha256"] == hex_file(csv_path), csv_path
             with csv_path.open(newline="") as source:
-                original, = csv.DictReader(source)
-            assert all(original.get(key) == value for key, value in row.items()), (
+                header, values = csv.reader(source, strict=True)
+            assert header and all(header) and len(set(header)) == len(header) == len(values), (
+                f"{csv_path}: malformed worker columns"
+            )
+            assert set(_CSV_CORE_COLUMNS) <= set(header), f"{csv_path}: missing core worker columns"
+            original = dict(zip(header, values))
+            producers.append(original)
+            assert all(original.get(key, "") == value for key, value in row.items()), (
                 f"{csv_path}: injection differs from the campaign roll-up"
             )
             starts.append(entry["execution"]["started_at"])
-    return min(starts)
+    # Reconstruct the full projection from producers. Only optional columns
+    # empty across all workers can disappear. Times vary across runs, but
+    # every producer and its roll-up must agree within this one.
+    columns = merge_columns([list(p) for p in producers])
+    assert merged.fieldnames == prune_empty_columns(columns, producers), "incomplete campaign roll-up"
+    return starts
 
 
 # Release input identities from the two 1.15.4 controls. Campaign keys bind
@@ -275,6 +302,7 @@ _RELEASE_ELF_SHA256 = "e485bb33d349eac292d9bd4dcafa10d72324247528ab48762cfd8018f
 
 
 def _check_release_run(directory, bit_width):
+    import csv
     import json
     import subprocess
     from datetime import datetime, timezone
@@ -282,8 +310,12 @@ def _check_release_run(directory, bit_width):
 
     from fim.core.artifacts.hashing import hex_file, hex_tree
     from tests.tools.compare_qemu_baseline import BASELINES, REPO, compare_results
+    from tests.tools.qemu_control_inputs import verify_inputs
 
     count = compare_results(directory, bit_width)
+    with (directory / "injections.csv").open(newline="") as stream:
+        header = next(csv.reader(stream, strict=True))
+        assert {"timestamp", "execution_time"} <= set(header), "missing timing columns"
     manifest_path = directory / "provenance.json"
     with manifest_path.open(encoding="utf-8") as stream:
         manifest = json.load(stream)
@@ -304,20 +336,26 @@ def _check_release_run(directory, bit_width):
     assert (resolved["simulator"], resolved["form"]) == ("hfim-sim-qemu@9.2.4", "native"), (
         f"{manifest_path}: simulator differs from the native QEMU 9.2.4 control"
     )
-    assert manifest["artifacts"]["campaign_key"] == _RELEASE_CAMPAIGN_KEYS[bit_width], (
-        f"{manifest_path}: campaign inputs differ from the {bit_width}-bit release control"
+    assert (resolved["machine"], resolved["cpu"]) == ("virt", "rv64"), (
+        f"{manifest_path}: wrong machine or CPU for the native control"
     )
     params = manifest["parameters"]
-    for key, expected in (("seed", 42), ("num_injections", 5), ("injection_mode", "icount"), ("bit_width", bit_width)):
-        assert params[key] == expected, f"{manifest_path}: wrong {key}"
+    verify_inputs(manifest["artifacts"], bit_width, _RELEASE_CAMPAIGN_KEYS[bit_width], params)
     if "fleet" in manifest:
         fleet = manifest["fleet"]
-        assert fleet["consistent"] is True and fleet["indices_with_provenance"] == count, (
+        assert (fleet["consistent"] is True and fleet["differing_indices"] == []
+                and type(fleet["reference_index"]) is int and fleet["reference_index"] == 1
+                and type(fleet["indices_with_provenance"]) is int
+                and fleet["indices_with_provenance"] == count), (
             f"{manifest_path}: incomplete or inconsistent fleet provenance"
         )
-        recorded_at = _fleet_start_time(directory, manifest)
+        starts = _fleet_start_times(directory, manifest)
     else:
-        recorded_at = manifest["execution"]["started_at"]
+        for filename in ("injections.csv", "provenance.json"):
+            assert not any((directory / "injections").glob("*/" + filename)), (
+                f"{manifest_path}: worker files without fleet metadata"
+            )
+        starts = [manifest["execution"]["started_at"]]
         recorded_digest = manifest["outputs"]["injections_csv"]["sha256"]
         assert recorded_digest == hex_file(directory / "injections.csv"), (
             f"{manifest_path}: output digest differs from injections.csv"
@@ -326,12 +364,14 @@ def _check_release_run(directory, bit_width):
         ["git", "show", "-s", "--format=%ct", "HEAD"], cwd=REPO, text=True
     )
     candidate_time = datetime.fromtimestamp(int(candidate_epoch), timezone.utc)
-    campaign_time = datetime.strptime(recorded_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-    assert candidate_time <= campaign_time <= datetime.now(timezone.utc), (
-        f"{manifest_path}: campaign time {recorded_at} outside the candidate verification window "
-        f"starting {candidate_time.isoformat()}"
-    )
-    print(f"QEMU parity: {run_id} ({directory}), {recorded_at}, core {core_hash}, "
+    now = datetime.now(timezone.utc)
+    for recorded_at in starts:
+        campaign_time = datetime.strptime(recorded_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        assert candidate_time <= campaign_time <= now, (
+            f"{manifest_path}: campaign time {recorded_at} outside the candidate verification window "
+            f"starting {candidate_time.isoformat()}"
+        )
+    print(f"QEMU parity: {run_id} ({directory}), {min(starts)}, core {core_hash}, "
           f"{count} injections match {BASELINES[bit_width].name}")
 
 

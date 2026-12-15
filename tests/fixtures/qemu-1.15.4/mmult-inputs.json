@@ -1,0 +1,51 @@
+{
+  "build": [
+    ["benchmark_source", "benchmarks/mmult_riscv64/archived.elf", "sha256:e485bb33d349eac292d9bd4dcafa10d72324247528ab48762cfd8018fce8b457"],
+    ["benchmark_source", "benchmarks/mmult_riscv64/main.c", "sha256:7c1911b96b887b92dc772cc43a838b9a30e431f5b7aa4c18303eeaab8adddd22"],
+    ["build_command", "command", "\"tools/build.sh\""],
+    ["build_options", "benchmark", "\"mmult_riscv64\""],
+    ["build_target", "target", "template"],
+    ["environment", "OPTFLAG", "absent"],
+    ["shared_source", "tools/build.sh", "sha256:900c44292b1ca1db25aeae0c3359921589b17e8671b8b42a882ea44652926237"],
+    ["toolchain", "build_mode", "undeclared"]
+  ],
+  "golden": [
+    ["board", "cpu.harts", "1"],
+    ["board", "emulation.qemu_cpu", "\"rv64\""],
+    ["board", "emulation.qemu_machine", "\"virt\""],
+    ["board", "emulation.qemu_memory", "\"128M\""],
+    ["build_output", "boot_image", "absent"],
+    ["build_output", "firmware", "absent"],
+    ["build_output", "program_elf", "elf-image-v1:a55c9f81747adf9decff645bf957074984dd40a68e01a1f1e643c3115b990804"],
+    ["contract", "fim.yaml", "absent"],
+    ["environment", "HFIM_NO_ONE_INSN_PER_TB", "absent"],
+    ["execution_setup", "injection_mode", "\"icount\""],
+    ["execution_setup", "num_cores", "1"],
+    ["execution_setup", "observable_outputs", "{\"comparison\":\"exact\",\"variables\":[{\"name\":\"result\"}]}"],
+    ["execution_setup", "qemu_args", "[]"],
+    ["execution_setup", "qemu_cpu", "\"rv64\""],
+    ["execution_setup", "qemu_machine", "\"virt\""],
+    ["execution_setup", "qemu_memory", "\"128M\""],
+    ["execution_setup", "simulator", "\"hfim-sim-qemu@9.2.4\""],
+    ["measurement", "measurement_version", "3"],
+    ["simulator", "hfim-sim-qemu@9.2.4", "native:sha256:15b973c172a8718c973664fb3ced26ee97416b7b68fcef1f74c779fb93d11f84"]
+  ],
+  "checkpoint": [
+    ["checkpoint", "checkpoint_locations", "[\"main\"]"],
+    ["simulator", "hfim-sim-qemu@9.2.4", "native:sha256:15b973c172a8718c973664fb3ced26ee97416b7b68fcef1f74c779fb93d11f84"]
+  ],
+  "campaign": [
+    ["checkpoint_key", "record_key", "c01cddb260773fb7"],
+    ["injection_plan", "fault_model", "\"single_bit_flip\""],
+    ["injection_plan", "fault_target", "\"register\""],
+    ["injection_plan", "memory_access_size", "1"],
+    ["injection_plan", "min_instructions", "0"],
+    ["injection_plan", "num_injections", "5"],
+    ["injection_plan", "seed", "42"],
+    ["injection_plan", "target_registers", "[\"a0\",\"a1\",\"a2\",\"a3\",\"a4\",\"a5\",\"a6\",\"a7\",\"s0\",\"s1\",\"s2\",\"s3\",\"s4\",\"s5\",\"s6\",\"s7\",\"s8\",\"s9\",\"s10\",\"s11\",\"t0\",\"t1\",\"t2\",\"t3\",\"t4\",\"t5\",\"t6\"]"],
+    ["injection_plan", "target_types", "[\"register\"]"],
+    ["injection_plan", "timeout", "120"],
+    ["injection_plan", "timeout_factor", "1.5"],
+    ["injection_plan", "timer_scale_factor", "1e-05"]
+  ]
+}
