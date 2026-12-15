@@ -28,6 +28,8 @@ import sysconfig
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+from fim.analysis.observable_state import load_state_json
+
 logger = logging.getLogger(__name__)
 
 
@@ -697,7 +699,7 @@ def parse_resident_cache_fault(m5out_dir: str) -> Dict[str, Any]:
     path = os.path.join(m5out_dir, "state_dump.json")
     try:
         with open(path) as fh:
-            block = json.load(fh).get("cache_fault")
+            block = load_state_json(fh).get("cache_fault")
     except (OSError, ValueError):
         return {}
     if not isinstance(block, dict) or "resident" not in block:

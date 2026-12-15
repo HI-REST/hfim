@@ -12,6 +12,8 @@ import json
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
+
 from fim.analysis.classifier import (
     Outcome,
     override_outcome_for_resident_cache_fault,
@@ -42,7 +44,7 @@ def _run(tmp_path, stdout, dump=None, report=True, returncode=0, uart="",
                 {"fault_mask": "0x0000000000000001", "mask_source": "explicit",
                  "instruction_count": 10}))
         if dump is not None:
-            (out / "state_dump.json").write_text(json.dumps(dump))
+            (out / "state_dump.json").write_text(dump if isinstance(dump, str) else json.dumps(dump))
         return (SimpleNamespace(returncode=returncode, stdout=stdout, stderr=""),
                 False, 0.1)
 
@@ -90,6 +92,45 @@ def test_fim_exit_without_its_exit_code_is_not_compared(tmp_path):
             error_message=run.error_message, exit_code=run.exit_code,
             completed=run.completed)
         assert outcome == Outcome.INFRASTRUCTURE_FAILURE
+
+
+@pytest.mark.parametrize("stdout", ["FIM_EXIT_CAUSE: fim_exit\n", "", "Exiting @ tick 9 because fim_exit\n"])
+@pytest.mark.parametrize("fields", [
+    '"fim_exit_a0":0,"fim_exit_a0":1',
+    '"fim_exit_a0":1,"fim_exit_a0":0',
+    '"fim_exit_a0":0,"fim_exit_\\u00610":2',
+    '"fim_exit_a0":1,"fim_exit_icount":1000',
+    '"fim_exit_a0":1,"variables":{"x":{},"x":{}}',
+    '"fim_exit_a0":1,"total_committed_insts":1e400',
+    '"fim_exit_a0":9223372036854775808',
+    '"fim_exit_a0":-9223372036854775809',
+])
+def test_ambiguous_exit_never_counts_as_a_trial(tmp_path, stdout, fields):
+    from fim.analysis.classifier import OutcomeClassifier
+    from fim.analysis.sampling import outcome_counts
+
+    text = '{"fim_exit_icount":20,' + fields + '}'
+    run = _run(tmp_path, stdout, dump=text, returncode=139)
+    path = tmp_path / "injection_0001" / "state_dump.json"
+    assert GEM5Controller._read_fim_exit_a0(str(path)) is None
+    assert not run.completed and not run.crashed
+    outcome = OutcomeClassifier(golden_output="").classify(
+        output=run.output, timed_out=run.timed_out, crashed=run.crashed,
+        error_message=run.error_message, exit_code=run.exit_code, completed=run.completed)
+    assert outcome == Outcome.INFRASTRUCTURE_FAILURE
+    assert outcome_counts([outcome.value])[1:] == (0, 1)
+
+
+@pytest.mark.parametrize("count", [-1, True, 1.5, "12", 1 << 64, (1 << 64) - 1])
+def test_an_invalid_exit_count_cannot_replace_the_console(tmp_path, count):
+    run = _run(tmp_path, "", dump={"fim_exit_a0": 1, "fim_exit_icount": count})
+    assert not run.completed and run.error_message.startswith("infrastructure failure")
+
+
+def test_duplicate_residency_fields_cannot_make_a_latent_row(tmp_path):
+    (tmp_path / "state_dump.json").write_text(
+        '{"cache_fault":{"resident":false,"resident":true,"line_written":false,"dirty":true}}')
+    assert parse_resident_cache_fault(str(tmp_path)) == {}
 
 
 def test_fim_exit_above_one_is_a_crash(tmp_path):
@@ -401,7 +442,7 @@ def _golden(tmp_path, stdout, dump, returncode=0, single_run=True, uart="done\n"
         out = tmp_path / "m5out"
         out.mkdir(parents=True, exist_ok=True)
         (out / "stats.txt").write_text("simInsts 100\n")
-        (out / "state_dump.json").write_text(json.dumps(dump))
+        (out / "state_dump.json").write_text(dump if isinstance(dump, str) else json.dumps(dump))
         if uart is not None:  # the D1 script publishes the UART in simout
             (out / "simout").write_text(uart)
         return (SimpleNamespace(returncode=returncode, stdout=stdout,
@@ -410,6 +451,13 @@ def _golden(tmp_path, stdout, dump, returncode=0, single_run=True, uart="done\n"
     with patch.object(GEM5Controller, "_run_subprocess", fake):
         return controller.run_golden("/tmp/elf", max_instructions=100,
                                      output_dir=str(tmp_path))
+
+
+def test_duplicate_golden_marker_is_never_an_instruction_window(tmp_path):
+    text = ('{"fim_init_icount":1,"fim_exit_icount":20,'
+            '"fim_exit_icount":1000,"fim_exit_a0":0}')
+    with pytest.raises(RuntimeError, match="Single-run golden"):
+        _golden(tmp_path, "FIM_EXIT_CAUSE: fim_exit\n", text)
 
 
 def test_a_failed_single_run_golden_is_refused_although_it_left_stats(tmp_path):

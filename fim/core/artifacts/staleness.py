@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
 
+from fim.core.classifier_view import uses_gem5_state_dump
 from fim.core.configuration.groups import grouped
 
 from .classification import PATH_SETTINGS, Group, classify
@@ -21,8 +22,8 @@ from .hashing import ContentHasher
 from .inputs import (ENVIRONMENT_INPUTS, BoardDescription, BuildOutputs, BuildRefused,
                      ConfigLoader, Environment, LoadedCampaign, ProgramInputs,
                      SimulatorInstall, SimulatorRefused, ToolchainIdentity)
-from .records import (ABSENT, ENVELOPE_VERSION, MEASUREMENT_VERSION, Difference, InputFingerprint,
-                      InputRecord, differences, setting_value, stamp)
+from .records import (ABSENT, ENVELOPE_VERSION, GEM5_OBSERVABLE_VERSION, MEASUREMENT_VERSION,
+                      Difference, InputFingerprint, InputRecord, differences, setting_value, stamp)
 from .store import RECORD_FILE, ArtifactStore, read_record
 
 BUILD_OUTPUTS = ("program_elf", "firmware", "boot_image")
@@ -263,6 +264,8 @@ class StalenessService:
         c.fps.append(self.simulator.fingerprint(lc))
         self._env(c, Group.EXECUTION_SETUP)
         c.add("measurement", "measurement_version", str(self.measurement_version))
+        if uses_gem5_state_dump(lc.config):
+            c.add("measurement", "gem5_observable_version", str(GEM5_OBSERVABLE_VERSION))
         # The stack envelope is not part of the Golden: every campaign of one
         # binary shares one Golden, and a .stack-live campaign adds an
         # Envelope under it (_envelope).

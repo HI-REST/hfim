@@ -34,12 +34,12 @@ def compared_variables(observable_outputs: Optional[Mapping[str, Any]]) -> List[
     witness-only variable; the campaign leaves it out of its end-of-run
     capture, so the golden must too, or every injection reports it
     "missing" and reads as SDC."""
-    return [v for v in (observable_outputs or {}).get("variables", [])
+    return [v for v in ((observable_outputs or {}).get("variables") or [])
             if v.get("compare") is not False]
 
 
 def memory_regions(observable_outputs: Optional[Mapping[str, Any]]) -> List[Any]:
-    return list((observable_outputs or {}).get("memory_regions", []))
+    return list((observable_outputs or {}).get("memory_regions") or [])
 
 
 @dataclass(frozen=True)

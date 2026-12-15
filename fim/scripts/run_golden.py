@@ -2069,31 +2069,19 @@ def _run_gem5_golden(args, elf_path: str, logger) -> int:
     except Exception:
         pass
 
-    # Resolve observable_vars from the campaign config + ELF so
-    # FIMController emits a state_dump with populated variables (not just an
-    # empty {} block). Without this the bridge writes a 0-variable
-    # observable_state.json and the classifier silently masks every row.
+    # Resolve every selected output before asking the simulator to run.
+    # An empty or partial reference could turn a wrong result into a match.
     observable_vars_str = None
     observable_outputs = view.observable_outputs
     if observable_outputs:
+        from fim.analysis.observable_state import StateCaptureError
+        from fim.core.gem5_observable import parse_state_dump, require_complete, required_layout
         try:
-            from fim.core.gem5_observable import resolve_observable_vars
-            observable_vars_str = resolve_observable_vars(
-                elf_path, observable_outputs,
-            )
-            if observable_vars_str:
-                logger.info(
-                    f"Golden observable vars resolved: {observable_vars_str}"
-                )
-            else:
-                logger.warning(
-                    "Golden observable_outputs configured but no variables "
-                    "resolved from ELF; state dump will be empty"
-                )
-        except Exception as exc:
-            logger.warning(
-                f"Failed to resolve golden observable_vars: {exc}"
-            )
+            observable_vars_str = required_layout(elf_path, observable_outputs)
+        except (StateCaptureError, ValueError) as exc:
+            logger.error(f"Cannot resolve gem5 golden outputs ({exc})")
+            return 1
+        logger.info(f"Golden observable vars resolved: {observable_vars_str}")
 
     result = controller.run_golden(
         benchmark_elf=elf_path,
@@ -2135,54 +2123,21 @@ def _run_gem5_golden(args, elf_path: str, logger) -> int:
     (golden_dir / "trace.json").write_text(json.dumps(trace_data, indent=2))
     logger.info(f"Trace saved: {golden_dir / 'trace.json'}")
 
-    # observable_state.json bridge.
-    # FIMController wrote state_dump.json into the golden m5out. The
-    # QEMU golden path persists observable_state.json directly; without
-    # this file on the gem5 path the server-side StateComparator load
-    # fails and every classifier path falls back to UART (yielding SDC
-    # on byte-clean state). Bridge them
-    # here so variable-based classification is authoritative when
-    # observable_outputs is configured.
-    observable_outputs = view.observable_outputs
     if observable_outputs:
-        # FIMController's state_dump.json lands in gem5's --outdir, which
-        # for run_golden is `<golden_dir>/m5out/`, not golden_dir itself.
-        # See fim/core/gem5_controller.py:415 (m5out_dir).
         state_dump_path = golden_dir / "m5out" / "state_dump.json"
         if not state_dump_path.is_file():
-            # Fall back to the golden_dir root just in case the controller
-            # changes its outdir layout in the future.
             state_dump_path = golden_dir / "state_dump.json"
-        if state_dump_path.is_file():
-            try:
-                from fim.core.gem5_observable import parse_state_dump
-                obs_state = parse_state_dump(
-                    str(state_dump_path), observable_outputs
-                )
-                if obs_state is not None:
-                    obs_path = golden_dir / "observable_state.json"
-                    obs_path.write_text(json.dumps(obs_state.to_dict(),
-                                                  indent=2))
-                    logger.info(
-                        f"Observable state saved: {obs_path} "
-                        f"({len(obs_state.variables)} variables)"
-                    )
-                else:
-                    logger.warning(
-                        f"parse_state_dump returned None for "
-                        f"{state_dump_path}; UART fallback will apply"
-                    )
-            except Exception as exc:
-                logger.warning(
-                    f"Failed to bridge state_dump -> observable_state: "
-                    f"{exc}; UART fallback will apply"
-                )
-        else:
-            logger.warning(
-                f"state_dump.json missing at {state_dump_path}; "
-                f"cannot build observable_state.json. Classifier will "
-                f"fall back to UART comparison."
-            )
+        observed = parse_state_dump(
+            str(state_dump_path), observable_outputs, layout=observable_vars_str,
+        )
+        try:
+            require_complete(observed, observable_outputs)
+        except StateCaptureError as exc:
+            logger.error(f"Unusable gem5 golden in {state_dump_path} ({exc})")
+            return 1
+        obs_path = golden_dir / "observable_state.json"
+        observed.to_json(obs_path)
+        logger.info(f"Observable state saved: {obs_path}")
 
     logger.info("=" * 80)
     logger.info("GEM5 GOLDEN RUN SUMMARY")

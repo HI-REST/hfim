@@ -180,12 +180,14 @@ class ELFParser:
     )
     _STACK_SECTION_ALIASES = (".stack",)
 
-    def __init__(self, elf_path: str):
+    def __init__(self, elf_path: str, *, full_dwarf_extent: bool = False):
         """
         Initialize ELF parser with path to ELF file.
 
         Args:
             elf_path: Path to ELF file to parse
+            full_dwarf_extent: Require constant array bounds and account for
+                every element. Other readers retain their original sizes.
 
         Raises:
             ELFFileNotFoundError: If ELF file does not exist
@@ -195,6 +197,7 @@ class ELFParser:
             raise ELFFileNotFoundError(f"ELF file not found: {elf_path}")
 
         self.elf_path = elf_path
+        self._full_dwarf_extent = full_dwarf_extent
         self._symbols: Optional[Dict[str, int]] = None
         self._object_symbols: Optional[Dict[str, Tuple[int, int, bool]]] = None
         self._functions: Optional[Dict[str, int]] = None
@@ -624,7 +627,7 @@ class ELFParser:
 
         return self._has_dwarf
 
-    def _get_type_size(self, die: DIE, dwarfinfo) -> int:
+    def _get_type_size(self, die: DIE, dwarfinfo, *, full_extent: bool = False) -> int:
         """
         Recursively determine the size of a type from a DIE.
 
@@ -639,6 +642,36 @@ class ELFParser:
         if 'DW_AT_byte_size' in die.attributes:
             return die.attributes['DW_AT_byte_size'].value
 
+        # A pointer's extent is independent of the object it points at.
+        if full_extent and die.tag == 'DW_TAG_pointer_type':
+            return die.cu['address_size']
+
+        # DW_AT_type on an array points to its element. Do not return
+        # that element's size as the size of the whole object.
+        if full_extent and die.tag == 'DW_TAG_array_type':
+            count = 1
+            dimensions = 0
+            for child in die.iter_children():
+                if child.tag != 'DW_TAG_subrange_type':
+                    continue
+                dimensions += 1
+                lower = child.attributes.get('DW_AT_lower_bound')
+                length = child.attributes.get('DW_AT_count')
+                upper = child.attributes.get('DW_AT_upper_bound')
+                bound = length if length is not None else upper
+                if (bound is None or describe_form_class(bound.form) != 'constant'
+                        or (lower is not None and describe_form_class(lower.form) != 'constant')):
+                    return 0
+                n = (length.value if length is not None else
+                     upper.value + 1 - (lower.value if lower is not None else 0))
+                if type(n) is not int or n <= 0:
+                    return 0
+                count *= n
+            if not dimensions or 'DW_AT_type' not in die.attributes:
+                return 0
+            element = die.get_DIE_from_attribute('DW_AT_type')
+            return self._get_type_size(element, dwarfinfo, full_extent=True) * count
+
         # Follow type reference (typedef, pointer, etc.)
         if 'DW_AT_type' in die.attributes:
             type_attr = die.attributes['DW_AT_type']
@@ -646,37 +679,10 @@ class ELFParser:
             type_offset = type_attr.value + die.cu.cu_offset
             try:
                 type_die = die.cu.get_DIE_from_refaddr(type_offset)
-                return self._get_type_size(type_die, dwarfinfo)
+                return self._get_type_size(type_die, dwarfinfo, full_extent=full_extent)
             except Exception as e:
                 logger.debug(f"Could not resolve type size from DW_AT_type reference: {e}")
                 return 0
-
-        # Array type - multiply base type size by array bounds
-        if die.tag == 'DW_TAG_array_type':
-            # Get base type size
-            base_size = 0
-            if 'DW_AT_type' in die.attributes:
-                type_attr = die.attributes['DW_AT_type']
-                type_offset = type_attr.value + die.cu.cu_offset
-                try:
-                    type_die = die.cu.get_DIE_from_refaddr(type_offset)
-                    base_size = self._get_type_size(type_die, dwarfinfo)
-                except:
-                    base_size = 0
-
-            # Get array dimensions
-            total_elements = 1
-            for child in die.iter_children():
-                if child.tag == 'DW_TAG_subrange_type':
-                    if 'DW_AT_upper_bound' in child.attributes:
-                        upper = child.attributes['DW_AT_upper_bound'].value
-                        # Upper bound is inclusive, so add 1 for count
-                        total_elements *= (upper + 1)
-                    elif 'DW_AT_count' in child.attributes:
-                        count = child.attributes['DW_AT_count'].value
-                        total_elements *= count
-
-            return base_size * total_elements
 
         # Pointer types typically pointer-sized (8 bytes for 64-bit)
         if die.tag == 'DW_TAG_pointer_type':
@@ -825,7 +831,8 @@ class ELFParser:
                         try:
                             type_die = die.cu.get_DIE_from_refaddr(type_offset)
                             var_type = self._get_type_name(type_die, dwarfinfo)
-                            size = self._get_type_size(type_die, dwarfinfo)
+                            size = self._get_type_size(
+                                type_die, dwarfinfo, full_extent=self._full_dwarf_extent)
                         except:
                             pass
 
