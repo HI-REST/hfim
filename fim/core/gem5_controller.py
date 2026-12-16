@@ -97,8 +97,19 @@ MINOR_ERROR_RESPONSE_FATAL = "Received error response packet"
 # address nothing answers) aborts gem5 on this assertion instead.
 ERROR_RESPONSE_ABORTS = (MINOR_ERROR_RESPONSE_FATAL, "Assertion `!is_error' failed")
 
-# Pattern for FIM_EXIT_CAUSE printed by FIMController SimObject
-FIM_EXIT_CAUSE_PATTERN = re.compile(r"FIM_EXIT_CAUSE:\s*(.+)")
+# The exact committed-instruction count the config script prints at the end
+# of a run, next to FIM_EXIT_CAUSE (_instruction_cutoff).
+FIM_TOTAL_INSTRUCTIONS_PREFIX = "FIM_TOTAL_INSTRUCTIONS:"
+# The config script's exit record as a structured line: the marker begins
+# the line (_exit_records). Every reader of the record (the exit cause, the
+# access-fault check and _instruction_cutoff) reads only such lines, so a
+# wrapper or log line that quotes an earlier record inside its own text is
+# no record.
+FIM_EXIT_CAUSE_PREFIX = "FIM_EXIT_CAUSE:"
+# The causes of an exit record that name the instruction budget: the
+# current package's label and gem5's own wording, which a package older
+# than 23.5.0 prints as the cause.
+INSTRUCTION_BUDGET_CAUSES = (EXIT_CAUSE_MAX_INSTS, GEM5_MAX_INSTS_TEXT)
 
 # Pattern for gem5's standard exit line
 GEM5_EXIT_PATTERN = re.compile(r"Exiting @ tick \d+ because (.+)")
@@ -141,6 +152,26 @@ def _simulator_abort(console: str) -> bool:
     signatures): read there, whatever stream is the guest's output."""
     from fim.analysis.classifier import looks_like_simulator_abort
     return looks_like_simulator_abort(console)
+
+
+def _exit_records(stdout: Optional[str]) -> Tuple[List[str], List[str]]:
+    """(causes, totals): the FIM_EXIT_CAUSE and FIM_TOTAL_INSTRUCTIONS
+    records of the simulator's stdout, in order, each the text after its
+    marker with a trailing CR removed.
+
+    A record is a line that begins with its marker. Only a newline ends a
+    line (print writes one), so a form feed or Unicode separator inside a
+    wrapper's line starts no record, and a marker quoted inside another
+    line is ignored."""
+    causes, totals = [], []
+    for line in (stdout or "").split("\n"):
+        if line.endswith("\r"):
+            line = line[:-1]
+        if line.startswith(FIM_EXIT_CAUSE_PREFIX):
+            causes.append(line[len(FIM_EXIT_CAUSE_PREFIX):])
+        elif line.startswith(FIM_TOTAL_INSTRUCTIONS_PREFIX):
+            totals.append(line[len(FIM_TOTAL_INSTRUCTIONS_PREFIX):])
+    return causes, totals
 
 
 def _read_state_dump(path: str) -> Dict:
@@ -1111,10 +1142,11 @@ class GEM5Controller:
         simout, output_comparable = guest.text, guest.comparable
         console = ((result.stdout or "") + (result.stderr or "")) if result else ""
         # How the run ended is the simulator's record, on gem5's console:
-        # the config script's FIM_EXIT_CAUSE line first, else gem5's own exit
-        # line or abort. Text in the image's output (a "fatal:" log line, a
-        # FIM_EXIT_CAUSE of its own) must not hide the limit or the stop
-        # the simulator reported.
+        # the config script's FIM_EXIT_CAUSE record first, else gem5's own
+        # exit line or abort. Text in the image's output (a "fatal:" log
+        # line, a FIM_EXIT_CAUSE of its own) and a wrapper line that quotes
+        # an earlier record (_exit_records) must not hide the limit or the
+        # stop the simulator reported.
         exit_cause = self.explicit_exit_cause(result.stdout or "") if result else None
         # A single-run image: the end the script recorded, or the state
         # dump's exit record when gem5 lost that line (_single_run_end).
@@ -1147,12 +1179,13 @@ class GEM5Controller:
         # A full-system platform's load or store that nothing answers: the
         # access fault the board takes into a missing handler, a hang (see
         # MINOR_ERROR_RESPONSE_FATAL), not a crash of the image. Only after
-        # the fault was written; the SE route keeps its crash.
+        # the fault was written; the SE route keeps its crash. A run whose
+        # script recorded an end has no such fault.
         access_fault = (
             bool(self.gem5_platform)
             and result is not None
             and any(m in (result.stderr or "") for m in ERROR_RESPONSE_ABORTS)
-            and "FIM_EXIT_CAUSE" not in (result.stdout or ""))
+            and not _exit_records(result.stdout)[0])
         if access_fault:
             timed_out = True
             exit_cause = "access_fault"
@@ -1256,6 +1289,9 @@ class GEM5Controller:
             output=simout,
             exit_code=exit_code,
             timed_out=timed_out,
+            hang_cutoff=(timed_out
+                         and self._instruction_cutoff(result.stdout if result else "",
+                                                      hang_max_insts)),
             crashed=crashed,
             execution_time=elapsed,
             error_message=with_rejection(error_message, rejected),
@@ -1266,6 +1302,40 @@ class GEM5Controller:
             output_streams=guest.streams,
             simulator_abort=_simulator_abort(console),
         )
+
+    @staticmethod
+    def _instruction_cutoff(stdout: str, budget: int) -> bool:
+        """True when the simulator's own records prove that the positive
+        instruction budget ended a run that reported max_insts.
+
+        The records are the lines _exit_records reads, the same lines the
+        run's exit cause comes from; text that quotes a marker elsewhere
+        in a line is no record. The proof is exactly one FIM_EXIT_CAUSE
+        record whose cause is max_insts or gem5's own wording of the
+        instruction limit, and exactly one FIM_TOTAL_INSTRUCTIONS record
+        equal to the budget. Any other cause record, a second cause record
+        (repeated or conflicting) or none proves nothing.
+
+        A package can also report max_insts for another stop (a
+        full-system script that ends a run with no commits for an interval
+        does). On the calibrated single-issue CPU, gem5 services the budget
+        event at the commit that brings the counter to the budget, so such
+        a stop reports a smaller count. A total above the budget is left
+        unconfirmed: a CPU that commits more than one instruction in a
+        cycle can count past the budget before it stops, and nothing here
+        assumes that every CPU stops on the exact count. No message text is
+        read, so a package that words or names a stop differently gives the
+        same answer. A missing, repeated, conflicting or non-integer count,
+        or a display counter rounded in a statistics dump, proves nothing.
+        """
+        if budget <= 0:
+            return False
+        causes, totals = _exit_records(stdout)
+        if len(causes) != 1 or causes[0].strip() not in INSTRUCTION_BUDGET_CAUSES:
+            return False
+        # Compare with the budget's decimal spelling. An oversized or
+        # malformed counter must never interrupt result collection.
+        return [total.strip() for total in totals] == [str(budget)]
 
     def _single_run_end(self, stdout: str, state_dump_path: str
                         ) -> Tuple[Optional[str], Optional[int]]:
@@ -1402,13 +1472,18 @@ class GEM5Controller:
 
     @staticmethod
     def explicit_exit_cause(text: str) -> Optional[str]:
-        """The cause of the first FIM_EXIT_CAUSE line of text, or None.
-        gem5's own wording of the instruction limit (a package older than
-        23.5.0 prints it as the cause) is max_insts."""
-        for line in (text or "").splitlines():
-            match = FIM_EXIT_CAUSE_PATTERN.search(line)
-            if match:
-                cause = match.group(1).strip()
+        """The cause of the first FIM_EXIT_CAUSE record of text, or None.
+
+        A record is a line that begins with the marker (_exit_records, the
+        lines _instruction_cutoff reads too): a marker quoted inside a
+        wrapper's or a log's line is no record, so a banner that quotes an
+        earlier run's fim_exit or max_insts can neither end nor time out
+        this run. A marker with nothing after it is skipped. gem5's own
+        wording of the instruction limit (a package older than 23.5.0
+        prints it as the cause) is max_insts."""
+        for cause in _exit_records(text)[0]:
+            if cause:
+                cause = cause.strip()
                 if GEM5_MAX_INSTS_TEXT in cause:
                     return EXIT_CAUSE_MAX_INSTS
                 return cause

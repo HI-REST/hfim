@@ -87,6 +87,9 @@ class InjectionRun:
     # package's simout; or the program's stdout and stderr), compared with
     # the golden's stream by stream; None when the backend has only text.
     output_streams: Optional[Tuple[bytes, ...]] = None
+    # The backend confirmed that the instruction budget stopped this run.
+    # Other timeouts leave this false.
+    hang_cutoff: bool = False
 
 
 class SimulatorController(ABC):

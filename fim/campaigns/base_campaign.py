@@ -2734,6 +2734,7 @@ class BaseCampaign(ABC):
                 result.uart_output = injection_run.output
                 result.execution_time = injection_run.execution_time
                 result.timed_out = injection_run.timed_out
+                result.hang_cutoff = injection_run.hang_cutoff
                 if injection_run.exit_code is not None:
                     result.exit_code = injection_run.exit_code
                 result.error_message = injection_run.error_message

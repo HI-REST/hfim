@@ -23,12 +23,13 @@ from fim.core.gem5_producers import parse_resident_cache_fault
 
 
 def _run(tmp_path, stdout, dump=None, report=True, returncode=0, uart="",
-         single_run=True, **kwargs):
-    """run_injection of a single-run D1 campaign against a fake gem5 that
-    leaves the given artifacts."""
+         single_run=True, platform="d1", stderr="", **kwargs):
+    """run_injection of a single-run campaign (the D1 board, or another
+    package's platform) against a fake gem5 that leaves the given
+    artifacts."""
     controller = GEM5Controller(gem5_binary=str(tmp_path / "gem5.opt"),
-                                inject_config="/tmp/fim_inject_d1.py",
-                                gem5_platform="d1" if single_run else "",
+                                inject_config=f"/tmp/fim_inject_{platform}.py",
+                                gem5_platform=platform if single_run else "",
                                 extra_args=["--stop-at-fim-exit"] if single_run else [],
                                 memory_size="256MB", timeout_seconds=60)
     seen = {}
@@ -45,7 +46,7 @@ def _run(tmp_path, stdout, dump=None, report=True, returncode=0, uart="",
                  "instruction_count": 10}))
         if dump is not None:
             (out / "state_dump.json").write_text(dump if isinstance(dump, str) else json.dumps(dump))
-        return (SimpleNamespace(returncode=returncode, stdout=stdout, stderr=""),
+        return (SimpleNamespace(returncode=returncode, stdout=stdout, stderr=stderr),
                 False, 0.1)
 
     spec = FaultSpec(target_type="cache", target_name="l1d", fault_mask=1, fault_model="bit_flip",
@@ -147,9 +148,272 @@ def test_a0_is_read_only_when_the_run_stopped_at_fim_exit(tmp_path):
 
 
 def test_the_instruction_budget_is_a_hang(tmp_path):
-    run = _run(tmp_path, "FIM_EXIT_CAUSE: max_insts\n",
+    run = _run(tmp_path, "FIM_EXIT_CAUSE: max_insts\nFIM_TOTAL_INSTRUCTIONS: 3000\n",
                dump={"fim_exit_a0": None}, hang_max_insts=3000)
+    assert run.timed_out and not run.crashed and run.hang_cutoff
+
+
+@pytest.mark.parametrize("record", [
+    "",
+    "FIM_TOTAL_INSTRUCTIONS: 2975\n",
+    "FIM_TOTAL_INSTRUCTIONS: 3000\nFIM_TOTAL_INSTRUCTIONS: 2975\n",
+    "FIM_TOTAL_INSTRUCTIONS: 3000\nFIM_TOTAL_INSTRUCTIONS: 3000\n",
+    "FIM_TOTAL_INSTRUCTIONS: 3000.0\n",
+    "FIM_TOTAL_INSTRUCTIONS: 3e3\n",
+    "FIM_TOTAL_INSTRUCTIONS:\n",
+    pytest.param("FIM_TOTAL_INSTRUCTIONS: " + "9" * 5000 + "\n", id="oversized-count"),
+    # The package's own no-progress stop: it ends below the budget.
+    "d1_board: no instruction committed in 1000000000 ticks at tick 12000000000"
+    "; the run is a hang\nFIM_TOTAL_INSTRUCTIONS: 2999\n",
+])
+def test_a_hang_without_a_proven_instruction_cutoff(tmp_path, record):
+    run = _run(tmp_path, "FIM_EXIT_CAUSE: max_insts\n" + record,
+               uart="FIM_TOTAL_INSTRUCTIONS: 3000\n",
+               dump={"fim_exit_a0": None, "total_committed_insts": 3000},
+               hang_max_insts=3000)
+    assert run.timed_out and not run.hang_cutoff
+
+
+def test_the_exact_instruction_counter_decides_the_cutoff(tmp_path):
+    run = _run(tmp_path, "FIM_EXIT_CAUSE: max_insts\nFIM_TOTAL_INSTRUCTIONS: 5484138\n",
+               dump={"fim_exit_a0": None, "total_committed_insts": 5484140.0},
+               hang_max_insts=5484138)
+    assert run.timed_out and run.hang_cutoff
+
+
+@pytest.mark.parametrize("stdout,budget,cutoff", [
+    # A package older than 23.5.0 words the budget stop as gem5 does.
+    ("FIM_EXIT_CAUSE: a thread reached the max instruction count\n"
+     "FIM_TOTAL_INSTRUCTIONS: 3000\n", 3000, True),
+    # No budget was armed: a count equal to it proves nothing.
+    ("FIM_EXIT_CAUSE: max_insts\nFIM_TOTAL_INSTRUCTIONS: 0\n", 0, False),
+    # The exact count without a max_insts cause is another end.
+    ("FIM_EXIT_CAUSE: max_ticks\nFIM_TOTAL_INSTRUCTIONS: 3000\n", 3000, False),
+    ("FIM_TOTAL_INSTRUCTIONS: 3000\n", 3000, False),
+])
+def test_only_the_cause_and_the_exact_count_together_prove_the_cutoff(
+        tmp_path, stdout, budget, cutoff):
+    run = _run(tmp_path, stdout, dump={"fim_exit_a0": None}, hang_max_insts=budget)
+    assert run.hang_cutoff is cutoff
+
+
+def test_a_completed_run_at_the_budget_count_is_no_cutoff(tmp_path):
+    run = _run(tmp_path, "FIM_EXIT_CAUSE: fim_exit\nFIM_TOTAL_INSTRUCTIONS: 3000\n",
+               dump={"fim_exit_a0": 0}, hang_max_insts=3000)
+    assert run.completed and not run.timed_out and not run.hang_cutoff
+
+
+# A package of someone else's, with a platform of its own: the core reads
+# the same two records and no board name or message.
+_FORK_PLATFORM = "kestrel"
+
+
+@pytest.mark.parametrize("stdout,cutoff", [
+    ("FIM_EXIT_CAUSE: max_insts\nFIM_TOTAL_INSTRUCTIONS: 3000\n", True),
+    ("FIM_EXIT_CAUSE: a thread reached the max instruction count\n"
+     "FIM_TOTAL_INSTRUCTIONS: 3000\n", True),
+    # Its own no-progress stop, in its own words: below the budget.
+    ("kestrel: core idle, stopping\nFIM_EXIT_CAUSE: max_insts\n"
+     "FIM_TOTAL_INSTRUCTIONS: 1874\n", False),
+    # A message is not a record: no package's wording changes the answer.
+    # (The D1 scripts print this line only below the budget: the budget
+    # event fires at the commit that reaches it.)
+    ("d1_board: no instruction committed in 1000000000 ticks at tick 9; the run "
+     "is a hang\nFIM_EXIT_CAUSE: max_insts\nFIM_TOTAL_INSTRUCTIONS: 3000\n", True),
+    ("FIM_EXIT_CAUSE: max_insts\n", False),
+    ("FIM_EXIT_CAUSE: max_ticks\nFIM_TOTAL_INSTRUCTIONS: 3000\n", False),
+])
+def test_a_fork_without_a_known_board_name_reports_the_cutoff(tmp_path, stdout, cutoff):
+    run = _run(tmp_path, stdout, dump={"fim_exit_a0": None}, hang_max_insts=3000,
+               platform=_FORK_PLATFORM)
     assert run.timed_out and not run.crashed
+    assert run.hang_cutoff is cutoff
+
+
+_BUDGET_STOP = "FIM_EXIT_CAUSE: max_insts\n"
+_TICK_STOP = "FIM_EXIT_CAUSE: max_ticks\n"
+_LEGACY_STOP = "FIM_EXIT_CAUSE: a thread reached the max instruction count\n"
+_TOTAL = "FIM_TOTAL_INSTRUCTIONS: 3000\n"
+
+
+@pytest.mark.parametrize("stdout,cutoff", [
+    pytest.param(_BUDGET_STOP + _TOTAL, True, id="current-stop"),
+    pytest.param(_LEGACY_STOP + _TOTAL, True, id="legacy-stop"),
+    # A wrapper that quotes an earlier run's record inside its own line:
+    # only the line that begins with the marker is the simulator's record.
+    pytest.param("previous run reported " + _BUDGET_STOP + _TICK_STOP + _TOTAL, False,
+                 id="quoted-budget-then-tick-stop"),
+    pytest.param("previous run reported " + _TICK_STOP + _BUDGET_STOP + _TOTAL, True,
+                 id="quoted-tick-then-budget-stop"),
+    pytest.param("previous run reported " + _LEGACY_STOP + _BUDGET_STOP + _TOTAL, True,
+                 id="quoted-legacy-then-budget-stop"),
+    pytest.param("previous run reported " + _LEGACY_STOP + _TOTAL, False,
+                 id="quoted-legacy-only"),
+    pytest.param("previous run reported " + _BUDGET_STOP + _TOTAL, False,
+                 id="quoted-budget-only"),
+    pytest.param("d1_board: no instruction committed in 100 ticks\n" + _BUDGET_STOP + _TOTAL,
+                 True, id="unstructured-board-text-then-stop"),
+    # Two cause records are ambiguous, whether they agree or not.
+    pytest.param(_BUDGET_STOP + _TICK_STOP + _TOTAL, False, id="conflicting-stops"),
+    pytest.param(_TICK_STOP + _BUDGET_STOP + _TOTAL, False, id="conflicting-stops-reversed"),
+    pytest.param(_BUDGET_STOP + _BUDGET_STOP + _TOTAL, False, id="repeated-stop"),
+    pytest.param(_BUDGET_STOP + _LEGACY_STOP + _TOTAL, False, id="current-and-legacy-stop"),
+    pytest.param(_BUDGET_STOP + _TOTAL + _TOTAL, False, id="repeated-total"),
+    # The legacy wording is exact, and only after the marker.
+    pytest.param("FIM_EXIT_CAUSE: thread 0: a thread reached the max instruction count\n"
+                 + _TOTAL, False, id="legacy-wording-embedded"),
+    pytest.param("FIM_EXIT_CAUSE: max_insts_extra\n" + _TOTAL, False, id="malformed-cause"),
+    pytest.param("FIM_EXIT_CAUSE:\n" + _TOTAL, False, id="empty-cause"),
+    pytest.param(" FIM_EXIT_CAUSE: max_insts\n" + _TOTAL, False, id="indented-cause"),
+    pytest.param("FIM_EXIT_CAUSE max_insts\n" + _TOTAL, False, id="cause-without-colon"),
+    pytest.param("fim_exit_cause: max_insts\n" + _TOTAL, False, id="lowercase-marker"),
+    pytest.param("FIM_EXIT_CAUSE: max_insts\r\nFIM_TOTAL_INSTRUCTIONS: 3000\r\n", True,
+                 id="crlf-records"),
+    # Only a newline ends a line: a separator inside a quoted line starts no record.
+    pytest.param("previous run reported\u2028" + _BUDGET_STOP + _TOTAL, False,
+                 id="unicode-separator-quote"),
+    pytest.param("previous run reported\x0c" + _BUDGET_STOP + _TOTAL, False,
+                 id="form-feed-quote"),
+    pytest.param("previous run reported\x85" + _TICK_STOP + _BUDGET_STOP + _TOTAL, True,
+                 id="next-line-quote-then-budget-stop"),
+])
+def test_only_a_structured_exit_record_decides_the_cutoff(tmp_path, stdout, cutoff):
+    run = _run(tmp_path, stdout, dump={"fim_exit_a0": None}, hang_max_insts=3000)
+    assert run.hang_cutoff is cutoff
+
+
+@pytest.mark.parametrize("stdout", [
+    "previous run reported " + _BUDGET_STOP + _TICK_STOP + _TOTAL,
+    "previous run reported " + _TICK_STOP + _BUDGET_STOP + _TOTAL,
+    _BUDGET_STOP + _TICK_STOP + _TOTAL,
+])
+def test_the_cutoff_record_leaves_the_established_exit_handling(tmp_path, stdout):
+    """Both stops are limits: the run is a timeout either way. Only the
+    hang_cutoff flag reads the structured record."""
+    run = _run(tmp_path, stdout, dump={"fim_exit_a0": None}, hang_max_insts=3000)
+    assert run.timed_out and not run.crashed and not run.completed
+
+
+def test_a_record_quoted_before_a_completed_run_is_no_cutoff(tmp_path):
+    run = _run(tmp_path, "previous run reported " + _BUDGET_STOP
+               + "FIM_EXIT_CAUSE: fim_exit\n" + _TOTAL,
+               dump={"fim_exit_a0": 0}, hang_max_insts=3000)
+    assert not run.hang_cutoff
+    assert run.completed and not run.timed_out and run.exit_code == 0
+
+
+_EXIT = "FIM_EXIT_CAUSE: fim_exit\n"
+_QUOTE = "previous run reported "
+_STOPPED = {"fim_exit_a0": None}
+_REACHED = {"fim_exit_icount": 900, "fim_exit_a0": 0}
+
+
+@pytest.mark.parametrize("stdout,dump,cutoff", [
+    # A banner quotes an earlier run's fim_exit before this run's own stop:
+    # the stop is the record, whether or not the dump reached fim_exit.
+    pytest.param(_QUOTE + _EXIT + _BUDGET_STOP + _TOTAL, _STOPPED, True, id="budget-stop"),
+    pytest.param(_QUOTE + _EXIT + _BUDGET_STOP + _TOTAL, _REACHED, True,
+                 id="budget-stop-dump-reached"),
+    pytest.param(_QUOTE + _EXIT + _LEGACY_STOP + _TOTAL, _STOPPED, True, id="legacy-stop"),
+    pytest.param(_QUOTE + _EXIT + _TICK_STOP + _TOTAL, _STOPPED, False, id="tick-stop"),
+    pytest.param(_QUOTE + _EXIT + _BUDGET_STOP + "FIM_TOTAL_INSTRUCTIONS: 3001\n", _STOPPED,
+                 False, id="budget-stop-count-above-budget"),
+])
+def test_a_quoted_fim_exit_cannot_complete_a_stopped_run(tmp_path, stdout, dump, cutoff):
+    run = _run(tmp_path, stdout, dump=dump, hang_max_insts=3000, platform=_FORK_PLATFORM)
+    assert run.timed_out and not run.completed and not run.crashed
+    assert run.hang_cutoff is cutoff
+
+
+@pytest.mark.parametrize("stdout", [
+    pytest.param(_QUOTE + _BUDGET_STOP + _EXIT + _TOTAL, id="quoted-budget-stop"),
+    pytest.param(_QUOTE + _LEGACY_STOP + _EXIT + _TOTAL, id="quoted-legacy-stop"),
+    pytest.param(_QUOTE + _TICK_STOP + _EXIT, id="quoted-tick-stop"),
+    # Only the quote: the state dump's exit record is the end.
+    pytest.param(_QUOTE + _BUDGET_STOP + _TOTAL, id="quoted-budget-stop-only"),
+    pytest.param(_QUOTE + _LEGACY_STOP + _TOTAL, id="quoted-legacy-stop-only"),
+])
+def test_a_quoted_stop_cannot_time_out_a_completed_run(tmp_path, stdout):
+    run = _run(tmp_path, stdout, dump=_REACHED, hang_max_insts=3000, platform=_FORK_PLATFORM)
+    assert run.completed and not run.timed_out and not run.hang_cutoff
+    assert run.exit_code == 0 and run.error_message is None
+
+
+def test_a_quoted_fim_exit_alone_records_no_end(tmp_path):
+    """No record and no dump that reached fim_exit: nothing says how the
+    run ended, so it is neither compared nor a timeout."""
+    run = _run(tmp_path, _QUOTE + _EXIT, dump=_STOPPED, hang_max_insts=3000)
+    assert not run.completed and not run.timed_out and not run.crashed
+    assert run.error_message.startswith("infrastructure failure")
+
+
+@pytest.mark.parametrize("stdout,timed_out", [
+    (_QUOTE + _BUDGET_STOP + "Exiting @ tick 9 because exiting with last active thread context\n",
+     False),
+    (_QUOTE + _EXIT + "Exiting @ tick 9 because a thread reached the max instruction count\n",
+     True),
+])
+def test_a_syscall_emulation_run_reads_only_records_too(tmp_path, stdout, timed_out):
+    run = _run(tmp_path, stdout, single_run=False)
+    assert run.timed_out is timed_out and not run.crashed
+
+
+@pytest.mark.parametrize("stdout,access_fault", [
+    ("", True),
+    (_QUOTE + _EXIT, True),
+    (_EXIT, False),
+])
+def test_only_a_record_overrides_an_access_fault(tmp_path, stdout, access_fault):
+    run = _run(tmp_path, stdout, dump=_STOPPED,
+               stderr="panic: Received error response packet\n")
+    assert run.timed_out is access_fault
+
+
+@pytest.mark.parametrize("text,cause", [
+    (_EXIT, "fim_exit"),
+    (_BUDGET_STOP, "max_insts"),
+    (_LEGACY_STOP, "max_insts"),
+    ("FIM_EXIT_CAUSE: thread 0: a thread reached the max instruction count\n", "max_insts"),
+    ("FIM_EXIT_CAUSE: fim_exit\r\n", "fim_exit"),
+    ("FIM_EXIT_CAUSE:   uart_lines  \n", "uart_lines"),
+    (_QUOTE + _EXIT, None),
+    (" " + _EXIT, None),
+    ("fim_exit_cause: fim_exit\n", None),
+    (_QUOTE + "\x0c" + _EXIT, None),
+    (_QUOTE + " " + _EXIT, None),
+    (_QUOTE + _BUDGET_STOP + _EXIT, "fim_exit"),
+    (_QUOTE + _EXIT + _BUDGET_STOP, "max_insts"),
+    # A marker with nothing after it is skipped, as before.
+    ("FIM_EXIT_CAUSE:\n" + _EXIT, "fim_exit"),
+    # Two records: the first is the cause (the established reading); the
+    # cutoff flag stays unconfirmed for them (conflicting-stops above).
+    (_BUDGET_STOP + _TICK_STOP, "max_insts"),
+    ("", None),
+    (None, None),
+])
+def test_the_exit_cause_is_the_first_structured_record(text, cause):
+    assert GEM5Controller.explicit_exit_cause(text) == cause
+
+
+def test_the_instruction_cutoff_reads_records_without_a_run():
+    cutoff = GEM5Controller._instruction_cutoff
+    assert cutoff(_BUDGET_STOP + _TOTAL, 3000)
+    assert cutoff(_LEGACY_STOP + _TOTAL, 3000)
+    assert not cutoff(_BUDGET_STOP + _TOTAL, 2999)
+    # A count above the budget is unconfirmed, never rounded down to it.
+    assert not cutoff(_BUDGET_STOP + "FIM_TOTAL_INSTRUCTIONS: 3001\n", 3000)
+    assert not cutoff(_BUDGET_STOP + _TOTAL, 0)
+    assert not cutoff(_BUDGET_STOP + _TOTAL, -3000)
+    assert not cutoff("", 3000)
+    assert not cutoff(None, 3000)
+    assert not cutoff(_TOTAL, 3000)
+    assert not cutoff(_BUDGET_STOP, 3000)
+    assert not cutoff("previous run reported " + _BUDGET_STOP + _TOTAL, 3000)
+    assert not cutoff(_BUDGET_STOP + "FIM_TOTAL_INSTRUCTIONS: 3000 3000\n", 3000)
+    assert not cutoff(_BUDGET_STOP + "FIM_TOTAL_INSTRUCTIONS: +3000\n", 3000)
+    assert not cutoff(_BUDGET_STOP + "FIM_TOTAL_INSTRUCTIONS: 03000\n", 3000)
+    assert not cutoff(_BUDGET_STOP + "FIM_TOTAL_INSTRUCTIONS: \u0663000\n", 3000)
+    assert not cutoff("FIM_EXIT_CAUSE: max_insts\x00\n" + _TOTAL, 3000)
 
 
 def test_a_tick_limit_is_a_hang_too(tmp_path):
@@ -181,9 +445,10 @@ def test_a_uart_line_limit_before_fim_exit_is_a_hang(tmp_path):
 
 def test_a_timeout_before_the_fault_landed_is_an_infrastructure_failure(tmp_path):
     from fim.analysis.classifier import OutcomeClassifier
-    run = _run(tmp_path, "FIM_EXIT_CAUSE: max_insts\n", dump={}, report=False,
+    run = _run(tmp_path, "FIM_EXIT_CAUSE: max_insts\nFIM_TOTAL_INSTRUCTIONS: 3000\n",
+               dump={}, report=False,
                hang_max_insts=3000)
-    assert not run.timed_out
+    assert not run.timed_out and not run.hang_cutoff
     assert run.error_message.startswith("infrastructure failure")
     outcome = OutcomeClassifier(golden_output="").classify(
         output="", timed_out=run.timed_out, crashed=run.crashed,
@@ -365,7 +630,7 @@ def _run_fatal(tmp_path, platform, report=True, stderr=_ERROR_RESPONSE,
 
 def test_an_error_response_on_the_d1_board_is_a_hang(tmp_path):
     run = _run_fatal(tmp_path, "d1")
-    assert run.timed_out and not run.crashed
+    assert run.timed_out and not run.crashed and not run.hang_cutoff
     assert run.error_message is None
 
 
@@ -483,7 +748,7 @@ def test_a_failed_single_run_golden_is_refused_although_it_left_stats(tmp_path):
 
 def _campaign(tmp_path, monkeypatch, workers, extra=None, gem5_args=("--stop-at-fim-exit",),
               cause="fim_exit", a0=0, report=True, uart="done\n", rc=0, dump=None,
-              console=""):
+              console="", platform="d1"):
     """Set up and run a two-injection D1 campaign; gem5 is replaced by the
     files the scripts write (cause None: no FIM_EXIT_CAUSE line; dump: the
     state dump's fields, else only fim_exit_a0). Returns (rows, the gem5
@@ -508,7 +773,7 @@ def _campaign(tmp_path, monkeypatch, workers, extra=None, gem5_args=("--stop-at-
         "gem5_binary": str(tmp_path / "gem5.opt"),
         "inject_config": str(tmp_path / "fim_inject_d1.py"),
         "golden_config": str(tmp_path / "fim_golden_d1.py"),
-        "gem5_args": list(gem5_args), "gem5_platform": "d1", **(extra or {}),
+        "gem5_args": list(gem5_args), "gem5_platform": platform, **(extra or {}),
     }
     (tmp_path / "campaign.yaml").write_text(yaml.safe_dump(config))
     monkeypatch.setenv("HFIM_INDEX_URL", "off")
@@ -572,6 +837,110 @@ def test_a_uart_only_campaign_detects_fim_exit_one(tmp_path, monkeypatch):
         rows, _ = _campaign(run_dir, monkeypatch, workers, a0=1)
         OutcomeClassifier(golden_output="done\n").classify_batch(rows)
         assert [r.outcome for r in rows] == ["detected", "detected"], workers
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+@pytest.mark.parametrize("cause,cutoff", [
+    ("max_insts", True), ("max_ticks", False), ("max_uart_lines", False), ("fim_exit", False),
+])
+def test_only_the_instruction_stop_marks_the_csv_row(tmp_path, monkeypatch, workers, cause, cutoff):
+    rows, _ = _campaign(tmp_path, monkeypatch, workers, extra={"hang_icount_factor": 3.0},
+                        cause=cause, console="FIM_TOTAL_INSTRUCTIONS: 3000\n")
+    assert len(rows) == 2
+    for row in rows:
+        assert row.to_dict()["hang_cutoff"] is cutoff
+        assert row.timed_out is (cause != "fim_exit")
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+@pytest.mark.parametrize("cause,console,cutoff", [
+    ("max_insts", "FIM_TOTAL_INSTRUCTIONS: 3000\n", True),
+    ("a thread reached the max instruction count", "FIM_TOTAL_INSTRUCTIONS: 3000\n", True),
+    ("max_insts", "kestrel: core idle, stopping\nFIM_TOTAL_INSTRUCTIONS: 1874\n", False),
+    ("max_insts", "", False),
+    ("max_ticks", "FIM_TOTAL_INSTRUCTIONS: 3000\n", False),
+    ("fim_exit", "FIM_TOTAL_INSTRUCTIONS: 3000\n", False),
+])
+def test_a_forks_csv_row_marks_only_a_proven_instruction_stop(
+        tmp_path, monkeypatch, workers, cause, console, cutoff):
+    rows, launches = _campaign(tmp_path, monkeypatch, workers,
+                               extra={"hang_icount_factor": 3.0}, cause=cause,
+                               console=console, platform=_FORK_PLATFORM)
+    assert len(rows) == 2 and all("--max-insts=3000" in a for a in launches)
+    for row in rows:
+        assert row.to_dict()["hang_cutoff"] is cutoff
+        assert row.timed_out is (cause != "fim_exit")
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+@pytest.mark.parametrize("cause,console,cutoff", [
+    # A wrapper quotes an earlier record before the run's own stop.
+    ("max_ticks", "previous run reported FIM_EXIT_CAUSE: max_insts\n"
+     "FIM_TOTAL_INSTRUCTIONS: 3000\n", False),
+    ("max_insts", "previous run reported FIM_EXIT_CAUSE: max_ticks\n"
+     "FIM_TOTAL_INSTRUCTIONS: 3000\n", True),
+    ("max_ticks", "previous run reported FIM_EXIT_CAUSE: a thread reached the max "
+     "instruction count\nFIM_TOTAL_INSTRUCTIONS: 3000\n", False),
+    # A second cause record makes the stop ambiguous.
+    ("max_ticks", "FIM_EXIT_CAUSE: max_insts\nFIM_TOTAL_INSTRUCTIONS: 3000\n", False),
+    ("max_insts", "FIM_EXIT_CAUSE: max_insts\nFIM_TOTAL_INSTRUCTIONS: 3000\n", False),
+])
+def test_a_csv_row_reads_only_the_structured_exit_record(
+        tmp_path, monkeypatch, workers, cause, console, cutoff):
+    rows, launches = _campaign(tmp_path, monkeypatch, workers,
+                               extra={"hang_icount_factor": 3.0}, cause=cause,
+                               console=console, platform=_FORK_PLATFORM)
+    assert len(rows) == 2 and all("--max-insts=3000" in a for a in launches)
+    for row in rows:
+        assert row.to_dict()["hang_cutoff"] is cutoff
+        assert row.timed_out is True
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+@pytest.mark.parametrize("cause,console,dump,outcome,timed_out,cutoff", [
+    # A quoted fim_exit before the run's own instruction stop: a timeout.
+    ("max_insts", "previous run reported FIM_EXIT_CAUSE: fim_exit\n"
+     "FIM_TOTAL_INSTRUCTIONS: 3000\n", {"fim_exit_a0": None}, "timeout", True, True),
+    ("a thread reached the max instruction count",
+     "previous run reported FIM_EXIT_CAUSE: fim_exit\nFIM_TOTAL_INSTRUCTIONS: 3000\n",
+     {"fim_exit_a0": None}, "timeout", True, True),
+    ("max_insts", "previous run reported FIM_EXIT_CAUSE: fim_exit\n"
+     "FIM_TOTAL_INSTRUCTIONS: 3001\n", {"fim_exit_a0": None}, "timeout", True, False),
+    # A quoted stop before the run's own fim_exit(1): the image's verdict.
+    ("fim_exit", "previous run reported FIM_EXIT_CAUSE: max_insts\n"
+     "FIM_TOTAL_INSTRUCTIONS: 3000\n", {"fim_exit_icount": 900, "fim_exit_a0": 1},
+     "detected", False, False),
+    ("fim_exit", "previous run reported FIM_EXIT_CAUSE: a thread reached the max "
+     "instruction count\n", {"fim_exit_icount": 900, "fim_exit_a0": 1}, "detected", False,
+     False),
+])
+def test_a_quoted_record_leaves_the_csv_and_its_counts(
+        tmp_path, monkeypatch, workers, cause, console, dump, outcome, timed_out, cutoff):
+    """injections.csv as the campaign runner writes it, and the outcome
+    counts a sampling rule reads, follow the run's own record."""
+    import csv
+    from fim.analysis.classifier import OutcomeClassifier
+    from fim.analysis.sampling import outcome_counts
+    from fim.scripts.run_campaign import CampaignRunner
+
+    rows, launches = _campaign(tmp_path, monkeypatch, workers,
+                               extra={"hang_icount_factor": 3.0}, cause=cause,
+                               console=console, dump=dump, platform=_FORK_PLATFORM)
+    assert len(rows) == 2 and all("--max-insts=3000" in a for a in launches)
+    classifier = OutcomeClassifier(golden_output="done\n")
+    classifier.classify_batch(rows)
+    runner = CampaignRunner(str(tmp_path / "campaign.yaml"))
+    runner.campaign_id, runner.classifier = "quoted", classifier
+    runner.output_dir = str(tmp_path / "csv")
+    (tmp_path / "csv").mkdir()
+    runner._save_results(rows)
+    with (tmp_path / "csv" / "injections.csv").open(newline="") as fh:
+        written = list(csv.DictReader(fh))
+    assert [r["outcome"] for r in written] == [outcome, outcome]
+    assert [r["hang_cutoff"] for r in written] == [str(cutoff)] * 2
+    assert [r["timed_out"] for r in written] == [str(timed_out)] * 2
+    counts, valid, excluded = outcome_counts(r["outcome"] for r in written)
+    assert counts[outcome] == 2 and valid == 2 and excluded == 0
 
 
 def test_a_max_insts_in_gem5_args_cannot_lift_the_budget(tmp_path, monkeypatch):

@@ -74,12 +74,41 @@ One row per injection, sorted by `injection_id`. The header is the union of ever
 | `execution_time` | all | wall-clock seconds of the run |
 | `exit_code` | all | the program's exit code; empty when the run did not end (timeout, crash pattern) |
 | `timed_out` | all | `True` when the run was stopped by a time or instruction limit |
-| `hang_cutoff` | QEMU | `True` when the instruction limit (`hang_icount_factor`) stopped the run, `False` otherwise |
+| `hang_cutoff` | QEMU, gem5, OVP | `True` when the backend confirms the instruction limit (`hang_icount_factor`) stopped the run, `False` otherwise |
 | `stop_path` | QEMU | `pc_hit_counted` when the plugin counted the hits to a few before the drawn one, gdb the rest, and the plugin's record certified the stop (K hits inside the window, none past it, PC on the target); `pc_hit_at_k` when that stop was refused or missed and the same fault ran again with the plugin firing on K itself; `gdb_ignore_count` when the plugin refused the PC-hit stop and the same fault reached its hit on gdb's count of the hits; empty (and the column pruned) otherwise |
 | `sdc_details` | classifier | for `sdc`: which observable differed, for example `result[6]: expected 8, got 24` |
 | `state_match` | classifier | `True` when the observables equal the golden run, `False` when not, empty when no state was compared |
 
 `hit_instance`, `actual_pc` and `hang_cutoff` are outside the always-kept set but carry a value in every QEMU row, so they appear in every QEMU campaign.
+
+On gem5, a timeout sets `hang_cutoff` only when the simulator reports
+`max_insts` and exactly one committed-instruction total equal to the
+positive budget. HFIM also recognizes gem5's original wording for the
+instruction limit. HFIM reads only lines that begin with a record's
+marker, both for this flag and for how the run ended. A marker quoted
+inside another line is ignored, so a wrapper message that quotes an
+earlier run's `fim_exit` or `max_insts` neither ends nor times out the
+run. The flag requires exactly one exit cause record. A repeated or
+conflicting cause record leaves the flag false. A full-system script can
+report `max_insts` for a stall before the budget is reached. The smaller
+total keeps `hang_cutoff` false. A total above the budget also leaves the
+flag false and the stop unconfirmed. Some CPU models can commit more than
+one instruction in a cycle and pass the budget before they stop. Both
+stops are `timeout` outcomes.
+
+Simulator packages and forks should write these records to simulator
+stdout. For a run stopped at a budget of 3,000 instructions, write
+
+```text
+FIM_EXIT_CAUSE: max_insts
+FIM_TOTAL_INSTRUCTIONS: 3000
+```
+
+Start each record at the beginning of its line. Use the same counter and
+starting point as `--max-insts`. Print the exact count in decimal without
+padding. A missing, repeated or malformed total leaves the flag false.
+Board diagnostics, guest output and rounded statistics do not supply the
+count.
 
 ### Present when filled
 
