@@ -21,7 +21,7 @@ class _Conn:
         self._events = events
 
     def api(self):
-        return SimpleNamespace(events=lambda sid, cursor: iter(self._events))
+        return SimpleNamespace(events=lambda sid, cursor, **_kw: iter(self._events))
 
     def close(self):
         pass

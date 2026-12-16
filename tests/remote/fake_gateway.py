@@ -64,6 +64,7 @@ class FakeGateway:
         self.drop_submit_answers = 0       # close the connection after acting
         self.drop_blob_after: Optional[int] = None
         self.break_stream_after: List[int] = []   # per attach attempt: events before a break
+        self.keepalive = False             # one keep-alive at the start of every attach
         self.lock = threading.RLock()
         self.requests: List[Dict[str, Any]] = []
         self.blobs: Dict[str, bytes] = {}
@@ -432,6 +433,8 @@ def _handler(gw: FakeGateway):
             self.send_header("Cache-Control", "no-cache")
             self.end_headers()
             self.wfile.write(b": hello\n\n")
+            if gw.keepalive:
+                self.wfile.write(b": keep-alive\n\n")
             sent = 0
             for e in events:
                 if e["id"] <= after:
