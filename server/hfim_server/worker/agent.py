@@ -36,6 +36,7 @@ server. Production builds the client from FIM_REDIS_URL.
 decode_responses=False is assumed (bytes keys/values) to match the
 appendix-D sketch and real redis-py defaults; we decode explicitly.
 """
+import contextlib
 import json
 import logging
 import os
@@ -45,7 +46,7 @@ import sys
 import tempfile
 import threading
 import time
-from typing import Callable, Optional
+from typing import Callable, Iterator, Optional
 
 log = logging.getLogger("hfim_server.worker.agent")
 
@@ -77,6 +78,10 @@ def _env_int(name: str, default: int) -> int:
         return int(os.environ.get(name, "") or default)
     except ValueError:
         return default
+
+
+class HeartbeatUnavailable(Exception):
+    """The thread that renews a delivery could not be started."""
 
 
 # A pending entry idle longer than this is presumed abandoned by a dead
@@ -529,42 +534,60 @@ class WorkerAgent:
         return processed
 
     def _drain_own_pending(self) -> int:
-        """Re-run entries delivered to this consumer name but never acked."""
-        try:
-            msgs = self.r.xreadgroup(
-                GROUP, self.consumer, {JOBS_STREAM: "0"}, count=100)
-        except Exception:  # noqa: BLE001
-            log.exception("reading own pending entries failed")
-            return 0
+        """Re-run entries delivered to this consumer name but never acked.
+
+        One entry at a time, read just before it runs: only the running
+        entry is heartbeated, so a batch read up front would hold stale
+        copies of the others. A peer may reclaim one of them while an
+        earlier one runs; re-reading finds it gone and never runs it a
+        second time."""
         n = 0
-        for _stream, entries in msgs or []:
-            for msg_id, fields in entries:
-                if not fields:
-                    # Entry was trimmed/deleted; nothing to run.
-                    self.r.xack(JOBS_STREAM, GROUP, msg_id)
-                    continue
-                self._process(msg_id, fields, redelivered=True)
-                n += 1
-        return n
+        last = "0"
+        while True:
+            try:
+                msgs = self.r.xreadgroup(
+                    GROUP, self.consumer, {JOBS_STREAM: last}, count=1)
+            except Exception:  # noqa: BLE001
+                log.exception("reading own pending entries failed")
+                return n
+            entries = [e for _stream, es in msgs or [] for e in es]
+            if not entries:
+                return n
+            msg_id, fields = entries[0]
+            # The next read starts after this entry, so one left pending
+            # (its outcome could not be recorded) is not taken again here.
+            last = msg_id
+            if not fields:
+                # Entry was trimmed/deleted; nothing to run.
+                self.r.xack(JOBS_STREAM, GROUP, msg_id)
+                continue
+            self._process(msg_id, fields, redelivered=True)
+            n += 1
 
     def reclaim_abandoned(self, limit: int = 100) -> int:
         """XAUTOCLAIM entries idle longer than reclaim_idle_ms, one at a time,
         and run them here. Claiming one at a time means we never sit on a
-        claimed-but-not-started backlog that could itself go idle."""
+        claimed-but-not-started backlog that could itself go idle.
+
+        One pass walks the whole pending list: each XAUTOCLAIM examines at
+        most COUNT x 10 entries and returns the cursor to continue from, so
+        an empty page is not the end. The pass stops when the cursor wraps
+        to 0-0 or after `limit` reclaimed entries. Restarting at 0-0 would
+        never get past ten live, renewed entries."""
         n = 0
-        for _ in range(limit):
+        cursor = "0-0"
+        while n < limit:
             try:
                 res = self.r.xautoclaim(
                     JOBS_STREAM, GROUP, self.consumer,
-                    min_idle_time=self.reclaim_idle_ms, start_id="0-0",
+                    min_idle_time=self.reclaim_idle_ms, start_id=cursor,
                     count=1,
                 )
             except Exception:  # noqa: BLE001
                 log.exception("XAUTOCLAIM failed")
                 return n
+            cursor = _b(res[0]) if res else "0-0"
             entries = res[1] if res and len(res) > 1 else []
-            if not entries:
-                return n
             for msg_id, fields in entries:
                 if not fields:
                     self.r.xack(JOBS_STREAM, GROUP, msg_id)
@@ -572,7 +595,48 @@ class WorkerAgent:
                 log.warning("reclaimed abandoned job %s", _b(msg_id))
                 self._process(msg_id, fields, redelivered=True)
                 n += 1
+            if cursor == "0-0":
+                return n
         return n
+
+    @contextlib.contextmanager
+    def heartbeat(self, msg_id) -> Iterator[None]:
+        """Renew this consumer's delivery of msg_id every _HEARTBEAT_S for
+        as long as the block runs, so a long but healthy job is never
+        XAUTOCLAIMed as abandoned. The renewal stops with the block, and with
+        the process if the worker dies, so a stopped owner's entry goes idle
+        and is reclaimed.
+
+        When the OS refuses the thread, this raises HeartbeatUnavailable
+        before the block starts: an unrenewed Job would be reclaimed by a
+        peer while it still runs, and both would run it. The caller leaves
+        the delivery pending and unacknowledged. It runs again, once and
+        with renewal, after it has been idle FIM_RECLAIM_IDLE_MS, through
+        the reclaim pass of any worker (this one included), or earlier if
+        this worker restarts and drains its own pending entries. Each
+        worker reads past it, so later entries are not held up."""
+        stop = threading.Event()
+
+        def beat() -> None:
+            while not stop.wait(max(0.01, float(_HEARTBEAT_S))):
+                try:
+                    # JUSTID: resets the idle time without bumping the
+                    # delivery count.
+                    self.r.xclaim(JOBS_STREAM, GROUP, self.consumer,
+                                  min_idle_time=0, message_ids=[msg_id],
+                                  justid=True)
+                except Exception:  # noqa: BLE001
+                    pass
+        t = threading.Thread(target=beat, daemon=True)
+        try:
+            t.start()
+        except RuntimeError as exc:
+            raise HeartbeatUnavailable(str(exc)) from exc
+        try:
+            yield
+        finally:
+            stop.set()
+            t.join(timeout=5)
 
     def _times_delivered(self, msg_id) -> Optional[int]:
         try:
