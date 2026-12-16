@@ -34,6 +34,9 @@ from hfim_server import tokens
 HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te",
        "trailers", "transfer-encoding", "upgrade", "host", "content-length"}
 STRIP = {"authorization", "x-hfim-member", "x-hfim-entry"}
+# As in the Gateway (hfim_server.api), much longer than the 5 s a client keeps
+# an idle connection, but shorter than there: anyone can connect to this port.
+IDLE_CONNECTION_S = 75
 
 
 def _flag(name: str, default: bool) -> bool:
@@ -187,7 +190,7 @@ def main() -> int:
     if cert and key and os.path.isfile(cert) and os.path.isfile(key):
         tls = {"ssl_certfile": cert, "ssl_keyfile": key}
     uvicorn.run(make_app(policy), host=host, port=int(number), log_level="info",
-                lifespan="on", **tls)
+                lifespan="on", timeout_keep_alive=IDLE_CONNECTION_S, **tls)
     return 0
 
 
