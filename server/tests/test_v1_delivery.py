@@ -12,7 +12,6 @@ a real server. (Reproducers from the PR 22 reviews.)"""
 import json
 import os
 import sqlite3
-import sys
 import threading
 import time
 import uuid
@@ -25,7 +24,6 @@ pytest.importorskip("fastapi")
 from test_v1_api import FILES, _body, _snapshot, gw  # noqa: E402,F401
 
 from hfim_server.v1 import jobs  # noqa: E402
-from hfim_server.v1.jobs import run_streamed as PRODUCTION_RUN_STREAMED  # noqa: E402
 from hfim_server.worker import agent  # noqa: E402
 
 REPORT = json.dumps({"ok": True, "injections": 0, "harts": 1, "keys": {"build": "b1"}})
@@ -80,31 +78,98 @@ def scanning(client):
     return xautoclaim
 
 
-def test_a_heartbeat_that_cannot_start_does_not_lose_the_job(gw, monkeypatch):
-    """When the OS refuses the heartbeat thread (`can't start new thread`),
-    the Job still runs, without renewal, and its Submission ends."""
-    sid, = _builds(gw, 1)
-    def run_report(argv, env, cwd, on_line, cancelled):
-        return PRODUCTION_RUN_STREAMED([sys.executable, "-c", f"print({REPORT!r})"], env, cwd,
-                          on_line, cancelled)
-    monkeypatch.setattr(jobs, "run_streamed", run_report)
-    start = threading._start_new_thread
+def _refuse_heartbeats(monkeypatch, times=1):
+    """Make Thread.start raise as the OS does (`can't start new thread`)
+    for the next `times` heartbeat threads only. Returns the refusal list."""
+    start = threading.Thread.start
     refused = []
 
-    def refuse_first(*a, **k):
-        if not refused:
-            refused.append(True)
+    def refusing(self):
+        target = getattr(self, "_target", None)
+        if (len(refused) < times
+                and "heartbeat" in getattr(target, "__qualname__", "")):
+            refused.append(self)
             raise RuntimeError("can't start new thread")
-        return start(*a, **k)
-    with monkeypatch.context() as m:
-        m.setattr(threading, "_start_new_thread", refuse_first)
-        try:
-            gw.worker(0).run_once(block_ms=10)
-        except RuntimeError:
-            pass
-    assert refused
-    gw.worker(0).run_once(block_ms=10)          # a restart retries a pending one
+        return start(self)
+    monkeypatch.setattr(threading.Thread, "start", refusing)
+    return refused
+
+
+def _pending(g):
+    return g.r.xpending_range(agent.JOBS_STREAM, agent.GROUP, "-", "+", 10)
+
+
+def test_a_heartbeat_that_cannot_start_leaves_the_job_pending(gw, monkeypatch):
+    """When the OS refuses the heartbeat thread, the Job does not run,
+    nothing is recorded as failed and its delivery stays pending. The
+    worker goes on to the next entry and does not take the refused one
+    again; a later attempt (here a restart) runs it once and acknowledges
+    it."""
+    first, second = _builds(gw, 2)
+    calls = []
+
+    def build(argv, env, cwd, on_line, cancelled):
+        calls.append(Path(cwd).name)
+        return 0, REPORT
+    monkeypatch.setattr(jobs, "run_streamed", build)
+    refused = _refuse_heartbeats(monkeypatch)
+    w = gw.worker(0)
+    w.run_once(block_ms=10)
+    assert len(refused) == 1
+    assert calls == []
+    assert _state(gw, first) == "staged"
+    rows = _pending(gw)
+    assert len(rows) == 1 and rows[0]["consumer"] == w.consumer.encode()
+    refused_id = rows[0]["message_id"]
+
+    w.run_once(block_ms=10)                     # the next entry is not held up
+    assert calls == [second]
+    assert _state(gw, second) == "succeeded"
+    assert w.run_once(block_ms=10) == 0         # and the refused one is not retaken
+    assert calls == [second]
+    assert [r["message_id"] for r in _pending(gw)] == [refused_id]
+
+    gw.worker(0).run_once(block_ms=10)          # a restart drains its own pending entry
+    assert calls == [second, first]
+    assert _state(gw, first) == "succeeded"
+    assert _pending(gw) == []
+
+
+def test_one_refused_heartbeat_gives_one_preparation(gw, monkeypatch):
+    """The reviewers' case: one refused heartbeat start, then a peer with a
+    short reclaim limit. The owner leaves the Job pending, the peer
+    reclaims it and prepares it with renewal, and a second reclaim pass
+    during that Preparation takes nothing: exactly one Preparation."""
+    sid, = _builds(gw, 1)
+    monkeypatch.setattr(agent, "_HEARTBEAT_S", 0.1)
+    owner, peer, other = gw.worker(0), gw.worker(1), gw.worker(2)
+    peer.reclaim_idle_ms = other.reclaim_idle_ms = 300
+    calls, second = [], threading.Event()
+
+    def build(*a):
+        calls.append(threading.current_thread().name)
+        if len(calls) == 1:
+            second.wait(1.5)        # long enough for a duplicate to start
+        else:
+            second.set()
+        return 0, REPORT
+    monkeypatch.setattr(jobs, "run_streamed", build)
+    refused = _refuse_heartbeats(monkeypatch)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        a = pool.submit(owner.run_once, block_ms=10)
+        _wait_for(lambda: bool(refused))
+        time.sleep(0.6)
+        b = pool.submit(peer.reclaim_abandoned, limit=1)
+        _wait_for(lambda: bool(calls))
+        time.sleep(0.6)
+        c = pool.submit(other.reclaim_abandoned, limit=1)
+        a.result(timeout=20)
+        b.result(timeout=20)
+        c.result(timeout=20)
+    assert len(refused) == 1
+    assert len(calls) == 1, calls
     assert _state(gw, sid) == "succeeded"
+    assert _pending(gw) == []
 
 
 def test_reclaim_follows_the_scan_cursor(gw, monkeypatch):

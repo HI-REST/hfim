@@ -80,6 +80,10 @@ def _env_int(name: str, default: int) -> int:
         return default
 
 
+class HeartbeatUnavailable(Exception):
+    """The thread that renews a delivery could not be started."""
+
+
 # A pending entry idle longer than this is presumed abandoned by a dead
 # consumer and is XAUTOCLAIMed by a live one. Running jobs heartbeat their
 # entry every _HEARTBEAT_S, so this only has to comfortably exceed the
@@ -601,9 +605,16 @@ class WorkerAgent:
         as long as the block runs, so a long but healthy job is never
         XAUTOCLAIMed as abandoned. The renewal stops with the block, and with
         the process if the worker dies, so a stopped owner's entry goes idle
-        and is reclaimed. When the OS refuses the thread, the block runs
-        without renewal, as a worker without a heartbeat did: the Job is
-        never acknowledged unrun."""
+        and is reclaimed.
+
+        When the OS refuses the thread, this raises HeartbeatUnavailable
+        before the block starts: an unrenewed Job would be reclaimed by a
+        peer while it still runs, and both would run it. The caller leaves
+        the delivery pending and unacknowledged. It runs again, once and
+        with renewal, after it has been idle FIM_RECLAIM_IDLE_MS, through
+        the reclaim pass of any worker (this one included), or earlier if
+        this worker restarts and drains its own pending entries. Each
+        worker reads past it, so later entries are not held up."""
         stop = threading.Event()
 
         def beat() -> None:
@@ -616,19 +627,16 @@ class WorkerAgent:
                                   justid=True)
                 except Exception:  # noqa: BLE001
                     pass
-        t: Optional[threading.Thread] = threading.Thread(target=beat, daemon=True)
+        t = threading.Thread(target=beat, daemon=True)
         try:
             t.start()
         except RuntimeError as exc:
-            log.warning("no heartbeat for %s (%s); it runs without renewing "
-                        "its delivery", _b(msg_id), exc)
-            t = None
+            raise HeartbeatUnavailable(str(exc)) from exc
         try:
             yield
         finally:
             stop.set()
-            if t is not None:
-                t.join(timeout=5)
+            t.join(timeout=5)
 
     def _times_delivered(self, msg_id) -> Optional[int]:
         try:

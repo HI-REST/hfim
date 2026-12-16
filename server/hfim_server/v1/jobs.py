@@ -209,18 +209,26 @@ def run_streamed(argv: List[str], env: Dict[str, str], cwd: Path,
 # -- the Jobs ----------------------------------------------------------------------------
 
 def process(agent, msg_id, job: Dict, redelivered: bool = False) -> None:
-    from hfim_server.worker.agent import GROUP, JOBS_STREAM  # noqa: PLC0415
+    from hfim_server.worker.agent import (  # noqa: PLC0415
+        GROUP, JOBS_STREAM, HeartbeatUnavailable)
     # The delivery is renewed for the whole handler, from the Ledger open
     # through Preparation, the run and the fan-in, so no other worker
     # reclaims a Job that is still alive and runs it a second time.
-    with agent.heartbeat(msg_id):
-        # Opened before the acknowledging block: a worker that cannot open
-        # the Ledger has recorded nothing, so the delivery stays pending.
-        ledger, store = V1Ledger.from_env(), Store()
-        try:
-            _process(agent, ledger, store, job, redelivered)
-        finally:
-            agent.r.xack(JOBS_STREAM, GROUP, msg_id)
+    try:
+        with agent.heartbeat(msg_id):
+            # Opened before the acknowledging block: a worker that cannot
+            # open the Ledger has recorded nothing, so the delivery stays
+            # pending.
+            ledger, store = V1Ledger.from_env(), Store()
+            try:
+                _process(agent, ledger, store, job, redelivered)
+            finally:
+                agent.r.xack(JOBS_STREAM, GROUP, msg_id)
+    except HeartbeatUnavailable as exc:
+        # Nothing ran and nothing is recorded; the delivery stays pending
+        # and is reclaimed later (see WorkerAgent.heartbeat).
+        log.warning("no heartbeat for job %s (%s); it is left pending, not run",
+                    msg_id.decode() if isinstance(msg_id, bytes) else msg_id, exc)
 
 
 def _process(agent, ledger: V1Ledger, store: Store, job: Dict, redelivered: bool) -> None:
