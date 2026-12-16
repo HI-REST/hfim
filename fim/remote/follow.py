@@ -13,7 +13,9 @@ Events (server-sent, each with an increasing `id`):
 On a broken stream the Transport is closed and opened again, the
 Credential asked again, and the stream resumed with Last-Event-ID, with a
 growing wait (1 s, 2 s, 4 s, up to 30 s) for 10 minutes by default. Then
-the command stops with 75 and prints the attach command. Ctrl-C ends the
+the command stops with 75 and prints the attach command. An event or a
+keep-alive of the Server ends the 10 minutes: a long run that prints
+nothing is not a lost route. Ctrl-C ends the
 Attach and never cancels.
 """
 import time
@@ -23,7 +25,7 @@ from typing import Any, Callable, Dict, Optional
 import httpx
 
 from .access import CredentialError, RouteError
-from .api import ApiError, Event, Unauthorized
+from .api import KEEPALIVE, ApiError, Event, Unauthorized
 
 EXIT_LOST = 75
 EXIT_INTERRUPTED = 130
@@ -89,7 +91,7 @@ class Follower:
                 api = self.conn.api()
                 if lost_at is not None:
                     self.out(f"{sid}: attached again after event {sub.cursor}")
-                for ev in api.events(sid, sub.cursor):
+                for ev in api.events(sid, sub.cursor, keepalives=True):
                     # An event at or before the cursor was seen already;
                     # the end is the exception: a Server answers an attach
                     # after the end with that end again.
@@ -98,6 +100,8 @@ class Follower:
                         continue
                     if lost_at is not None:
                         lost_at, delay = None, 1.0
+                    if ev.event == KEEPALIVE:
+                        continue
                     self._print(ev)
                     if ev.id is not None:
                         sub.cursor = ev.id

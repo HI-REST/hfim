@@ -24,6 +24,8 @@ _UNIX = "http+unix://"
 # The Server sends a keep-alive comment on an event stream at least every
 # 15 s; a stream silent for longer than this is a lost route.
 EVENT_READ_TIMEOUT = 90.0
+# The comment the Server sends on a quiet event stream (every 15 s).
+KEEPALIVE = "keep-alive"
 
 Headers = Union[Dict[str, str], Callable[[bool], Dict[str, str]]]
 
@@ -150,9 +152,12 @@ class ApiClient:
     def cancel(self, sid: str) -> Dict[str, Any]:
         return self._json("POST", f"/v1/submissions/{quote(sid, safe='')}/cancel")
 
-    def events(self, sid: str, last_event_id: Optional[int] = None) -> Iterator[Event]:
+    def events(self, sid: str, last_event_id: Optional[int] = None, *,
+               keepalives: bool = False) -> Iterator[Event]:
         """Server-sent events after `last_event_id`. Ends when the Server
-        closes the stream; a broken route raises httpx.TransportError."""
+        closes the stream; a broken route raises httpx.TransportError.
+        With `keepalives`, each keep-alive of the Server is also yielded, as
+        Event(None, KEEPALIVE, None)."""
         headers = {"Accept": "text/event-stream"}
         if last_event_id is not None:
             headers["Last-Event-ID"] = str(last_event_id)
@@ -167,7 +172,7 @@ class ApiClient:
                 if resp.status_code != 200:
                     resp.read()
                     raise _error(resp)
-                yield from _parse_sse(resp.iter_lines())
+                yield from _parse_sse(resp.iter_lines(), keepalives)
                 return
 
     def campaign_manifest(self, sid: str, cid: str) -> Dict[str, Any]:
@@ -216,7 +221,7 @@ class ApiClient:
         return self._json("PUT", "/v1/notify", json=body)
 
 
-def _parse_sse(lines: Iterator[str]) -> Iterator[Event]:
+def _parse_sse(lines: Iterator[str], keepalives: bool = False) -> Iterator[Event]:
     eid: Optional[int] = None
     name, data = "message", []
     for line in lines:
@@ -231,6 +236,9 @@ def _parse_sse(lines: Iterator[str]) -> Iterator[Event]:
             eid, name, data = None, "message", []
             continue
         if line.startswith(":"):
+            # A keep-alive carries nothing, but it proves that the route works.
+            if keepalives and line[1:].strip() == KEEPALIVE:
+                yield Event(None, KEEPALIVE, None)
             continue
         field_, _, value = line.partition(":")
         value = value[1:] if value.startswith(" ") else value

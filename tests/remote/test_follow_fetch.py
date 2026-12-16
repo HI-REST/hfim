@@ -4,6 +4,8 @@
 """Attach and Fetch on the Local Machine, and the Follower's reconnect and give-up rules."""
 import os
 
+import pytest
+
 from fim.remote.fetch import Fetcher
 from fim.remote.journal import FileJournal
 
@@ -170,3 +172,41 @@ def test_follower_gives_up_with_75(gateway, member, tmp_path, monkeypatch):
     assert clock["t"] >= 60
     waits = [r for r in gateway.requests if r["path"].endswith("/events")]
     assert 3 <= len(waits) <= 10            # 1, 2, 4, 8, 16, 30 s ... not a tight loop
+
+
+@pytest.mark.parametrize("keepalive, rc", [(True, 0), (False, 75)])
+def test_a_keepalive_ends_the_lost_time(gateway, member, tmp_path, monkeypatch, keepalive, rc):
+    """A long run prints nothing between two short drops more than the budget
+    apart. The route worked in between, and its keep-alives say so."""
+    clock = {"t": 0.0}
+
+    def sleep(_s):
+        clock["t"] += 40
+
+    gateway.break_stream_after = [1, 0, 0, 0, 0]
+    gateway.keepalive = keepalive
+    out = []
+    run = submit_once(gateway, member, adapter_entry("direct", gateway, member),
+                      tmp_path / "k", monkeypatch, out=out,
+                      follower_kw={"sleep": sleep, "monotonic": lambda: clock["t"],
+                                   "budget": 60})
+    assert run["rc"] == rc, out
+    assert any("no route for 60 s" in line for line in out) == (rc == 75)
+    assert not any("keep-alive" in line for line in out)
+
+
+def test_events_yield_keepalives_only_when_asked(gateway, member, tmp_path, monkeypatch):
+    """ApiClient.events() keeps its contract: every event has an id unless
+    the caller asks for the keep-alives."""
+    from fim.remote.api import KEEPALIVE
+    from fim.remote.servers import load
+    from fim.remote.submit import Connection
+    run = _published(gateway, member, tmp_path, monkeypatch, name="e")
+    sid = FileJournal(run["repo"].root).list()[0].submission_id
+    gateway.keepalive = True
+    with Connection(load().get("lab")) as conn:
+        plain = list(conn.api().events(sid))
+        asked = list(conn.api().events(sid, keepalives=True))
+    assert plain and all(ev.id is not None for ev in plain)
+    assert [ev.event for ev in asked].count(KEEPALIVE) == 1
+    assert [ev for ev in asked if ev.event != KEEPALIVE] == plain

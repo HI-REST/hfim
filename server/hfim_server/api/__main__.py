@@ -21,6 +21,12 @@ import uvicorn
 from hfim_server.api.auth import PeerCheckingSocket, _peer_uid_from_socket, allowed_uids_from_env
 from hfim_server.api.server import app
 
+# Seconds a connection may stay idle. It must be much longer than the 5 s a
+# client keeps one. When both are equal, a request sent over a slow or stalled
+# link arrives on a connection the Gateway has just closed, and the client
+# reports a dropped route. The peer check limits who can hold a connection.
+IDLE_CONNECTION_S = 600
+
 
 def peer_protocol():
     """The HTTP protocol of uvicorn with the socket peer's uid as the ASGI
@@ -60,7 +66,8 @@ def bind_socket(sock_path: str) -> socket.socket:
 def main() -> None:
     sock_path = os.environ.get("FIM_SOCKET_PATH", "/run/fim/api.sock")
     sock = bind_socket(sock_path)
-    server = uvicorn.Server(uvicorn.Config(app, log_level="info", http=peer_protocol()))
+    server = uvicorn.Server(uvicorn.Config(app, log_level="info", http=peer_protocol(),
+                                           timeout_keep_alive=IDLE_CONNECTION_S))
     server.run(sockets=[sock])
 
 

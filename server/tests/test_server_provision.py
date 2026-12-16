@@ -117,6 +117,59 @@ def test_socket_mode_and_group(monkeypatch):
         sock.close()
 
 
+@pytest.mark.parametrize("program", ["gateway", "endpoint"])
+def test_a_connection_outlives_the_idle_time_of_a_client(monkeypatch, program):
+    """A client keeps an idle connection for 5 s. A request it sends just
+    before that, over a slow link, arrives later than 5 s after the last
+    answer and must still be served on the same connection."""
+    import http.client
+    import threading
+    import time
+
+    import uvicorn
+    if program == "gateway":
+        from hfim_server.api.__main__ import main
+        addr = os.path.join(_short_dir(), "api.sock")
+        monkeypatch.setenv("FIM_SOCKET_PATH", addr)
+        family = socket.AF_UNIX
+    else:
+        from hfim_server.endpoint import main
+        with socket.socket() as free:
+            free.bind(("127.0.0.1", 0))
+            addr = free.getsockname()
+        monkeypatch.setenv("FIM_ACCESS_PORT", "%s:%d" % addr)
+        family = socket.AF_INET
+    servers = []
+    init = uvicorn.Server.__init__
+
+    def keep(self, *a, **kw):
+        init(self, *a, **kw)
+        servers.append(self)
+    monkeypatch.setattr(uvicorn.Server, "__init__", keep)
+    t = threading.Thread(target=main, daemon=True)
+    t.start()
+    try:
+        end = time.monotonic() + 20
+        while not (servers and servers[0].started):
+            assert time.monotonic() < end and t.is_alive()
+            time.sleep(0.05)
+        with socket.socket(family, socket.SOCK_STREAM) as c:
+            c.settimeout(10)
+            c.connect(addr)
+            for pause in (6.5, 0):
+                c.sendall(b"GET /nothing-here HTTP/1.1\r\nHost: x\r\n\r\n")
+                # Read the whole answer: one recv() may return the headers only.
+                resp = http.client.HTTPResponse(c, method="GET")
+                resp.begin()
+                resp.read()
+                assert resp.status in (401, 404)
+                time.sleep(pause)
+    finally:
+        for s in servers:
+            s.should_exit = True
+        t.join(10)
+
+
 @pytest.mark.skipif(not hasattr(socket, "SO_PEERCRED"), reason="Linux peer credentials")
 def test_peer_check_refuses_another_uid(monkeypatch):
     from hfim_server.api.auth import PeerCheckingSocket, allowed_uids_from_env
