@@ -103,7 +103,7 @@ Every injection has a wall-clock limit, and a run that exceeds it is `timeout`. 
 | `hang_icount_factor` | unset | instruction limit, as a multiple of the golden run's instruction count |
 | `crash_patterns` | empty | console strings that end the run as `crash` |
 
-With `timeout: auto`, the limit is `max(timeout_floor, ceil(timeout_factor * golden_execution_time))`. A wall-clock limit depends on how loaded the host is, so the same injection can finish on an idle machine and time out on a busy one. The instruction limit does not depend on the host. Keep both: a run stalled waiting on a device executes no instructions, so only the wall-clock limit ends it. The `timed_out` column is `True` for either limit, and on QEMU the `hang_cutoff` column is `True` when the instruction limit was the one that fired. [Time limits](campaign-configuration.md#time-limits) has the full rules.
+With `timeout: auto`, the limit is `max(timeout_floor, ceil(timeout_factor * golden_execution_time))`. A wall-clock limit depends on how loaded the host is, so the same injection can finish on an idle machine and time out on a busy one. The instruction limit does not depend on the host. Keep both because a run stalled waiting on a device can stop executing instructions. The `timed_out` column is `True` for either limit. The [`hang_cutoff` column](../reference/output-files.md) is `True` only when the backend confirms that the instruction limit stopped the run. A run that stopped making progress leaves it `False`. [Time limits](campaign-configuration.md#time-limits) has the full rules.
 
 ## Outcomes outside the five
 
