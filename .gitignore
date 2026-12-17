@@ -27,6 +27,8 @@ golden/
 *.elf
 # Real ELFs the tests in tests/rb/ read and patch.
 !tests/rb/fixtures/*.elf
+# The RTL tests' programs (tests/fixtures/rtl/build.sh rebuilds them).
+!tests/fixtures/rtl/*.elf
 *.so
 fim-bin
 toolchains.json
