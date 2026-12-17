@@ -74,7 +74,7 @@ The `hfim-rtl-picorv32` board has 128 KiB of RAM at `0x0`, where PicoRV32 resets
 | a register file | `target_registers: [cpuregs]` | the 32 bits of each of its words |
 | one element | `target_registers: [reg_pc, cpuregs[10], cpu_state]` | its width |
 
-The package lists the targets in `targets.json` in its image: every variable of the design assigned with a non-blocking assignment (a flip-flop, or a register-file word), minus registers that only exist for simulation (the disassembly strings, the `dbg_*` copies, the trace port). Combinational nets are not targets. On PicoRV32 there are 156 targets, `cpuregs[0]` to `cpuregs[31]` among them. The list is identified by its SHA-256 in each campaign's `rtl_targets.json`.
+The package lists the targets in `targets.json` in its image: every variable of the design assigned with a non-blocking assignment (a flip-flop, or a register-file word), minus registers that only exist for simulation (the disassembly strings, the `dbg_*` copies, the trace port) and `cpuregs[0]`, which the core reads as 0 and never writes. Combinational nets are not targets. On PicoRV32 there are 155 targets, `cpuregs[1]` to `cpuregs[31]` among them. The list is identified by its SHA-256 in each campaign's `rtl_targets.json`.
 
 A seeded draw is uniform over every bit of the chosen targets, so a 32-bit register is drawn 32 times as often as a 1-bit flag, and over every cycle from the first fetch of `fim_init` to the cycle before the exit write. The draw is also written as `faultlist.csv`, which a campaign replays with `faultlist_csv`.
 

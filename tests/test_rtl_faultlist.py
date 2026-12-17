@@ -88,10 +88,13 @@ def test_the_image_lists_the_state_elements_with_a_hash():
     targets, digest = rtl_plan.parse_targets(text)
     assert f"{digest}  targets.json" in sums
     names = {t.name for t in targets}
-    assert {"reg_pc", "reg_next_pc", "cpuregs[0]", "cpuregs[31]", "cpu_state"} <= names
+    assert {"reg_pc", "reg_next_pc", "cpuregs[1]", "cpuregs[31]", "cpu_state"} <= names
+    # x0 is read as 0 and never written: no target.
+    assert "cpuregs[0]" not in names
     # Combinational logic and debug-only registers are not targets.
     assert not {"alu_out", "next_pc", "dbg_insn_addr", "q_ascii_instr"} & names
     assert {t.width for t in targets if t.name.startswith("cpuregs[")} == {32}
+    assert len([t for t in targets if t.name.startswith("cpuregs[")]) == 31
 
 
 def test_a_replayed_faultlist_gives_the_same_results_row_by_row(tmp_path):
