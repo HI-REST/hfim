@@ -32,6 +32,7 @@ SIMULATORS = {
     "hfim-sim-qemu-xuantie": (("9.0.0",), "qemu"),
     "hfim-sim-gem5": (("23.0.2",), "gem5"),
     "hfim-sim-ovp": (("0.6.9",), "ovp"),
+    "hfim-sim-rtl": (("0.1.0",), "rtl"),
 }
 TEMPLATE = "hfim-template-test"
 PINS = {"core": ">=1.0,<2", "simulator": "hfim-sim-qemu-xuantie@9.0.0",

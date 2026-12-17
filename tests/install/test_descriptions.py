@@ -97,5 +97,5 @@ def test_init_without_a_folder_takes_the_template_short_name(machine, capsys):
 
 def test_every_package_this_core_knows_is_described():
     assert set(KNOWN) == {"hfim-sim-qemu", "hfim-sim-qemu-xuantie", "hfim-sim-gem5",
-                          "hfim-sim-ovp"}
+                          "hfim-sim-ovp", "hfim-sim-rtl"}
     assert all(len(text) > 30 for text in KNOWN.values())

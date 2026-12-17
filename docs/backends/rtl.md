@@ -17,7 +17,7 @@ HFIM checks the readback against its own fault arithmetic (`fim/core/fault_model
 1. Docker.
 2. `riscv64-unknown-elf-gcc` with the `rv32i/ilp32` multilib, to build the benchmark (`riscv64-unknown-elf-gcc -print-multi-lib` lists it).
 3. hfim-sdk 1.6 or later, which builds `--arch riscv32`.
-4. The simulator package. From a checkout of HI-REST/hfim-sim-rtl, in the directory that holds it:
+4. The simulator package: `hfim sim install rtl` installs its newest release. From a checkout of HI-REST/hfim-sim-rtl, in the directory that holds it:
 
 ```sh
 hfim sim install rtl --path hfim-sim-rtl
