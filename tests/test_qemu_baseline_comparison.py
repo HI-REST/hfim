@@ -92,16 +92,18 @@ def parameters_for(width, *, current):
 
 
 @pytest.mark.parametrize("width", (32, 64))
-@pytest.mark.parametrize("version,descriptor", (("3", _RELEASE), ("5", _INSTALLED)))
+@pytest.mark.parametrize("version,descriptor", (("3", _RELEASE), ("5", _INSTALLED),
+                                                ("6", _INSTALLED)))
 def test_native_control_identity(width, version, descriptor):
     records = control_inputs(width, measurement=version, descriptor=descriptor)
     if version == "3":
         assert records["campaign"].key == _RELEASE_CAMPAIGN_KEYS[width]
-    params = parameters_for(width, current=version == "5")
+    params = parameters_for(width, current=version != "3")
     verify_inputs(artifacts_for(records), width, _RELEASE_CAMPAIGN_KEYS[width], params)
 
 
-@pytest.mark.parametrize("version,descriptor", (("3", _INSTALLED), ("5", _RELEASE)))
+@pytest.mark.parametrize("version,descriptor", (("3", _INSTALLED), ("5", _RELEASE),
+                                                ("6", _RELEASE), ("7", _INSTALLED)))
 def test_unobserved_descriptor_pair_is_not_a_reference(version, descriptor):
     with pytest.raises(ParityMismatch):
         control_inputs(64, measurement=version, descriptor=descriptor)
@@ -415,3 +417,15 @@ def test_release_gate_with_synthetic_evidence(tmp_path, case, exit_code, message
     )
     assert result.returncode == exit_code, result.stdout + result.stderr
     assert message in result.stdout
+
+
+def test_version_6_changes_only_the_golden_measurement_field():
+    """Measurement 6 reads 32-bit DW_OP_addr; the mmult control is a 64-bit
+    ELF, so its records are version 5's with the version field alone changed."""
+    for width in (32, 64):
+        five = control_inputs(width, measurement="5", descriptor=_INSTALLED)
+        six = control_inputs(width, measurement="6", descriptor=_INSTALLED)
+        changed = {(f.category, f.name) for f in six["golden"].fingerprints
+                   if f not in five["golden"].fingerprints}
+        assert changed == {("measurement", "measurement_version")}
+        assert six["build"] == five["build"]
