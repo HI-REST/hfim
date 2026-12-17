@@ -42,6 +42,9 @@ EVIDENCE_DIR = "rtl_evidence"
 INFRA = "infrastructure failure: "
 # The golden's own cycle cap when the campaign states no max_instructions.
 GOLDEN_MAX_CYCLES = 50_000_000
+# num_workers > 1: rows submitted ahead of the one the campaign waits for,
+# as a multiple of num_workers.
+LOOKAHEAD = 2
 _cleanup_registered = False
 
 
@@ -94,7 +97,10 @@ class RTLSimulatorController(SimulatorController):
         self._golden_top: Optional[int] = None
         self._workers = 1
         self._faults: List[Any] = []
-        self._prerun: Dict[int, Any] = {}
+        self._position: Dict[int, int] = {}
+        self._pool: Optional[ThreadPoolExecutor] = None
+        self._futures: Dict[int, Any] = {}
+        self._done: set = set()
         self._spec = None
         self._pending: Optional[Dict[str, Any]] = None
         self._last_state = None
@@ -358,7 +364,9 @@ class RTLSimulatorController(SimulatorController):
             raise rtl_plan.PlanRefused(
                 "the RTL backend cannot replay this faultlist:\n  - " + "\n  - ".join(problems))
         self._faults = list(faults)
-        self._prerun = {}
+        self._position = {f.index: i for i, f in enumerate(self._faults)}
+        self._stop_pool()
+        self._done = set()
         return []
 
     def set_instruction_budget(self, budget: Optional[int]) -> None:
@@ -397,23 +405,38 @@ class RTLSimulatorController(SimulatorController):
         except rtl_protocol.TestbenchError as e:
             return e, time.monotonic() - start
 
-    def _run_all(self, timeout: float) -> None:
-        """num_workers > 1: every row at once, num_workers containers at a
-        time; continue_and_wait then takes each row's run in order. Each run
-        starts from reset, so the order they finish in changes nothing."""
-        rows = [f for f in self._faults if f.index not in self._prerun]
-        logger.info("RTL: running %d injections on %d workers", len(rows), self._workers)
-        pool = ThreadPoolExecutor(max_workers=self._workers)
+    def _ahead(self, index: int, timeout: float):
+        """num_workers > 1: the run of row `index`, with the rows after it
+        already running. At most num_workers containers run at a time and
+        LOOKAHEAD x num_workers rows are submitted ahead, so continue_and_wait
+        hands each row back as soon as it is done: the campaign keeps its
+        per-row progress, and an interrupt keeps every row already returned.
+        Each run starts from reset, so the order they finish in changes
+        nothing."""
+        if self._pool is None:
+            self._pool = ThreadPoolExecutor(max_workers=self._workers)
+            logger.info("RTL: %d injections on %d workers", len(self._faults), self._workers)
+        pos = self._position[index]
+        for f in self._faults[pos:pos + LOOKAHEAD * self._workers]:
+            if f.index not in self._futures and f.index not in self._done:
+                self._futures[f.index] = self._pool.submit(
+                    self._attempt, str(f.target_name), int(f.bit_position),
+                    int(f.instruction_count), timeout)
+        self._done.add(index)
+        fut = self._futures.pop(index)
         try:
-            futures = {f.index: pool.submit(self._attempt, str(f.target_name), int(f.bit_position),
-                                            int(f.instruction_count), timeout) for f in rows}
-            for index, fut in futures.items():
-                self._prerun[index] = fut.result()
+            return fut.result()
         except BaseException:
-            pool.shutdown(wait=False, cancel_futures=True)
-            rtl_protocol.kill_live()
+            self._stop_pool()
             raise
-        pool.shutdown()
+
+    def _stop_pool(self) -> None:
+        """Cancel the rows not started and remove the running containers."""
+        if self._pool is not None:
+            self._pool.shutdown(wait=False, cancel_futures=True)
+            self._pool = None
+        self._futures = {}
+        rtl_protocol.kill_live()
 
     def continue_and_wait(self, timeout: float) -> InjectionRun:
         if self._pending is None:
@@ -426,10 +449,8 @@ class RTLSimulatorController(SimulatorController):
         same_row = (index is not None and any(
             f.index == index and str(f.target_name) == pending["target"]
             and int(f.instruction_count) == pending["cycle"] for f in self._faults))
-        if self._workers > 1 and same_row:
-            if index not in self._prerun:
-                self._run_all(timeout)
-            result, elapsed = self._prerun.pop(index)
+        if self._workers > 1 and same_row and index not in self._done:
+            result, elapsed = self._ahead(index, timeout)
         else:
             result, elapsed = self._attempt(pending["target"], pending["bit"], pending["cycle"],
                                             timeout)
@@ -523,7 +544,7 @@ class RTLSimulatorController(SimulatorController):
         return False
 
     def cleanup(self) -> None:
-        rtl_protocol.kill_live()
+        self._stop_pool()
 
     def is_available(self) -> bool:
         try:

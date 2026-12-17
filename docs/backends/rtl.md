@@ -108,7 +108,7 @@ The instant is a clock cycle counted from the release of reset. HFIM's instructi
 | `num_workers` | 1 or more | 1 |
 | `max_instructions` | the golden's cycle limit | 50000000 |
 
-`num_workers` above 1 runs that many testbench containers at a time. Each run starts from reset, so the rows are the same as on one worker. All keys: [Configuration keys](../reference/configuration-keys.md).
+`num_workers` above 1 runs that many testbench containers at a time, a few rows ahead of the one the campaign records. Each run starts from reset, so the rows are the same as on one worker, and an interrupted campaign keeps every row it recorded. A row can therefore run before its `injection_start` hook: a hook that must run before its injection needs `num_workers: 1`. All keys: [Configuration keys](../reference/configuration-keys.md).
 
 ## Results
 
