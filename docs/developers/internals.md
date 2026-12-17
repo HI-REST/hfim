@@ -61,7 +61,7 @@ Lookup order:
 | `configs` (gem5) | `fim_golden.py`, `fim_inject.py`, `fim_inject_ruby.py` |
 | `env` | variables set for the simulator process, for example `LD_LIBRARY_PATH` for DRAMsim3 |
 
-`HFIM_RUNTIME` selects the form: `docker` on a laptop, `native` on a Server.
+`HFIM_RUNTIME` selects the form: `docker` on a laptop, `native` on a Server. A package that ships a docker form and no native one runs in docker on a Server too: `HFIM_RUNTIME=native` then gives way to the next rule (the campaign's `runtime:` key, then the package). A campaign that asks for `runtime: native` on such a package is refused.
 
 ### SDK build targets
 
