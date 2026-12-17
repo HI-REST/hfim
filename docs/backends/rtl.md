@@ -1,0 +1,156 @@
+# RTL backend
+
+On the RTL backend HFIM runs your program on the CPU design itself: the Verilog of the core, compiled to a cycle-accurate model by [Verilator](https://www.veripool.org/verilator/). A fault is one bit of one state element of the design (a flip-flop, or a word of the register file) at one clock cycle. As on every backend, each run applies one fault and HFIM compares the run with a fault-free golden run of the same program, so every fault gets its own verdict.
+
+The first design is [PicoRV32](https://github.com/YosysHQ/picorv32), a small RV32I core, in the simulator package `hfim-sim-rtl`. The package is a Docker image with the verilated core and HFIM's testbench, so the machine that runs the campaign needs Docker and nothing else from the package.
+
+## How a fault is injected
+
+Each injection is one run of the testbench, `hfim-rtl-picorv32`, in a container of its own (`docker run --rm`, named `rtl_hfim_<pid>_<n>`). The testbench loads the ELF into the design's RAM, releases reset and clocks the core. Cycle 0 is the first rising edge with reset released.
+
+HFIM passes the fault as a target, a bit, a cycle and a model. Right after the rising edge of that cycle the testbench reads the target through VPI (Verilog Procedural Interface), writes it with the bit changed, and reads it back. When the program writes the exit device, the testbench reads the observable variables from RAM and prints one JSON line: how the run ended, the cycle, the bytes it read and the fault's value before and after the write.
+
+HFIM checks the readback against its own fault arithmetic (`fim/core/fault_models.py`): a bit flip must XOR the bit, a stuck-at must clear or set it. A target that did not take the value, or a fault whose cycle the run never reached, is an `infrastructure_failure`, never `masked`: the run did not measure the fault it was asked for.
+
+## What you need
+
+1. Docker.
+2. `riscv64-unknown-elf-gcc` with the `rv32i/ilp32` multilib, to build the benchmark (`riscv64-unknown-elf-gcc -print-multi-lib` lists it).
+3. hfim-sdk 1.6 or later, which builds `--arch riscv32`.
+4. The simulator package. From a checkout of HI-REST/hfim-sim-rtl, in the directory that holds it:
+
+```sh
+hfim sim install rtl --path hfim-sim-rtl
+hfim sim list
+```
+
+The install builds the image `hfim-sim-rtl:0.1.0` (about one minute) and registers the package. `rtl` is the short name of `hfim-sim-rtl`.
+
+## A campaign
+
+The template [hfim-template-picorv32-baremetal-rtl](https://github.com/HI-REST/hfim-template-picorv32-baremetal-rtl) has the board, the startup code and three benchmarks. From the directory that holds the template and the hfim-sdk checkout:
+
+```sh
+cd hfim-template-picorv32-baremetal-rtl
+hfim run campaigns/sum/register.yaml
+```
+
+It builds the benchmark, measures the golden run and draws 200 faults from seed 42. The campaign file:
+
+```yaml
+# campaigns/sum/register.yaml
+include: sum.yaml                 # benchmark: sum, arch: riscv32, observable `result`
+
+simulator_backend: rtl
+seed: 42
+num_injections: 200
+num_workers: 1
+
+target_types: [register]
+target_registers: [all]           # every state element of the design
+fault_model: single_bit_flip
+injection_mode: icount            # the instant is a clock cycle
+timeout: auto
+output_dir: results
+```
+
+The template's `hfim.yaml` pins `simulator: hfim-sim-rtl@0.1.0`. The repository's `board.yaml` must name the board the package simulates, or no board at all:
+
+```yaml
+board:
+  name: hfim-rtl-picorv32
+  architecture: riscv32
+cpu:
+  cores: 1
+```
+
+The `hfim-rtl-picorv32` board has 128 KiB of RAM at `0x0`, where PicoRV32 resets, and the exit device that `fim_exit()` writes at `0x100000`. Every loaded segment of the ELF must lie in that RAM and the entry point must be `0x0`.
+
+## Fault targets
+
+| Target | Selected by | Bits |
+|---|---|---|
+| every state element | `target_registers: [all]` | every bit of each |
+| a register file | `target_registers: [cpuregs]` | the 32 bits of each of its words |
+| one element | `target_registers: [reg_pc, cpuregs[10], cpu_state]` | its width |
+
+The package lists the targets in `targets.json` in its image: every variable of the design assigned with a non-blocking assignment (a flip-flop, or a register-file word), minus registers that only exist for simulation (the disassembly strings, the `dbg_*` copies, the trace port). Combinational nets are not targets. On PicoRV32 there are 156 targets, `cpuregs[0]` to `cpuregs[31]` among them. The list is identified by its SHA-256 in each campaign's `rtl_targets.json`.
+
+A seeded draw is uniform over every bit of the chosen targets, so a 32-bit register is drawn 32 times as often as a 1-bit flag, and over every cycle from the first fetch of `fim_init` to the cycle before the exit write. The draw is also written as `faultlist.csv`, which a campaign replays with `faultlist_csv`.
+
+## Fault models
+
+| Model | Keys | What happens |
+|---|---|---|
+| bit flip | `fault_model: single_bit_flip` | the bit is XORed once, after the rising edge of the cycle |
+| stuck-at | `fault_model: stuck_at_0` or `stuck_at_1` with `fault_persistence: permanent` | the bit is forced after every rising edge from the cycle to the end of the run |
+
+A transient stuck-at, a permanent bit flip and `multi_bit_count` above 1 are refused.
+
+## When the fault lands
+
+The instant is a clock cycle counted from the release of reset. HFIM's instruction-count fields carry it: in `injections.csv` and in a fault list, `instruction_count` is the cycle. The golden's `total_instructions` is the cycle of its exit write and `fim_init_icount` the cycle of the first fetch of `fim_init`. On PicoRV32 an instruction takes about four cycles, so a fault at a cycle can land in the middle of an instruction: a register flipped while an instruction already holds its old value in an operand register is overwritten when that instruction writes back.
+
+`injection_mode` is `icount` or unstated. `breakpoint`, `stepi` and `timer` are refused.
+
+## Parameters
+
+| Key | Values | Default |
+|---|---|---|
+| `simulator` | `hfim-sim-rtl@0.1.0`, or the short `rtl@0.1.0` | required |
+| `simulator_backend` | `rtl` | `qemu` |
+| `target_types` | `[register]` | required |
+| `target_registers` | `all`, register files, state elements | required |
+| `fault_model` | `single_bit_flip`, `stuck_at_0`, `stuck_at_1` | required |
+| `fault_persistence` | `transient` (bit flip), `permanent` (stuck-at) | `transient` |
+| `hang_icount_factor` | number above 1.0, a multiple of the golden's cycles | `10` |
+| `faultlist_csv` | a fault list to replay row by row | |
+| `num_workers` | 1 or more | 1 |
+| `max_instructions` | the golden's cycle limit | 50000000 |
+
+`num_workers` above 1 runs that many testbench containers at a time. Each run starts from reset, so the rows are the same as on one worker. All keys: [Configuration keys](../reference/configuration-keys.md).
+
+## Results
+
+An RTL campaign writes the same files as a QEMU campaign, plus its own evidence:
+
+```text
+results/<campaign_id>/
+├── injections.csv          one row per injection
+├── faultlist.json          what each injection was asked to do
+├── faultlist.csv           the seeded draw, replayable with faultlist_csv
+├── rtl_targets.json        the target list, its SHA-256, the chosen targets and the window
+├── metadata.json
+├── provenance.json
+├── report.tsv
+├── results.txt             outcome distribution
+└── rtl_evidence/
+    └── injection_0001.json what was requested and the testbench's JSON line
+```
+
+In `injections.csv`, `original_value` and `faulty_value` are the target's value read before and after the write.
+
+| How the run ended | Outcome |
+|---|---|
+| the program wrote the exit device with `fim_exit(0)`; observables equal to the golden run | `masked` |
+| the same, observables differ | `sdc` (silent data corruption) |
+| the same, with `fim_exit(1)` | `detected` |
+| the core trapped (illegal or misaligned instruction, `ebreak`), or accessed an address outside RAM and the exit device | `crash`; the message names the trap or the address |
+| the cycle budget from `hang_icount_factor` ran out | `timeout` |
+| the container did not start, died or printed no result; the image is missing; the fault never landed or its readback is wrong | `infrastructure_failure` |
+
+On PicoRV32, `sum` with 200 single-bit flips over every state element gives about 93% masked: most of the drawn bits are in register-file words the program never reads, in counters nobody reads and in flip-flops reloaded on every instruction.
+
+## Cost
+
+One injection takes about 0.35 s on one worker. Starting and removing the container takes about 0.32 s of it; the simulation of the 851 cycles of `sum` takes 0.015 s.
+
+## Limitations
+
+- **One design.** PicoRV32 with its default parameters (RV32I, no compressed ISA, no multiply or divide, no interrupts). Flip-flops of features those parameters turn off are still targets: removing them needs synthesis.
+- **State elements only.** No transient faults on combinational nets, no memory faults outside the core, no caches.
+- **One bit per fault.**
+- **No console.** The program's output is its observables; the testbench has no UART.
+- **Every injection runs from reset.** No checkpoints.
+
+See also: [OVP backend](ovp.md) · [QEMU backend](qemu.md) · [Use another simulator](../manual/another-simulator.md)

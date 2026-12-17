@@ -139,6 +139,7 @@ nav:
       - QEMU: backends/qemu.md
       - gem5: backends/gem5.md
       - OVP: backends/ovp.md
+      - RTL: backends/rtl.md
       - Hardware: backends/hardware.md
       - gem5 diagrams: backends/gem5-diagrams/README.md
   - Boards:
