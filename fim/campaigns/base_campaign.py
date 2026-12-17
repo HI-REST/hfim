@@ -2800,19 +2800,16 @@ class BaseCampaign(ABC):
         self.logger.info(f"{backend} campaign complete: {len(self.results)} injections")
         return self.results
 
-    def _run_replay_campaign(self) -> list["InjectionResult"]:
-        """Per-injection loop of a replay backend (injection_loop == "replay",
-        the OVP backend): one attempt per faultlist row, in order, with the
-        campaign lifecycle events and none of the gem5 staging, producers
-        or prerun. Every row is checked before the first one runs.
-        """
+    def _start_replay(self, faults) -> float:
+        """Check every row of `faults` on a replay backend and set its
+        instruction budget, before the first one runs; the per-row timeout."""
         from fim.core.ovp_plan import PlanRefused
 
         sim = self._sim_controller
         if hasattr(sim, "set_golden_top"):
             sim.set_golden_top(self.total_instructions)
         try:
-            sim.check_replay(self.faultlist)
+            sim.check_replay(faults)
         except PlanRefused as e:
             raise CampaignExecutionError(str(e))
         if self._hang_icount is None:
@@ -2820,8 +2817,16 @@ class BaseCampaign(ABC):
                 "the replay needs an instruction budget: hang_icount_factor x the "
                 "golden's total_instructions (trace.json) did not resolve")
         sim.set_instruction_budget(self._hang_icount)
+        return self._timeout_s(300)
+
+    def _run_replay_campaign(self) -> list["InjectionResult"]:
+        """Per-injection loop of a replay backend (injection_loop == "replay",
+        the OVP and RTL backends): one attempt per faultlist row, in order,
+        with the campaign lifecycle events and none of the gem5 staging,
+        producers or prerun. Every row is checked before the first one runs.
+        """
+        timeout = self._start_replay(self.faultlist)
         backend = self.campaign_spec.backend
-        timeout = self._timeout_s(300)
         num = len(self.faultlist)
         self.logger.info("Starting %d %s replay injections (budget %d instructions from reset)",
                          num, backend, self._hang_icount)
@@ -2829,82 +2834,7 @@ class BaseCampaign(ABC):
         for fault_spec in self.faultlist:
             injection_id = fault_spec.index + 1
             try:
-                if getattr(self, 'lifecycle', None) is not None:
-                    values = self.lifecycle.injection_values(injection_id, '')
-                    if not self.lifecycle._run_hook('injection_start', values,
-                                                    values['injection_outdir']):
-                        self.results.append(self._create_error_result(
-                            injection_id, 'hooks.injection_start failed',
-                            outcome='infrastructure_failure'))
-                        continue
-                    if self.lifecycle.coproc is not None:
-                        self.lifecycle.injection_begin(injection_id, '')
-
-                sim.prepare_injection(fault_spec)
-                # The hart the row names (multicore), as the gem5 loop selects
-                # it; _stamp_target_core records it on the result.
-                if sim.honours_drawn_core:
-                    self._spec_target_core = getattr(fault_spec, 'target_core', None)
-                    if self.campaign_spec.num_cores > 1:
-                        sim.select_injection_core(
-                            injection_core(self.config, self._spec_target_core))
-                if fault_spec.target_type == "memory":
-                    # The row's address, as the QEMU memory path takes it.
-                    sim.inject_memory_fault(
-                        int(str(fault_spec.target_name), 0), fault_spec.fault_mask,
-                        size=self.fault_plan.memory_access_size,
-                        instruction_count=fault_spec.instruction_count)
-                else:
-                    sim.inject_register_fault(
-                        fault_spec.target_name, fault_spec.fault_mask,
-                        instruction_count=fault_spec.instruction_count)
-                run = sim.continue_and_wait(timeout=timeout)
-
-                report = (run.stats or {}).get("injection_report") or {}
-
-                def _value(key):
-                    v = report.get(key)
-                    return int(v, 0) if isinstance(v, str) else 0
-
-                result = InjectionResult(
-                    injection_id=injection_id,
-                    instruction_count=fault_spec.instruction_count,
-                    target_type=fault_spec.target_type,
-                    # A live-stack fault records the address it was injected at.
-                    target_name=report.get("target_name") or fault_spec.target_name,
-                    original_value=_value("original_value"),
-                    faulty_value=_value("faulty_value"),
-                    bit_position=fault_spec.bit_position,
-                    bit_positions=fault_spec.bit_positions,
-                )
-                result.hit_instance = int(getattr(fault_spec, "hit_instance", 0) or 0)
-                if self.campaign_spec.num_cores > 1:
-                    self._stamp_target_core(result)
-                result.uart_output = run.output
-                result.execution_time = run.execution_time
-                result.timed_out = run.timed_out
-                # The instruction budget stopped it, as the QEMU icount hang
-                # cutoff marks its rows (a hang, not a wall-clock timeout).
-                result.hang_cutoff = bool(run.timed_out)
-                if run.exit_code is not None:
-                    result.exit_code = run.exit_code
-                result.error_message = run.error_message
-                settle_integrity(result, run.rejected)
-                result.crashed = run.crashed
-                result.completed = run.completed
-                result.output_comparable = run.output_comparable
-                result.simulator_abort = run.simulator_abort
-                result.output_streams = run.output_streams
-                observed = sim.last_observed_state()
-                if observed is not None:
-                    result.observed_state = observed
-
-                # The INJECTION_END event only, as QEMU's sequential loop sends
-                # it: the injection_end hook runs once, after classification,
-                # with the final outcome (CampaignRunner.run).
-                if getattr(self, 'lifecycle', None) is not None:
-                    self.lifecycle.injection_completed(injection_id)
-                self.results.append(result)
+                self.results.append(self._replay_row(fault_spec, timeout))
                 if injection_id % 10 == 0:
                     self.logger.info(f"Progress: {injection_id}/{num}")
 
@@ -2926,6 +2856,93 @@ class BaseCampaign(ABC):
 
         self.logger.info(f"{backend} replay complete: {len(self.results)} injections")
         return self.results
+
+    def _run_replay_single(self, fault_spec: FaultSpec) -> InjectionResult:
+        """One row of a replay backend, alone (run_campaign --inject-index):
+        the row is checked and run as _run_replay_campaign runs it. Every run
+        of a replay backend starts from reset, so the row is the one the
+        whole campaign records at its index."""
+        return self._replay_row(fault_spec, self._start_replay([fault_spec]))
+
+    def _replay_row(self, fault_spec: FaultSpec, timeout: float) -> InjectionResult:
+        """The result of one faultlist row on a replay backend."""
+        sim = self._sim_controller
+        injection_id = fault_spec.index + 1
+        if getattr(self, 'lifecycle', None) is not None:
+            values = self.lifecycle.injection_values(injection_id, '')
+            if not self.lifecycle._run_hook('injection_start', values,
+                                            values['injection_outdir']):
+                return self._create_error_result(
+                    injection_id, 'hooks.injection_start failed',
+                    outcome='infrastructure_failure')
+            if self.lifecycle.coproc is not None:
+                self.lifecycle.injection_begin(injection_id, '')
+
+        sim.prepare_injection(fault_spec)
+        # The hart the row names (multicore), as the gem5 loop selects
+        # it; _stamp_target_core records it on the result.
+        if sim.honours_drawn_core:
+            self._spec_target_core = getattr(fault_spec, 'target_core', None)
+            if self.campaign_spec.num_cores > 1:
+                sim.select_injection_core(
+                    injection_core(self.config, self._spec_target_core))
+        if fault_spec.target_type == "memory":
+            # The row's address, as the QEMU memory path takes it.
+            sim.inject_memory_fault(
+                int(str(fault_spec.target_name), 0), fault_spec.fault_mask,
+                size=self.fault_plan.memory_access_size,
+                instruction_count=fault_spec.instruction_count)
+        else:
+            sim.inject_register_fault(
+                fault_spec.target_name, fault_spec.fault_mask,
+                instruction_count=fault_spec.instruction_count)
+        run = sim.continue_and_wait(timeout=timeout)
+
+        report = (run.stats or {}).get("injection_report") or {}
+
+        def _value(key):
+            v = report.get(key)
+            return int(v, 0) if isinstance(v, str) else 0
+
+        result = InjectionResult(
+            injection_id=injection_id,
+            instruction_count=fault_spec.instruction_count,
+            target_type=fault_spec.target_type,
+            # A live-stack fault records the address it was injected at.
+            target_name=report.get("target_name") or fault_spec.target_name,
+            original_value=_value("original_value"),
+            faulty_value=_value("faulty_value"),
+            bit_position=fault_spec.bit_position,
+            bit_positions=fault_spec.bit_positions,
+        )
+        result.hit_instance = int(getattr(fault_spec, "hit_instance", 0) or 0)
+        if self.campaign_spec.num_cores > 1:
+            self._stamp_target_core(result)
+        result.uart_output = run.output
+        result.execution_time = run.execution_time
+        result.timed_out = run.timed_out
+        # The instruction budget stopped it, as the QEMU icount hang
+        # cutoff marks its rows (a hang, not a wall-clock timeout).
+        result.hang_cutoff = bool(run.timed_out)
+        if run.exit_code is not None:
+            result.exit_code = run.exit_code
+        result.error_message = run.error_message
+        settle_integrity(result, run.rejected)
+        result.crashed = run.crashed
+        result.completed = run.completed
+        result.output_comparable = run.output_comparable
+        result.simulator_abort = run.simulator_abort
+        result.output_streams = run.output_streams
+        observed = sim.last_observed_state()
+        if observed is not None:
+            result.observed_state = observed
+
+        # The INJECTION_END event only, as QEMU's sequential loop sends
+        # it: the injection_end hook runs once, after classification,
+        # with the final outcome (CampaignRunner.run).
+        if getattr(self, 'lifecycle', None) is not None:
+            self.lifecycle.injection_completed(injection_id)
+        return result
 
     def _gem5_specs(self, prerun_cache: dict, prerun) -> Iterator["FaultSpec"]:
         """The faultlist entries the gem5 loop runs, in index order.

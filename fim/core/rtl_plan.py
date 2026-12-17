@@ -19,6 +19,7 @@ from __future__ import annotations
 import bisect
 import csv
 import json
+import os
 import re
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
@@ -211,12 +212,16 @@ def draw(prng, n: int, targets: Sequence[Target], window: Tuple[int, int],
 
 def write_csv(path: str, faults: Iterable[Tuple[str, int, int]]) -> None:
     """A faultlist CSV the HFIM replay reads (faultlist_csv): one row per
-    fault, instruction_count holding the cycle."""
-    with open(path, "w", newline="") as fh:
+    fault, instruction_count holding the cycle. Written whole and renamed:
+    the workers of a fleet campaign each write the same list into one
+    campaign directory."""
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "w", newline="") as fh:
         w = csv.writer(fh, lineterminator="\n")
         w.writerow(CSV_COLUMNS)
         for i, (name, bit, cycle) in enumerate(faults, 1):
             w.writerow((i, cycle, "register", name, bit))
+    os.replace(tmp, path)
 
 
 def check_replay(faults, targets: Sequence[Target], golden_cycles: Optional[int]) -> List[str]:
