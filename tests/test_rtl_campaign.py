@@ -89,3 +89,17 @@ def test_a_seeded_draw_runs_and_is_written_as_a_replayable_csv(tmp_path, monkeyp
     targets = json.loads((out / "rtl_targets.json").read_text())
     assert targets["window"] == [63, 850] and len(targets["sha256"]) == 64
     assert "infrastructure_failure" not in {r["outcome"] for r in rows}
+
+
+def test_workers_give_the_same_rows(tmp_path, monkeypatch):
+    install_package(tmp_path, monkeypatch)
+    runs = {}
+    for workers in (1, 3):
+        root, elf = _repo(tmp_path / f"w{workers}", num_workers=workers,
+                          faultlist_csv="campaigns/faults.csv")
+        write_faultlist(root / "campaigns" / "faults.csv", KNOWN)
+        _, rows = _campaign(root, elf)
+        runs[workers] = [{k: v for k, v in r.items() if k not in ("timestamp", "execution_time")}
+                         for r in rows]
+    assert runs[1] == runs[3]
+    assert [r["outcome"] for r in runs[3]] == ["masked", "sdc", "timeout", "crash"]
