@@ -10,7 +10,7 @@
     "fim/utils/elf_parser.py": "sha256:b8154897e9a53f68cabd82c342a1aa7e06e04d40b4626a54b2a111fb80fe3fdd"
   },
   "gem5_observable_version": 2,
-  "measurement_version": 5,
+  "measurement_version": 6,
   "ovp": {
     "digest": "sha256:a52b0198efdc930ce11ef4d4f0bd3cd00237ab7b8f1901529f0c63136332e744",
     "measurement_version": 6

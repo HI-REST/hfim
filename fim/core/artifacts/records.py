@@ -58,7 +58,12 @@ RECORD_VERSION = 2
 #    again. The Record names this version, not the core release, so it is
 #    what tells a Golden of one measurement from another (created_by only
 #    says which core wrote it).
-MEASUREMENT_VERSION = 5
+# 6: the ELF parser reads a variable's DW_OP_addr in a 32-bit ELF (four
+#    address bytes; it read only the eight of a 64-bit ELF). A Golden of an
+#    RV32 program now finds its observable variables in the DWARF, with their
+#    types, where version 5 found none; 64-bit ELFs read as before. Every
+#    Golden is measured again once.
+MEASUREMENT_VERSION = 6
 
 # Only gem5 goldens with configured outputs depend on the state-dump
 # decoder. Version 1 predates this fingerprint. Version 2 compares the
