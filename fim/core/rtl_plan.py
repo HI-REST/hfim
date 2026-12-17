@@ -227,7 +227,10 @@ def check_replay(faults, targets: Sequence[Target], golden_cycles: Optional[int]
             problems.append(f"{where}: {len(bits)} bits; the RTL testbench writes one bit per fault")
         elif not 0 <= int(bits[0]) < t.width:
             problems.append(f"{where}: bit {bits[0]} outside {t.name} (width {t.width})")
+        # The golden ends on the cycle of its exit write: a fault lands at
+        # the latest on the cycle before.
         cycle = int(f.instruction_count)
-        if cycle < 0 or (golden_cycles is not None and cycle > golden_cycles):
-            problems.append(f"{where}: cycle {cycle} outside the golden run (0 to {golden_cycles})")
+        if cycle < 0 or (golden_cycles is not None and cycle >= golden_cycles):
+            problems.append(f"{where}: cycle {cycle} outside the golden run (0 to "
+                            f"{golden_cycles - 1 if golden_cycles is not None else '?'})")
     return problems

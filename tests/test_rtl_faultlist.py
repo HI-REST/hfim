@@ -62,11 +62,12 @@ def test_select_by_name_and_by_register_file():
 
 
 def test_check_replay_names_every_bad_row():
-    rows = [FaultSpec(0, 10, "register", "reg_pc", 32), FaultSpec(1, 900, "register", "flag", 0),
+    rows = [FaultSpec(0, 10, "register", "reg_pc", 32), FaultSpec(1, 741, "register", "flag", 0),
             FaultSpec(2, 1, "register", "x10", 0), FaultSpec(3, 1, "memory", "0x10", 0)]
     problems = rtl_plan.check_replay(rows, TARGETS, 741)
     assert len(problems) == 4
-    assert "bit 32 outside reg_pc" in problems[0] and "cycle 900" in problems[1]
+    # cycle 741 is the golden's exit write: no fault lands there
+    assert "bit 32 outside reg_pc" in problems[0] and "cycle 741 outside" in problems[1]
 
 
 # -- with the package image -------------------------------------------------

@@ -329,6 +329,9 @@ class RTLSimulatorController(SimulatorController):
         written as faultlist.csv, the form faultlist_csv replays, beside the
         target list it was drawn from."""
         from fim.campaigns.base_campaign import FaultSpec
+        # The golden's total is the cycle its exit write is on the bus: the
+        # run ends there, so the last cycle a fault can land is the one before.
+        window = (int(window[0]), int(window[1]) - 1)
         try:
             drawn = rtl_plan.draw(prng, int(num), self._chosen, window, with_replacement)
         except rtl_plan.PlanRefused as e:

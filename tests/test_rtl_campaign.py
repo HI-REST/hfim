@@ -84,6 +84,8 @@ def test_a_seeded_draw_runs_and_is_written_as_a_replayable_csv(tmp_path, monkeyp
     drawn = list(csv.DictReader(open(out / "faultlist.csv")))
     assert [(d["target_name"], d["bit_position"], d["instruction_count"]) for d in drawn] == \
         [(r["target_name"], r["bit_position"], r["instruction_count"]) for r in rows]
-    assert all(63 <= int(d["instruction_count"]) <= 851 for d in drawn)
+    # fim_init's cycle to the cycle before the exit write (851): every fault lands.
+    assert all(63 <= int(d["instruction_count"]) <= 850 for d in drawn)
     targets = json.loads((out / "rtl_targets.json").read_text())
-    assert targets["window"] == [63, 851] and len(targets["sha256"]) == 64
+    assert targets["window"] == [63, 850] and len(targets["sha256"]) == 64
+    assert "infrastructure_failure" not in {r["outcome"] for r in rows}
