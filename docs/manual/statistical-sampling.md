@@ -77,7 +77,17 @@ $ hfim sampling combine results/* --group .data=data --group .bss=data
 $ hfim sampling combine results/* --allocate neyman --margin 0.005
 ```
 
-The combination is refused unless every campaign has the same binary hash, the same golden run, the same fault model, the same backend, the same `multi_bit_count` and the same injection window. Each campaign must be a single zone of known size. `--group` merges zones for the report only. `--allocate neyman` uses the combined campaigns as a pilot and prints how many injections each zone needs for the margin (Neyman allocation); `--allocate proportional` allocates by size alone.
+The combination is refused unless every campaign has the same binary hash, the same golden run, the same fault model, the same backend, the same `multi_bit_count` and the same injection window. Each campaign must be a single zone of known size. Two campaigns of the same zone (same name, range, size and pinned coordinates) add their injections to that zone; its size counts once. The pinned coordinates are the harts the fault is drawn among (`target_core`), the per-hart slice of a `memory_per_core` target and a fixed `cache_set` or `cache_way`: the report lists them in each zone's `pinned` field, so set 0 and set 1 of a cache, or hart 0 and hart 2, stay separate zones of their own size. A record written before zones listed their pinned coordinates cannot tell a repeat of one zone from two disjoint ones of the same size, so combine refuses two such records of the same name, range and size.
+
+The injection window is compared as the report writes it. In breakpoint mode it names the resolved PC and its golden hits, not how the configuration named the PC, so `inject_at_addr: 0x104` and `inject_at_symbol: kernel` (at 0x104) are one window. A breakpoint record written by an earlier version described a draw that did not run (`breakpoint: a static PC of the window uniformly, ...`, or `one fixed instant (inject_at_addr / inject_at_symbol)` for a fixed PC). It differs from every current breakpoint record, so combine refuses to mix the two and says the older record is the reason: combine it only with records of its own version, or run that campaign again.
+
+`--group` adds a subtotal for each group: the zones given the same name, each weighted by its size within the group. The total, its interval and `--allocate` stay on the original zones, so a total with `--group` is the same as without it. Adding the raw counts of the zones of a group instead would weight them by the injections each received, not by size.
+
+`--allocate neyman` uses the combined campaigns as a pilot and prints how many injections each zone needs for the margin (Neyman allocation); `--allocate proportional` allocates by size alone.
+
+## Finite-population correction
+
+A zone's weight is its size in bits. Its finite-population correction, 1 - n/N, uses a different number: N is the count of distinct faults the zone's draws are uniform over (its bits times its instants, `design_population` in the report). The correction applies only to a zone drawn with `sampling_with_replacement: false`; a draw with replacement gains nothing from a finite N. HFIM states that count for `injection_mode: icount` and for a `timer` or `stepi` window whose `min_instructions` and `max_instructions` are both set. When it cannot, for example for a `timer` window taken from the backend's probes, a `cache_lines: valid` zone or a backend whose harts each have their own window, the zone gets no correction and the report says so in a note. Breakpoint mode gets no correction either: a breakpoint that does not fire is retried with a new PC and hit, drawn without excluding the faults already done, so its rows can repeat a fault (`redraws_on_miss` in the report). Without the correction the variance is overstated, never understated. The stop rule, the campaign report and `hfim sampling combine` apply the same correction, zone by zone, so a combination of zones drawn with and without replacement corrects only the second kind.
 
 ## Example output
 
@@ -205,7 +215,7 @@ Every option that can meet `sampling:` has one of three decisions:
 | M14 | `hfim sampling combine` | supported | refused when the binary, golden, fault model, backend, `multi_bit_count` or window differ |
 | M15 | register target | supported | zone = registers x width; with `auto_registers` the registers found in the ELF (and with `include_floats` its FP registers) |
 | M16 | memory target (section, range, `target_variable`) | supported | zone = aligned words x width |
-| M17 | `.stack-live` | supported; warned in breakpoint mode | the size is the deepest stack the golden run's envelope saw; it shares the golden run of the other zones, so it combines with them |
+| M17 | `.stack-live` | supported; warned in breakpoint mode | `icount` and `timer`: the size is the golden run's stack pointer envelope; it shares the golden run of the other zones, so it combines with them. Breakpoint mode: each fault lands in the stack that is live when it fires, so the zone has no single size; it is reported without one and cannot be weighted by size |
 | M18 | `memory_random_fallback` | warned | gem5 draws the address; the zone has no size |
 | M19 | cache data, `cache_lines: all` | supported | zone = sets x ways x line bytes |
 | M20 | cache data, `cache_lines: valid` (the default) | warned | a conditioned population: faults that hit a line holding data |
@@ -221,10 +231,10 @@ Every option that can meet `sampling:` has one of three decisions:
 | M30 | `multi_bit_count` | supported | a site holds C(bits, k) faults |
 | M31 | `bit_width` | supported | bits per site |
 | M32 | `injection_mode: icount`, `timer` | supported | instants = the injection window |
-| M32 | `injection_mode: breakpoint` | warned | a static instruction is drawn uniformly, then a hit: the estimate is per static instruction |
+| M32 | `injection_mode: breakpoint` | warned | with the golden run's hit counts, an executed instruction of the window is drawn uniformly (a PC by its hit count, then one of its hits); a fixed PC or an executed `fim_breakpoint` marker limits the draw to that PC's hits; without hit counts, a 2-byte aligned address of the window is drawn, which is not a draw over executed instructions. `population.instants` names the draw that ran |
 | M33 | `injection_icounts` | refused | a fixed list of instants is not a random draw |
-| M34 | `inject_at_addr`, `inject_at_symbol`, `inject_at_instruction` | warned | one fixed instant: the estimate holds for that instant only |
-| M35 | `injection_pc_exclude` | supported | the excluded PCs leave the population |
+| M34 | `inject_at_addr`, `inject_at_symbol`, `inject_at_instruction` | warned | one fixed instant, or in breakpoint mode one fixed PC drawn among its golden executions: the estimate holds for that instant or instruction only |
+| M35 | `injection_pc_exclude` | supported | in breakpoint mode the excluded PCs and their executions leave the population; in other modes it has no effect |
 | M36 | multicore | supported; warned on QEMU breakpoint SMP | every hart's copy of the target is a site; QEMU SMP runs are not bit-exact |
 | M37 | `num_workers` | supported | the stop index does not depend on it |
 | M38 | `serial_pty` feeder | supported | |
@@ -236,7 +246,7 @@ Every option that can meet `sampling:` has one of three decisions:
 | M44 | rerun with the same seed | supported | draws the same list and stops at the same index; there is no resume |
 | M45 | golden reuse | supported | `sampling` does not enter the golden or checkpoint keys |
 | M46 | `sampling_with_replacement: true` | supported | Leveugle's size without the finite-population correction |
-| M46 | `sampling_with_replacement: false` | supported | the finite-population correction applies |
+| M46 | `sampling_with_replacement: false` | supported | the finite-population correction applies to each zone whose draws are uniform over a known number of faults (bits x instants); see [Finite-population correction](#finite-population-correction) |
 | M47 | one zone with `strata: by_size` | supported | the estimate is the simple random sample's |
 | M48 | `hooks` | supported | |
 | M49 | `checkpoint` | supported | |
@@ -263,7 +273,7 @@ Every option that can meet `sampling:` has one of three decisions:
 - **Exact quantile.** HFIM uses the exact normal quantile and rounds up. At 99% that gives 16588 where the paper, with t = 2.5758, gives 16587.
 - **Half-width.** The stop compares (upper - lower) / 2 with the margin. Wilson and Clopper-Pearson intervals are not symmetric around p.
 - **Checkpoints.** The sequential rule looks only at fixed checkpoints, not after every injection. The tests measure the coverage of the stopped interval by simulation (at least 0.93 at a nominal 0.95 for margin 0.02).
-- **Stratified variance.** Cochran's unbiased estimator with n_h - 1; the interval of the total uses the effective sample size (Korn and Graubard).
+- **Stratified variance.** Cochran's unbiased estimator with n_h - 1; the interval of the total uses the effective sample size (Korn and Graubard). The weight W_h comes from the zone's size in bits and the correction f_h = n_h / N_h from its design population, which Cochran writes as the same N_h because his strata are weighted by their population.
 - **Neyman allocation** runs only across completed campaigns (`hfim sampling combine`), which serve as the pilot. A single campaign cannot allocate by an unknown variance.
-- **Breakpoint mode** draws a static instruction, then a hit of it, so its population is per static instruction, not per executed one.
+- **Breakpoint mode** draws a PC weighted by its golden hit count, then a hit of it, which is uniform over the executed instructions of the window. A fixed PC, an executed `fim_breakpoint` marker or a golden run without hit counts changes the draw; the report names it.
 - **Queue dispatch.** With `sampling:`, parallel workers take injections one at a time from a shared queue so the prefix fills in order. Without it, the static split across workers is unchanged.

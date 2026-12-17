@@ -208,7 +208,13 @@ def check_sampling(config: Mapping[str, Any],
         warn("sampling with a fixed cache_set or cache_way estimates the rate of that "
              "slot only; the report names the restriction")
     for key in ("inject_at_addr", "inject_at_symbol", "inject_at_instruction"):
-        if config.get(key) is not None:
+        if config.get(key) is None:
+            continue
+        if config.get("injection_mode") == "breakpoint" and key != "inject_at_instruction":
+            warn(f"sampling with {key}: every fault is at one fixed PC, drawn among that "
+                 f"PC's golden executions, so the estimate is the rate at that instruction "
+                 f"only, not over the run")
+        else:
             warn(f"sampling with {key}: every fault is at one fixed instant, so the "
                  f"estimate is the rate at that instant only, not over the run")
     if config.get("memory_random_fallback") is True:
@@ -224,10 +230,12 @@ def check_sampling(config: Mapping[str, Any],
              "is not fixed by the seed; the stopped prefix still matches a fixed run "
              "in every faultlist field")
     if mode == "breakpoint" and not live_stack:
-        warn("sampling in breakpoint mode: the instant is a static PC of the window drawn "
-             "uniformly, then one of its hits; each PC weighs the same whatever its hit "
-             "count, so the estimate is per static instruction, not per executed one. "
-             "Use injection_mode: icount for a rate over the executed instructions")
+        warn("sampling in breakpoint mode: with the golden run's hit counts the instant "
+             "is an executed instruction of the window drawn uniformly (a PC by its hit "
+             "count, then one of its hits); a fixed PC or an executed fim_breakpoint "
+             "marker limits it to that PC's hits, and without hit counts it is a 2-byte "
+             "aligned address of the window, which is not a draw over executed "
+             "instructions. The report names the draw that ran")
     num_cores = int(config.get("num_cores") or 1)
     if num_cores > 1 and backend == "qemu":
         warn("sampling on multicore QEMU: QEMU SMP is not bit-exact across runs, so a "

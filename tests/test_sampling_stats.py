@@ -186,10 +186,15 @@ def test_stratified_estimate_is_the_weighted_mean():
 
 
 def test_stratified_fpc_shrinks_the_variance():
-    st = [S.Stratum("a", 1000, 20, 500), S.Stratum("b", 1000, 50, 500)]
-    with_fpc = S.stratified_estimate(st, finite_population=True)
+    # The correction divides by the faults drawn from (fault_population),
+    # which a stratum carries only when it was drawn without replacement.
+    st = [S.Stratum("a", 1000, 20, 500, fault_population=1000),
+          S.Stratum("b", 1000, 50, 500, fault_population=1000)]
+    with_fpc = S.stratified_estimate(st)
     without = S.stratified_estimate(st, finite_population=False)
     assert abs(with_fpc.variance - 0.5 * without.variance) < 1e-15
+    plain = [S.Stratum("a", 1000, 20, 500), S.Stratum("b", 1000, 50, 500)]
+    assert S.stratified_estimate(plain).variance == without.variance
 
 
 def test_stratified_variance_matches_simulation():

@@ -42,18 +42,20 @@ class SamplingController:
 
     outcome_of(result) -> str classifies one finished injection (the
     runner's classifier on a copy of the result). zone_of(index) -> str and
-    zone_populations give the strata; None means one zone.
+    zone_populations give the strata (their sizes weight them); None means
+    one zone. fault_populations names, per zone drawn without replacement,
+    the faults its draws are uniform over (see fim.analysis.sampling.Stratum).
     """
 
     def __init__(self, rule: SamplingRule, outcome_of: Callable[[Any], str],
                  zone_of: Optional[Callable[[int], str]] = None,
                  zone_populations: Optional[Mapping[str, float]] = None,
-                 finite_population: bool = False):
+                 fault_populations: Optional[Mapping[str, Optional[float]]] = None):
         self.rule = rule
         self._outcome_of = outcome_of
         self._zone_of = zone_of
         self._zones = dict(zone_populations or {})
-        self._finite = finite_population
+        self._fault_populations = dict(fault_populations or {})
         self._lock = threading.Lock()
         self._results: Dict[int, Any] = {}
         self._outcomes: Dict[int, str] = {}
@@ -122,7 +124,8 @@ class SamplingController:
     def _evaluate(self, k: int) -> StopDecision:
         outcomes = [self._outcomes[i] for i in range(k)]
         zones = [self._zone_of(i) for i in range(k)] if self._zone_of else None
-        return evaluate(self.rule, outcomes, zones, self._zones or None, self._finite)
+        return evaluate(self.rule, outcomes, zones, self._zones or None,
+                        self._fault_populations or None)
 
     def finish(self, reason: Optional[str] = None) -> StopDecision:
         """Close the campaign: an interrupted or failed run is evaluated on
