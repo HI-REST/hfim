@@ -49,7 +49,8 @@ STATUSES = ("completed", "timeout", "crash")
 # HFIM's fault model names, as the testbench spells them.
 TB_MODELS = {"single_bit_flip": "bitflip", "bit_flip": "bitflip",
              "stuck_at_0": "stuck0", "stuck_at_1": "stuck1"}
-_IN = "/hfim-in"
+# Where the program is written inside the container.
+_IN = "/tmp/hfim-program"
 
 _live: Dict[str, subprocess.Popen] = {}
 _lock = threading.Lock()
@@ -84,17 +85,25 @@ def container_name() -> str:
     return f"{CONTAINER_PREFIX}{RUN_TOKEN}_{next(_counter)}"
 
 
+class Command(list):
+    """A docker command line, and the program file run() sends on its stdin."""
+    program: Optional[str] = None
+
+
 def argv(image: str, binary: str, program: str, *, max_cycles: int,
          init_addr: Optional[int] = None, observe: Sequence[Tuple[int, int]] = (),
          fault: Optional[Tuple[str, int, int, str]] = None,
-         name: Optional[str] = None) -> List[str]:
-    """The docker command line of one attempt. `program` is a host path,
-    mounted read-only; `fault` is (target, bit, cycle, testbench model)."""
-    program = os.path.abspath(program)
-    cmd = ["docker", "run", "--rm", "--network", "none", "--name", name or container_name(),
-           "--label", f"{RUN_LABEL}={RUN_TOKEN}",
-           "-v", f"{os.path.dirname(program)}:{_IN}:ro", image, binary,
-           "--program", f"{_IN}/{os.path.basename(program)}", "--max-cycles", str(int(max_cycles))]
+         name: Optional[str] = None) -> Command:
+    """The docker command line of one attempt; `fault` is (target, bit,
+    cycle, testbench model). The program reaches the container on its
+    stdin, written to a file there before the testbench starts: no path of
+    the client's filesystem is mounted, so a client that is itself in a
+    container (sharing the Docker socket of the host) works the same."""
+    cmd = Command(["docker", "run", "-i", "--rm", "--network", "none",
+                   "--name", name or container_name(), "--label", f"{RUN_LABEL}={RUN_TOKEN}",
+                   image, "sh", "-c", f'cat > {_IN} && exec "$0" "$@"', binary,
+                   "--program", _IN, "--max-cycles", str(int(max_cycles))])
+    cmd.program = os.path.abspath(program)
     if init_addr is not None:
         cmd += ["--init-addr", hex(init_addr)]
     for addr, size in observe:
@@ -139,15 +148,22 @@ def run(cmd: List[str], timeout: float) -> TestbenchRun:
     error or prints no record raises TestbenchError; the container is removed
     in every case."""
     name = cmd[cmd.index("--name") + 1]
+    program = getattr(cmd, "program", None)
+    try:
+        data = open(program, "rb").read() if program else b""
+    except OSError as e:
+        raise TestbenchError(f"cannot read the program {program}: {e}") from None
     start = time.monotonic()
     try:
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE)
     except FileNotFoundError:
         raise TestbenchError("docker is not installed on this host") from None
     with _lock:
         _live[name] = proc
     try:
-        out, err = proc.communicate(timeout=timeout)
+        out, err = proc.communicate(input=data, timeout=timeout)
+        out, err = out.decode(errors="replace"), err.decode(errors="replace")
     except subprocess.TimeoutExpired:
         _stop(proc, name)
         raise TestbenchError(f"wall-clock timeout after {timeout:.0f}s (container {name} removed)")
