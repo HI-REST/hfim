@@ -1,0 +1,239 @@
+# SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
+# SPDX-License-Identifier: MIT
+
+"""Host side of the RTL testbench contract, protocol 1.
+
+The testbench (hfim-rtl-<design>, in the hfim-sim-rtl package's docker image)
+runs one attempt per process: a program from reset, with at most one fault on
+a state element of the design, and prints one JSON object as the last line of
+its stdout:
+
+    {"protocol": 1, "status": "completed|timeout|crash", "crash_reason": str|null,
+     "exit_code": int|null, "cycles": N, "max_cycles": N, "fim_init_cycle": N|null,
+     "mmio_result": "0x.."|null, "observed": {"0x<addr>": "<hex bytes>"},
+     "fault": null | {"target", "bit", "cycle", "model", "width", "applied",
+                      "before": "0x..", "after": "0x..", "reapplied"}}
+
+The fault is written by the testbench from the mask it is given (bitflip XORs
+it once after the rising edge of the cycle; stuck0/stuck1 force it after every
+edge from that cycle on). This module does no fault arithmetic of its own: the
+readback is checked against fim/core/fault_models.apply_fault_mask, and any
+other value means the run measured another fault.
+
+Every attempt is one `docker run --rm` named CONTAINER_PREFIX + this
+process's run token + a counter, and labelled with the token (RUN_LABEL).
+The token is random, not the pid: two processes with one pid (workers in
+containers that share the Docker socket) still have their own names, and
+kill_live() removes only this process's containers, found by the label.
+"""
+from __future__ import annotations
+
+import itertools
+import json
+import os
+import subprocess
+import threading
+import time
+import uuid
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Sequence, Tuple
+
+from fim.core.fault_models import apply_fault_mask
+
+PROTOCOL_VERSION = 1
+CONTAINER_PREFIX = "hfim_rtl_"
+RUN_LABEL = "org.hfim.rtl.run"
+# This process's run token: in every container name and label it creates.
+RUN_TOKEN = uuid.uuid4().hex[:12]
+STATUSES = ("completed", "timeout", "crash")
+# HFIM's fault model names, as the testbench spells them.
+TB_MODELS = {"single_bit_flip": "bitflip", "bit_flip": "bitflip",
+             "stuck_at_0": "stuck0", "stuck_at_1": "stuck1"}
+# Where the program is written inside the container.
+_IN = "/tmp/hfim-program"
+
+_live: Dict[str, subprocess.Popen] = {}
+_lock = threading.Lock()
+_counter = itertools.count(1)
+
+
+class TestbenchError(RuntimeError):
+    """The testbench did not produce a run to judge: the container did not
+    start or died, the image is missing, the JSON line is absent or not
+    protocol 1. Always an infrastructure failure, never an outcome."""
+
+    __test__ = False  # not a pytest class
+
+
+@dataclass
+class TestbenchRun:
+    status: str
+    crash_reason: Optional[str]
+    exit_code: Optional[int]
+    cycles: int
+    max_cycles: int
+    fim_init_cycle: Optional[int]
+    mmio_result: Optional[int]
+    observed: Dict[int, bytes]
+    fault: Optional[Dict]
+    wall_seconds: float
+    record: Dict = field(default_factory=dict)
+    stderr: str = ""
+
+
+def container_name() -> str:
+    return f"{CONTAINER_PREFIX}{RUN_TOKEN}_{next(_counter)}"
+
+
+class Command(list):
+    """A docker command line, and the program file run() sends on its stdin."""
+    program: Optional[str] = None
+
+
+def argv(image: str, binary: str, program: str, *, max_cycles: int,
+         init_addr: Optional[int] = None, observe: Sequence[Tuple[int, int]] = (),
+         fault: Optional[Tuple[str, int, int, str]] = None,
+         name: Optional[str] = None) -> Command:
+    """The docker command line of one attempt; `fault` is (target, bit,
+    cycle, testbench model). The program reaches the container on its
+    stdin, written to a file there before the testbench starts: no path of
+    the client's filesystem is mounted, so a client that is itself in a
+    container (sharing the Docker socket of the host) works the same."""
+    cmd = Command(["docker", "run", "-i", "--rm", "--network", "none",
+                   "--name", name or container_name(), "--label", f"{RUN_LABEL}={RUN_TOKEN}",
+                   image, "sh", "-c", f'cat > {_IN} && exec "$0" "$@"', binary,
+                   "--program", _IN, "--max-cycles", str(int(max_cycles))])
+    cmd.program = os.path.abspath(program)
+    if init_addr is not None:
+        cmd += ["--init-addr", hex(init_addr)]
+    for addr, size in observe:
+        cmd += ["--observe", f"{hex(addr)}:{int(size)}"]
+    if fault is not None:
+        target, bit, cycle, model = fault
+        cmd += ["--fault", f"{target}:{int(bit)}:{int(cycle)}:{model}"]
+    return cmd
+
+
+def parse(stdout: str) -> Dict:
+    """The JSON record of a run: the last non-empty line of stdout."""
+    lines = [l for l in stdout.splitlines() if l.strip()]
+    if not lines:
+        raise TestbenchError("the testbench printed no result line")
+    try:
+        record = json.loads(lines[-1])
+    except ValueError:
+        raise TestbenchError(f"the testbench's last line is not JSON: {lines[-1][:200]!r}") from None
+    if not isinstance(record, dict) or record.get("protocol") != PROTOCOL_VERSION:
+        raise TestbenchError(
+            f"the testbench speaks protocol {record.get('protocol') if isinstance(record, dict) else '?'}, "
+            f"this core reads protocol {PROTOCOL_VERSION}")
+    if record.get("status") not in STATUSES:
+        raise TestbenchError(f"the testbench reported status {record.get('status')!r}")
+    return record
+
+
+def to_run(record: Dict, wall: float, stderr: str = "") -> TestbenchRun:
+    observed = {int(k, 0): bytes.fromhex(v) for k, v in (record.get("observed") or {}).items()}
+    mmio = record.get("mmio_result")
+    return TestbenchRun(
+        status=record["status"], crash_reason=record.get("crash_reason"),
+        exit_code=record.get("exit_code"), cycles=int(record["cycles"]),
+        max_cycles=int(record["max_cycles"]), fim_init_cycle=record.get("fim_init_cycle"),
+        mmio_result=int(mmio, 0) if mmio else None, observed=observed,
+        fault=record.get("fault"), wall_seconds=wall, record=record, stderr=stderr)
+
+
+def run(cmd: List[str], timeout: float) -> TestbenchRun:
+    """Run one attempt. A wall-clock timeout, a container that exits with an
+    error or prints no record raises TestbenchError; the container is removed
+    in every case."""
+    name = cmd[cmd.index("--name") + 1]
+    program = getattr(cmd, "program", None)
+    try:
+        data = open(program, "rb").read() if program else b""
+    except OSError as e:
+        raise TestbenchError(f"cannot read the program {program}: {e}") from None
+    start = time.monotonic()
+    try:
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE)
+    except FileNotFoundError:
+        raise TestbenchError("docker is not installed on this host") from None
+    with _lock:
+        _live[name] = proc
+    try:
+        out, err = proc.communicate(input=data, timeout=timeout)
+        out, err = out.decode(errors="replace"), err.decode(errors="replace")
+    except subprocess.TimeoutExpired:
+        _stop(proc, name)
+        raise TestbenchError(f"wall-clock timeout after {timeout:.0f}s (container {name} removed)")
+    except BaseException:
+        # An interrupt: the docker client may still be creating the
+        # container, so it is stopped first and the container removed after.
+        _stop(proc, name)
+        raise
+    finally:
+        with _lock:
+            _live.pop(name, None)
+    wall = time.monotonic() - start
+    if proc.returncode != 0:
+        # A client that failed or was interrupted can leave its container
+        # created but never started, which --rm does not remove.
+        remove(name)
+        tail = "; ".join(l.strip() for l in err.splitlines() if l.strip())[-400:]
+        raise TestbenchError(f"the testbench container exited with {proc.returncode}: {tail}")
+    return to_run(parse(out), wall, err)
+
+
+def _stop(proc: subprocess.Popen, name: str) -> None:
+    proc.kill()
+    try:
+        proc.communicate(timeout=10)
+    except (subprocess.TimeoutExpired, ValueError, OSError):
+        pass
+    remove(name)
+
+
+def remove(name: str) -> None:
+    subprocess.run(["docker", "rm", "-f", name], stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL)
+
+
+def kill_live() -> List[str]:
+    """Remove every container this process started that still exists: the
+    ones running, and any a client left behind (created, never started)."""
+    with _lock:
+        names = set(_live)
+    try:
+        listed = subprocess.run(["docker", "ps", "-a", "--format", "{{.Names}}", "--filter",
+                                 f"label={RUN_LABEL}={RUN_TOKEN}"], capture_output=True, text=True)
+        names |= set(listed.stdout.split())
+    except OSError:
+        pass
+    for name in sorted(names):
+        remove(name)
+    return sorted(names)
+
+
+def fault_problem(run: TestbenchRun, fault_model: str, mask: int, target: str,
+                  cycle: int) -> Optional[str]:
+    """Why the run did not measure the fault asked for (an infrastructure
+    failure), or None. The readback must be the value fault_models gives for
+    the value read before the write; a bit flip must change it."""
+    f = run.fault
+    if not f:
+        return "the testbench reports no fault"
+    if f.get("target") != target or int(f.get("cycle", -1)) != int(cycle):
+        return (f"the testbench injected {f.get('target')} at cycle {f.get('cycle')}, "
+                f"not {target} at cycle {cycle}")
+    if not f.get("applied"):
+        return (f"the fault never landed: the run ended at cycle {run.cycles} "
+                f"({run.status}) before cycle {cycle}")
+    before, after = int(f["before"], 0), int(f["after"], 0)
+    want = apply_fault_mask(fault_model, before, mask)
+    if after != want:
+        if after == before:
+            return (f"readback of {target} unchanged after the write ({hex(before)}); "
+                    f"expected {hex(want)}: the element did not take the fault")
+        return f"readback of {target} is {hex(after)}, expected {hex(want)} from {hex(before)}"
+    return None

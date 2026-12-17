@@ -62,9 +62,11 @@ def control_inputs(width, *, measurement="3", descriptor=_RELEASE):
         raise ParityMismatch("unexpected native release package")
     if fields["campaign"][_CHECKPOINT] != _chain(fields)["checkpoint"].key:
         raise ParityMismatch("inconsistent release checkpoint")
-    if measurement == "5" and descriptor == _INSTALLED:
+    if measurement in ("5", "6") and descriptor == _INSTALLED:
         # The stack envelope and gem5 console updates have no consumers
         # in this QEMU register control. Its template has no fim.yaml.
+        # Version 6 reads DW_OP_addr in 32-bit ELFs; this control's mmult
+        # is a 64-bit ELF, whose variables read as under version 5.
         del fields["golden"]["contract", "fim.yaml"]
         fields["golden"][_VERSION] = measurement
         fields["golden"][_SIM] = fields["checkpoint"][_SIM] = _native(descriptor)
@@ -106,7 +108,7 @@ def verify_inputs(artifacts, width, release_key, parameters):
             raise ValueError("unexpected record set")
         golden = InputRecord.from_dict(records["golden"])
         version = golden.value_of(*_VERSION)
-        descriptor = _INSTALLED if version == "5" else _RELEASE
+        descriptor = _INSTALLED if version in ("5", "6") else _RELEASE
         expected = control_inputs(width, measurement=version, descriptor=descriptor)
         _verify_parameters(parameters, expected, width, version)
         for kind, control in expected.items():

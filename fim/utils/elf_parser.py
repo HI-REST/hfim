@@ -877,6 +877,9 @@ class ELFParser:
                 addr_bytes = expr[1:9]
                 address = int.from_bytes(addr_bytes, byteorder='little')
                 return address
+            # The same in a 32-bit ELF (RV32): a 4-byte address
+            if len(expr) == 5 and expr[0] == 0x03:
+                return int.from_bytes(expr[1:5], byteorder='little')
             # Unsupported opcode - log so Rust/C++ stack variables are visible in debug output
             logger.debug(
                 f"Unsupported DWARF location opcode 0x{expr[0]:02x} - "

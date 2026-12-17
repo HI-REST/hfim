@@ -1867,7 +1867,7 @@ Examples:
     # a checkpoint.
     parser.add_argument(
         "--backend",
-        choices=["qemu", "gem5", "hardware", "ovp"],
+        choices=["qemu", "gem5", "hardware", "ovp", "rtl"],
         default="qemu",
         help="Simulator backend (default: qemu)",
     )
@@ -1977,6 +1977,47 @@ def _run_ovp_golden(args, elf_path: str, logger) -> int:
             json.dumps(result.observable_state, indent=2, default=str))
     logger.info(f"OVP golden saved under {golden_dir}: {result.total_instructions} "
                 f"instructions from reset, fim_init at {result.fim_init_icount}")
+    return 0
+
+
+def _run_rtl_golden(args, elf_path: str, logger) -> int:
+    """Golden on an RTL design in the hfim-sim-rtl testbench. One run from
+    reset: the cycles to fim_exit, the cycle of fim_init and the declared
+    observable bytes, written as the files every golden writes
+    (expected_output.txt, trace.json, observable_state.json)."""
+    import json
+    from pathlib import Path
+    from fim.core.rtl_simulator import RTLSimulatorController
+
+    if not args.config_path:
+        logger.error("RTL golden needs --config <campaign.yaml> (simulator, observable_outputs)")
+        return 1
+    try:
+        cfg = load_config(args.config_path)
+    except ConfigError as e:
+        logger.error(f"RTL golden: {e}")
+        return 1
+    golden_dir = Path(args.output_dir) / args.benchmark
+    golden_dir.mkdir(parents=True, exist_ok=True)
+    cfg = dict(cfg, elf_path=elf_path, output_dir=str(golden_dir), golden_dir=str(golden_dir))
+    controller = RTLSimulatorController()
+    try:
+        controller.setup(cfg)
+        result = controller.run_golden(benchmark_elf=elf_path, timeout=args.timeout)
+    except Exception as e:
+        logger.error(f"RTL golden failed: {e}")
+        return 1
+    finally:
+        controller.cleanup()
+    (golden_dir / "expected_output.txt").write_text(result.output or "")
+    trace = dict({"stack_sp_min": None, "stack_sp_initial": None}, **result.trace,
+                 benchmark=args.benchmark, checkpoint_dir="")
+    (golden_dir / "trace.json").write_text(json.dumps(trace, indent=2, default=str))
+    if result.observable_state is not None:
+        (golden_dir / "observable_state.json").write_text(
+            json.dumps(result.observable_state, indent=2, default=str))
+    logger.info(f"RTL golden saved under {golden_dir}: {result.total_instructions} "
+                f"cycles from reset, fim_init at cycle {result.fim_init_icount}")
     return 0
 
 
@@ -2246,6 +2287,8 @@ def _measure(args, elf_path: str, logger) -> int:
             return _run_hardware_golden(args, elf_path, logger)
         if getattr(args, "backend", "qemu") == "ovp":
             return _run_ovp_golden(args, elf_path, logger)
+        if getattr(args, "backend", "qemu") == "rtl":
+            return _run_rtl_golden(args, elf_path, logger)
 
         # Create golden runner
         runner = GoldenRunner(

@@ -83,6 +83,23 @@ class InjectionClock:
         return round(float(self.hang_icount_factor) * golden_icount)
 
 
+def _hang_factor(config: Mapping[str, Any]) -> Optional[float]:
+    """The campaign's hang_icount_factor, else its backend's default (the
+    controller class's default_hang_icount_factor; None for most)."""
+    stated = config.get("hang_icount_factor")
+    if stated is not None:
+        return stated
+    backend = str(config.get("simulator_backend") or "qemu")
+    if backend == "qemu":
+        return None
+    from fim.core import controller_class
+    try:
+        cls = controller_class(backend)
+    except ImportError:
+        return None
+    return getattr(cls, "default_hang_icount_factor", None) if cls is not None else None
+
+
 def injection_clock(config: Mapping[str, Any]) -> InjectionClock:
     from fim.utils.config import INJECTION_MODE_DEFAULT
     g = config.get
@@ -92,7 +109,7 @@ def injection_clock(config: Mapping[str, Any]) -> InjectionClock:
         timer_scale_factor=float(g("timer_scale_factor", DEFAULT_TIMER_SCALE)),
         precise_stop_margin=int(g("precise_stop_margin", 0) or 0),
         precise_stop_margin_forced=bool(g("precise_stop_margin_i_know_it_is_broken")),
-        hang_icount_factor=g("hang_icount_factor"),
+        hang_icount_factor=_hang_factor(config),
         timeout=g("timeout"),
         timeout_factor=float(g("timeout_factor", DEFAULT_TIMEOUT_FACTOR)),
         timeout_floor=float(g("timeout_floor", AUTO_TIMEOUT_FLOOR_S)),

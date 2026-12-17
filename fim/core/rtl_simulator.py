@@ -1,0 +1,555 @@
+# SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
+# SPDX-License-Identifier: MIT
+
+"""RTL backend: SimulatorController over the hfim-sim-rtl Verilator testbench.
+
+Imported only when a campaign selects ``simulator_backend: rtl``
+(fim.core.create_simulator_controller); other installs never load it.
+
+Each attempt (a golden, or one replay row) is one run of the package's
+testbench from reset, in its own `docker run --rm` (fim.core.rtl_protocol).
+The fault is a bit of a state element of the design at a clock cycle; the
+testbench writes it and reports the value before and after, which this
+controller checks against fim/core/fault_models.apply_fault_mask. The
+verdict is the common classifier's, from the observed bytes, the program's
+exit code and the cycle budget.
+
+The instant is a clock cycle counted from the release of reset (cycle 0 is
+the first rising edge with resetn high). HFIM's instruction-count fields
+carry it: the golden's total_instructions is its cycles to the end of the
+program, fim_init_icount the cycle of the first fetch of fim_init, and the
+budget (hang_icount_factor x the golden, 10 by default) is in cycles.
+"""
+from __future__ import annotations
+
+import atexit
+import json
+import os
+import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from fim.core import rtl_plan, rtl_protocol
+from fim.core.simulator_controller import GoldenResult, InjectionRun, SimulatorController
+from fim.utils.logger import get_logger
+
+logger = get_logger("fim.core.rtl_simulator")
+
+EVIDENCE_VERSION = 1
+EVIDENCE_DIR = "rtl_evidence"
+INFRA = "infrastructure failure: "
+# The golden's own cycle cap when the campaign states no max_instructions.
+GOLDEN_MAX_CYCLES = 50_000_000
+# num_workers > 1: rows submitted ahead of the one the campaign waits for,
+# as a multiple of num_workers.
+LOOKAHEAD = 2
+_cleanup_registered = False
+
+
+class RTLSetupError(RuntimeError):
+    """The RTL runtime cannot run this campaign on this host; the message
+    says what is missing and where HFIM looked."""
+
+
+class _DumpReader:
+    """The read_memory() ObservableState.capture asks for, answered from the
+    bytes the testbench read at the end of the run."""
+
+    def __init__(self, dumps: Dict[int, bytes]):
+        self._dumps = dumps
+
+    def read_memory(self, address: int, size: int) -> bytes:
+        data = self._dumps.get(int(address))
+        if data is None or len(data) < size:
+            raise RuntimeError(f"the testbench read no {size} bytes at 0x{address:x}")
+        return data[:size]
+
+
+class RTLSimulatorController(SimulatorController):
+    """One CPU design in a Verilator testbench, state-element faults by replay."""
+
+    injection_loop = "replay"
+    job_granularity = "campaign"
+    # The testbench stops every replay at the cycle budget.
+    enforces_instruction_budget = True
+    # The budget a campaign that states no hang_icount_factor gets.
+    default_hang_icount_factor = rtl_plan.DEFAULT_HANG_FACTOR
+    # FaultlistBuilder.generate asks draw_faultlist for the seeded draw.
+    draws_own_faults = True
+
+    def __init__(self) -> None:
+        self._config: Dict[str, Any] = {}
+        self._view = None
+        self._sim = None
+        self._image = ""
+        self._binary = ""
+        self._elf: Optional[str] = None
+        self._init_addr: Optional[int] = None
+        self._observe: List[Tuple[int, int]] = []
+        self._targets: List[rtl_plan.Target] = []
+        self._targets_digest = ""
+        self._chosen: List[rtl_plan.Target] = []
+        self._ram: Tuple[int, int] = (0, 0x20000)
+        self._output_dir = "."
+        self._budget: Optional[int] = None
+        self._golden_top: Optional[int] = None
+        self._workers = 1
+        self._faults: List[Any] = []
+        self._position: Dict[int, int] = {}
+        self._pool: Optional[ThreadPoolExecutor] = None
+        self._futures: Dict[int, Any] = {}
+        self._done: set = set()
+        self._spec = None
+        self._pending: Optional[Dict[str, Any]] = None
+        self._last_state = None
+        self._last_dir = ""
+        self.identity: Dict[str, Any] = {}
+
+    # -- setup -------------------------------------------------------------
+
+    def setup(self, config: Dict) -> None:
+        from fim import __version__
+        from fim.core.rtl_view import rtl_view
+        from fim.core.simulator_manifest import (SimulatorManifestError, package_protocol,
+                                                 resolve_simulator)
+        global _cleanup_registered
+        self._config = config
+        self._view = rtl_view(config)
+        try:
+            rtl_plan.check_config(config)
+        except rtl_plan.PlanRefused as e:
+            raise RTLSetupError(str(e)) from None
+        try:
+            sim = resolve_simulator(config, __version__)
+        except SimulatorManifestError as e:
+            raise RTLSetupError(f"RTL simulator package: {e}") from None
+        if sim is None or not sim.drives(rtl_plan.BACKEND):
+            name = f"{sim.name}@{sim.version}" if sim else self._view.simulator
+            raise RTLSetupError(
+                f"simulator {name} does not declare backend 'rtl' in its manifest "
+                f"(backends: {sim.backends if sim else []}); pin an RTL package "
+                f"(simulator: hfim-sim-rtl@<version>) or drop simulator_backend: rtl.")
+        if package_protocol(sim.raw, rtl_plan.BACKEND) != rtl_protocol.PROTOCOL_VERSION:
+            raise RTLSetupError(
+                f"{sim.name}@{sim.version} speaks testbench protocol "
+                f"{package_protocol(sim.raw, rtl_plan.BACKEND)}; this core reads protocol "
+                f"{rtl_protocol.PROTOCOL_VERSION}.")
+        if sim.form != "docker" or not sim.image:
+            raise RTLSetupError(
+                f"{sim.name}@{sim.version} runs in its docker form only (HFIM_RUNTIME is "
+                f"{sim.form}); unset HFIM_RUNTIME or set it to docker.")
+        self._sim = sim
+        self._check_board(sim)
+        arch = sim.archs.get(rtl_plan.ARCH) or {}
+        try:
+            self._binary = sim.binary(rtl_plan.ARCH)
+        except SimulatorManifestError as e:
+            raise RTLSetupError(str(e)) from None
+        self._image = sim.image
+        self._ram = (int(str(arch.get("ram_base", "0x0")), 0),
+                     int(str(arch.get("ram_size", "0x20000")), 0))
+        image_id = self._inspect_image()
+        self._load_targets(str(arch.get("targets") or ""))
+        try:
+            self._chosen = rtl_plan.select(self._targets, self._view.target_registers)
+        except rtl_plan.PlanRefused as e:
+            raise RTLSetupError(str(e)) from None
+        self._workers = max(1, int(self._view.num_workers or 1))
+        self._output_dir = self._view.output_dir
+        if self._view.elf_path:
+            self._bind_elf(str(self._view.elf_path))
+        self.identity = {
+            "simulator": f"{sim.name}@{sim.version}",
+            "image": self._image,
+            "image_id": image_id,
+            "design": str(arch.get("design") or arch.get("cpu") or ""),
+            "targets_sha256": self._targets_digest,
+            "targets": len(self._targets),
+        }
+        if not _cleanup_registered:
+            atexit.register(rtl_protocol.kill_live)
+            _cleanup_registered = True
+
+    def _check_board(self, sim) -> None:
+        from fim.utils import board
+        spec = board.board(self._config)
+        name = str((spec.get("board") or {}).get("name") or "") if spec else ""
+        if name and name not in sim.boards:
+            raise RTLSetupError(
+                f"board {name!r} is not one {sim.name}@{sim.version} simulates "
+                f"(manifest boards: {sim.boards or '[]'}). Use a board.yaml whose "
+                f"board.name is one of those.")
+
+    def _inspect_image(self) -> str:
+        try:
+            got = subprocess.run(["docker", "image", "inspect", "--format", "{{.Id}}", self._image],
+                                 capture_output=True, text=True)
+        except FileNotFoundError:
+            raise RTLSetupError("the RTL backend runs its testbench in Docker, which this host "
+                                "does not have") from None
+        if got.returncode != 0:
+            raise RTLSetupError(
+                f"the docker image {self._image} of {self._sim.name}@{self._sim.version} is not "
+                f"on this host; install it with `hfim sim install {self._sim.name}` (or "
+                f"--path <checkout>).")
+        return got.stdout.strip()
+
+    def _load_targets(self, path: str) -> None:
+        if not path:
+            raise RTLSetupError(f"{self._sim.name}@{self._sim.version} names no target list "
+                                f"(archs.{rtl_plan.ARCH}.targets)")
+        got = subprocess.run(["docker", "run", "--rm", "--network", "none", "--name",
+                              rtl_protocol.container_name(), "--label",
+                              f"{rtl_protocol.RUN_LABEL}={rtl_protocol.RUN_TOKEN}",
+                              self._image, "cat", path],
+                             capture_output=True, text=True)
+        if got.returncode != 0:
+            raise RTLSetupError(f"could not read the target list {path} from {self._image}: "
+                                f"{got.stderr.strip()[-300:]}")
+        try:
+            self._targets, self._targets_digest = rtl_plan.parse_targets(got.stdout)
+        except (ValueError, KeyError) as e:
+            raise RTLSetupError(f"the target list {path} in {self._image} is unreadable: {e}") from None
+
+    def _bind_elf(self, elf: str) -> None:
+        from fim.core.gem5_observable import resolve_observable_vars
+        from fim.utils.elf_parser import ELFParser
+        if not os.path.isfile(elf):
+            raise RTLSetupError(f"ELF {elf} does not exist")
+        self._check_load_segments(elf)
+        parser = ELFParser(elf)
+        try:
+            self._init_addr = parser.get_symbol_address("fim_init")
+            parser.get_symbol_address("fim_exit")
+        except Exception as e:
+            raise RTLSetupError(
+                f"{elf} has no fim_init/fim_exit ({e}); an RTL campaign needs an ELF built "
+                f"with the HFIM SDK's fim_init()/fim_exit() markers.") from None
+        outputs = self._view.observable_outputs
+        vars_ = resolve_observable_vars(elf, outputs, include_witnesses=True) if outputs else ""
+        self._observe = []
+        for item in (p for p in vars_.split(",") if p):
+            _, addr, size = item.rsplit(":", 2)
+            self._observe.append((int(addr, 0), int(size)))
+        if outputs and not self._observe:
+            raise RTLSetupError(
+                f"observable_outputs names no variable found in {elf}; the RTL backend "
+                f"classifies from the declared observables only.")
+        self._elf = elf
+
+    def _check_load_segments(self, elf: str) -> None:
+        """Every loaded segment must lie in the board's RAM, and the entry
+        must be the design's reset address."""
+        from elftools.elf.elffile import ELFFile
+        lo, size = self._ram
+        outside = []
+        with open(elf, "rb") as f:
+            ef = ELFFile(f)
+            if ef.elfclass != 32 or ef["e_machine"] != "EM_RISCV":
+                raise RTLSetupError(f"{elf} is not a 32-bit RISC-V ELF; the design is RV32.")
+            if ef["e_entry"] != lo:
+                raise RTLSetupError(f"{elf} enters at 0x{ef['e_entry']:x}; the design resets to "
+                                    f"0x{lo:x}. Link the startup code there.")
+            for seg in ef.iter_segments():
+                if seg["p_type"] != "PT_LOAD" or not seg["p_memsz"]:
+                    continue
+                start, end = seg["p_paddr"], seg["p_paddr"] + seg["p_memsz"]
+                if start < lo or end > lo + size:
+                    outside.append(f"0x{start:x}-0x{end - 1:x}")
+        if outside:
+            raise RTLSetupError(f"{elf} loads {', '.join(outside)}, outside the board's RAM "
+                                f"0x{lo:x}-0x{lo + size - 1:x}.")
+
+    # -- runs --------------------------------------------------------------
+
+    def _argv(self, max_cycles: int, fault=None) -> List[str]:
+        return rtl_protocol.argv(self._image, self._binary, self._elf, max_cycles=max_cycles,
+                                 init_addr=self._init_addr, observe=self._observe, fault=fault)
+
+    def _capture_state(self, observed: Dict[int, bytes]):
+        outputs = self._view.observable_outputs
+        if not outputs:
+            return None
+        from fim.analysis.observable_state import ObservableState
+        from fim.utils.elf_parser import ELFParser
+        variables = [v for v in outputs.get("variables", []) or [] if v.get("compare") is not False]
+        try:
+            return ObservableState.capture(
+                gdb_controller=_DumpReader(observed), elf_parser=ELFParser(self._elf),
+                variable_specs=variables or None,
+                memory_region_specs=outputs.get("memory_regions") or None)
+        except Exception as e:
+            logger.warning("RTL observable state not captured: %s", e)
+            return None
+
+    def run_golden(self, benchmark_elf: str, timeout: int,
+                   checkpoint_locations: Optional[List[str]] = None) -> GoldenResult:
+        if checkpoint_locations:
+            raise RTLSetupError("the RTL backend takes no checkpoints; remove checkpoint_locations")
+        if benchmark_elf != self._elf:
+            self._bind_elf(benchmark_elf)
+        cap = int(self._view.max_instructions or GOLDEN_MAX_CYCLES)
+        try:
+            run = rtl_protocol.run(self._argv(cap), float(timeout))
+        except rtl_protocol.TestbenchError as e:
+            raise RTLSetupError(f"RTL golden: {e}") from None
+        if run.status != "completed":
+            raise RTLSetupError(
+                f"RTL golden did not complete: {run.status}"
+                f"{' (' + run.crash_reason + ')' if run.crash_reason else ''} after {run.cycles} "
+                f"cycles; a golden must reach fim_exit within {cap} cycles (max_instructions).")
+        if run.exit_code != 0:
+            raise RTLSetupError(f"RTL golden exited with fim_exit({run.exit_code}); the "
+                                f"fault-free run must exit with 0.")
+        if run.fim_init_cycle is None:
+            raise RTLSetupError(f"RTL golden never fetched fim_init (0x{self._init_addr:x}); the "
+                                f"injection window has no start.")
+        state = self._capture_state(run.observed)
+        if self._view.observable_outputs and state is None:
+            raise RTLSetupError("RTL golden read no declared observable")
+        trace = {
+            "total_instructions": run.cycles, "fim_init_icount": run.fim_init_cycle,
+            "fim_exit_icount": run.cycles, "fim_exit_seen": True,
+            "end_reason": "exit", "exit_code": 0,
+            "golden_execution_time": run.wall_seconds,
+            "icount_origin": "reset release",
+            "icount_convention": "clock cycles: cycle 0 is the first rising edge with resetn "
+                                 "high; total_instructions is the cycle of the exit write, "
+                                 "fim_init_icount the cycle of the first fetch of fim_init",
+            "rtl": dict(self.identity),
+        }
+        return GoldenResult(output="", total_instructions=run.cycles,
+                            fim_init_icount=run.fim_init_cycle, checkpoint_dir="", trace=trace,
+                            observable_state=state.to_dict() if state is not None else None,
+                            fim_exit_icount=run.cycles, execution_time=run.wall_seconds)
+
+    def restore_checkpoint(self, checkpoint_name: str) -> None:
+        raise RTLSetupError("the RTL backend replays from reset and has no checkpoints")
+
+    # -- the fault list ----------------------------------------------------
+
+    def draw_faultlist(self, prng, num: int, window: Tuple[int, int],
+                       with_replacement: bool = True) -> List[Any]:
+        """The campaign's seeded draw (FaultlistBuilder.generate): uniform over
+        every bit of the chosen targets and every cycle of the window. Also
+        written as faultlist.csv, the form faultlist_csv replays, beside the
+        target list it was drawn from."""
+        from fim.campaigns.base_campaign import FaultSpec
+        # The golden's total is the cycle its exit write is on the bus: the
+        # run ends there, so the last cycle a fault can land is the one before.
+        window = (int(window[0]), int(window[1]) - 1)
+        try:
+            drawn = rtl_plan.draw(prng, int(num), self._chosen, window, with_replacement)
+        except rtl_plan.PlanRefused as e:
+            raise RTLSetupError(str(e)) from None
+        Path(self._output_dir).mkdir(parents=True, exist_ok=True)
+        rtl_plan.write_csv(os.path.join(self._output_dir, "faultlist.csv"), drawn)
+        self._write_json(os.path.join(self._output_dir, "rtl_targets.json"), {
+            "sha256": self._targets_digest, "image": self._image,
+            "chosen": [t.name for t in self._chosen],
+            "bits": sum(t.width for t in self._chosen), "window": list(window),
+            "targets": [{"name": t.name, "width": t.width, "kind": t.element} for t in self._targets]})
+        return [FaultSpec(index=i, instruction_count=cycle, target_type="register",
+                          target_name=name, bit_position=bit)
+                for i, (name, bit, cycle) in enumerate(drawn)]
+
+    def set_golden_top(self, top: Optional[int]) -> None:
+        self._golden_top = int(top) if top else None
+
+    def check_replay(self, faults) -> List[str]:
+        """Refuse a faultlist with any row the design cannot run, naming
+        every one, before the first injection."""
+        problems = rtl_plan.check_replay(faults, self._targets, self._golden_top)
+        if problems:
+            raise rtl_plan.PlanRefused(
+                "the RTL backend cannot replay this faultlist:\n  - " + "\n  - ".join(problems))
+        self._faults = list(faults)
+        self._position = {f.index: i for i, f in enumerate(self._faults)}
+        self._stop_pool()
+        self._done = set()
+        return []
+
+    def set_instruction_budget(self, budget: Optional[int]) -> None:
+        """The cycle from reset release at which a run is a hang."""
+        self._budget = int(budget) if budget else None
+
+    def prepare_injection(self, fault_spec) -> None:
+        self._spec = fault_spec
+
+    def inject_register_fault(self, reg_name: str, faulty_value: int,
+                              instruction_count: int = 0) -> Tuple[int, int]:
+        """Stage one fault. `faulty_value` is the faultlist's mask, as on the
+        other replay backends; the testbench writes it at the cycle."""
+        mask = int(faulty_value)
+        if mask <= 0 or mask & (mask - 1):
+            raise RTLSetupError(f"the RTL testbench writes one bit per fault; mask {mask:#x}")
+        index = getattr(self._spec, "index", None)
+        self._pending = {"id": (index + 1) if index is not None else 0,
+                         "index": index, "target": str(reg_name), "bit": mask.bit_length() - 1,
+                         "cycle": int(instruction_count), "mask": mask}
+        return 0, mask
+
+    def inject_memory_fault(self, address: int, faulty_value: int, size: int,
+                            instruction_count: int = 0) -> Tuple[int, int]:
+        raise RTLSetupError("the RTL backend injects into the design's state elements, not memory")
+
+    def _tb_fault(self, target: str, bit: int, cycle: int):
+        return (target, bit, cycle, rtl_protocol.TB_MODELS[self._view.fault_model.lower()])
+
+    def _attempt(self, target: str, bit: int, cycle: int, timeout: float):
+        """One run, or the TestbenchError it raised, and its wall time."""
+        start = time.monotonic()
+        try:
+            return rtl_protocol.run(self._argv(self._budget, self._tb_fault(target, bit, cycle)),
+                                    timeout), time.monotonic() - start
+        except rtl_protocol.TestbenchError as e:
+            return e, time.monotonic() - start
+
+    def _ahead(self, index: int, timeout: float):
+        """num_workers > 1: the run of row `index`, with the rows after it
+        already running. At most num_workers containers run at a time and
+        LOOKAHEAD x num_workers rows are submitted ahead, so continue_and_wait
+        hands each row back as soon as it is done: the campaign keeps its
+        per-row progress, and an interrupt keeps every row already returned.
+        Each run starts from reset, so the order they finish in changes
+        nothing."""
+        if self._pool is None:
+            self._pool = ThreadPoolExecutor(max_workers=self._workers)
+            logger.info("RTL: %d injections on %d workers", len(self._faults), self._workers)
+        pos = self._position[index]
+        for f in self._faults[pos:pos + LOOKAHEAD * self._workers]:
+            if f.index not in self._futures and f.index not in self._done:
+                self._futures[f.index] = self._pool.submit(
+                    self._attempt, str(f.target_name), int(f.bit_position),
+                    int(f.instruction_count), timeout)
+        self._done.add(index)
+        fut = self._futures.pop(index)
+        try:
+            return fut.result()
+        except BaseException:
+            self._stop_pool()
+            raise
+
+    def _stop_pool(self) -> None:
+        """Cancel the rows not started and remove the running containers."""
+        if self._pool is not None:
+            self._pool.shutdown(wait=False, cancel_futures=True)
+            self._pool = None
+        self._futures = {}
+        rtl_protocol.kill_live()
+
+    def continue_and_wait(self, timeout: float) -> InjectionRun:
+        if self._pending is None:
+            raise RTLSetupError("continue_and_wait with no staged fault")
+        if self._budget is None:
+            raise RTLSetupError("no cycle budget set (set_instruction_budget)")
+        pending, self._pending = self._pending, None
+        self._last_state = None
+        index = pending["index"]
+        same_row = (index is not None and any(
+            f.index == index and str(f.target_name) == pending["target"]
+            and int(f.instruction_count) == pending["cycle"] for f in self._faults))
+        if self._workers > 1 and same_row and index not in self._done:
+            result, elapsed = self._ahead(index, timeout)
+        else:
+            result, elapsed = self._attempt(pending["target"], pending["bit"], pending["cycle"],
+                                            timeout)
+        run = self._verdict_evidence(result, pending, elapsed)
+        if run.completed and not isinstance(result, Exception):
+            self._last_state = self._capture_state(result.observed)
+        self._write_sidecar(pending, result, run)
+        return run
+
+    def _verdict_evidence(self, result, pending: Dict[str, Any], elapsed: float) -> InjectionRun:
+        """The evidence the common classifier reads. Host failures carry the
+        infrastructure marker; a fault the testbench did not write as asked is
+        a rejection (terminal); guest outcomes carry neither."""
+        from fim.core.injection_integrity import REJECTION_PREFIX
+
+        def infra(why: str, stats=None) -> InjectionRun:
+            return InjectionRun(output="", exit_code=None, timed_out=False, crashed=False,
+                                execution_time=elapsed, error_message=INFRA + why,
+                                stats=stats or {}, completed=False)
+
+        if isinstance(result, rtl_protocol.TestbenchError):
+            return infra(f"RTL testbench: {result}")
+        stats = self._stats(result)
+        if not (result.fault or {}).get("applied"):
+            return infra(rtl_protocol.fault_problem(result, self._view.fault_model, pending["mask"],
+                                                    pending["target"], pending["cycle"])
+                         or "the fault never landed", stats)
+        why = rtl_protocol.fault_problem(result, self._view.fault_model, pending["mask"],
+                                         pending["target"], pending["cycle"])
+        if why:
+            run = infra(f"injection rejected: {why}", stats)
+            run.rejected = f"{REJECTION_PREFIX}: {why}"
+            return run
+        if result.status == "timeout":
+            return InjectionRun(output="", exit_code=None, timed_out=True, crashed=False,
+                                execution_time=elapsed, stats=stats, completed=False,
+                                hang_cutoff=True)
+        if result.status == "crash":
+            return InjectionRun(output="", exit_code=None, timed_out=False, crashed=True,
+                                execution_time=elapsed, stats=stats, completed=False,
+                                error_message=f"guest crash: {result.crash_reason}")
+        return InjectionRun(output="", exit_code=int(result.exit_code or 0), timed_out=False,
+                            crashed=False, execution_time=elapsed, stats=stats, completed=True)
+
+    @staticmethod
+    def _stats(result) -> Dict[str, Any]:
+        f = result.fault or {}
+        report = {}
+        if f.get("applied"):
+            report = {"original_value": f.get("before"), "faulty_value": f.get("after")}
+        return {"injection_report": report,
+                "rtl": {"status": result.status, "cycles": result.cycles,
+                        "crash_reason": result.crash_reason, "exit_code": result.exit_code,
+                        "testbench_seconds": round(result.wall_seconds, 4),
+                        "reapplied": f.get("reapplied")}}
+
+    def _write_sidecar(self, pending: Dict[str, Any], result, run: InjectionRun) -> None:
+        """Per-fault evidence keyed by HFIM injection ID: what was asked for,
+        and what the testbench reported."""
+        d = Path(self._output_dir) / EVIDENCE_DIR
+        requested = {k: pending[k] for k in ("target", "bit", "cycle")}
+        requested["model"] = self._view.fault_model
+        requested["mask"] = hex(pending["mask"])
+        requested["budget_cycles"] = self._budget
+        observed = (result.record if not isinstance(result, Exception)
+                    else {"error": str(result)})
+        path = d / f"injection_{pending['id']:04d}.json"
+        self._last_dir = str(d)
+        self._write_json(str(path), {"version": EVIDENCE_VERSION, "requested": requested,
+                                     "observed": observed, "error": run.error_message})
+
+    @staticmethod
+    def _write_json(path: str, data: Any) -> None:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        tmp = f"{path}.{os.getpid()}.tmp"
+        with open(tmp, "w") as fh:
+            json.dump(data, fh, indent=2, default=str)
+        os.replace(tmp, path)
+
+    def last_observed_state(self):
+        return self._last_state
+
+    def last_output_dir(self) -> str:
+        return self._last_dir
+
+    def get_output(self) -> str:
+        return ""
+
+    @property
+    def supports_pc_exclude(self) -> bool:
+        return False
+
+    def cleanup(self) -> None:
+        self._stop_pool()
+
+    def is_available(self) -> bool:
+        try:
+            return subprocess.run(["docker", "version"], capture_output=True).returncode == 0
+        except FileNotFoundError:
+            return False

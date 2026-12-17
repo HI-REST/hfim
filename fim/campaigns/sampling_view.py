@@ -162,10 +162,10 @@ def check_sampling(config: Mapping[str, Any],
             "and run the list as a fixed campaign")
 
     backend = str(config.get("simulator_backend") or "qemu")
-    if backend == "ovp":
+    if backend in ("ovp", "rtl"):
         raise _error(
-            "sampling does not run on the OVP backend: its replay loop runs an explicit "
-            "fault list row by row and has no seeded draw to stop on")
+            f"sampling does not run on the {backend.upper()} backend: its replay loop runs an "
+            f"explicit fault list row by row and has no seeded draw to stop on")
 
     target = _target(config)
     if target == "csr":

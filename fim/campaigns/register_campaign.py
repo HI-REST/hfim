@@ -366,6 +366,12 @@ class RegisterCampaign(BaseCampaign):
         """
         from fim.campaigns.base_campaign import CampaignSetupError
 
+        # An RTL design names its own state elements (reg_pc, cpuregs[10]);
+        # the RTL controller checks them against the design's target list.
+        if self.campaign_spec.backend == "rtl":
+            regs = self.fault_plan.target_registers
+            return [regs] if isinstance(regs, str) else list(regs or [])
+
         arch = self._detect_arch()
         arch_regs = ARCH_REGISTERS.get(arch, ARCH_REGISTERS['riscv64'])
         valid = arch_regs['valid']

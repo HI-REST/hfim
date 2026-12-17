@@ -1,0 +1,197 @@
+# SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
+# SPDX-License-Identifier: MIT
+
+"""The RTL controller on the real hfim-sim-rtl image: golden, injection and
+the common classifier's verdict from its evidence. The RTL modules decide
+no outcome; every run is the Verilator testbench in Docker."""
+import json
+import re
+
+import pytest
+
+from fim.analysis.classifier import Outcome, OutcomeClassifier
+from fim.analysis.comparator import StateComparator
+from fim.campaigns.base_campaign import FaultSpec
+from fim.core import rtl_plan
+from fim.core.rtl_simulator import RTLSetupError
+from tests.rtl_support import (
+    DMR_ELF, ROOT, SUM_ELF, golden_dir_from, install_package, new_controller, rtl_config,
+)
+
+
+def _verdict(tmp_path, monkeypatch, target, bit, cycle, elf=SUM_ELF, model="single_bit_flip",
+             **over):
+    install_package(tmp_path, monkeypatch)
+    persistence = "transient" if model == "single_bit_flip" else "permanent"
+    c = new_controller(rtl_config(tmp_path, elf=elf, rows=((1, cycle, target, bit),),
+                                  fault_model=model, fault_persistence=persistence, **over))
+    golden, res = golden_dir_from(c, tmp_path, elf=elf)
+    c.set_instruction_budget(10 * res.total_instructions)
+    c.prepare_injection(FaultSpec(0, cycle, "register", target, bit))
+    c.inject_register_fault(target, 1 << bit, instruction_count=cycle)
+    run = c.continue_and_wait(timeout=60)
+    clf = OutcomeClassifier(state_comparator=StateComparator(str(golden)))
+    outcome = clf.classify(run.timed_out, run.crashed, run.output, run.error_message,
+                           run.exit_code, c.last_observed_state(), run.completed)
+    return outcome, run, c
+
+
+def test_the_rtl_modules_decide_no_outcome():
+    for name in ("rtl_simulator.py", "rtl_protocol.py", "rtl_plan.py"):
+        text = (ROOT / "fim" / "core" / name).read_text()
+        assert not re.search(r"\bOutcome\b|def classify|OutcomeClassifier", text), name
+
+
+def test_golden_counts_cycles_from_reset(tmp_path, monkeypatch):
+    install_package(tmp_path, monkeypatch)
+    c = new_controller(rtl_config(tmp_path))
+    _, res = golden_dir_from(c, tmp_path)
+    assert (res.total_instructions, res.fim_init_icount, res.fim_exit_icount) == (851, 63, 851)
+    assert res.observable_state["variables"]["result"]["value"] == 155
+    assert res.trace["rtl"]["targets_sha256"] == c.identity["targets_sha256"]
+
+
+@pytest.mark.parametrize("target,bit,cycle,want", [
+    ("cpuregs[27]", 5, 300, Outcome.MASKED),        # s11: never read
+    ("cpuregs[14]", 4, 300, Outcome.SDC),           # a4: the accumulator, mid-loop
+    ("cpuregs[12]", 1, 300, Outcome.TIMEOUT),       # a2: the loop bound, now never met
+    ("reg_next_pc", 31, 300, Outcome.CRASH),        # fetch outside the memory map
+])
+def test_known_faults_get_the_expected_class(tmp_path, monkeypatch, target, bit, cycle, want):
+    outcome, run, _ = _verdict(tmp_path, monkeypatch, target, bit, cycle)
+    assert outcome == want, run.error_message
+    if want == Outcome.TIMEOUT:
+        assert run.timed_out and run.hang_cutoff and run.stats["rtl"]["cycles"] == 8510
+    if want == Outcome.CRASH:
+        assert "bus error fetch" in run.error_message
+
+
+def test_a_detected_fault_on_the_duplicated_sum(tmp_path, monkeypatch):
+    # a0, the accumulator of sum(), during the first copy: the copies disagree.
+    outcome, run, _ = _verdict(tmp_path, monkeypatch, "cpuregs[10]", 3, 400, elf=DMR_ELF)
+    assert outcome == Outcome.DETECTED and run.exit_code == 1
+
+
+@pytest.mark.parametrize("model,want", [
+    ("stuck_at_0", Outcome.SDC),
+    # Held to the end: fim_exit() builds the exit device's address 0x100000
+    # in a4 too, and bit 4 set sends the store to 0x100010.
+    ("stuck_at_1", Outcome.CRASH),
+])
+def test_stuck_at_is_held_and_verified(tmp_path, monkeypatch, model, want):
+    outcome, run, _ = _verdict(tmp_path, monkeypatch, "cpuregs[14]", 4, 300, model=model)
+    assert outcome == want and run.rejected is None
+    assert run.stats["rtl"]["reapplied"] > 0
+    if want == Outcome.CRASH:
+        assert "bus error store at 0x100010" in run.error_message
+
+
+def test_an_unchanged_readback_is_infrastructure_never_masked(tmp_path, monkeypatch):
+    # A parameter takes no write. The run itself is the golden's; only the
+    # readback check keeps it out of masked.
+    outcome, run, _ = _verdict(tmp_path, monkeypatch, "regfile_size", 1, 100)
+    assert outcome == Outcome.INFRASTRUCTURE_FAILURE
+    assert run.rejected and "unchanged" in run.rejected
+
+
+def test_a_fault_after_the_end_never_landed(tmp_path, monkeypatch):
+    outcome, run, _ = _verdict(tmp_path, monkeypatch, "cpuregs[14]", 4, 5000)
+    assert outcome == Outcome.INFRASTRUCTURE_FAILURE and "never landed" in run.error_message
+
+
+def test_evidence_sidecar(tmp_path, monkeypatch):
+    _, run, c = _verdict(tmp_path, monkeypatch, "cpuregs[14]", 4, 300)
+    ev = json.loads((tmp_path / "out" / "rtl_evidence" / "injection_0001.json").read_text())
+    assert ev["requested"] == {"target": "cpuregs[14]", "bit": 4, "cycle": 300,
+                               "model": "single_bit_flip", "mask": "0x10", "budget_cycles": 8510}
+    assert ev["observed"]["fault"]["applied"] is True
+    report = run.stats["injection_report"]
+    assert int(report["faulty_value"], 0) == int(report["original_value"], 0) ^ 0x10
+
+
+def test_a_missing_image_is_refused_at_setup(tmp_path, monkeypatch):
+    from tests.rtl_support import manifest
+    data = manifest()
+    data["runtime"] = {"docker": dict(data["runtime"]["docker"], image="rtl_hfim_absent:0")}
+    install_package(tmp_path, monkeypatch, data)
+    with pytest.raises(RTLSetupError, match="rtl_hfim_absent:0 .* is not on this host"):
+        new_controller(rtl_config(tmp_path))
+
+
+def test_a_container_that_dies_is_infrastructure(tmp_path, monkeypatch):
+    install_package(tmp_path, monkeypatch)
+    c = new_controller(rtl_config(tmp_path))
+    golden_dir_from(c, tmp_path)
+    c.set_instruction_budget(8510)
+    c._binary = "/bin/false"          # the testbench exits without a record
+    c.prepare_injection(FaultSpec(0, 300, "register", "cpuregs[14]", 4))
+    c.inject_register_fault("cpuregs[14]", 1 << 4, instruction_count=300)
+    run = c.continue_and_wait(timeout=60)
+    outcome = OutcomeClassifier(golden_output="").classify(run.timed_out, run.crashed, run.output,
+                                           run.error_message, run.exit_code, None, run.completed)
+    assert outcome == Outcome.INFRASTRUCTURE_FAILURE
+    assert "container exited with 1" in run.error_message
+
+
+def test_check_replay_refuses_unknown_targets_before_any_run(tmp_path, monkeypatch):
+    install_package(tmp_path, monkeypatch)
+    c = new_controller(rtl_config(tmp_path))
+    c.set_golden_top(851)
+    with pytest.raises(rtl_plan.PlanRefused, match="'x10' is not a state element"):
+        c.check_replay([FaultSpec(0, 10, "register", "x10", 0)])
+
+
+def test_config_refusals_name_every_problem():
+    cfg = {"simulator_backend": "rtl", "target_types": ["memory"], "fault_model": "stuck_at_0",
+           "num_cores": 2, "injection_mode": "breakpoint"}
+    with pytest.raises(rtl_plan.PlanRefused) as e:
+        rtl_plan.check_config(cfg)
+    text = str(e.value)
+    for needle in ("simulator:", "target_types", "fault_persistence: permanent", "num_cores",
+                   "injection_mode", "observable_outputs"):
+        assert needle in text
+
+
+def test_a_campaign_without_observables_is_refused():
+    # Without observables a wrong sum would be counted masked.
+    base = {"simulator": "rtl@0.1.0", "simulator_backend": "rtl", "target_types": ["register"],
+            "fault_model": "single_bit_flip"}
+    for outputs in (None, {}, {"comparison": "exact", "variables": []}):
+        cfg = dict(base, **({} if outputs is None else {"observable_outputs": outputs}))
+        with pytest.raises(rtl_plan.PlanRefused, match="observable_outputs: an RTL campaign"):
+            rtl_plan.check_config(cfg)
+    rtl_plan.check_config(dict(base, observable_outputs={"variables": [{"name": "result"}]}))
+    rtl_plan.check_config(dict(base, observable_outputs={
+        "memory_regions": [{"name": "r", "address": "0x2e4", "size": 4}]}))
+
+
+def test_a_container_killed_mid_run_is_infrastructure(tmp_path, monkeypatch):
+    import subprocess
+    import threading
+    import time
+    from fim.core import rtl_protocol
+    install_package(tmp_path, monkeypatch)
+    c = new_controller(rtl_config(tmp_path, rows=((1, 300, "cpuregs[12]", 1),)))
+    golden_dir_from(c, tmp_path)
+    c.set_instruction_budget(20_000_000)   # the loop bound never met: seconds of simulation
+    c.prepare_injection(FaultSpec(0, 300, "register", "cpuregs[12]", 1))
+    c.inject_register_fault("cpuregs[12]", 1 << 1, instruction_count=300)
+
+    def kill():
+        # Until docker kill finds the container running (its client may
+        # still be creating it).
+        for _ in range(300):
+            time.sleep(0.1)
+            with rtl_protocol._lock:
+                names = list(rtl_protocol._live)
+            if names and subprocess.run(["docker", "kill", names[0]],
+                                        capture_output=True).returncode == 0:
+                return
+    threading.Thread(target=kill).start()
+    run = c.continue_and_wait(timeout=120)
+    outcome = OutcomeClassifier(golden_output="").classify(
+        run.timed_out, run.crashed, run.output, run.error_message, run.exit_code, None,
+        run.completed)
+    assert outcome == Outcome.INFRASTRUCTURE_FAILURE and not run.timed_out
+    assert "container exited with 137" in run.error_message
+    assert rtl_protocol.kill_live() == []

@@ -13,6 +13,11 @@ entries:
   description: Allwinner Nezha C906 (RV64) on XuanTie QEMU
   tier: official
 - kind: template
+  name: picorv32-baremetal-rtl
+  repo: https://github.com/HI-REST/hfim-template-picorv32-baremetal-rtl
+  description: PicoRV32 (RV32I) bare metal on the RTL backend
+  tier: official
+- kind: template
   name: polarfire-zephyr-hardware
   repo: https://github.com/HI-REST/hfim-template-polarfire-zephyr-hardware
   description: PolarFire SoC Discovery Kit board, Zephyr SMP
@@ -41,6 +46,11 @@ entries:
   name: qemu
   repo: https://github.com/HI-REST/hfim-sim-qemu
   description: Upstream QEMU 9.2 with the SD-card fix the PolarFire HSS needs; generic RV64 CPU
+  tier: official
+- kind: simulator
+  name: rtl
+  repo: https://github.com/HI-REST/hfim-sim-rtl
+  description: HFIM's Verilator testbench for RTL CPU designs (PicoRV32); faults in flip-flops at a clock cycle
   tier: official
 - kind: probe
   name: openocd-esp32

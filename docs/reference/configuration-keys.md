@@ -34,7 +34,7 @@ Backends column: **all** = QEMU, gem5 and hardware; **QEMU**, **gem5** = that ba
 | `fault` | `cache_l1d`, `cache_l1i`, `cache_l2`, `cache_tag`, `cache_tag_parity`, `ecc_parity_l1d`, `ecc_parity_l1i`, `ecc_parity_l2`, `dram`, `nvm_tags`, `branch_pred`, `tlb`, `phys_reg`, `rename_map`, `rob`, `lsq`, `coherence`, `ruby_directory`, `ruby_mshr`, `ruby_tbe`, `ruby_message_buffer` | | gem5 | target family | [gem5 backend](../backends/gem5.md#fault-targets) |
 | `target_types` | list with one `fault` value | required | all | list form of `fault`; `fault` wins if both are set | [Required keys](../manual/campaign-configuration.md#required-keys) |
 | `fault_target` | a `fault` value | | all | internal name of `fault`; setting both to different values is rejected | |
-| `target_registers` | list of ABI or `xN` names | required for `register` without `auto_registers` | all | register pool | [Registers](../manual/fault-targets/registers.md) |
+| `target_registers` | list of ABI or `xN` names; on RTL, state elements of the design or `all` | required for `register` without `auto_registers` | all | register pool | [Registers](../manual/fault-targets/registers.md) |
 | `auto_registers` | boolean | `false` | QEMU, gem5 | pool = registers the ELF uses (objdump); a `target_registers` list is added to it | [Registers](../manual/fault-targets/registers.md) |
 | `include_int` | boolean | `true` | QEMU, gem5 | with `auto_registers`: include integer registers | [Registers](../manual/fault-targets/registers.md) |
 | `include_floats` | boolean | `false` | QEMU, gem5 | with `auto_registers`: include float registers | [Registers](../manual/fault-targets/registers.md) |
@@ -52,7 +52,7 @@ Backends column: **all** = QEMU, gem5 and hardware; **QEMU**, **gem5** = that ba
 | Key | Type / values | Default | Backends | Meaning | Manual |
 |---|---|---|---|---|---|
 | `multi_bit_count` | integer >= 1, at most the bit width | `1` | all | distinct bits per injection | [Multi-bit](../manual/fault-models/multi-bit.md) |
-| `fault_persistence` | `transient`, `permanent` | `transient` | gem5, ovp | apply once, or after every committed instruction | [Stuck-at, applied once or held](../manual/fault-models/stuck-at.md#applied-once-or-held) |
+| `fault_persistence` | `transient`, `permanent` | `transient` | gem5, ovp, rtl | apply once, or after every committed instruction | [Stuck-at, applied once or held](../manual/fault-models/stuck-at.md#applied-once-or-held) |
 | `ovp_permanent_model` | `inverted_cell` | none | ovp | a permanent bit flip stored as V ^ mask on every program write (native, opt-in) | [The OVP inverted cell](../manual/fault-models/stuck-at.md#the-ovp-inverted-cell) |
 | `stepi_reset_steps` | integer >= 0 | none | ovp | `stepi`: the steps of the reference reset before the ELF entry a count includes (0: from the entry); a count below it is refused | |
 | `stack_live_shared_reservation` | `{bottom: <symbol>, top: <symbol>, harts: [0, ..]}` | none | ovp | declares the one stack reservation every hart shares, required by a generated `.stack-live` campaign with several harts; checked against the ELF and each stop's sp | |
@@ -106,7 +106,7 @@ Backends column: **all** = QEMU, gem5 and hardware; **QEMU**, **gem5** = that ba
 | `timeout_factor` | number > 0 | `1.5` | all | `auto`: multiple of the golden run time | [Time limits](../manual/campaign-configuration.md#time-limits) |
 | `timeout_floor` | number > 0, seconds | `30` | all | `auto`: minimum limit | [Time limits](../manual/campaign-configuration.md#time-limits) |
 | `injection_timeout` | number > 0, seconds | none | all | exact limit; replaces `timeout` | [Time limits](../manual/campaign-configuration.md#time-limits) |
-| `hang_icount_factor` | number > 0 | none | QEMU (`icount` only), OVP (above 1.0, required), gem5 full-system platform (hfim-sim-gem5 23.5.0 or later) | stop a run past this multiple of the golden instruction count; outcome `timeout` | [Time limits](../manual/campaign-configuration.md#time-limits) |
+| `hang_icount_factor` | number > 0 | none; `10` on RTL | QEMU (`icount` only), OVP (above 1.0, required), RTL (above 1.0, in clock cycles), gem5 full-system platform (hfim-sim-gem5 23.5.0 or later) | stop a run past this multiple of the golden instruction count; outcome `timeout` | [Time limits](../manual/campaign-configuration.md#time-limits) |
 | `crash_patterns` | list of strings | none | all | console text that ends the run as `crash` | [Fault classification](../manual/fault-classification.md) |
 | `completion_patterns` | list of strings | derived from `observable_outputs` | all | console text that means the program has finished | |
 | `detection_string` | string | none | all | console text that ends the run as `detected` | [Fault classification](../manual/fault-classification.md) |

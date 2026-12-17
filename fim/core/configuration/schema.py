@@ -163,12 +163,13 @@ HARDWARE = frozenset({"hardware"})
 SIMULATED_GDB = frozenset({"qemu", "hardware"})
 
 OVP = frozenset({"ovp"})
+RTL = frozenset({"rtl"})
 
 # Backends with an instruction-count clock (the QEMU icount plugin; the
 # OVP driver's instruction-count breakpoint). On the others an unstated
 # injection_mode is timer, and a stated icount is refused (the
 # substitution is a Derivation, not a rewrite inside the campaign).
-ICOUNT_BACKENDS = frozenset({"qemu", "ovp"})
+ICOUNT_BACKENDS = frozenset({"qemu", "ovp", "rtl"})
 
 # User annotations: a key with this prefix is no Setting, is
 # kept as written and counts as Neutral. Any other unknown key is refused.
@@ -234,6 +235,7 @@ _MODULES = {
     "sampling_view": "fim/campaigns/sampling_view.py",
     "board_view": "fim/utils/board_view.py",
     "ovp_view": "fim/core/ovp_view.py",
+    "rtl_view": "fim/core/rtl_view.py",
 }
 
 
@@ -381,7 +383,7 @@ SETTINGS: Tuple[Setting, ...] = (
     _s("fault_model", IP, "gem5_launch campaign_view", required=True,
        choices=frozenset({"single_bit_flip", "stuck_at_0", "stuck_at_1"}),
        probe=("gem5_run", "single_bit_flip", "stuck_at_1", "--fault-model=stuck_at_1")),
-    _s("fault_persistence", IP, "gem5_launch", backends=GEM5 | OVP,
+    _s("fault_persistence", IP, "gem5_launch", backends=GEM5 | OVP | RTL,
        probe=("gem5_run", "transient", "permanent", "--fault-persistence=permanent")),
     # An OVP-native permanent model, opted
     # into explicitly; HFIM's public permanent semantics stay stuck-at.

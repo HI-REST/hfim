@@ -1,0 +1,246 @@
+# SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
+# SPDX-License-Identifier: MIT
+
+"""What an RTL campaign may ask for, and the faults it draws.
+
+The RTL backend runs one CPU design in a Verilator testbench (hfim-sim-rtl)
+and injects one fault per run into a state element of the design: a
+flip-flop, or a word of a register file, named as the design names it
+(`reg_pc`, `cpuregs[10]`). The instant is a clock cycle counted from the
+release of reset; HFIM's `instruction_count` column holds it.
+
+check_config() runs from validate_config, on the campaign alone.
+check_replay() runs on the loaded faultlist rows, before the first injection.
+draw() is the seeded draw: uniform over every bit of the chosen targets and
+every cycle of the golden's window.
+"""
+from __future__ import annotations
+
+import bisect
+import csv
+import json
+import re
+from dataclasses import dataclass
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+
+BACKEND = "rtl"
+ARCH = "riscv32"
+FAULT_MODELS = frozenset({"single_bit_flip", "bit_flip", "stuck_at_0", "stuck_at_1"})
+FLIP_MODELS = frozenset({"single_bit_flip", "bit_flip"})
+# A run that reaches this multiple of the golden's cycles is a hang, unless
+# the campaign states hang_icount_factor.
+DEFAULT_HANG_FACTOR = 10.0
+# The faultlist columns a replay needs (FaultSpec.CSV_REQUIRED_COLUMNS).
+CSV_COLUMNS = ("injection_id", "instruction_count", "target_type", "target_name", "bit_position")
+
+# target_registers: [all] is every state element of the design.
+ALL = "all"
+_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*(\[\d+\])?$")
+
+
+class PlanRefused(ValueError):
+    """The campaign asks the RTL backend for something it does not do."""
+
+
+@dataclass(frozen=True)
+class Target:
+    name: str
+    width: int
+    element: str = "flop"     # flop, or memory_word (a register-file word)
+
+    @property
+    def base(self) -> str:
+        return self.name.split("[", 1)[0]
+
+
+def _given(value: Any) -> bool:
+    return value not in (None, "", [], {}, False)
+
+
+def check_config(config: Dict[str, Any]) -> None:
+    """Refuse, with one message per problem, every campaign setting the RTL
+    backend cannot honour."""
+    from fim.core.rtl_view import rtl_view
+    v = rtl_view(config)
+    problems: List[str] = []
+
+    if not _given(v.simulator):
+        problems.append(
+            "simulator: an RTL campaign names its simulator package (simulator: "
+            "hfim-sim-rtl@<version>); without one the run would be identified as a "
+            "QEMU binary. Install it with `hfim sim install rtl`.")
+    if (v.fault_target not in (None, "register")) or any(t != "register" for t in v.target_types):
+        problems.append(
+            f"fault_target/target_types: the RTL backend injects into the design's state "
+            f"elements, named in target_registers (target_types: [register]); got "
+            f"fault_target={v.fault_target!r}, target_types={list(v.target_types)!r}. Memory "
+            f"outside the core, caches and CSRs are not targets of this backend.")
+    for name in v.target_registers:
+        if not _NAME.match(name):
+            problems.append(
+                f"target_registers: {name!r} is not a state element name (reg_pc, cpuregs, "
+                f"cpuregs[10]).")
+    # The testbench has no console: a run's only output is its observables.
+    # Without them every run that exits with 0 would compare equal to the
+    # golden, and a wrong result would be counted masked.
+    outputs = v.observable_outputs if isinstance(v.observable_outputs, dict) else {}
+    if not (outputs.get("variables") or outputs.get("memory_regions")):
+        problems.append(
+            "observable_outputs: an RTL campaign compares what the program leaves in memory, "
+            "since the testbench has no console; without it a wrong result is counted masked. "
+            "Name the variables that hold the result, e.g. observable_outputs: {comparison: "
+            "exact, variables: [{name: result}]}, usually in the benchmark's shared file.")
+    model = v.fault_model.lower()
+    if model not in FAULT_MODELS:
+        problems.append(
+            f"fault_model: {model!r} is not supported on RTL (single_bit_flip, "
+            f"stuck_at_0, stuck_at_1).")
+    elif model in FLIP_MODELS and v.fault_persistence != "transient":
+        problems.append(
+            "fault_persistence: permanent with single_bit_flip has no agreed meaning; on RTL "
+            "a bit flip is transient (XORed once) and a permanent fault is a stuck-at.")
+    elif model not in FLIP_MODELS and v.fault_persistence != "permanent":
+        problems.append(
+            f"fault_model: {model} on RTL holds the bit from the cycle to the end of the run; "
+            f"state fault_persistence: permanent.")
+    if _given(v.multi_bit_count) and int(v.multi_bit_count) != 1:
+        problems.append("multi_bit_count: the RTL testbench writes one bit per fault.")
+    if _given(v.bit_width):
+        problems.append("bit_width: on RTL every bit of each target is drawn; its width is "
+                        "the design's.")
+    if v.injection_mode not in (None, "icount"):
+        problems.append(
+            f"injection_mode: {v.injection_mode} is not an RTL clock; the instant is a clock "
+            f"cycle (injection_mode: icount, or leave it unstated).")
+    if _given(v.injection_icounts):
+        problems.append("injection_icounts: list the faults in a faultlist_csv instead "
+                        "(instruction_count holds the cycle).")
+    cores = v.num_cores if isinstance(v.num_cores, int) else 1
+    if cores > 1:
+        problems.append(f"num_cores: {cores}; the RTL design has one core.")
+    if _given(v.checkpoint) or _given(v.checkpoint_locations):
+        problems.append("checkpoint: every RTL run starts from reset; there are no checkpoints.")
+    if _given(v.sampling):
+        problems.append("sampling: not on the RTL backend; its replay loop runs a fixed faultlist.")
+    if v.hang_icount_factor is not None:
+        try:
+            ok = float(v.hang_icount_factor) > 1.0
+        except (TypeError, ValueError):
+            ok = False
+        if not ok:
+            problems.append(
+                f"hang_icount_factor: {v.hang_icount_factor!r} must be a number above 1.0 (the "
+                f"cycle budget as a multiple of the golden's cycles; default "
+                f"{DEFAULT_HANG_FACTOR:g}).")
+    if problems:
+        raise PlanRefused("the RTL backend cannot run this campaign:\n  - " + "\n  - ".join(problems))
+
+
+def parse_targets(text: str) -> Tuple[List[Target], str]:
+    """The package's target list (targets.json) and its sha256, sorted by
+    name with register-file words in index order."""
+    from fim.core.artifacts.hashing import hex_bytes
+    digest = hex_bytes(text.encode())
+    raw = json.loads(text)
+    targets = [Target(str(t["name"]), int(t["width"]), str(t.get("kind", "flop"))) for t in raw]
+    if not targets or any(t.width < 1 for t in targets):
+        raise PlanRefused("the package's target list is empty or names a target without width")
+    return sorted(targets, key=_order), digest
+
+
+def _order(t: Target):
+    m = re.match(r"^(.*)\[(\d+)\]$", t.name)
+    return (m.group(1), int(m.group(2))) if m else (t.name, -1)
+
+
+def select(targets: Sequence[Target], wanted: Sequence[str]) -> List[Target]:
+    """The targets a campaign names: each entry is a target's name, the
+    name of a register file for all its words, or `all` for every target."""
+    if not wanted or ALL in wanted:
+        return list(targets)
+    by_name = {t.name: t for t in targets}
+    chosen: Dict[str, Target] = {}
+    unknown = []
+    for w in wanted:
+        hits = [by_name[w]] if w in by_name else [t for t in targets if t.base == w and "[" in t.name]
+        if not hits:
+            unknown.append(w)
+        for t in hits:
+            chosen[t.name] = t
+    if unknown:
+        sample = ", ".join(t.name for t in targets[:8])
+        raise PlanRefused(
+            f"target_registers: {', '.join(unknown)} is not a state element of the design "
+            f"(it has {len(targets)}, such as {sample}; the package's targets.json lists them).")
+    return sorted(chosen.values(), key=_order)
+
+
+def draw(prng, n: int, targets: Sequence[Target], window: Tuple[int, int],
+         with_replacement: bool = True, max_rejections: int = 1000) -> List[Tuple[str, int, int]]:
+    """n faults (target name, bit, cycle): the bit uniform over every bit of
+    `targets` (a 32-bit register is drawn 32 times as often as a 1-bit
+    flag), the cycle uniform in `window` (inclusive). Draw order: bit, then
+    cycle, from the campaign's seeded PRNG."""
+    lo, hi = int(window[0]), int(window[1])
+    if hi < lo:
+        raise PlanRefused(f"the injection window [{lo}, {hi}] is empty")
+    starts, total = [], 0
+    for t in targets:
+        starts.append(total)
+        total += t.width
+    faults: List[Tuple[str, int, int]] = []
+    seen = set()
+    rejected = 0
+    while len(faults) < n:
+        k = prng.randint(0, total - 1)
+        i = bisect.bisect_right(starts, k) - 1
+        fault = (targets[i].name, k - starts[i], prng.randint(lo, hi))
+        if not with_replacement:
+            if fault in seen:
+                rejected += 1
+                if rejected >= max_rejections:
+                    raise PlanRefused(
+                        f"sampling_with_replacement: false could not draw a new fault after "
+                        f"{max_rejections} duplicates; widen the targets or allow replacement.")
+                continue
+            seen.add(fault)
+        rejected = 0
+        faults.append(fault)
+    return faults
+
+
+def write_csv(path: str, faults: Iterable[Tuple[str, int, int]]) -> None:
+    """A faultlist CSV the HFIM replay reads (faultlist_csv): one row per
+    fault, instruction_count holding the cycle."""
+    with open(path, "w", newline="") as fh:
+        w = csv.writer(fh, lineterminator="\n")
+        w.writerow(CSV_COLUMNS)
+        for i, (name, bit, cycle) in enumerate(faults, 1):
+            w.writerow((i, cycle, "register", name, bit))
+
+
+def check_replay(faults, targets: Sequence[Target], golden_cycles: Optional[int]) -> List[str]:
+    """The problems of a faultlist on this design, one per row (empty: it
+    runs). Each row names a target of the design, one bit inside its width
+    and a cycle the golden reaches."""
+    by_name = {t.name: t for t in targets}
+    problems = []
+    for f in faults:
+        where = f"injection {f.index + 1}"
+        t = by_name.get(str(f.target_name))
+        if f.target_type != "register" or t is None:
+            problems.append(f"{where}: {f.target_type} {f.target_name!r} is not a state element "
+                            f"of the design")
+            continue
+        bits = f.bit_positions or [f.bit_position]
+        if len(bits) != 1:
+            problems.append(f"{where}: {len(bits)} bits; the RTL testbench writes one bit per fault")
+        elif not 0 <= int(bits[0]) < t.width:
+            problems.append(f"{where}: bit {bits[0]} outside {t.name} (width {t.width})")
+        # The golden ends on the cycle of its exit write: a fault lands at
+        # the latest on the cycle before.
+        cycle = int(f.instruction_count)
+        if cycle < 0 or (golden_cycles is not None and cycle >= golden_cycles):
+            problems.append(f"{where}: cycle {cycle} outside the golden run (0 to "
+                            f"{golden_cycles - 1 if golden_cycles is not None else '?'})")
+    return problems

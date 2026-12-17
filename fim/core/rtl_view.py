@@ -1,0 +1,76 @@
+# SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
+# SPDX-License-Identifier: MIT
+
+"""The RTL View.
+
+What the RTL backend acts on: the package, the fault plan it must refuse or
+accept, the targets, the ELF and output, the observables and the cycle budget.
+fim.core.rtl_plan and RTLSimulatorController read these fields and no key.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Mapping, Optional, Tuple
+
+
+@dataclass(frozen=True)
+class RTLView:
+    simulator: Optional[str]
+    backend: str
+    fault_target: Optional[str]
+    target_types: Tuple[str, ...]
+    target_registers: Tuple[str, ...]
+    fault_model: str
+    fault_persistence: str
+    multi_bit_count: Any
+    bit_width: Any
+    num_cores: Any
+    num_workers: Any
+    checkpoint: Any
+    checkpoint_locations: Any
+    faultlist_csv: Optional[str]
+    injection_icounts: Any
+    injection_mode: Optional[str]
+    hang_icount_factor: Any
+    observable_outputs: Mapping[str, Any]
+    elf_path: Optional[str]
+    output_dir: str
+    max_instructions: Optional[int] = None
+    sampling: Any = None
+    memory_per_core: Any = None
+
+
+def rtl_view(config: Mapping[str, Any]) -> RTLView:
+    g = config.get
+    types = g("target_types") or []
+    if isinstance(types, str):
+        types = [types]
+    regs = g("target_registers") or []
+    if isinstance(regs, str):
+        regs = [regs]
+    return RTLView(
+        simulator=g("simulator") or None,
+        backend=str(g("simulator_backend") or "qemu"),
+        fault_target=g("fault_target") or None,
+        target_types=tuple(str(t) for t in types),
+        target_registers=tuple(str(r) for r in regs),
+        fault_model=str(g("fault_model") or "single_bit_flip"),
+        fault_persistence=str(g("fault_persistence") or "transient"),
+        multi_bit_count=g("multi_bit_count"),
+        bit_width=g("bit_width"),
+        num_cores=g("num_cores"),
+        num_workers=g("num_workers"),
+        checkpoint=g("checkpoint"),
+        checkpoint_locations=g("checkpoint_locations"),
+        faultlist_csv=g("faultlist_csv") or None,
+        injection_icounts=g("injection_icounts") or None,
+        injection_mode=g("injection_mode"),
+        hang_icount_factor=g("hang_icount_factor"),
+        observable_outputs=g("observable_outputs") or {},
+        elf_path=g("elf_path") or None,
+        output_dir=str(g("output_dir") or "."),
+        max_instructions=g("max_instructions"),
+        sampling=g("sampling"),
+        memory_per_core=g("memory_per_core"),
+    )

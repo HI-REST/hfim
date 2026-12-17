@@ -926,7 +926,7 @@ def refuse_unenforced_budget(factor, backend: str, config=None) -> None:
         return
     raise ConfigValidationError(
         f"hang_icount_factor: {factor} needs a backend that stops a run at "
-        f"an instruction budget (QEMU in icount mode, OVP, a gem5 full-system "
+        f"an instruction budget (QEMU in icount mode, OVP, RTL, a gem5 full-system "
         f"gem5_platform). This {backend} "
         f"campaign would run without the cutoff. Remove hang_icount_factor; "
         f"timeout still bounds every run.")
@@ -969,6 +969,13 @@ def validate_config(config: Dict[str, Any]) -> None:
         try:
             check_config(config)
         except PlanRefused as e:
+            raise ConfigValidationError(str(e)) from None
+    if backend == "rtl":
+        # The whole RTL plan is checked here, before anything is built or run.
+        from fim.core.rtl_plan import PlanRefused as RTLPlanRefused, check_config as rtl_check
+        try:
+            rtl_check(config)
+        except RTLPlanRefused as e:
             raise ConfigValidationError(str(e)) from None
 
     # A campaign names a simulator package or a binary path, not both: the

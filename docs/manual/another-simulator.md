@@ -53,6 +53,6 @@ hfim sim install qemu-xuantie@9.0.2   # that release
 hfim sim list                         # what is installed, with what each package is
 ```
 
-The command names the kind of package, so it takes the short name: `qemu-xuantie` is `hfim-sim-qemu-xuantie`, and the full name works too. `hfim sim install` outside a campaign repository lists the packages HFIM knows: `qemu`, `qemu-xuantie`, `gem5` and `ovp`.
+The command names the kind of package, so it takes the short name: `qemu-xuantie` is `hfim-sim-qemu-xuantie`, and the full name works too. `hfim sim install` outside a campaign repository lists the packages HFIM knows: `qemu`, `qemu-xuantie`, `gem5`, `ovp` and `rtl` (the [RTL backend](../backends/rtl.md)).
 
 A package is a QEMU package because its manifest says `backends: [qemu]`, whatever its name.

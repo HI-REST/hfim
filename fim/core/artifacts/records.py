@@ -58,7 +58,12 @@ RECORD_VERSION = 2
 #    again. The Record names this version, not the core release, so it is
 #    what tells a Golden of one measurement from another (created_by only
 #    says which core wrote it).
-MEASUREMENT_VERSION = 5
+# 6: the ELF parser reads a variable's DW_OP_addr in a 32-bit ELF (four
+#    address bytes; it read only the eight of a 64-bit ELF). A Golden of an
+#    RV32 program now finds its observable variables in the DWARF, with their
+#    types, where version 5 found none; 64-bit ELFs read as before. Every
+#    Golden is measured again once.
+MEASUREMENT_VERSION = 6
 
 # Only gem5 goldens with configured outputs depend on the state-dump
 # decoder. Version 1 predates this fingerprint. Version 2 compares the
@@ -97,6 +102,13 @@ ENVELOPE_VERSION = 1
 #    version-5 Golden of such an ELF (no map) must not be reused for a
 #    memory_per_core campaign, and a version-6 one serves both.
 OVP_MEASUREMENT_VERSION = 6
+
+# The same decision for what an RTL Golden records (fim/core/rtl_simulator.py
+# run_golden). It enters the RTL simulator fingerprint (adapters/simulator.py).
+# 1: total_instructions/fim_exit_icount are the cycle of the exit write and
+#    fim_init_icount the cycle of the first fetch of fim_init, cycles counted
+#    from the first rising edge with resetn high.
+RTL_MEASUREMENT_VERSION = 1
 
 ABSENT = "absent"
 KEY_LENGTH = 16

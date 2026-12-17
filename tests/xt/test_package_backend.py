@@ -50,7 +50,9 @@ def _register(home: Path, name: str, version: str, backends, **extra) -> Path:
 def home(tmp_path, monkeypatch):
     h = tmp_path / "hfim-home"
     monkeypatch.setenv("HFIM_HOME", str(h))
-    for var in ("HFIM_RUNTIME", "RISCV_CC", "HFIM_SIM_ACME_EMU"):
+    # HFIM_SIM_QEMU too: a test that resolves a native hfim-sim-qemu before
+    # this one leaves its root exported, and the registry here is not read.
+    for var in ("HFIM_RUNTIME", "RISCV_CC", "HFIM_SIM_ACME_EMU", "HFIM_SIM_QEMU"):
         monkeypatch.delenv(var, raising=False)
     return h
 

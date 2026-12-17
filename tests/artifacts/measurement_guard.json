@@ -6,11 +6,11 @@
     "fim/analysis/comparator.py": "sha256:89535586e323ac80595e8ec480fadd45088d4b338cf2f9a2e56d64f12e3647a1",
     "fim/analysis/observable_state.py": "sha256:656676929a70b64dd230b86a7e079ae406d88b8a901ba80e9fe88dfad6597caf",
     "fim/core/gem5_observable.py": "sha256:c0f7db5931aad93e1883fdf3c369019a54c956edc682420d62ccbec27da603d2",
-    "fim/scripts/run_golden.py": "sha256:f106100edfcbd9f04574920fc6eaccaa9c33d384b38616cd6a79a2aa2fbd5ed3",
-    "fim/utils/elf_parser.py": "sha256:89c3ae1d5a4e81b2f86abdf26324aa605f01eaa23dd52d4f6d8550150358ed8d"
+    "fim/scripts/run_golden.py": "sha256:c7dc253b229481ca2c1aa5d04c8b1635b73c703e66eacc789e8e16d40a835d14",
+    "fim/utils/elf_parser.py": "sha256:b8154897e9a53f68cabd82c342a1aa7e06e04d40b4626a54b2a111fb80fe3fdd"
   },
   "gem5_observable_version": 2,
-  "measurement_version": 5,
+  "measurement_version": 6,
   "ovp": {
     "digest": "sha256:a52b0198efdc930ce11ef4d4f0bd3cd00237ab7b8f1901529f0c63136332e744",
     "measurement_version": 6
