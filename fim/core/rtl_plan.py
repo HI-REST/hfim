@@ -80,6 +80,16 @@ def check_config(config: Dict[str, Any]) -> None:
             problems.append(
                 f"target_registers: {name!r} is not a state element name (reg_pc, cpuregs, "
                 f"cpuregs[10]).")
+    # The testbench has no console: a run's only output is its observables.
+    # Without them every run that exits with 0 would compare equal to the
+    # golden, and a wrong result would be counted masked.
+    outputs = v.observable_outputs if isinstance(v.observable_outputs, dict) else {}
+    if not (outputs.get("variables") or outputs.get("memory_regions")):
+        problems.append(
+            "observable_outputs: an RTL campaign compares what the program leaves in memory, "
+            "since the testbench has no console; without it a wrong result is counted masked. "
+            "Name the variables that hold the result, e.g. observable_outputs: {comparison: "
+            "exact, variables: [{name: result}]}, usually in the benchmark's shared file.")
     model = v.fault_model.lower()
     if model not in FAULT_MODELS:
         problems.append(

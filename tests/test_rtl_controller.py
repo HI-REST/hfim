@@ -148,8 +148,21 @@ def test_config_refusals_name_every_problem():
         rtl_plan.check_config(cfg)
     text = str(e.value)
     for needle in ("simulator:", "target_types", "fault_persistence: permanent", "num_cores",
-                   "injection_mode"):
+                   "injection_mode", "observable_outputs"):
         assert needle in text
+
+
+def test_a_campaign_without_observables_is_refused():
+    # Without observables a wrong sum would be counted masked.
+    base = {"simulator": "rtl@0.1.0", "simulator_backend": "rtl", "target_types": ["register"],
+            "fault_model": "single_bit_flip"}
+    for outputs in (None, {}, {"comparison": "exact", "variables": []}):
+        cfg = dict(base, **({} if outputs is None else {"observable_outputs": outputs}))
+        with pytest.raises(rtl_plan.PlanRefused, match="observable_outputs: an RTL campaign"):
+            rtl_plan.check_config(cfg)
+    rtl_plan.check_config(dict(base, observable_outputs={"variables": [{"name": "result"}]}))
+    rtl_plan.check_config(dict(base, observable_outputs={
+        "memory_regions": [{"name": "r", "address": "0x2e4", "size": 4}]}))
 
 
 def test_a_container_killed_mid_run_is_infrastructure(tmp_path, monkeypatch):
