@@ -112,3 +112,26 @@ def test_parse_refuses_another_protocol():
         P.parse('{"protocol": 2, "status": "completed"}')
     with pytest.raises(P.TestbenchError, match="no result line"):
         P.parse("\n")
+
+
+def test_names_are_per_run_and_cleanup_removes_only_its_own():
+    import subprocess
+    ref = image()
+    name = P.container_name()
+    assert name.startswith(f"hfim_rtl_{P.RUN_TOKEN}_") and str(__import__("os").getpid()) not in name
+    other = f"hfim_rtl_othertoken_{name.rsplit('_', 1)[1]}"
+    # A container of another HFIM process (another run token): left alone.
+    subprocess.run(["docker", "run", "-d", "--rm", "--name", other, "--label",
+                    f"{P.RUN_LABEL}=othertoken", ref, "sleep", "60"], check=True,
+                   capture_output=True)
+    mine = P.container_name()
+    subprocess.run(["docker", "run", "-d", "--rm", "--name", mine, "--label",
+                    f"{P.RUN_LABEL}={P.RUN_TOKEN}", ref, "sleep", "60"], check=True,
+                   capture_output=True)
+    try:
+        assert P.kill_live() == [mine]
+        running = subprocess.run(["docker", "ps", "--format", "{{.Names}}"],
+                                 capture_output=True, text=True).stdout.split()
+        assert other in running and mine not in running
+    finally:
+        subprocess.run(["docker", "rm", "-f", other], capture_output=True)

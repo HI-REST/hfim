@@ -20,8 +20,11 @@ edge from that cycle on). This module does no fault arithmetic of its own: the
 readback is checked against fim/core/fault_models.apply_fault_mask, and any
 other value means the run measured another fault.
 
-Every attempt is one `docker run --rm` whose container name starts with
-CONTAINER_PREFIX; kill_live() removes the ones still running (an interrupt).
+Every attempt is one `docker run --rm` named CONTAINER_PREFIX + this
+process's run token + a counter, and labelled with the token (RUN_LABEL).
+The token is random, not the pid: two processes with one pid (workers in
+containers that share the Docker socket) still have their own names, and
+kill_live() removes only this process's containers, found by the label.
 """
 from __future__ import annotations
 
@@ -31,13 +34,17 @@ import os
 import subprocess
 import threading
 import time
+import uuid
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from fim.core.fault_models import apply_fault_mask
 
 PROTOCOL_VERSION = 1
-CONTAINER_PREFIX = "rtl_hfim_"
+CONTAINER_PREFIX = "hfim_rtl_"
+RUN_LABEL = "org.hfim.rtl.run"
+# This process's run token: in every container name and label it creates.
+RUN_TOKEN = uuid.uuid4().hex[:12]
 STATUSES = ("completed", "timeout", "crash")
 # HFIM's fault model names, as the testbench spells them.
 TB_MODELS = {"single_bit_flip": "bitflip", "bit_flip": "bitflip",
@@ -73,12 +80,8 @@ class TestbenchRun:
     stderr: str = ""
 
 
-def _own_prefix() -> str:
-    return f"{CONTAINER_PREFIX}{os.getpid()}_"
-
-
 def container_name() -> str:
-    return f"{_own_prefix()}{next(_counter)}"
+    return f"{CONTAINER_PREFIX}{RUN_TOKEN}_{next(_counter)}"
 
 
 def argv(image: str, binary: str, program: str, *, max_cycles: int,
@@ -89,6 +92,7 @@ def argv(image: str, binary: str, program: str, *, max_cycles: int,
     mounted read-only; `fault` is (target, bit, cycle, testbench model)."""
     program = os.path.abspath(program)
     cmd = ["docker", "run", "--rm", "--network", "none", "--name", name or container_name(),
+           "--label", f"{RUN_LABEL}={RUN_TOKEN}",
            "-v", f"{os.path.dirname(program)}:{_IN}:ro", image, binary,
            "--program", f"{_IN}/{os.path.basename(program)}", "--max-cycles", str(int(max_cycles))]
     if init_addr is not None:
@@ -186,8 +190,8 @@ def kill_live() -> List[str]:
         names = set(_live)
     try:
         listed = subprocess.run(["docker", "ps", "-a", "--format", "{{.Names}}", "--filter",
-                                 f"name=^{_own_prefix()}"], capture_output=True, text=True)
-        names |= {n for n in listed.stdout.split() if n.startswith(_own_prefix())}
+                                 f"label={RUN_LABEL}={RUN_TOKEN}"], capture_output=True, text=True)
+        names |= set(listed.stdout.split())
     except OSError:
         pass
     for name in sorted(names):

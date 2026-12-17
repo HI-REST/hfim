@@ -201,7 +201,9 @@ class RTLSimulatorController(SimulatorController):
             raise RTLSetupError(f"{self._sim.name}@{self._sim.version} names no target list "
                                 f"(archs.{rtl_plan.ARCH}.targets)")
         got = subprocess.run(["docker", "run", "--rm", "--network", "none", "--name",
-                              rtl_protocol.container_name(), self._image, "cat", path],
+                              rtl_protocol.container_name(), "--label",
+                              f"{rtl_protocol.RUN_LABEL}={rtl_protocol.RUN_TOKEN}",
+                              self._image, "cat", path],
                              capture_output=True, text=True)
         if got.returncode != 0:
             raise RTLSetupError(f"could not read the target list {path} from {self._image}: "
