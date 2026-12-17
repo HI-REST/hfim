@@ -7,7 +7,8 @@ Imported only when a campaign selects ``simulator_backend: rtl``
 (fim.core.create_simulator_controller); other installs never load it.
 
 Each attempt (a golden, or one replay row) is one run of the package's
-testbench from reset, in its own `docker run --rm` (fim.core.rtl_protocol).
+testbench from reset: in its own `docker run --rm` in the docker form, a
+process of the native install in the native form (fim.core.rtl_protocol).
 The fault is a bit of a state element of the design at a clock cycle; the
 testbench writes it and reports the value before and after, which this
 controller checks against fim/core/fault_models.apply_fault_mask. The
@@ -83,7 +84,7 @@ class RTLSimulatorController(SimulatorController):
         self._config: Dict[str, Any] = {}
         self._view = None
         self._sim = None
-        self._image = ""
+        self._image: Optional[str] = None
         self._binary = ""
         self._elf: Optional[str] = None
         self._init_addr: Optional[int] = None
@@ -136,10 +137,8 @@ class RTLSimulatorController(SimulatorController):
                 f"{sim.name}@{sim.version} speaks testbench protocol "
                 f"{package_protocol(sim.raw, rtl_plan.BACKEND)}; this core reads protocol "
                 f"{rtl_protocol.PROTOCOL_VERSION}.")
-        if sim.form != "docker" or not sim.image:
-            raise RTLSetupError(
-                f"{sim.name}@{sim.version} runs in its docker form only (HFIM_RUNTIME is "
-                f"{sim.form}); unset HFIM_RUNTIME or set it to docker.")
+        if sim.form == "docker" and not sim.image:
+            raise RTLSetupError(f"{sim.name}@{sim.version} names no image (runtime.docker.image)")
         self._sim = sim
         self._check_board(sim)
         arch = sim.archs.get(rtl_plan.ARCH) or {}
@@ -147,11 +146,11 @@ class RTLSimulatorController(SimulatorController):
             self._binary = sim.binary(rtl_plan.ARCH)
         except SimulatorManifestError as e:
             raise RTLSetupError(str(e)) from None
-        self._image = sim.image
+        self._image = sim.image if sim.form == "docker" else None
         self._ram = (int(str(arch.get("ram_base", "0x0")), 0),
                      int(str(arch.get("ram_size", "0x20000")), 0))
-        image_id = self._inspect_image()
-        self._load_targets(str(arch.get("targets") or ""))
+        build = self._inspect_image() if self._image else self._inspect_binary()
+        self._load_targets(self._targets_path(str(arch.get("targets") or "")))
         try:
             self._chosen = rtl_plan.select(self._targets, self._view.target_registers)
         except rtl_plan.PlanRefused as e:
@@ -162,8 +161,10 @@ class RTLSimulatorController(SimulatorController):
             self._bind_elf(str(self._view.elf_path))
         self.identity = {
             "simulator": f"{sim.name}@{sim.version}",
+            "form": sim.form,
             "image": self._image,
-            "image_id": image_id,
+            # The image's id (docker form), or the testbench's sha256 (native).
+            ("image_id" if self._image else "binary_sha256"): build,
             "design": str(arch.get("design") or arch.get("cpu") or ""),
             "targets_sha256": self._targets_digest,
             "targets": len(self._targets),
@@ -196,10 +197,32 @@ class RTLSimulatorController(SimulatorController):
                 f"--path <checkout>).")
         return got.stdout.strip()
 
-    def _load_targets(self, path: str) -> None:
+    def _inspect_binary(self) -> str:
+        """The native testbench's sha256; refused when it is not there."""
+        if not os.path.isfile(self._binary) or not os.access(self._binary, os.X_OK):
+            raise RTLSetupError(
+                f"the testbench {self._binary} of {self._sim.name}@{self._sim.version} (native "
+                f"form) is not an executable file; install it with `hfim sim install "
+                f"{self._sim.name}` under HFIM_RUNTIME=native (or --path <checkout>).")
+        from fim.core.artifacts.hashing import hex_file
+        return hex_file(self._binary)
+
+    def _targets_path(self, path: str) -> str:
+        """The target list the manifest names (archs.riscv32.targets): as
+        written when absolute, else under the form's root."""
         if not path:
             raise RTLSetupError(f"{self._sim.name}@{self._sim.version} names no target list "
                                 f"(archs.{rtl_plan.ARCH}.targets)")
+        return path if os.path.isabs(path) else os.path.join(self._sim.root, path)
+
+    def _load_targets(self, path: str) -> None:
+        if not self._image:
+            try:
+                text = Path(path).read_text()
+            except OSError as e:
+                raise RTLSetupError(f"could not read the target list {path}: {e}") from None
+            self._parse_targets(text, path)
+            return
         got = subprocess.run(["docker", "run", "--rm", "--network", "none", "--name",
                               rtl_protocol.container_name(), "--label",
                               f"{rtl_protocol.RUN_LABEL}={rtl_protocol.RUN_TOKEN}",
@@ -208,10 +231,13 @@ class RTLSimulatorController(SimulatorController):
         if got.returncode != 0:
             raise RTLSetupError(f"could not read the target list {path} from {self._image}: "
                                 f"{got.stderr.strip()[-300:]}")
+        self._parse_targets(got.stdout, f"{path} in {self._image}")
+
+    def _parse_targets(self, text: str, where: str) -> None:
         try:
-            self._targets, self._targets_digest = rtl_plan.parse_targets(got.stdout)
+            self._targets, self._targets_digest = rtl_plan.parse_targets(text)
         except (ValueError, KeyError) as e:
-            raise RTLSetupError(f"the target list {path} in {self._image} is unreadable: {e}") from None
+            raise RTLSetupError(f"the target list {where} is unreadable: {e}") from None
 
     def _bind_elf(self, elf: str) -> None:
         from fim.core.gem5_observable import resolve_observable_vars
@@ -347,7 +373,7 @@ class RTLSimulatorController(SimulatorController):
         Path(self._output_dir).mkdir(parents=True, exist_ok=True)
         rtl_plan.write_csv(os.path.join(self._output_dir, "faultlist.csv"), drawn)
         self._write_json(os.path.join(self._output_dir, "rtl_targets.json"), {
-            "sha256": self._targets_digest, "image": self._image,
+            "sha256": self._targets_digest, "form": self._sim.form, "image": self._image,
             "chosen": [t.name for t in self._chosen],
             "bits": sum(t.width for t in self._chosen), "window": list(window),
             "targets": [{"name": t.name, "width": t.width, "kind": t.element} for t in self._targets]})
@@ -549,6 +575,8 @@ class RTLSimulatorController(SimulatorController):
         self._stop_pool()
 
     def is_available(self) -> bool:
+        if self._sim is not None and not self._image:
+            return os.access(self._binary, os.X_OK)
         try:
             return subprocess.run(["docker", "version"], capture_output=True).returncode == 0
         except FileNotFoundError:

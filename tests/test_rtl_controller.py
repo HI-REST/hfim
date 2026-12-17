@@ -1,9 +1,10 @@
 # SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
 # SPDX-License-Identifier: MIT
 
-"""The RTL controller on the real hfim-sim-rtl image: golden, injection and
-the common classifier's verdict from its evidence. The RTL modules decide
-no outcome; every run is the Verilator testbench in Docker."""
+"""The RTL controller on the real hfim-sim-rtl testbench: golden, injection
+and the common classifier's verdict from its evidence. The RTL modules
+decide no outcome; every run is the Verilator testbench, in Docker or in
+the package's native install."""
 import json
 import re
 
@@ -15,7 +16,8 @@ from fim.campaigns.base_campaign import FaultSpec
 from fim.core import rtl_plan
 from fim.core.rtl_simulator import RTLSetupError
 from tests.rtl_support import (
-    DMR_ELF, ROOT, SUM_ELF, golden_dir_from, install_package, new_controller, rtl_config,
+    DMR_ELF, ROOT, SUM_ELF, golden_dir_from, install_native, install_package, new_controller,
+    package_checkout, rtl_config, unset_root,
 )
 
 
@@ -195,3 +197,41 @@ def test_a_container_killed_mid_run_is_infrastructure(tmp_path, monkeypatch):
     assert outcome == Outcome.INFRASTRUCTURE_FAILURE and not run.timed_out
     assert "container exited with 137" in run.error_message
     assert rtl_protocol.kill_live() == []
+
+
+def test_the_native_form_gives_the_known_faults_their_class(tmp_path, monkeypatch):
+    prefix = install_native(tmp_path, monkeypatch)
+    c = new_controller(rtl_config(tmp_path))
+    assert c.identity["form"] == "native" and c.identity["image"] is None
+    assert len(c.identity["binary_sha256"]) == 64
+    assert c._binary == str(prefix / "bin" / "hfim-rtl-picorv32")
+    golden, res = golden_dir_from(c, tmp_path)
+    assert (res.total_instructions, res.fim_init_icount) == (851, 63)
+    c.set_instruction_budget(8510)
+    clf = OutcomeClassifier(state_comparator=StateComparator(str(golden)))
+    got = []
+    for i, (target, bit) in enumerate([("cpuregs[27]", 5), ("cpuregs[14]", 4),
+                                       ("cpuregs[12]", 1), ("reg_next_pc", 31)]):
+        c.prepare_injection(FaultSpec(i, 300, "register", target, bit))
+        c.inject_register_fault(target, 1 << bit, instruction_count=300)
+        run = c.continue_and_wait(timeout=60)
+        got.append(clf.classify(run.timed_out, run.crashed, run.output, run.error_message,
+                                run.exit_code, c.last_observed_state(), run.completed))
+    assert got == [Outcome.MASKED, Outcome.SDC, Outcome.TIMEOUT, Outcome.CRASH]
+
+
+def test_a_missing_native_install_is_refused_at_setup(tmp_path, monkeypatch):
+    """The native form registered, its prefix empty: refused before any run,
+    naming the testbench it looked for."""
+    import yaml
+    text = (package_checkout() / "manifest.yaml").read_text().replace(
+        "${HFIM_SIM_RTL}", str(tmp_path / "empty"))
+    data = yaml.safe_load(text)
+    reg = tmp_path / "hfim_home" / "simulators" / data["name"] / str(data["version"])
+    reg.mkdir(parents=True)
+    (reg / "manifest.yaml").write_text(text)
+    monkeypatch.setenv("HFIM_HOME", str(tmp_path / "hfim_home"))
+    monkeypatch.setenv("HFIM_RUNTIME", "native")
+    unset_root(monkeypatch)
+    with pytest.raises(RTLSetupError, match="empty/bin/hfim-rtl-picorv32 .* not an executable"):
+        new_controller(rtl_config(tmp_path))

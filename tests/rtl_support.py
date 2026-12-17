@@ -7,8 +7,10 @@ The package (HI-REST/hfim-sim-rtl) lives in its own repository. Tests that
 read its manifest find a checkout through HFIM_SIM_RTL_SRC, else beside this
 repository, and skip without one. Tests that run the simulation need the
 package's docker image (built by its build.sh, or `hfim sim install --path`)
-and skip without Docker or the image: there is no fake testbench, every
-integration check runs the real one.
+and skip without Docker or the image; the native-form tests need a native
+install of the checkout (its install.sh), named by HFIM_SIM_RTL_NATIVE, and
+skip without one. There is no fake testbench: every integration check runs
+the real one.
 """
 import os
 import shutil
@@ -82,6 +84,43 @@ def install_package(tmp_path, monkeypatch, data=None):
     monkeypatch.delenv("HFIM_RUNTIME", raising=False)
     monkeypatch.delenv("HFIM_SIM_RTL", raising=False)
     return reg / "manifest.yaml"
+
+
+def native_prefix() -> Path:
+    """The native install of the checkout (HFIM_SIM_RTL_NATIVE), or skip."""
+    named = os.environ.get("HFIM_SIM_RTL_NATIVE")
+    if not named:
+        pytest.skip("needs a native install of hfim-sim-rtl (set HFIM_SIM_RTL_NATIVE)")
+    prefix = Path(named)
+    if not os.access(prefix / "bin" / "hfim-rtl-picorv32", os.X_OK):
+        pytest.fail(f"HFIM_SIM_RTL_NATIVE={named} has no bin/hfim-rtl-picorv32")
+    return prefix
+
+
+def install_native(tmp_path, monkeypatch):
+    """Register the checkout's manifest as `hfim sim install --path` does
+    under HFIM_RUNTIME=native: the prefix written where the manifest says
+    ${HFIM_SIM_RTL}. The account runs natively, as a Server account does."""
+    prefix = native_prefix()
+    text = (package_checkout() / "manifest.yaml").read_text().replace("${HFIM_SIM_RTL}",
+                                                                       str(prefix))
+    data = yaml.safe_load(text)
+    home = tmp_path / "hfim_home"
+    reg = home / "simulators" / data["name"] / str(data["version"])
+    reg.mkdir(parents=True, exist_ok=True)
+    (reg / "manifest.yaml").write_text(text)
+    monkeypatch.setenv("HFIM_HOME", str(home))
+    monkeypatch.setenv("HFIM_RUNTIME", "native")
+    unset_root(monkeypatch)
+    return prefix
+
+
+def unset_root(monkeypatch):
+    """HFIM_SIM_RTL unset for the test, and as it was after it. Resolving the
+    native form exports the root it finds into os.environ when none is set,
+    which a plain delenv of an absent variable would not undo."""
+    monkeypatch.setenv("HFIM_SIM_RTL", "")
+    monkeypatch.delenv("HFIM_SIM_RTL")
 
 
 def write_faultlist(path, rows):

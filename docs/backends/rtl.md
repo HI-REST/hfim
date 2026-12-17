@@ -2,11 +2,11 @@
 
 On the RTL backend HFIM runs your program on the CPU design itself: the Verilog of the core, compiled to a cycle-accurate model by [Verilator](https://www.veripool.org/verilator/). A fault is one bit of one state element of the design (a flip-flop, or a word of the register file) at one clock cycle. As on every backend, each run applies one fault and HFIM compares the run with a fault-free golden run of the same program, so every fault gets its own verdict.
 
-The first design is [PicoRV32](https://github.com/YosysHQ/picorv32), a small RV32I core, in the simulator package `hfim-sim-rtl`. The package is a Docker image with the verilated core and HFIM's testbench, so the machine that runs the campaign needs Docker and nothing else from the package.
+The first design is [PicoRV32](https://github.com/YosysHQ/picorv32), a small RV32I core, in the simulator package `hfim-sim-rtl`. The package has two forms with the same testbench and the same target list: a Docker image with the verilated core and HFIM's testbench, and a native install that builds Verilator and the testbench on the host, without root. A Server account runs the native form.
 
 ## How a fault is injected
 
-Each injection is one run of the testbench, `hfim-rtl-picorv32`, in a container of its own (`docker run --rm`, named `hfim_rtl_<run>_<n>`, where `<run>` is random per HFIM process and is also the container's `org.hfim.rtl.run` label). The ELF reaches the container on its standard input, so no file of the machine that runs HFIM is mounted, and a worker that itself runs in a container with the host's Docker socket works the same. The testbench loads the ELF into the design's RAM, releases reset and clocks the core. Cycle 0 is the first rising edge with reset released.
+Each injection is one run of the testbench, `hfim-rtl-picorv32`. In the docker form it runs in a container of its own (`docker run --rm`, named `hfim_rtl_<run>_<n>`, where `<run>` is random per HFIM process and is also the container's `org.hfim.rtl.run` label). The ELF reaches the container on its standard input, so no file of the machine that runs HFIM is mounted, and a worker that itself runs in a container with the host's Docker socket works the same. In the native form it is a process of the native install that reads the ELF where it is. The testbench loads the ELF into the design's RAM, releases reset and clocks the core. Cycle 0 is the first rising edge with reset released.
 
 HFIM passes the fault as a target, a bit, a cycle and a model. Right after the rising edge of that cycle the testbench reads the target through VPI (Verilog Procedural Interface), writes it with the bit changed, and reads it back. When the program writes the exit device, the testbench reads the observable variables from RAM and prints one JSON line: how the run ended, the cycle, the bytes it read and the fault's value before and after the write.
 
@@ -14,7 +14,7 @@ HFIM checks the readback against its own fault arithmetic (`fim/core/fault_model
 
 ## What you need
 
-1. Docker.
+1. Docker, or for the native form git, g++, make, autoconf, flex, bison, perl and python3.
 2. `riscv64-unknown-elf-gcc` with the `rv32i/ilp32` multilib, to build the benchmark (`riscv64-unknown-elf-gcc -print-multi-lib` lists it).
 3. hfim-sdk 1.6 or later, which builds `--arch riscv32`.
 4. The simulator package: `hfim sim install rtl` installs its newest release. From a checkout of HI-REST/hfim-sim-rtl, in the directory that holds it:
@@ -24,7 +24,7 @@ hfim sim install rtl --path hfim-sim-rtl
 hfim sim list
 ```
 
-The install builds the image `hfim-sim-rtl:0.1.0` (about one minute) and registers the package. `rtl` is the short name of `hfim-sim-rtl`.
+The install builds the image `hfim-sim-rtl:0.2.0` (about one minute) and registers the package. `rtl` is the short name of `hfim-sim-rtl`. With `HFIM_RUNTIME=native` the same command builds the native form instead: Verilator 5.030 from source, the release in the image, and the testbench with it, into `$HFIM_HOME/sim/hfim-sim-rtl/0.2.0` (about one minute on many cores). Both forms give the same rows.
 
 ## A campaign
 
@@ -54,7 +54,7 @@ timeout: auto
 output_dir: results
 ```
 
-The template's `hfim.yaml` pins `simulator: hfim-sim-rtl@0.1.0`. The repository's `board.yaml` must name the board the package simulates, or no board at all:
+The template's `hfim.yaml` pins `simulator: hfim-sim-rtl@0.2.0`. The repository's `board.yaml` must name the board the package simulates, or no board at all:
 
 ```yaml
 board:
@@ -97,7 +97,7 @@ The instant is a clock cycle counted from the release of reset. HFIM's instructi
 
 | Key | Values | Default |
 |---|---|---|
-| `simulator` | `hfim-sim-rtl@0.1.0`, or the short `rtl@0.1.0` | required |
+| `simulator` | `hfim-sim-rtl@0.2.0`, or the short `rtl@0.2.0` | required |
 | `simulator_backend` | `rtl` | `qemu` |
 | `target_types` | `[register]` | required |
 | `target_registers` | `all`, register files, state elements | required |
@@ -108,7 +108,7 @@ The instant is a clock cycle counted from the release of reset. HFIM's instructi
 | `num_workers` | 1 or more | 1 |
 | `max_instructions` | the golden's cycle limit | 50000000 |
 
-`num_workers` above 1 runs that many testbench containers at a time, a few rows ahead of the one the campaign records. Each run starts from reset, so the rows are the same as on one worker, and an interrupted campaign keeps every row it recorded. A row can therefore run before its `injection_start` hook: a hook that must run before its injection needs `num_workers: 1`. All keys: [Configuration keys](../reference/configuration-keys.md).
+`num_workers` above 1 runs that many testbenches at a time, a few rows ahead of the one the campaign records. Each run starts from reset, so the rows are the same as on one worker, and an interrupted campaign keeps every row it recorded. A row can therefore run before its `injection_start` hook: a hook that must run before its injection needs `num_workers: 1`. All keys: [Configuration keys](../reference/configuration-keys.md).
 
 ## Results
 
@@ -137,13 +137,17 @@ In `injections.csv`, `original_value` and `faulty_value` are the target's value 
 | the same, with `fim_exit(1)` | `detected` |
 | the core trapped (illegal or misaligned instruction, `ebreak`), or accessed an address outside RAM and the exit device | `crash`; the message names the trap or the address |
 | the cycle budget from `hang_icount_factor` ran out | `timeout` |
-| the container did not start, died or printed no result; the image is missing; the fault never landed or its readback is wrong | `infrastructure_failure` |
+| the testbench or its container did not start, died or printed no result; the image or the native install is missing; the fault never landed or its readback is wrong | `infrastructure_failure` |
 
 On PicoRV32, `sum` with 200 single-bit flips over every state element gives about 93% masked: most of the drawn bits are in register-file words the program never reads, in counters nobody reads and in flip-flops reloaded on every instruction.
 
 ## Cost
 
-One injection takes about 0.35 s on one worker. Starting and removing the container takes about 0.32 s of it; the simulation of the 851 cycles of `sum` takes 0.015 s.
+One injection takes about 0.30 s on one worker in the docker form: starting and removing the container takes nearly all of it. In the native form it takes about 0.013 s, the simulation of the 851 cycles of `sum` and the process start.
+
+## On a Server
+
+A Server runs an RTL campaign as it runs a QEMU one: one Injection Job per row, each `run_campaign --inject-index I`, which regenerates the campaign's fault list and runs row I from reset. Every row is the one the whole campaign records at that index. A Server account sets `HFIM_RUNTIME=native`, so the Server needs the native form of the package: `hfim-sim-rtl` in the `simulators:` of its Server Plan, which `hfim server install` and `hfim server update` build into `/opt/hfim/sim` ([Server administration](../developers/server-administration.md#simulators)). A campaign that sets `runtime: docker` is refused before anything is sent. A release with no native form (0.1.0) runs in docker there, when the worker accounts can reach Docker.
 
 ## Limitations
 

@@ -20,11 +20,13 @@ edge from that cycle on). This module does no fault arithmetic of its own: the
 readback is checked against fim/core/fault_models.apply_fault_mask, and any
 other value means the run measured another fault.
 
-Every attempt is one `docker run --rm` named CONTAINER_PREFIX + this
-process's run token + a counter, and labelled with the token (RUN_LABEL).
-The token is random, not the pid: two processes with one pid (workers in
-containers that share the Docker socket) still have their own names, and
-kill_live() removes only this process's containers, found by the label.
+In the docker form every attempt is one `docker run --rm` named
+CONTAINER_PREFIX + this process's run token + a counter, and labelled with
+the token (RUN_LABEL). The token is random, not the pid: two processes with
+one pid (workers in containers that share the Docker socket) still have
+their own names, and kill_live() removes only this process's containers,
+found by the label. In the native form an attempt is the testbench binary
+of the package's native install, a child process of this one.
 """
 from __future__ import annotations
 
@@ -86,24 +88,34 @@ def container_name() -> str:
 
 
 class Command(list):
-    """A docker command line, and the program file run() sends on its stdin."""
+    """A command line; in the docker form also its container's name and the
+    program file run() sends on its stdin."""
     program: Optional[str] = None
+    name: Optional[str] = None
 
 
-def argv(image: str, binary: str, program: str, *, max_cycles: int,
+def argv(image: Optional[str], binary: str, program: str, *, max_cycles: int,
          init_addr: Optional[int] = None, observe: Sequence[Tuple[int, int]] = (),
          fault: Optional[Tuple[str, int, int, str]] = None,
          name: Optional[str] = None) -> Command:
-    """The docker command line of one attempt; `fault` is (target, bit,
-    cycle, testbench model). The program reaches the container on its
-    stdin, written to a file there before the testbench starts: no path of
-    the client's filesystem is mounted, so a client that is itself in a
-    container (sharing the Docker socket of the host) works the same."""
-    cmd = Command(["docker", "run", "-i", "--rm", "--network", "none",
-                   "--name", name or container_name(), "--label", f"{RUN_LABEL}={RUN_TOKEN}",
-                   image, "sh", "-c", f'cat > {_IN} && exec "$0" "$@"', binary,
-                   "--program", _IN, "--max-cycles", str(int(max_cycles))])
-    cmd.program = os.path.abspath(program)
+    """The command line of one attempt; `fault` is (target, bit, cycle,
+    testbench model). With an image (the docker form) the program reaches
+    the container on its stdin, written to a file there before the
+    testbench starts: no path of the client's filesystem is mounted, so a
+    client that is itself in a container (sharing the Docker socket of the
+    host) works the same. Without one (the native form) `binary` is the
+    testbench on this host and reads the program where it is."""
+    if image is None:
+        cmd = Command([binary, "--program", os.path.abspath(program),
+                       "--max-cycles", str(int(max_cycles))])
+    else:
+        cmd = Command(["docker", "run", "-i", "--rm", "--network", "none",
+                       "--name", name or container_name(), "--label",
+                       f"{RUN_LABEL}={RUN_TOKEN}", image, "sh", "-c",
+                       f'cat > {_IN} && exec "$0" "$@"', binary,
+                       "--program", _IN, "--max-cycles", str(int(max_cycles))])
+        cmd.program = os.path.abspath(program)
+        cmd.name = cmd[cmd.index("--name") + 1]
     if init_addr is not None:
         cmd += ["--init-addr", hex(init_addr)]
     for addr, size in observe:
@@ -144,10 +156,12 @@ def to_run(record: Dict, wall: float, stderr: str = "") -> TestbenchRun:
 
 
 def run(cmd: List[str], timeout: float) -> TestbenchRun:
-    """Run one attempt. A wall-clock timeout, a container that exits with an
-    error or prints no record raises TestbenchError; the container is removed
-    in every case."""
-    name = cmd[cmd.index("--name") + 1]
+    """Run one attempt. A wall-clock timeout, a testbench that exits with an
+    error or prints no record raises TestbenchError; the container (docker
+    form) or the process (native form) is removed in every case."""
+    name = getattr(cmd, "name", None) or (cmd[cmd.index("--name") + 1] if "--name" in cmd
+                                          else None)
+    key = name or f"native_{next(_counter)}"
     program = getattr(cmd, "program", None)
     try:
         data = open(program, "rb").read() if program else b""
@@ -158,15 +172,19 @@ def run(cmd: List[str], timeout: float) -> TestbenchRun:
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE)
     except FileNotFoundError:
-        raise TestbenchError("docker is not installed on this host") from None
+        raise TestbenchError(f"{cmd[0]} is not on this host" if name is None
+                             else "docker is not installed on this host") from None
+    except PermissionError:
+        raise TestbenchError(f"{cmd[0]} is not executable") from None
     with _lock:
-        _live[name] = proc
+        _live[key] = proc
     try:
         out, err = proc.communicate(input=data, timeout=timeout)
         out, err = out.decode(errors="replace"), err.decode(errors="replace")
     except subprocess.TimeoutExpired:
         _stop(proc, name)
-        raise TestbenchError(f"wall-clock timeout after {timeout:.0f}s (container {name} removed)")
+        raise TestbenchError(f"wall-clock timeout after {timeout:.0f}s "
+                             f"({f'container {name}' if name else 'testbench'} removed)")
     except BaseException:
         # An interrupt: the docker client may still be creating the
         # container, so it is stopped first and the container removed after.
@@ -174,24 +192,27 @@ def run(cmd: List[str], timeout: float) -> TestbenchRun:
         raise
     finally:
         with _lock:
-            _live.pop(name, None)
+            _live.pop(key, None)
     wall = time.monotonic() - start
     if proc.returncode != 0:
         # A client that failed or was interrupted can leave its container
         # created but never started, which --rm does not remove.
-        remove(name)
+        if name:
+            remove(name)
         tail = "; ".join(l.strip() for l in err.splitlines() if l.strip())[-400:]
-        raise TestbenchError(f"the testbench container exited with {proc.returncode}: {tail}")
+        raise TestbenchError(f"the testbench {'container ' if name else ''}exited with "
+                             f"{proc.returncode}: {tail}")
     return to_run(parse(out), wall, err)
 
 
-def _stop(proc: subprocess.Popen, name: str) -> None:
+def _stop(proc: subprocess.Popen, name: Optional[str]) -> None:
     proc.kill()
     try:
         proc.communicate(timeout=10)
     except (subprocess.TimeoutExpired, ValueError, OSError):
         pass
-    remove(name)
+    if name:
+        remove(name)
 
 
 def remove(name: str) -> None:
@@ -201,9 +222,16 @@ def remove(name: str) -> None:
 
 def kill_live() -> List[str]:
     """Remove every container this process started that still exists: the
-    ones running, and any a client left behind (created, never started)."""
+    ones running, and any a client left behind (created, never started).
+    A native testbench still running is killed."""
     with _lock:
-        names = set(_live)
+        names = {k for k in _live if not k.startswith("native_")}
+        native = [p for k, p in _live.items() if k.startswith("native_")]
+    for proc in native:
+        try:
+            proc.kill()
+        except OSError:
+            pass
     try:
         listed = subprocess.run(["docker", "ps", "-a", "--format", "{{.Names}}", "--filter",
                                  f"label={RUN_LABEL}={RUN_TOKEN}"], capture_output=True, text=True)
