@@ -165,13 +165,14 @@ def test_a_container_killed_mid_run_is_infrastructure(tmp_path, monkeypatch):
     c.inject_register_fault("cpuregs[12]", 1 << 1, instruction_count=300)
 
     def kill():
-        for _ in range(100):
+        # Until docker kill finds the container running (its client may
+        # still be creating it).
+        for _ in range(300):
             time.sleep(0.1)
             with rtl_protocol._lock:
                 names = list(rtl_protocol._live)
-            if names:
-                time.sleep(0.5)
-                subprocess.run(["docker", "kill", names[0]], capture_output=True)
+            if names and subprocess.run(["docker", "kill", names[0]],
+                                        capture_output=True).returncode == 0:
                 return
     threading.Thread(target=kill).start()
     run = c.continue_and_wait(timeout=120)
