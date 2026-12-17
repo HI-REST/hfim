@@ -131,7 +131,7 @@ def needs_stack_envelope(config: Mapping[str, Any]) -> bool:
     from fim.utils.config import INJECTION_MODE_DEFAULT
     g = config.get
     backend = str(g("simulator_backend") or "qemu")
-    if backend.startswith("gem5") or backend in ("hardware", "ovp"):
+    if backend.startswith("gem5") or backend in ("hardware", "ovp", "rtl"):
         return False
     target_types = g("target_types")
     if isinstance(target_types, str):

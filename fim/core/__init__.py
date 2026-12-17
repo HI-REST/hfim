@@ -22,13 +22,14 @@ class CampaignSetupError(Exception):
     """Raised when campaign configuration is invalid or backend unavailable."""
 
 
-VALID_BACKENDS = frozenset({"qemu", "gem5", "gem5-ruby", "hardware", "ovp"})
+VALID_BACKENDS = frozenset({"qemu", "gem5", "gem5-ruby", "hardware", "ovp", "rtl"})
 
 # How a Server schedules a campaign of each backend: "campaign" (one Job)
 # or "injections" (one Job per --inject-index). The controller classes carry
 # the same value as `job_granularity`; this table answers without importing
 # them, so the Server needs no simulator dependency to decide.
-JOB_GRANULARITY = {"gem5": "campaign", "gem5-ruby": "campaign", "ovp": "campaign"}
+JOB_GRANULARITY = {"gem5": "campaign", "gem5-ruby": "campaign", "ovp": "campaign",
+                   "rtl": "campaign"}
 
 
 def job_granularity(config: dict) -> str:
@@ -74,6 +75,9 @@ def controller_class(backend: str):
     if backend == "ovp":
         from fim.core.ovp_simulator import OVPSimulatorController
         return OVPSimulatorController
+    if backend == "rtl":
+        from fim.core.rtl_simulator import RTLSimulatorController
+        return RTLSimulatorController
     return None
 
 
@@ -150,6 +154,17 @@ def create_simulator_controller(config: dict) -> SimulatorController:
             raise CampaignSetupError(str(e)) from None
         from fim.core.ovp_simulator import OVPSimulatorController
         return OVPSimulatorController()
+
+    if backend == "rtl":
+        # The RTL plan check is imported here only, so no other backend
+        # loads it.
+        from fim.core.rtl_plan import PlanRefused as RTLPlanRefused, check_config as rtl_check
+        try:
+            rtl_check(config)
+        except RTLPlanRefused as e:
+            raise CampaignSetupError(str(e)) from None
+        from fim.core.rtl_simulator import RTLSimulatorController
+        return RTLSimulatorController()
 
     raise CampaignSetupError(
         f"Unknown simulator_backend: '{backend}'. "

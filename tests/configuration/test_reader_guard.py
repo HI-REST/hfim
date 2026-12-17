@@ -95,6 +95,8 @@ NOT_CONFIGURATION = {
     ("fim/campaigns/base_campaign.py", "d"), ("fim/campaigns/base_campaign.py", "data"),
     ("fim/campaigns/base_campaign.py", "row"), ("fim/campaigns/base_campaign.py", "_ultra_params"),
     ("fim/core/gem5_simulator.py", "fault_params"),
+    # the RTL testbench's JSON result line (its `fault` is the fault it wrote)
+    ("fim/core/rtl_protocol.py", "record"),
     # package manifests and toolchain profiles (Machine Binding inputs)
     ("fim/campaigns/base_campaign.py", "_qsim.raw"), ("fim/campaigns/base_campaign.py", "arch"),
     ("fim/campaigns/register_campaign.py", "profile"), ("fim/cli.py", "data"),

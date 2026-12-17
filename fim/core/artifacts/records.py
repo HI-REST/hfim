@@ -98,6 +98,13 @@ ENVELOPE_VERSION = 1
 #    memory_per_core campaign, and a version-6 one serves both.
 OVP_MEASUREMENT_VERSION = 6
 
+# The same decision for what an RTL Golden records (fim/core/rtl_simulator.py
+# run_golden). It enters the RTL simulator fingerprint (adapters/simulator.py).
+# 1: total_instructions/fim_exit_icount are the cycle of the exit write and
+#    fim_init_icount the cycle of the first fetch of fim_init, cycles counted
+#    from the first rising edge with resetn high.
+RTL_MEASUREMENT_VERSION = 1
+
 ABSENT = "absent"
 KEY_LENGTH = 16
 

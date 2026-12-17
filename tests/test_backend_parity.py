@@ -53,8 +53,8 @@ def test_valid_backends_constant():
     """VALID_BACKENDS is the source of truth."""
     # "gem5-ruby" is the same controller with a Ruby dispatch key;
     # "hardware" is a physical board behind a GDB server; "ovp" is HFIM's
-    # OVP driver.
-    assert VALID_BACKENDS == frozenset({"qemu", "gem5", "gem5-ruby", "hardware", "ovp"})
+    # OVP driver; "rtl" is a CPU design in HFIM's Verilator testbench.
+    assert VALID_BACKENDS == frozenset({"qemu", "gem5", "gem5-ruby", "hardware", "ovp", "rtl"})
 
 
 # ── gem5 import is lazy ─────────────────────────────────────────────────────

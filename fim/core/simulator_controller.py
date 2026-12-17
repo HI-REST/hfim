@@ -243,6 +243,10 @@ class SimulatorController(ABC):
     # hang_icount_factor on a backend that does not is refused when it
     # loads, before a golden or a station lock, and again at setup.
     enforces_instruction_budget = False
+    # The hang_icount_factor a campaign that states none runs with, or None
+    # (no budget unless the campaign states one). A class attribute, read
+    # with no controller built (fim.core.clock_view).
+    default_hang_icount_factor: Optional[float] = None
 
     @classmethod
     def enforces_instruction_budget_for(cls, config) -> bool:

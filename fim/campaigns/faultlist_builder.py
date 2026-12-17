@@ -220,6 +220,20 @@ class FaultlistBuilder:
         num_injections = self._plan.num_injections
         self._logger.info(f"Generating faultlist with {num_injections} entries")
 
+        # A backend that draws its own faults (RTL: a bit uniform over every
+        # bit of its targets, a cycle uniform over the golden's window) gets
+        # the campaign's seeded PRNG and window, and nothing else is drawn.
+        own = getattr(self._campaign, "_sim_controller", None)
+        if getattr(own, "draws_own_faults", False) is True:
+            c = self._campaign
+            faultlist = own.draw_faultlist(self._prng, num_injections,
+                                           (c.fim_init_icount, c.total_instructions),
+                                           self._plan.sampling_with_replacement)
+            for fault in faultlist:
+                self.validate_target(fault.index, fault.target_type, fault.target_name)
+            self._logger.info(f"Faultlist generated: {len(faultlist)} entries")
+            return faultlist
+
         # Multicore: the harts this campaign may inject into (target_core
         # as a hart, a list, or random = every hart of target_cluster).
         multicore = self._plan.num_cores > 1

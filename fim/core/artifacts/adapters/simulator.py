@@ -52,10 +52,11 @@ class PackageSimulator:
         cfg = lc.config
         if lc.campaign.simulator:
             return self._package(lc, cfg)
-        if lc.campaign.backend == "ovp":
+        if lc.campaign.backend in ("ovp", "rtl"):
             raise SimulatorRefused(
-                "an OVP campaign names its simulator package (simulator: "
-                "hfim-sim-ovp@<version>); without one it has no identity to measure")
+                f"an {lc.campaign.backend.upper()} campaign names its simulator package "
+                f"(simulator: hfim-sim-{lc.campaign.backend}@<version>); without one it has "
+                f"no identity to measure")
         # The binary the campaign and the golden launch: the Simulator
         # Machine Binding, from the Build's ELF.
         from fim.core.machine_binding import gem5_binding, qemu_binding
@@ -133,6 +134,9 @@ class PackageSimulator:
             if isinstance(v.num_cores, int) and v.num_cores > 1:
                 drawn_bp = v.injection_mode == "breakpoint" and not v.faultlist_csv
                 parts["ovp_golden_mode"] = "stepped" if drawn_bp else "plain"
+        if lc.campaign.backend == "rtl":
+            from fim.core.artifacts.records import RTL_MEASUREMENT_VERSION
+            parts["rtl_measurement"] = RTL_MEASUREMENT_VERSION
         return InputFingerprint("simulator", name, prefix + sha256_bytes(canonical_json(parts)))
 
 

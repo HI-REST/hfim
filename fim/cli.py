@@ -1694,7 +1694,7 @@ def _prepare_campaign(campaign: str, build: bool, golden: bool,
                 backend = spec.simulator_backend
                 if isinstance(backend, str) and backend.startswith("gem5"):
                     rest += ["--backend", "gem5"]
-                elif backend in ("hardware", "ovp"):
+                elif backend in ("hardware", "ovp", "rtl"):
                     rest += ["--backend", backend]
                 rc = _golden_local(argparse.Namespace(benchmark=benchmark, rest=rest,
                                                       no_build=True))
