@@ -150,3 +150,34 @@ def test_config_refusals_name_every_problem():
     for needle in ("simulator:", "target_types", "fault_persistence: permanent", "num_cores",
                    "injection_mode"):
         assert needle in text
+
+
+def test_a_container_killed_mid_run_is_infrastructure(tmp_path, monkeypatch):
+    import subprocess
+    import threading
+    import time
+    from fim.core import rtl_protocol
+    install_package(tmp_path, monkeypatch)
+    c = new_controller(rtl_config(tmp_path, rows=((1, 300, "cpuregs[12]", 1),)))
+    golden_dir_from(c, tmp_path)
+    c.set_instruction_budget(20_000_000)   # the loop bound never met: seconds of simulation
+    c.prepare_injection(FaultSpec(0, 300, "register", "cpuregs[12]", 1))
+    c.inject_register_fault("cpuregs[12]", 1 << 1, instruction_count=300)
+
+    def kill():
+        for _ in range(100):
+            time.sleep(0.1)
+            with rtl_protocol._lock:
+                names = list(rtl_protocol._live)
+            if names:
+                time.sleep(0.5)
+                subprocess.run(["docker", "kill", names[0]], capture_output=True)
+                return
+    threading.Thread(target=kill).start()
+    run = c.continue_and_wait(timeout=120)
+    outcome = OutcomeClassifier(golden_output="").classify(
+        run.timed_out, run.crashed, run.output, run.error_message, run.exit_code, None,
+        run.completed)
+    assert outcome == Outcome.INFRASTRUCTURE_FAILURE and not run.timed_out
+    assert "container exited with 137" in run.error_message
+    assert rtl_protocol.kill_live() == []

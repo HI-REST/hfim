@@ -73,8 +73,12 @@ class TestbenchRun:
     stderr: str = ""
 
 
+def _own_prefix() -> str:
+    return f"{CONTAINER_PREFIX}{os.getpid()}_"
+
+
 def container_name() -> str:
-    return f"{CONTAINER_PREFIX}{os.getpid()}_{next(_counter)}"
+    return f"{_own_prefix()}{next(_counter)}"
 
 
 def argv(image: str, binary: str, program: str, *, max_cycles: int,
@@ -141,22 +145,33 @@ def run(cmd: List[str], timeout: float) -> TestbenchRun:
     try:
         out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        remove(name)
-        proc.kill()
-        proc.communicate()
+        _stop(proc, name)
         raise TestbenchError(f"wall-clock timeout after {timeout:.0f}s (container {name} removed)")
     except BaseException:
-        remove(name)
-        proc.kill()
+        # An interrupt: the docker client may still be creating the
+        # container, so it is stopped first and the container removed after.
+        _stop(proc, name)
         raise
     finally:
         with _lock:
             _live.pop(name, None)
     wall = time.monotonic() - start
     if proc.returncode != 0:
+        # A client that failed or was interrupted can leave its container
+        # created but never started, which --rm does not remove.
+        remove(name)
         tail = "; ".join(l.strip() for l in err.splitlines() if l.strip())[-400:]
         raise TestbenchError(f"the testbench container exited with {proc.returncode}: {tail}")
     return to_run(parse(out), wall, err)
+
+
+def _stop(proc: subprocess.Popen, name: str) -> None:
+    proc.kill()
+    try:
+        proc.communicate(timeout=10)
+    except (subprocess.TimeoutExpired, ValueError, OSError):
+        pass
+    remove(name)
 
 
 def remove(name: str) -> None:
@@ -165,12 +180,19 @@ def remove(name: str) -> None:
 
 
 def kill_live() -> List[str]:
-    """Remove every container this process still has running."""
+    """Remove every container this process started that still exists: the
+    ones running, and any a client left behind (created, never started)."""
     with _lock:
-        names = list(_live)
-    for name in names:
+        names = set(_live)
+    try:
+        listed = subprocess.run(["docker", "ps", "-a", "--format", "{{.Names}}", "--filter",
+                                 f"name=^{_own_prefix()}"], capture_output=True, text=True)
+        names |= {n for n in listed.stdout.split() if n.startswith(_own_prefix())}
+    except OSError:
+        pass
+    for name in sorted(names):
         remove(name)
-    return names
+    return sorted(names)
 
 
 def fault_problem(run: TestbenchRun, fault_model: str, mask: int, target: str,
