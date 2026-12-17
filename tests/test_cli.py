@@ -69,6 +69,41 @@ def test_doctor_reports_registered_simulators(registry, capsys, monkeypatch):
     assert rc == 0, out
 
 
+DOCKER_ONLY = textwrap.dedent("""
+    name: hfim-sim-rtl
+    version: 0.1.0
+    core: ">=1.1,<2"
+    backends: [rtl]
+    runtime:
+      docker: {image: "hfim-sim-rtl:0.1.0", root: /opt/hfim-rtl, binary: {riscv32: /opt/hfim-rtl/bin/sim}}
+""")
+
+
+def test_doctor_on_a_native_machine_names_the_docker_form_a_package_runs(registry, capsys,
+                                                                          monkeypatch):
+    """HFIM_RUNTIME=native (every Server account) and a package with a docker
+    form only: doctor says what a campaign does, docker, and Docker is no
+    longer optional on that machine."""
+    import fim.cli as cli
+    d = registry / "simulators" / "hfim-sim-rtl" / "0.1.0"
+    d.mkdir(parents=True)
+    (d / "manifest.yaml").write_text(DOCKER_ONLY)
+    monkeypatch.setenv("HFIM_RUNTIME", "native")
+    assert cli._docker_form_packages() == ["hfim-sim-rtl"]
+    main(["doctor"])
+    out = capsys.readouterr().out
+    assert "hfim-sim-rtl@0.1.0  runs docker " in out
+    assert "hfim-sim-qemu@9.2.2  runs native " in out
+    assert "which this package has no form for" not in out
+
+
+def test_doctor_on_a_native_machine_without_docker_packages_needs_no_docker(registry,
+                                                                            monkeypatch):
+    import fim.cli as cli
+    monkeypatch.setenv("HFIM_RUNTIME", "native")
+    assert cli._docker_form_packages() == []
+
+
 def test_doctor_says_what_to_do_when_nothing_is_installed(tmp_path, capsys, monkeypatch):
     monkeypatch.setenv("HFIM_HOME", str(tmp_path / "empty"))
     monkeypatch.setenv("HFIM_RUNTIME", "native")

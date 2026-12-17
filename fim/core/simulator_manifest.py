@@ -486,8 +486,17 @@ def _request(config):
 def simulator_form(name: str, data: Dict, config: Dict,
                    runtime: Optional[str] = None) -> Tuple[str, str]:
     """The Simulator Form a campaign runs with, and which rule chose it."""
+    forms = [k for k in ("native", "docker") if (data.get("runtime") or {}).get(k)]
+    override = _machine().simulator_form_override()
+    # HFIM_RUNTIME=native says this machine runs natively whatever has a
+    # native form (a Server sets it for every account). A package that ships
+    # a docker form and no native one has nothing to run natively, so the
+    # next rule decides. A campaign that asks for native still refuses, and
+    # so does HFIM_RUNTIME=docker on a package without a docker form.
+    if (override or "").lower() == "native" and "native" not in forms and "docker" in forms:
+        override = None
     for value, source in ((runtime, FORM_PRECEDENCE[0]),
-                          (_machine().simulator_form_override(), FORM_PRECEDENCE[1]),
+                          (override, FORM_PRECEDENCE[1]),
                           (_request(config).runtime, FORM_PRECEDENCE[2]),
                           (data.get("runtime_default"), FORM_PRECEDENCE[3])):
         if value:
@@ -495,7 +504,6 @@ def simulator_form(name: str, data: Dict, config: Dict,
     # A package that ships only one form is asking for that one: a server
     # install carries native alone, and defaulting it to docker fails on a
     # machine that has no image and needs none.
-    forms = [k for k in ("native", "docker") if (data.get("runtime") or {}).get(k)]
     if len(forms) == 1:
         return forms[0], FORM_PRECEDENCE[4]
     if _machine().package_root(name):

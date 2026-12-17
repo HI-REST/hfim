@@ -103,3 +103,14 @@ def test_workers_give_the_same_rows(tmp_path, monkeypatch):
                          for r in rows]
     assert runs[1] == runs[3]
     assert [r["outcome"] for r in runs[3]] == ["masked", "sdc", "timeout", "crash"]
+
+
+def test_a_server_account_runs_the_campaign(tmp_path, monkeypatch):
+    """As a Server worker runs it: HFIM_RUNTIME=native in the account's
+    environment, golden and campaign both on the docker form."""
+    install_package(tmp_path, monkeypatch)
+    monkeypatch.setenv("HFIM_RUNTIME", "native")
+    root, elf = _repo(tmp_path, faultlist_csv="campaigns/faults.csv")
+    write_faultlist(root / "campaigns" / "faults.csv", KNOWN)
+    _, rows = _campaign(root, elf)
+    assert [r["outcome"] for r in rows] == ["masked", "sdc", "timeout", "crash"]

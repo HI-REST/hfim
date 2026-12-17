@@ -826,6 +826,73 @@ class TestSingleFormManifest:
             sm.resolve_simulator(self._pkg(tmp_path, self.NATIVE_ONLY), "1.1")
 
 
+class TestDockerOnlyOnANativeMachine:
+    """A Server sets HFIM_RUNTIME=native for every account. A package that
+    ships only a docker form has no native form to run there, so the
+    machine's preference passes to the next rule instead of refusing."""
+
+    DOCKER_ONLY = """
+        name: hfim-sim-acme
+        version: 0.1.0
+        core: ">=1.1,<2"
+        backends: [rtl]
+        runtime:
+          docker:
+            image: hfim-sim-acme:0.1.0
+            root: /opt/acme
+            binary: {riscv32: /opt/acme/bin/sim}
+        env: {}
+        firmware: []
+    """
+
+    def _cfg(self, tmp_path, **over):
+        (tmp_path / "manifest.yaml").write_text(textwrap.dedent(self.DOCKER_ONLY))
+        return dict({"simulator": "hfim-sim-acme", "simulator_manifest": str(tmp_path)}, **over)
+
+    def test_native_machine_runs_the_docker_form(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("HFIM_RUNTIME", "native")
+        r = sm.resolve_simulator(self._cfg(tmp_path), "1.1")
+        assert r.form == "docker" and r.image == "hfim-sim-acme:0.1.0"
+        data = sm.load_manifest(tmp_path / "manifest.yaml")
+        assert sm.simulator_form("hfim-sim-acme", data, {}) == ("docker", sm.FORM_PRECEDENCE[4])
+
+    def test_the_campaign_key_decides_after_the_machine_steps_aside(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("HFIM_RUNTIME", "native")
+        self._cfg(tmp_path)
+        data = sm.load_manifest(tmp_path / "manifest.yaml")
+        assert sm.simulator_form("hfim-sim-acme", data, {"runtime": "docker"}) == \
+            ("docker", sm.FORM_PRECEDENCE[2])
+
+    def test_a_campaign_that_asks_for_native_still_refuses(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("HFIM_RUNTIME", "native")
+        with pytest.raises(sm.SimulatorManifestError, match="no 'native' runtime form"):
+            sm.resolve_simulator(self._cfg(tmp_path, runtime="native"), "1.1")
+
+    def test_a_caller_that_asks_for_native_still_refuses(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("HFIM_RUNTIME", raising=False)
+        with pytest.raises(sm.SimulatorManifestError, match="no 'native' runtime form"):
+            sm.resolve_simulator(self._cfg(tmp_path), "1.1", runtime="native")
+
+    def test_a_package_with_no_form_still_refuses(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("HFIM_RUNTIME", "native")
+        (tmp_path / "manifest.yaml").write_text(textwrap.dedent("""
+            name: hfim-sim-acme
+            version: 0.1.0
+            core: ">=1.1,<2"
+            backends: [rtl]
+            runtime: {}
+        """))
+        with pytest.raises(sm.SimulatorManifestError, match="no 'native' runtime form"):
+            sm.resolve_simulator({"simulator": "hfim-sim-acme",
+                                  "simulator_manifest": str(tmp_path)}, "1.1")
+
+    def test_a_package_with_both_forms_keeps_native(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("HFIM_RUNTIME", "native")
+        monkeypatch.setenv("HFIM_SIM_QEMU", "/opt/q")
+        (tmp_path / "manifest.yaml").write_text(QEMU_MANIFEST)
+        assert _resolve_qemu(tmp_path).form == "native"
+
+
 def test_an_older_installed_version_points_at_installing_the_pin(tmp_path, monkeypatch):
     """The command installs the pinned version from its tag;
     `hfim sim update` would take the newest release, which may be another."""

@@ -814,9 +814,12 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
 
     # A template whose board is physical runs no simulator; Docker matters
     # to it only as the build image, and not at all when its toolchain's
-    # native_when variable is set.
+    # native_when variable is set. HFIM_RUNTIME=native makes it optional
+    # unless an installed package runs in docker all the same (one that
+    # ships no native form).
     on_board, builds_natively = _template_on_board()
-    docker_optional = runtime == "native" or (on_board and builds_natively)
+    docker_optional = ((runtime == "native" and not _docker_form_packages())
+                       or (on_board and builds_natively))
     if shutil.which("docker"):
         probe = subprocess.run(["docker", "info"], capture_output=True, text=True)
         docker_ready = probe.returncode == 0
@@ -846,7 +849,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
 
     from fim.core.simulator_manifest import (
         SimulatorManifestError, _sdk_version, find_manifest, find_sdk, install_command,
-        load_manifest, parse_package_ref, sdk_install_command, sdk_range,
+        load_manifest, parse_package_ref, sdk_install_command, sdk_range, simulator_form,
     )
     from fim.core.configuration.template_pins import template_pins
     from fim.install import sdk as installed_sdk
@@ -879,17 +882,12 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         except SimulatorManifestError:
             print(f"  {name}: not installed; install it with `{install_command(name)}`")
             continue
-        # The form this package would actually run in, resolved the way a
-        # campaign resolves it, so the line answers "what will happen"
+        # The form this package would actually run in, resolved by the
+        # campaign's own rule, so the line answers "what will happen"
         # rather than naming a variable.
         forms = [k for k in ("native", "docker")
                  if (data.get("runtime") or {}).get(k)]
-        if runtime in ("docker", "native"):
-            form = runtime
-        elif len(forms) == 1:
-            form = forms[0]
-        else:
-            form = "native" if _machine().package_root(name) else "docker"
+        form, _ = simulator_form(name, data, {})
         note = form if form in forms else f"{form}, which this package has no form for"
         print(f"  {name}@{data['version']}  runs {note}  core{data['core']}")
         text = " ".join(str(data.get("description") or "").split())
@@ -2076,6 +2074,23 @@ def _resolve_for_run(campaign: str, rest: List[str]) -> Optional[str]:
     if refused:
         raise _RunRefused(refused)
     return str(path)
+
+
+def _docker_form_packages() -> List[str]:
+    """The installed simulator packages that run in their docker form on
+    this machine, by the campaign's own rule (simulator_form)."""
+    from fim.core.simulator_manifest import (SimulatorManifestError, find_manifest,
+                                             load_manifest, simulator_form)
+    from fim.install import simulators
+    found = []
+    for name in simulators.names():
+        try:
+            data = load_manifest(find_manifest(name, None))
+        except SimulatorManifestError:
+            continue
+        if simulator_form(name, data, {})[0] == "docker":
+            found.append(name)
+    return found
 
 
 def _cpu_refusal(config) -> Optional[str]:
