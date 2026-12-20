@@ -35,6 +35,7 @@ Backends column: **all** = QEMU, gem5 and hardware; **QEMU**, **gem5** = that ba
 | `target_types` | list with one `fault` value | required | all | list form of `fault`; `fault` wins if both are set | [Required keys](../manual/campaign-configuration.md#required-keys) |
 | `fault_target` | a `fault` value | | all | internal name of `fault`; setting both to different values is rejected | |
 | `target_registers` | list of ABI or `xN` names; on RTL, state elements of the design or `all` | required for `register` without `auto_registers` | all | register pool | [Registers](../manual/fault-targets/registers.md) |
+| `include_pruned_targets` | `true`, `false`, or a list of `dead_by_parameter`, `never_read` | `false` | rtl | draw the targets whose faults are masked by construction: dead with the build's parameters, or never read by the golden | [RTL backend](../backends/rtl.md#pruned-targets) |
 | `auto_registers` | boolean | `false` | QEMU, gem5 | pool = registers the ELF uses (objdump); a `target_registers` list is added to it | [Registers](../manual/fault-targets/registers.md) |
 | `include_int` | boolean | `true` | QEMU, gem5 | with `auto_registers`: include integer registers | [Registers](../manual/fault-targets/registers.md) |
 | `include_floats` | boolean | `false` | QEMU, gem5 | with `auto_registers`: include float registers | [Registers](../manual/fault-targets/registers.md) |

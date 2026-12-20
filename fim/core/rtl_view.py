@@ -39,6 +39,7 @@ class RTLView:
     max_instructions: Optional[int] = None
     sampling: Any = None
     memory_per_core: Any = None
+    include_pruned_targets: Any = None
 
 
 def rtl_view(config: Mapping[str, Any]) -> RTLView:
@@ -73,4 +74,5 @@ def rtl_view(config: Mapping[str, Any]) -> RTLView:
         max_instructions=g("max_instructions"),
         sampling=g("sampling"),
         memory_per_core=g("memory_per_core"),
+        include_pruned_targets=g("include_pruned_targets"),
     )

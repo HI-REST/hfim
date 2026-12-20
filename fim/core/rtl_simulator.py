@@ -96,6 +96,10 @@ class RTLSimulatorController(SimulatorController):
         self._output_dir = "."
         self._budget: Optional[int] = None
         self._golden_top: Optional[int] = None
+        # The package's testbench takes --read-trace (manifest read_trace:
+        # true), and what the golden reported (trace.json rtl.read_trace).
+        self._read_trace = False
+        self._golden_reads: Optional[Dict[str, Any]] = None
         self._workers = 1
         self._faults: List[Any] = []
         self._position: Dict[int, int] = {}
@@ -140,6 +144,7 @@ class RTLSimulatorController(SimulatorController):
         if sim.form == "docker" and not sim.image:
             raise RTLSetupError(f"{sim.name}@{sim.version} names no image (runtime.docker.image)")
         self._sim = sim
+        self._read_trace = (sim.raw or {}).get("read_trace") is True
         self._check_board(sim)
         arch = sim.archs.get(rtl_plan.ARCH) or {}
         try:
@@ -290,9 +295,10 @@ class RTLSimulatorController(SimulatorController):
 
     # -- runs --------------------------------------------------------------
 
-    def _argv(self, max_cycles: int, fault=None) -> List[str]:
+    def _argv(self, max_cycles: int, fault=None, read_trace: bool = False) -> List[str]:
         return rtl_protocol.argv(self._image, self._binary, self._elf, max_cycles=max_cycles,
-                                 init_addr=self._init_addr, observe=self._observe, fault=fault)
+                                 init_addr=self._init_addr, observe=self._observe, fault=fault,
+                                 read_trace=read_trace)
 
     def _capture_state(self, observed: Dict[int, bytes]):
         outputs = self._view.observable_outputs
@@ -318,7 +324,7 @@ class RTLSimulatorController(SimulatorController):
             self._bind_elf(benchmark_elf)
         cap = int(self._view.max_instructions or GOLDEN_MAX_CYCLES)
         try:
-            run = rtl_protocol.run(self._argv(cap), float(timeout))
+            run = rtl_protocol.run(self._argv(cap, read_trace=self._read_trace), float(timeout))
         except rtl_protocol.TestbenchError as e:
             raise RTLSetupError(f"RTL golden: {e}") from None
         if run.status != "completed":
@@ -335,6 +341,10 @@ class RTLSimulatorController(SimulatorController):
         state = self._capture_state(run.observed)
         if self._view.observable_outputs and state is None:
             raise RTLSetupError("RTL golden read no declared observable")
+        reads = run.record.get("read_trace") if self._read_trace else None
+        if self._read_trace and not (isinstance(reads, dict) and "never_read" in reads):
+            raise RTLSetupError(f"RTL golden: {self._sim.name}@{self._sim.version} declares "
+                                f"read_trace but its testbench reported none")
         trace = {
             "total_instructions": run.cycles, "fim_init_icount": run.fim_init_cycle,
             "fim_exit_icount": run.cycles, "fim_exit_seen": True,
@@ -344,7 +354,9 @@ class RTLSimulatorController(SimulatorController):
             "icount_convention": "clock cycles: cycle 0 is the first rising edge with resetn "
                                  "high; total_instructions is the cycle of the exit write, "
                                  "fim_init_icount the cycle of the first fetch of fim_init",
-            "rtl": dict(self.identity),
+            # The targets the golden never reads (a fault there is masked):
+            # the draw leaves them out (RTL_MEASUREMENT_VERSION 2).
+            "rtl": dict(self.identity, read_trace=reads),
         }
         return GoldenResult(output="", total_instructions=run.cycles,
                             fim_init_icount=run.fim_init_cycle, checkpoint_dir="", trace=trace,
@@ -356,18 +368,29 @@ class RTLSimulatorController(SimulatorController):
 
     # -- the fault list ----------------------------------------------------
 
+    def set_golden_trace(self, rtl: Optional[Dict[str, Any]]) -> None:
+        """The golden's trace.json `rtl` record, before the draw."""
+        reads = (rtl or {}).get("read_trace")
+        self._golden_reads = reads if isinstance(reads, dict) else None
+
     def draw_faultlist(self, prng, num: int, window: Tuple[int, int],
                        with_replacement: bool = True) -> List[Any]:
         """The campaign's seeded draw (FaultlistBuilder.generate): uniform over
-        every bit of the chosen targets and every cycle of the window. Also
-        written as faultlist.csv, the form faultlist_csv replays, beside the
-        target list it was drawn from."""
+        every bit of the chosen targets, but the pruned ones
+        (rtl_plan.prune, include_pruned_targets), and every cycle of the
+        window. Also written as faultlist.csv, the form faultlist_csv
+        replays, beside the target list it was drawn from and what was
+        pruned."""
         from fim.campaigns.base_campaign import FaultSpec
         # The golden's total is the cycle its exit write is on the bus: the
         # run ends there, so the last cycle a fault can land is the one before.
         window = (int(window[0]), int(window[1]) - 1)
+        include = rtl_plan.include_pruned(self._view.include_pruned_targets)
+        reads = self._golden_reads
+        kept, pruned = rtl_plan.prune(self._chosen, reads.get("never_read") if reads else None,
+                                      include)
         try:
-            drawn = rtl_plan.draw(prng, int(num), self._chosen, window, with_replacement)
+            drawn = rtl_plan.draw(prng, int(num), kept, window, with_replacement)
         except rtl_plan.PlanRefused as e:
             raise RTLSetupError(str(e)) from None
         Path(self._output_dir).mkdir(parents=True, exist_ok=True)
@@ -375,7 +398,14 @@ class RTLSimulatorController(SimulatorController):
         self._write_json(os.path.join(self._output_dir, "rtl_targets.json"), {
             "sha256": self._targets_digest, "form": self._sim.form, "image": self._image,
             "chosen": [t.name for t in self._chosen],
-            "bits": sum(t.width for t in self._chosen), "window": list(window),
+            "include_pruned_targets": sorted(include),
+            # The golden's read trace, or null: the package's testbench has
+            # none (before hfim-sim-rtl 0.3.0) and nothing is pruned as never read.
+            "read_trace": reads,
+            "pruned": pruned,
+            "drawn_from": [t.name for t in kept],
+            "bits": sum(t.width if t.live is None else len(t.live) for t in kept),
+            "window": list(window),
             "targets": [{"name": t.name, "width": t.width, "kind": t.element} for t in self._targets]})
         return [FaultSpec(index=i, instruction_count=cycle, target_type="register",
                           target_name=name, bit_position=bit)

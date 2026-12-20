@@ -14,5 +14,9 @@
   "ovp": {
     "digest": "sha256:a52b0198efdc930ce11ef4d4f0bd3cd00237ab7b8f1901529f0c63136332e744",
     "measurement_version": 6
+  },
+  "rtl": {
+    "digest": "sha256:8af8864f974fcabc5f59ac4ed5b21f9e42839939787d4db29b3238080776dd6e",
+    "measurement_version": 2
   }
 }

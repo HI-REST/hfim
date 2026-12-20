@@ -212,6 +212,36 @@ def test_inv15_ovp_measurement_code_changes_need_an_ovp_measurement_version_deci
         "python -m tests.artifacts.test_invariants")
 
 
+def _rtl_measurement_digest():
+    """The code that decides what an RTL Golden records and what an RTL
+    campaign draws: run_golden, and the seeded draw over the targets left
+    after pruning (fim/core/rtl_simulator.py, fim/core/rtl_plan.py)."""
+    import inspect
+    from fim.core import rtl_plan
+    from fim.core.rtl_simulator import RTLSimulatorController as C
+    src = "".join(inspect.getsource(f) for f in (
+        C.run_golden, C.draw_faultlist, rtl_plan.parse_targets, rtl_plan.select,
+        rtl_plan.prune, rtl_plan.draw))
+    return "sha256:" + hashlib.sha256(src.encode()).hexdigest()
+
+
+def test_inv15_rtl_measurement_code_changes_need_an_rtl_measurement_version_decision():
+    """inv15 for the RTL backend, whose version is records.RTL_MEASUREMENT_VERSION
+    (it enters the RTL simulator fingerprint only). Changing the measuring
+    code fails here until someone raises it or re-pins:
+    `python -m tests.artifacts.test_invariants`."""
+    from fim.core.artifacts.records import RTL_MEASUREMENT_VERSION
+    rtl = json.loads(GUARD.read_text())["rtl"]
+    assert rtl["measurement_version"] == RTL_MEASUREMENT_VERSION \
+        or rtl["digest"] == _rtl_measurement_digest(), \
+        "RTL_MEASUREMENT_VERSION was raised: re-pin the guard"
+    assert rtl["digest"] == _rtl_measurement_digest(), (
+        "RTL measurement code changed (RTLSimulatorController.run_golden/draw_faultlist, "
+        "rtl_plan's draw). If the Golden or the draw changes, raise RTL_MEASUREMENT_VERSION "
+        "in fim/core/artifacts/records.py; then, either way, re-pin with: "
+        "python -m tests.artifacts.test_invariants")
+
+
 # -- Simulator, Firmware, Boot Image, Checkpoint -----------------------------
 
 def test_a_rebuilt_simulator_changes_golden_and_checkpoint(repo, svc):
@@ -482,9 +512,13 @@ def _pin():
     from fim.core.artifacts.records import OVP_MEASUREMENT_VERSION
     guard["ovp"] = {"digest": _ovp_measurement_digest(),
                     "measurement_version": OVP_MEASUREMENT_VERSION}
+    from fim.core.artifacts.records import RTL_MEASUREMENT_VERSION
+    guard["rtl"] = {"digest": _rtl_measurement_digest(),
+                    "measurement_version": RTL_MEASUREMENT_VERSION}
     GUARD.write_text(json.dumps(guard, indent=2, sort_keys=True) + "\n")
     print(f"pinned {len(guard['files'])} measurement files at MEASUREMENT_VERSION={MEASUREMENT_VERSION}"
-          f" and the OVP Golden at OVP_MEASUREMENT_VERSION={OVP_MEASUREMENT_VERSION}")
+          f", the OVP Golden at OVP_MEASUREMENT_VERSION={OVP_MEASUREMENT_VERSION}"
+          f" and RTL at RTL_MEASUREMENT_VERSION={RTL_MEASUREMENT_VERSION}")
 
 
 if __name__ == "__main__":

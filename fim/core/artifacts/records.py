@@ -108,7 +108,13 @@ OVP_MEASUREMENT_VERSION = 6
 # 1: total_instructions/fim_exit_icount are the cycle of the exit write and
 #    fim_init_icount the cycle of the first fetch of fim_init, cycles counted
 #    from the first rising edge with resetn high.
-RTL_MEASUREMENT_VERSION = 1
+# 2: with a package whose testbench takes --read-trace (hfim-sim-rtl 0.3.0),
+#    the Golden records the targets it never reads (trace.json
+#    rtl.read_trace), and the seeded draw leaves those and the targets dead
+#    by parameter (targets.json "dead": "param") out unless the campaign
+#    states include_pruned_targets: a campaign of version 1 drew faults that
+#    are masked by construction, so its counts are not this one's.
+RTL_MEASUREMENT_VERSION = 2
 
 ABSENT = "absent"
 KEY_LENGTH = 16
