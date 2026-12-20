@@ -147,6 +147,16 @@ def rtl_config(tmp_path, elf=SUM_ELF, rows=((1, 300, "cpuregs[14]", 4),), **over
     return cfg
 
 
+@pytest.fixture(autouse=True)
+def testbenches_stopped():
+    """Autouse in a module that imports it. A controller of a package with
+    `batch: true` keeps its workers' testbenches until cleanup(), as a
+    campaign does; a test that never calls it leaves none for the next."""
+    yield
+    from fim.core import rtl_protocol
+    rtl_protocol.kill_live()
+
+
 def new_controller(cfg):
     from fim.core.rtl_simulator import RTLSimulatorController
     c = RTLSimulatorController()

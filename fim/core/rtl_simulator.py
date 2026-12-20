@@ -9,6 +9,10 @@ Imported only when a campaign selects ``simulator_backend: rtl``
 Each attempt (a golden, or one replay row) is one run of the package's
 testbench from reset: in its own `docker run --rm` in the docker form, a
 process of the native install in the native form (fim.core.rtl_protocol).
+A package whose manifest says `batch: true` keeps one testbench per worker
+instead (one process, or one container) and sends it row after row; each
+row still runs from reset, on a new model, and gets the record a process
+of its own prints.
 The fault is a bit of a state element of the design at a clock cycle; the
 testbench writes it and reports the value before and after, which this
 controller checks against fim/core/fault_models.apply_fault_mask. The
@@ -26,7 +30,9 @@ from __future__ import annotations
 import atexit
 import json
 import os
+import queue
 import subprocess
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -101,6 +107,12 @@ class RTLSimulatorController(SimulatorController):
         self._position: Dict[int, int] = {}
         self._pool: Optional[ThreadPoolExecutor] = None
         self._futures: Dict[int, Any] = {}
+        # batch: true: one rtl_protocol.Batch per worker, handed out by _free.
+        self._batch = False
+        self._batches: List[rtl_protocol.Batch] = []
+        self._batch_key: Optional[Tuple] = None
+        self._free: "queue.Queue[rtl_protocol.Batch]" = queue.Queue()
+        self._batch_lock = threading.Lock()
         self._done: set = set()
         self._spec = None
         self._pending: Optional[Dict[str, Any]] = None
@@ -140,6 +152,7 @@ class RTLSimulatorController(SimulatorController):
         if sim.form == "docker" and not sim.image:
             raise RTLSetupError(f"{sim.name}@{sim.version} names no image (runtime.docker.image)")
         self._sim = sim
+        self._batch = rtl_protocol.batch_capable(sim.raw)
         self._check_board(sim)
         arch = sim.archs.get(rtl_plan.ARCH) or {}
         try:
@@ -425,13 +438,51 @@ class RTLSimulatorController(SimulatorController):
         return (target, bit, cycle, rtl_protocol.TB_MODELS[self._view.fault_model.lower()])
 
     def _attempt(self, target: str, bit: int, cycle: int, timeout: float):
-        """One run, or the TestbenchError it raised, and its wall time."""
+        """One run, or the TestbenchError it raised, and its wall time: on a
+        worker's batch testbench when the package has one, else a process
+        of its own."""
         start = time.monotonic()
         try:
-            return rtl_protocol.run(self._argv(self._budget, self._tb_fault(target, bit, cycle)),
-                                    timeout), time.monotonic() - start
+            if not self._batch:
+                return rtl_protocol.run(self._argv(self._budget, self._tb_fault(target, bit, cycle)),
+                                        timeout), time.monotonic() - start
+            batch, free = self._take_batch()
+            try:
+                return batch.run(self._tb_fault(target, bit, cycle), timeout), \
+                    time.monotonic() - start
+            finally:
+                free.put(batch)
         except rtl_protocol.TestbenchError as e:
             return e, time.monotonic() - start
+
+    def _take_batch(self) -> Tuple[rtl_protocol.Batch, "queue.Queue"]:
+        """A free worker's testbench, and the queue it goes back to. There
+        are num_workers of them, made for the program and budget the rows
+        run with, so at most num_workers testbench processes (or containers)
+        exist at a time."""
+        key = (self._image, self._binary, self._elf, self._budget, self._init_addr,
+               tuple(self._observe))
+        with self._batch_lock:
+            if self._batch_key != key:
+                self._close_batches()
+                self._batches = [
+                    rtl_protocol.Batch(self._image, self._binary, self._elf,
+                                       max_cycles=self._budget, init_addr=self._init_addr,
+                                       observe=self._observe)
+                    for _ in range(self._workers)]
+                self._free = queue.Queue()
+                for b in self._batches:
+                    self._free.put(b)
+                self._batch_key = key
+                logger.info("RTL: one testbench %s per worker (batch), %d worker(s)",
+                            "container" if self._image else "process", self._workers)
+            free = self._free
+        return free.get(), free
+
+    def _close_batches(self) -> None:
+        for b in self._batches:
+            b.close()
+        self._batches, self._batch_key = [], None
 
     def _ahead(self, index: int, timeout: float):
         """num_workers > 1: the run of row `index`, with the rows after it
@@ -459,11 +510,14 @@ class RTLSimulatorController(SimulatorController):
             raise
 
     def _stop_pool(self) -> None:
-        """Cancel the rows not started and remove the running containers."""
+        """Cancel the rows not started, stop the workers' testbenches and
+        remove the running containers."""
         if self._pool is not None:
             self._pool.shutdown(wait=False, cancel_futures=True)
             self._pool = None
         self._futures = {}
+        with self._batch_lock:
+            self._close_batches()
         rtl_protocol.kill_live()
 
     def continue_and_wait(self, timeout: float) -> InjectionRun:

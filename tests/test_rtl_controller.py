@@ -19,6 +19,7 @@ from tests.rtl_support import (
     DMR_ELF, ROOT, SUM_ELF, golden_dir_from, install_native, install_package, new_controller,
     package_checkout, rtl_config, unset_root,
 )
+from tests.rtl_support import testbenches_stopped  # noqa: F401  (fixture)
 
 
 def _verdict(tmp_path, monkeypatch, target, bit, cycle, elf=SUM_ELF, model="single_bit_flip",
@@ -173,11 +174,13 @@ def test_a_container_killed_mid_run_is_infrastructure(tmp_path, monkeypatch):
     import time
     from fim.core import rtl_protocol
     install_package(tmp_path, monkeypatch)
-    c = new_controller(rtl_config(tmp_path, rows=((1, 300, "cpuregs[12]", 1),)))
+    c = new_controller(rtl_config(tmp_path, rows=((1, 492, "cpu_state", 2),)))
     golden_dir_from(c, tmp_path)
-    c.set_instruction_budget(20_000_000)   # the loop bound never met: seconds of simulation
-    c.prepare_injection(FaultSpec(0, 300, "register", "cpuregs[12]", 1))
-    c.inject_register_fault("cpuregs[12]", 1 << 1, instruction_count=300)
+    # The core's state machine knocked off its path: still running at 20
+    # million cycles, so the budget here is hours of simulation.
+    c.set_instruction_budget(10**10)
+    c.prepare_injection(FaultSpec(0, 492, "register", "cpu_state", 2))
+    c.inject_register_fault("cpu_state", 1 << 2, instruction_count=492)
 
     def kill():
         # Until docker kill finds the container running (its client may
