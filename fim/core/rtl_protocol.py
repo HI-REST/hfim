@@ -114,7 +114,7 @@ class Command(list):
 def argv(image: Optional[str], binary: str, program: str, *, max_cycles: int,
          init_addr: Optional[int] = None, observe: Sequence[Tuple[int, int]] = (),
          fault: Optional[Tuple[str, int, int, str]] = None,
-         name: Optional[str] = None) -> Command:
+         name: Optional[str] = None, read_trace: bool = False) -> Command:
     """The command line of one attempt; `fault` is (target, bit, cycle,
     testbench model). With an image (the docker form) the program reaches
     the container on its stdin, written to a file there before the
@@ -133,6 +133,9 @@ def argv(image: Optional[str], binary: str, program: str, *, max_cycles: int,
     cmd += _options(init_addr, observe)
     if fault is not None:
         cmd += ["--fault", fault_spec(fault)]
+    if read_trace:
+        # The targets the run never reads, in the record's read_trace.
+        cmd += ["--read-trace"]
     return cmd
 
 

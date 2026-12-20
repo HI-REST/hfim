@@ -52,6 +52,8 @@ SECTIONS = (
             'internal name of `fault`; setting both to different values is rejected', ''),
         Row(('target_registers',), 'list of ABI or `xN` names; on RTL, state elements of the design or `all`', 'required for `register` without `auto_registers`', 'all',
             'register pool', '[Registers](../manual/fault-targets/registers.md)'),
+        Row(('include_pruned_targets',), '`true`, `false`, or a list of `dead_by_parameter`, `never_read`', '`false`', 'RTL',
+            'draw the targets whose faults are masked by construction: dead with the build\'s parameters, or never read by the golden', '[RTL backend](../backends/rtl.md#pruned-targets)'),
         Row(('auto_registers',), 'boolean', '`false`', 'QEMU, gem5',
             'pool = registers the ELF uses (objdump); a `target_registers` list is added to it', '[Registers](../manual/fault-targets/registers.md)'),
         Row(('include_int',), 'boolean', '`true`', 'QEMU, gem5',

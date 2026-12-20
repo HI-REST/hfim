@@ -402,6 +402,9 @@ SETTINGS: Tuple[Setting, ...] = (
     _s("hardware_trigger", IP, "hardware_view", backends=HARDWARE),
     _s("include_floats", IP, "fault_plan"),
     _s("include_int", IP, "fault_plan"),
+    # RTL: the pruned targets (dead by parameter, never read by the golden)
+    # the seeded draw takes back.
+    _s("include_pruned_targets", IP, "rtl_view", backends=RTL),
     _s("inject_at_addr", IP, "fault_plan"),
     _s("inject_at_instruction", IP, "gem5_launch", backends=GEM5),
     _s("inject_at_offset", IP, "fault_plan"),
