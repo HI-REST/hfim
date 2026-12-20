@@ -62,7 +62,7 @@ The byte held 8 and held 24 after the flip, the program still ended with `fim_ex
 
 Without `observable_outputs`, HFIM compares the console output with the golden run's console output instead. By default it ignores leading and trailing whitespace; `comparison_mode: strict` compares byte for byte. The console output is the program's own output where the backend can isolate it. When the backend reads the program's output as separate streams (gem5: the UART a full-system script writes to `simout`; on SE with hfim-sim-gem5 23.5.0 and later, the program's stdout and stderr), HFIM compares the bytes of each stream with the golden run's same stream: a carriage return, a byte that is not valid text and text that moved from stdout to stderr are differences, and the default mode only drops leading and trailing whitespace of each stream. `detection_string` and `crash_patterns` are searched in each stream on its own, so a marker never spans the end of stdout and the start of stderr. Each stream is searched as written and with its line endings read as LF (CRLF and a lone CR), as earlier releases read the output: a marker that ends in LF, such as a YAML literal block, matches a line that ends in CRLF, and a CRLF marker matches as written. When such a run left its streams out, there is no output of the program to read: `detection_string` and `crash_patterns` find nothing in gem5's own console, and the run is `infrastructure_failure` (the error message says the run has no guest output of its own to compare) unless its exit code, a limit, a crash or its observables decide it. A golden run measured before HFIM recorded the streams (measurement version 4, HFIM 1.18.3 and earlier) has only text: HFIM measures a new golden run for it, and a run with streams is never compared with a golden run without them (or the other way round): the row is `infrastructure_failure`, and the error message says to measure the golden run again. Older gem5 packages mix the program's output into gem5's own console, which then includes host text such as gem5's banner, and HFIM reads and compares that console as before. Observables are the safer choice, because a fault can corrupt a printed line without changing the result, or the reverse. The campaign log says which comparison is active, for example `Comparison mode: variable-based`.
 
-When `observable_outputs` is set but HFIM could not read the variables at the end of a run, the run cannot be compared. If the console output shows a simulator abort (a gem5 `panic:` or `fatal:`, a failed assertion, a segmentation fault), the outcome is `crash`; otherwise it is `infrastructure_failure`. HFIM never falls back to the console in this case, because a benchmark that publishes its result in memory often prints nothing, and every run would then look `masked`.
+When `observable_outputs` is set but HFIM could not read the variables at the end of a run, the run cannot be compared. If the run reaches this comparison without an outcome, a simulator abort signature can give `crash`. Without that evidence the row is `infrastructure_failure`. HFIM never falls back to the console in this case, because a benchmark that publishes its result in memory often prints nothing, and every run would then look `masked`.
 
 ## How detected is decided
 
@@ -76,7 +76,7 @@ detection_string: "MISMATCH"
 
 ## How crash is decided
 
-Each backend turns its raw evidence into one crash verdict, and the classifier trusts that verdict. A run is a crash when:
+Each backend turns its raw evidence into one crash verdict, and the classifier trusts that verdict. A run that reaches the crash checks can be classified as `crash` on this evidence.
 
 - the exit cause or error message contains an abort signature: `panic`, `abort`, `fatal`, `segfault`, `segmentation fault` or `page table fault`;
 - the run did not complete and the program exited with a code above 1 (`fim_exit(2)` is `FIM_EXIT_CRASH`);
@@ -105,9 +105,17 @@ Every injection has a wall-clock limit, and a run that exceeds it is `timeout`. 
 
 With `timeout: auto`, the limit is `max(timeout_floor, ceil(timeout_factor * golden_execution_time))`. A wall-clock limit depends on how loaded the host is, so the same injection can finish on an idle machine and time out on a busy one. The instruction limit does not depend on the host. Keep both because a run stalled waiting on a device can stop executing instructions. The `timed_out` column is `True` for either limit. The [`hang_cutoff` column](../reference/output-files.md) is `True` only when the backend confirms that the instruction limit stopped the run. A run that stopped making progress leaves it `False`. [Time limits](campaign-configuration.md#time-limits) has the full rules.
 
+### How gem5 reports a simulator failure
+
+On a named full-system gem5 platform, HFIM records `infrastructure_failure` when the simulator's process status matches a host diagnostic on its stderr and HFIM has no verified guest exit result. A fatal diagnostic with a gem5 source location matches status 1. A source-located panic or a recognized assertion matches SIGABRT (status -6 or 134). With SIGABRT, gem5's abort line followed by its libc backtrace header also supplies evidence, including for a renamed simulator binary. A verified `fim_exit` probe and its return value still supply the guest result.
+
+For example, if gem5 prints a source-located fatal containing `Received error response packet` and exits with status 1 without a verified guest exit, the row is `infrastructure_failure`. HFIM records the status and evidence in `error_message`. The row remains in the CSV, with `timed_out` and `hang_cutoff` both false, and is excluded from outcome rates and the valid sampling count. If an error response packet diagnostic or the cache assertion `!is_error` appears without a matching status or an independent end record, HFIM also excludes the row with the reason in `error_message`.
+
+A bare fatal message can still give `crash` through the legacy fallback. In syscall emulation (SE), gem5 can report guest faults with panic and fatal messages, so the existing SE crash checks still apply. An actual instruction-limit stop can still give `timeout` with `hang_cutoff` true when the simulator stdout records the limit and the exact committed count. A legacy limit reported only on stderr can give `timeout` with `hang_cutoff` false. [Output files](../reference/output-files.md#injectionscsv) describes the exact count requirements.
+
 ## Outcomes outside the five
 
-Two more values describe HFIM itself rather than the chip: `infrastructure_failure` (the fault was never applied, or the run could not be compared) and `unknown` (there was neither an observable nor a golden console output to compare with). `results.txt` and `metadata.json` compute the chip outcome percentages over the remaining rows, the `VALID` count, and show these two values as a share of all rows.
+Two more values describe runs without a usable guest outcome. HFIM records `infrastructure_failure` when the framework could not apply or verify the fault or establish the guest outcome, and `unknown` when there was neither an observable nor a golden console output to compare with. `results.txt` and `metadata.json` compute the chip outcome percentages over the remaining rows, the `VALID` count, and show these two values as a share of all rows.
 
 On gem5, some fault targets refine the outcome after the six checks, using what the simulator saw inside the hardware structure:
 
@@ -136,6 +144,23 @@ On OVP, a fault that never landed before the program ended is `infrastructure_fa
 
 Rates are comparable only between campaigns that use the same observable variables and the same limits. A tighter time limit turns slow runs into `timeout`, and a different set of observables changes what counts as `sdc`. `provenance.json` records the `timeout` and a hash of the campaign file and of every file it includes, so you can check before you compare.
 
+Identical CSV column names can carry different reporting semantics across HFIM versions. Older readers could count some full-system gem5 process failures as `timeout` or `crash`. When HFIM excludes a row as `infrastructure_failure`, both the affected outcome count and the valid denominator change. Before comparing rates, check the HFIM version and source identity in `provenance.json` and compare the valid and excluded counts. A CSV label alone cannot establish the process status and simulator diagnostic needed to review an older result.
+
 When a campaign has `detected` rows, `results.txt` also prints a `DMR Effectiveness` line (DMR is dual modular redundancy, computing the result twice): `detected / (detected + sdc + crash)`, the share of harmful faults that the benchmark's own check caught.
 
 See also: [Campaign configuration](campaign-configuration.md) · [Writing a benchmark](writing-a-benchmark.md) · [Output files](../reference/output-files.md) · [Configuration keys](../reference/configuration-keys.md)
+
+
+A full-system gem5 package can report that it could not model a response.
+HFIM requires process status 86 and one complete stderr record such as
+`FIM_SIMULATOR_STOP_V1 unmodeled_data_response`. The row preserves status
+86 and the diagnostic, clears both timeout flags and contributes an
+`infrastructure_failure` exclusion. The same record also supports
+`unmodeled_store_response` and `unmodeled_cache_response`. An ambiguous
+or missing record with the reserved status is an infrastructure failure
+even if a guest completion artifact exists.
+
+A failure to finish and verify an enabled
+[bounded stderr capture](../reference/output-files.md#bounded-gem5-stderr)
+also excludes the attempt. The diagnostic records the simulator's process
+status when available.
