@@ -14,6 +14,7 @@ import signal
 import subprocess
 import sys
 import textwrap
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -96,6 +97,12 @@ def native(tmp_path, monkeypatch):
                     sys.stderr.buffer.write(warning * 5000)
                 else:
                     sys.stderr.buffer.write(b"unchanged " + b"a" * 500000 + b"\\n")
+        elif mode == "slow":
+            # The image has ended and its records are written; gem5 is
+            # still tearing down.
+            (output / "writer-recorded").touch()
+            time.sleep(float(os.environ["SPILL_STUB_DELAY"]))
+            sys.stderr.buffer.write(b"normal stderr\\n")
         elif mode == "wall":
             sys.stderr.buffer.write(b"before wall timeout\\n")
             sys.stderr.buffer.flush()
@@ -351,6 +358,38 @@ def test_a_rerun_never_reads_the_guest_exit_of_the_previous_attempt(native, monk
     assert "gem5 process failed" in run.error_message and "Assertion" in run.error_message
     assert run.output == ""
     assert not any((out / name).exists() for name in ("state_dump.json", "stats.txt", "simout"))
+
+
+@pytest.mark.parametrize("enabled", ["1", "0"])
+def test_an_overlapping_attempt_is_refused_and_leaves_the_running_one_whole(native, monkeypatch, enabled):
+    """A retry that starts while the first attempt still runs in the same
+    directory (a job taken over too early) owns nothing there: it removes
+    no record, launches no simulator, and the first attempt keeps its verdict."""
+    import threading
+    out = Path(native.output_dir)
+    monkeypatch.setenv("FIM_GEM5_STDERR_SPILL", enabled)
+    monkeypatch.setenv("SPILL_STUB", "slow")
+    monkeypatch.setenv("SPILL_STUB_A0", "1")
+    monkeypatch.setenv("SPILL_STUB_DELAY", "2")
+    first = []
+    running = threading.Thread(target=lambda: first.append(_run(native)))
+    running.start()
+    try:
+        for _ in range(200):
+            if (out / "writer-recorded").exists():
+                break
+            time.sleep(0.05)
+        assert (out / "writer-recorded").exists()
+        monkeypatch.setenv("SPILL_STUB", "abort")
+        retry = _run(native)
+    finally:
+        running.join()
+    _excluded(retry)
+    assert "owns the output directory" in retry.error_message
+    assert first[0].completed and first[0].exit_code == 1 and first[0].output == "guest answer\n"
+    assert (out / "writer-finished").exists()
+    # The directory is free again: the next attempt runs and is judged alone.
+    _excluded(_run(native))
 
 
 def test_a_backup_reader_that_cannot_start_ends_the_attempt(native, monkeypatch):

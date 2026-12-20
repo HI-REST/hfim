@@ -19,13 +19,15 @@ Detection logic:
 The caller (GEM5SimulatorController) shouldn't know or care which mode is used.
 """
 
+import functools
+import inspect
 import logging
 import os
 import re
 import shutil
 import subprocess
 import time
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple, NamedTuple
@@ -257,6 +259,43 @@ def _exit_a0(dump: Dict) -> Optional[int]:
         return None
     value = dump.get("fim_exit_a0")
     return value if type(value) is int and -(1 << 63) <= value < (1 << 63) else None
+
+def _owns_directory(parameter):
+    """Run one attempt as the only owner of the output directory its
+    `parameter` argument names, from before the earlier attempt's records
+    are removed until its own are read. An attempt that starts while
+    another still runs there (a job taken over too early) changes nothing
+    and is an infrastructure failure."""
+    def wrap(attempt):
+        signature = inspect.signature(attempt)
+
+        @functools.wraps(attempt)
+        def owned(self, *args, **kwargs):
+            directory = signature.bind(self, *args, **kwargs).arguments[parameter]
+            os.makedirs(directory, exist_ok=True)
+            with ExitStack() as owner:
+                try:
+                    owner.enter_context(stderr_spill.directory_lock(directory))
+                except stderr_spill.CaptureError as exc:
+                    return InjectionRun(
+                        output="",
+                        exit_code=None,
+                        timed_out=False,
+                        crashed=False,
+                        execution_time=0.0,
+                        completed=False,
+                        error_message=f"infrastructure failure: {exc}; no gem5 was launched",
+                    )
+                except OSError as exc:
+                    # A filesystem without directory locks: one attempt at
+                    # a time is then the campaign's own guarantee, as before.
+                    logger.warning("Output directory %s cannot be locked: %s", directory, exc)
+                return attempt(self, *args, **kwargs)
+
+        return owned
+
+    return wrap
+
 
 @dataclass
 class FaultSpec:
@@ -948,6 +987,7 @@ class GEM5Controller:
             execution_time=elapsed,
         )
 
+    @_owns_directory("output_dir")
     def run_injection(
         self,
         benchmark_elf: str,

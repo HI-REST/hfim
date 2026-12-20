@@ -55,19 +55,38 @@ class CaptureError(OSError):
     elapsed = 0.0
 
 
+_owned = threading.local()
+
+
 @contextlib.contextmanager
-def _directory_lock(directory):
-    # The output directory already exists. Lock it without allocating another
-    # file, and reject concurrent writers targeting the same capture.
+def directory_lock(directory):
+    """Own an attempt's output directory until the block ends.
+
+    The directory already exists and is locked without allocating another
+    file. A second owner, in this process or another, is refused with
+    CaptureError. The owning thread may enter again: the controller owns
+    the directory for the whole attempt, and the capture inside it needs
+    the same ownership."""
     fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
     try:
+        info = os.fstat(fd)
+        key = (info.st_dev, info.st_ino)
+        held = _owned.__dict__.setdefault("directories", set())
+        if key in held:
+            yield fd
+            return
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
-            raise CaptureError("another stderr writer owns the output directory") from exc
-        yield fd
+            raise CaptureError("another attempt owns the output directory") from exc
+        held.add(key)
+        try:
+            yield fd
+        finally:
+            held.discard(key)
     finally:
         os.close(fd)
+
 
 
 def has_capture(directory):
@@ -79,7 +98,7 @@ def has_capture(directory):
 def legacy_capture(directory):
     """Remove obsolete spill artifacts before opening the regular stderr log."""
     directory = Path(directory)
-    with _directory_lock(directory):
+    with directory_lock(directory):
         for name in (INDEX, *PENDING, FULL):
             (directory / name).unlink(missing_ok=True)
         yield
@@ -478,7 +497,7 @@ def run(cmd, stdout_path, directory, timeout, drain_timeout=600):
     """Capture stderr while preserving the original process status and timeout."""
     directory = Path(directory)
     try:
-        with _directory_lock(directory):
+        with directory_lock(directory):
             _prepare(directory)
             max_bytes = _byte_option("FIM_GEM5_STDERR_MAX_BYTES", DEFAULT_BUDGET, minimum=1)
             min_free = _byte_option("FIM_GEM5_STDERR_MIN_FREE_BYTES", 0, minimum=0)
@@ -613,7 +632,7 @@ def main(argv=None):
         elif args.mode == "_prepared":
             _capture(args.dir, sys.stdin.buffer, args.max_bytes, args.min_free_bytes, args.limit, args.head)
         else:
-            with _directory_lock(args.dir):
+            with directory_lock(args.dir):
                 _prepare(args.dir)
                 _capture(args.dir, sys.stdin.buffer, args.max_bytes, args.min_free_bytes, args.limit, args.head)
     except (OSError, ValueError, AttributeError) as exc:
