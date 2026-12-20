@@ -6,7 +6,7 @@ The first design is [PicoRV32](https://github.com/YosysHQ/picorv32), a small RV3
 
 ## How a fault is injected
 
-Each injection is one run of the testbench, `hfim-rtl-picorv32`. In the docker form it runs in a container of its own (`docker run --rm`, named `hfim_rtl_<run>_<n>`, where `<run>` is random per HFIM process and is also the container's `org.hfim.rtl.run` label). The ELF reaches the container on its standard input, so no file of the machine that runs HFIM is mounted, and a worker that itself runs in a container with the host's Docker socket works the same. In the native form it is a process of the native install that reads the ELF where it is. The testbench loads the ELF into the design's RAM, releases reset and clocks the core. Cycle 0 is the first rising edge with reset released.
+Each injection is one run of the testbench, `hfim-rtl-picorv32`, from reset. From hfim-sim-rtl 0.3.0 (its manifest says `batch: true`) HFIM keeps one testbench per worker for the whole campaign and sends it one fault after another on its standard input; for each fault the testbench builds the design's model anew, loads the ELF again and answers with the line a testbench of its own would print, so every row is the one a separate run gives. With 0.2.0 every injection is a testbench of its own. In the docker form a testbench runs in a container (`docker run --rm`, named `hfim_rtl_<run>_<n>`, where `<run>` is random per HFIM process and is also the container's `org.hfim.rtl.run` label). The ELF reaches the container on its standard input, so no file of the machine that runs HFIM is mounted, and a worker that itself runs in a container with the host's Docker socket works the same. In the native form it is a process of the native install that reads the ELF where it is. The testbench loads the ELF into the design's RAM, releases reset and clocks the core. Cycle 0 is the first rising edge with reset released.
 
 HFIM passes the fault as a target, a bit, a cycle and a model. Right after the rising edge of that cycle the testbench reads the target through VPI (Verilog Procedural Interface), writes it with the bit changed, and reads it back. When the program writes the exit device, the testbench reads the observable variables from RAM and prints one JSON line: how the run ended, the cycle, the bytes it read and the fault's value before and after the write.
 
@@ -24,7 +24,7 @@ hfim sim install rtl --path hfim-sim-rtl
 hfim sim list
 ```
 
-The install builds the image `hfim-sim-rtl:0.2.0` (about one minute) and registers the package. `rtl` is the short name of `hfim-sim-rtl`. With `HFIM_RUNTIME=native` the same command builds the native form instead: Verilator 5.030 from source, the release in the image, and the testbench with it, into `$HFIM_HOME/sim/hfim-sim-rtl/0.2.0` (about one minute on many cores). Both forms give the same rows.
+The install builds the image `hfim-sim-rtl:<version>` (about one minute) and registers the package. `rtl` is the short name of `hfim-sim-rtl`. With `HFIM_RUNTIME=native` the same command builds the native form instead: Verilator 5.030 from source, the release in the image, and the testbench with it, into `$HFIM_HOME/sim/hfim-sim-rtl/<version>` (about one minute on many cores). Both forms give the same rows. hfim-sim-rtl 0.3.0 needs hfim 1.20.0 or later; hfim 1.20.0 still runs 0.2.0, one testbench per injection.
 
 ## A campaign
 
@@ -54,7 +54,7 @@ timeout: auto
 output_dir: results
 ```
 
-The template's `hfim.yaml` pins `simulator: hfim-sim-rtl@0.2.0`. The repository's `board.yaml` must name the board the package simulates, or no board at all:
+The template's `hfim.yaml` pins `simulator: hfim-sim-rtl@0.2.0`; pin `hfim-sim-rtl@0.3.0` for one testbench per worker. The repository's `board.yaml` must name the board the package simulates, or no board at all:
 
 ```yaml
 board:
@@ -97,7 +97,7 @@ The instant is a clock cycle counted from the release of reset. HFIM's instructi
 
 | Key | Values | Default |
 |---|---|---|
-| `simulator` | `hfim-sim-rtl@0.2.0`, or the short `rtl@0.2.0` | required |
+| `simulator` | `hfim-sim-rtl@0.3.0`, or the short `rtl@0.3.0` | required |
 | `simulator_backend` | `rtl` | `qemu` |
 | `target_types` | `[register]` | required |
 | `target_registers` | `all`, register files, state elements | required |
@@ -108,7 +108,7 @@ The instant is a clock cycle counted from the release of reset. HFIM's instructi
 | `num_workers` | 1 or more | 1 |
 | `max_instructions` | the golden's cycle limit | 50000000 |
 
-`num_workers` above 1 runs that many testbenches at a time, a few rows ahead of the one the campaign records. Each run starts from reset, so the rows are the same as on one worker, and an interrupted campaign keeps every row it recorded. A row can therefore run before its `injection_start` hook: a hook that must run before its injection needs `num_workers: 1`. All keys: [Configuration keys](../reference/configuration-keys.md).
+`num_workers` above 1 runs that many testbenches at a time, a few rows ahead of the one the campaign records; there are never more testbench processes (or containers) than workers. Each run starts from reset, so the rows are the same as on one worker, and an interrupted campaign keeps every row it recorded and leaves no testbench behind. A row whose testbench passes the campaign's `timeout` (wall clock) or dies is an `infrastructure_failure`; its testbench is removed and a new one runs the rows after it. A row can therefore run before its `injection_start` hook: a hook that must run before its injection needs `num_workers: 1`. All keys: [Configuration keys](../reference/configuration-keys.md).
 
 ## Results
 
@@ -143,7 +143,7 @@ On PicoRV32, `sum` with 200 single-bit flips over every state element gives abou
 
 ## Cost
 
-One injection takes about 0.30 s on one worker in the docker form: starting and removing the container takes nearly all of it. In the native form it takes about 0.013 s, the simulation of the 851 cycles of `sum` and the process start.
+With hfim-sim-rtl 0.3.0, `sum` with 200 injections on one worker takes about 3 s in the docker form, 0.015 s per injection, and about 2.7 s in the native form, 0.013 s per injection. The testbench's share is 2 to 3 ms per injection (a new model and the 851 cycles of `sum`); the rest is HFIM's own work on each row. The worker's container starts once, in about 0.3 s. With 0.2.0 an injection takes about 0.37 s in the docker form, where starting and removing a container for each injection takes nearly all of it, and about 0.03 s in the native form.
 
 ## On a Server
 
