@@ -356,6 +356,17 @@ def _read_blocks(file):
     return iter(lambda: file.read(BLOCK), b"")
 
 
+def _write_all(output, block):
+    # A raw output (python -u, a pipe, a file at its size limit) may take
+    # part of a block and report the rest as unwritten.
+    remaining = memoryview(block)
+    while remaining:
+        count = output.write(remaining)
+        if not count:
+            raise CaptureError("restore output accepted no more data")
+        remaining = remaining[count:]
+
+
 def _checked_stream(directory, index, output=None, *, staged=False):
     """Verify the original bytes with a fixed memory cost."""
     sidecar = index["sidecar"]
@@ -371,7 +382,7 @@ def _checked_stream(directory, index, output=None, *, staged=False):
             if size > index["bytes"]:
                 raise CaptureError("restored stderr exceeds its recorded length")
             if output is not None:
-                output.write(block)
+                _write_all(output, block)
     if (size, sha.hexdigest()) != (index["bytes"], index["sha256"]):
         raise CaptureError("restored stderr length or SHA-256 differs from its capture index")
     if output is not None:
@@ -522,14 +533,19 @@ def _run(cmd, stdout, directory, timeout, drain_timeout, max_bytes, min_free):
                             return
 
             backup = threading.Thread(target=fallback, daemon=True)
-            backup.start()
             writer = None
             timed_out = False
             start = time.monotonic()
             try:
                 try:
+                    try:
+                        backup.start()
+                    except RuntimeError as exc:
+                        raise CaptureError(f"stderr capture could not start: {exc}") from exc
                     writer = subprocess.Popen(cmd, stdout=stdout, stderr=write_end)
                 finally:
+                    # The helper reads until every writer has closed the
+                    # pipe: the parent's end goes first, on every path.
                     write_end.close()
                 with writer:
                     try:
@@ -573,7 +589,8 @@ def _run(cmd, stdout, directory, timeout, drain_timeout, max_bytes, min_free):
                 # A descendant retaining stderr may delay EOF. Do not let
                 # a failed log extend the simulator's deadline indefinitely.
                 stopped.set()
-                backup.join()
+                if backup.ident is not None:
+                    backup.join()
 
 
 def main(argv=None):

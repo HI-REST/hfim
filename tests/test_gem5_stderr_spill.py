@@ -65,16 +65,27 @@ def native(tmp_path, monkeypatch):
         import time
 
         output = next(Path(a.split("=", 1)[1]) for a in sys.argv if a.startswith("--outdir="))
-        (output / "stats.txt").write_text("simInsts 10\\n")
-        (output / "simout").write_text("guest answer\\n")
+        mode = os.environ["SPILL_STUB"]
         (output / "injection_report.json").write_text(json.dumps({{
             "fault_mask": "0x1", "mask_source": "explicit", "instruction_count": 5,
         }}))
+        if mode == "abort":
+            # The fault landed, then the simulator died: no statistics, no
+            # guest output and no record of the image's end.
+            import resource
+            resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+            sys.stderr.buffer.write(
+                b"gem5.opt: src/mem/cache/base.cc:1100: Assertion `!is_error' failed.\\n"
+                b"Program aborted at tick 1000\\n")
+            sys.stderr.buffer.flush()
+            os.abort()
+        (output / "stats.txt").write_text("simInsts 10\\n")
+        (output / "simout").write_text("guest answer\\n")
         (output / "state_dump.json").write_text(json.dumps({{
-            "fim_init_icount": 1, "fim_exit_icount": 10, "fim_exit_a0": 0,
+            "fim_init_icount": 1, "fim_exit_icount": 10,
+            "fim_exit_a0": int(os.environ.get("SPILL_STUB_A0", "0")),
         }}))
         print("FIM_EXIT_CAUSE: fim_exit", flush=True)
-        mode = os.environ["SPILL_STUB"]
         warning = {WARNING!r}
         marker = {MARKER!r}
         if mode in ("limit", "kill", "incompressible", "cap-only"):
@@ -324,6 +335,57 @@ def test_capture_helper_errors_propagate_through_worker(native, tmp_path, monkey
     assert _cli("restore", out).returncode != 0
 
 
+@pytest.mark.parametrize("enabled", ["1", "0"])
+def test_a_rerun_never_reads_the_guest_exit_of_the_previous_attempt(native, monkeypatch, enabled):
+    """A reused directory holds a completed attempt. The next one writes its
+    fault, then gem5 aborts before the image ends: the earlier state dump,
+    statistics and guest output are not this attempt's."""
+    out = Path(native.output_dir)
+    monkeypatch.setenv("FIM_GEM5_STDERR_SPILL", enabled)
+    monkeypatch.setenv("SPILL_STUB_A0", "1")
+    first = _run(native)
+    assert first.completed and first.exit_code == 1
+    monkeypatch.setenv("SPILL_STUB", "abort")
+    run = _run(native)
+    _excluded(run)
+    assert "gem5 process failed" in run.error_message and "Assertion" in run.error_message
+    assert run.output == ""
+    assert not any((out / name).exists() for name in ("state_dump.json", "stats.txt", "simout"))
+
+
+def test_a_backup_reader_that_cannot_start_ends_the_attempt(native, monkeypatch):
+    """Thread exhaustion at the capture's start: the helper is stopped and
+    the attempt is excluded, with no simulator launched and nothing waiting
+    on a pipe the parent still holds."""
+    start = spill.threading.Thread.start
+
+    def refuse(thread):
+        if getattr(thread._target, "__name__", "") == "fallback":
+            raise RuntimeError("can't start new thread")
+        start(thread)
+
+    def overdue(*_):
+        raise TimeoutError("the capture waited on its helper")
+
+    monkeypatch.setattr(spill.threading.Thread, "start", refuse)
+    out = Path(native.output_dir)
+    out.mkdir()
+    previous = signal.signal(signal.SIGALRM, overdue)
+    signal.alarm(20)
+    try:
+        with pytest.raises(spill.CaptureError, match="could not start"):
+            controller_for(native)._run_subprocess("injection", str(out), [])
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+    assert not (out / "writer-finished").exists()
+    assert _cli("restore", out).returncode != 0
+    run = _run(native)
+    _excluded(run)
+    assert "stderr capture failed" in run.error_message and "could not start" in run.error_message
+    assert not (out / "writer-finished").exists()
+
+
 def test_capture_preserves_wall_timeout_and_signalled_status(native, monkeypatch):
     out = Path(native.output_dir)
     controller = controller_for(native)
@@ -354,6 +416,46 @@ def test_restore_refuses_corrupt_index_and_partial_or_damaged_sidecar(tmp_path):
     assert _cli("restore", tmp_path).returncode != 0
     path.write_bytes(original)
     assert _cli("restore", tmp_path).stdout == data
+
+
+class _Partial:
+    """A raw output that takes at most `step` bytes of each write."""
+
+    def __init__(self, step):
+        self.step, self.data = step, bytearray()
+
+    def write(self, block):
+        taken = bytes(block[:self.step])
+        self.data.extend(taken)
+        return len(taken)
+
+    def flush(self):
+        pass
+
+
+@pytest.mark.parametrize("data", [b"plain line\n" * 9000, WARNING * 50000])
+def test_restore_writes_every_byte_or_fails(tmp_path, data):
+    """An unbuffered output (python -u, a pipe, a file at its size limit)
+    may take part of a write: restore finishes the block or fails."""
+    assert _capture(tmp_path, data).returncode == 0
+    partial = _Partial(4093)
+    spill._restore(tmp_path, partial)
+    assert bytes(partial.data) == data
+    with pytest.raises(spill.CaptureError, match="restore output"):
+        spill._restore(tmp_path, _Partial(0))
+
+    import resource
+    target = tmp_path / "restored"
+
+    def limit():
+        resource.setrlimit(resource.RLIMIT_FSIZE, (8192, 8192))
+
+    with target.open("wb") as output:
+        restoring = subprocess.run(
+            [sys.executable, "-u", "-I", spill.__file__, "restore", str(tmp_path)],
+            stdout=output, stderr=subprocess.PIPE, timeout=30, preexec_fn=limit)
+    assert target.stat().st_size == 8192
+    assert restoring.returncode != 0 and b"stderr capture:" in restoring.stderr
 
 
 @pytest.mark.parametrize("workers,scenario,expected", [

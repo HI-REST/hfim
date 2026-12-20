@@ -433,7 +433,11 @@ each file in filesystem allocation blocks before writing it. The budget
 covers file data. Directory metadata and other gem5 outputs such as
 stdout, statistics and checkpoints use their regular storage. When a run
 directory is reused, the new attempt supersedes its earlier stderr
-capture. Use a new directory to keep the earlier attempt.
+capture. With or without the capture, an injection first removes the
+statistics, injection report, state dump and guest output an earlier
+attempt left in its directory, so a run that ends before writing its own
+is never judged with them. Use a new directory to keep the earlier
+attempt.
 
 `FIM_GEM5_STDERR_MIN_FREE_BYTES` optionally sets a free-space floor on
 the filesystem containing the run directory. The default is zero.

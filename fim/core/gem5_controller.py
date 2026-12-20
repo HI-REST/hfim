@@ -1191,6 +1191,19 @@ class GEM5Controller:
         if hang_max_insts > 0:
             extra_args.append(f"--max-insts={hang_max_insts}")
 
+        uncleared = self._clear_attempt_records(output_dir)
+        if uncleared:
+            return InjectionRun(
+                output="",
+                exit_code=None,
+                timed_out=False,
+                crashed=False,
+                execution_time=0.0,
+                completed=False,
+                error_message=("infrastructure failure: a record of the previous "
+                               f"attempt could not be removed ({uncleared})"),
+            )
+
         try:
             result, timed_out, elapsed = self._run_subprocess(
                 config_script=self.inject_config,
@@ -1440,6 +1453,23 @@ class GEM5Controller:
         # Compare with the budget's decimal spelling. An oversized or
         # malformed counter must never interrupt result collection.
         return [total.strip() for total in totals] == [str(budget)]
+
+    def _clear_attempt_records(self, output_dir: str) -> Optional[str]:
+        """Remove what an earlier attempt left in a reused directory: its
+        statistics, injection report, state dump and guest output. Each is
+        written at one event of a run (the fault, fim_exit, the end), so a
+        run that dies before that event would otherwise be read with the
+        earlier attempt's file. The error text when one cannot be removed."""
+        names = ["stats.txt", "injection_report.json", "state_dump.json", "simout",
+                 *self.guest_output_files]
+        for name in dict.fromkeys(names):
+            try:
+                os.unlink(os.path.join(output_dir, name))
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                return f"{name}: {exc}"
+        return None
 
     def _single_run_end(self, stdout: str, state_dump_path: str
                         ) -> Tuple[Optional[str], Optional[int]]:
