@@ -23,13 +23,15 @@ from fim.core.gem5_producers import parse_resident_cache_fault
 
 
 def _run(tmp_path, stdout, dump=None, report=True, returncode=0, uart="",
-         single_run=True, platform="d1", stderr="", **kwargs):
+         single_run=True, platform=None, stderr="", **kwargs):
     """run_injection of a single-run campaign (the D1 board, or another
     package's platform) against a fake gem5 that leaves the given
     artifacts."""
+    if platform is None:
+        platform = "d1" if single_run else ""
     controller = GEM5Controller(gem5_binary=str(tmp_path / "gem5.opt"),
                                 inject_config=f"/tmp/fim_inject_{platform}.py",
-                                gem5_platform=platform if single_run else "",
+                                gem5_platform=platform,
                                 extra_args=["--stop-at-fim-exit"] if single_run else [],
                                 memory_size="256MB", timeout_seconds=60)
     seen = {}
@@ -358,17 +360,6 @@ def test_a_syscall_emulation_run_reads_only_records_too(tmp_path, stdout, timed_
     assert run.timed_out is timed_out and not run.crashed
 
 
-@pytest.mark.parametrize("stdout,access_fault", [
-    ("", True),
-    (_QUOTE + _EXIT, True),
-    (_EXIT, False),
-])
-def test_only_a_record_overrides_an_access_fault(tmp_path, stdout, access_fault):
-    run = _run(tmp_path, stdout, dump=_STOPPED,
-               stderr="panic: Received error response packet\n")
-    assert run.timed_out is access_fault
-
-
 @pytest.mark.parametrize("text,cause", [
     (_EXIT, "fim_exit"),
     (_BUDGET_STOP, "max_insts"),
@@ -598,68 +589,193 @@ def test_injection_without_checkpoint_does_not_ask_for_a_restore(tmp_path):
     assert "--checkpoint-restore=1" in args_for(str(tmp_path / "ckpt"))
 
 
-# --- MinorCPU's fatal on an error response is the board's access fault: a hang ---
+# --- Host process failures and independent guest stop evidence ---
 
-_ERROR_RESPONSE = ("src/cpu/minor/execute.cc:370: fatal: Received error response "
-                   "packet for inst: 0/3681 pc: 0x40000698 (c_ld)\n")
-
-
-def _run_fatal(tmp_path, platform, report=True, stderr=_ERROR_RESPONSE,
-               inject_config="/opt/x/inject.py"):
-    controller = GEM5Controller(gem5_binary=str(tmp_path / "gem5.opt"),
-                                inject_config=inject_config, gem5_platform=platform,
-                                memory_size="256MB", timeout_seconds=60)
-    out = tmp_path / "injection_0001"
-
-    def fake(self, config_script, outdir, extra_args, timeout, volume_mounts=None):
-        out.mkdir(parents=True, exist_ok=True)
-        if report:
-            (out / "injection_report.json").write_text(json.dumps(
-                {"fault_mask": "0x10", "mask_source": "explicit", "instruction_count": 10}))
-        # gem5 aborted: no stats, no state dump, no FIM_EXIT_CAUSE.
-        return (SimpleNamespace(returncode=1, stdout="FIM Injection Run: x\n",
-                                stderr=stderr), False, 0.1)
-
-    spec = FaultSpec(target_type="cache", target_name="l1i", fault_mask=0x10,
-                     fault_model="bit_flip", instruction_count=10)
-    with patch.object(GEM5Controller, "_run_subprocess", fake):
-        return controller.run_injection(benchmark_elf="/tmp/elf", checkpoint_dir="",
-                                        fault_spec=spec, output_dir=str(out),
-                                        state_dump=True)
+_HOST_FATAL = "src/cpu/minor/execute.cc:370: fatal: Received error response packet\n"
+_HOST_ASSERT = (
+    "gem5.opt: src/mem/cache/cache.cc:905: virtual void gem5::Cache::serviceMSHRTargets(): "
+    "Assertion `!is_error' failed.\n"
+)
+_HOST_PANIC = "src/cpu/minor/lsq.cc:1434: panic: Unrecognized retry request state\n"
+_HOST_BACKTRACE = "Program aborted at tick 35\n--- BEGIN LIBC BACKTRACE ---\n"
 
 
-def test_an_error_response_on_the_d1_board_is_a_hang(tmp_path):
-    run = _run_fatal(tmp_path, "d1")
-    assert run.timed_out and not run.crashed and not run.hang_cutoff
+@pytest.mark.parametrize("platform,single_run", [
+    (_FORK_PLATFORM, True), (_FORK_PLATFORM, False),
+])
+@pytest.mark.parametrize("diagnostic,rc", [
+    (_HOST_FATAL, 1), (_HOST_ASSERT, -6), (_HOST_PANIC, 134),
+])
+def test_host_failure_with_stats_and_report_is_infrastructure(
+        tmp_path, platform, single_run, diagnostic, rc):
+    # Stats and a partial or quoted exit record can survive gem5's failure.
+    run = _run(tmp_path, _QUOTE + _BUDGET_STOP + _TOTAL,
+               stderr="warning: early diagnostic\n" + diagnostic + _HOST_BACKTRACE,
+               returncode=rc, platform=platform, single_run=single_run)
+    assert run.exit_code == rc and run.simulator_abort
+    assert not run.timed_out and not run.hang_cutoff and not run.crashed and not run.completed
+    assert run.error_message.startswith("infrastructure failure")
+    assert diagnostic.strip() in run.error_message
+
+
+@pytest.mark.parametrize("banner", [
+    "Program aborted at tick 35\n",
+    "Program aborted\n\n",
+])
+def test_abort_backtrace_identifies_a_renamed_executable(tmp_path, banner):
+    assertion = _HOST_ASSERT.replace("gem5.opt", "riscv-sim")
+    stderr = assertion + banner + "--- BEGIN LIBC BACKTRACE ---\n"
+    run = _run(tmp_path, "", stderr=stderr, returncode=-6, single_run=False,
+               platform=_FORK_PLATFORM)
+    assert run.simulator_abort and not run.completed and not run.crashed
+    assert banner.strip() in run.error_message
+    assert run.error_message.startswith("infrastructure failure")
+
+
+@pytest.mark.parametrize("stdout,stderr,rc", [
+    (_HOST_BACKTRACE, "", -6),
+    ("", "Program aborted at tick 35\n", -6),
+    ("", "--- BEGIN LIBC BACKTRACE ---\n", -6),
+    ("", _HOST_BACKTRACE, 0),
+])
+def test_abort_backtrace_needs_both_stderr_markers_and_the_abort_status(tmp_path, stdout, stderr, rc):
+    run = _run(tmp_path, stdout, stderr=stderr, returncode=rc, uart=_HOST_BACKTRACE,
+               single_run=False, platform=_FORK_PLATFORM)
+    assert run.completed and not run.crashed
+    assert "infrastructure failure" not in (run.error_message or "")
+
+
+def test_a_long_assertion_lookalike_does_not_hide_the_terminal_panic(tmp_path):
+    lookalike = "gem5.opt: src/gem5.cc:21: " + "Assertion text " * 16000
+    run = _run(tmp_path, "", stderr=lookalike + "\n" + _HOST_PANIC,
+               returncode=-6, single_run=False, platform=_FORK_PLATFORM)
+    assert run.simulator_abort and not run.completed
+    assert _HOST_PANIC.strip() in run.error_message
+
+
+@pytest.mark.parametrize("diagnostic,rc,reason", [
+    (_HOST_FATAL, 1, "gem5 process failed before any fault was written"),
+    ("docker: failed to start the container\n", 125, "no injection_report.json"),
+])
+def test_failed_before_any_fault_is_infrastructure(tmp_path, diagnostic, rc, reason):
+    run = _run(tmp_path, "", report=False, stderr=diagnostic, returncode=rc,
+               platform=_FORK_PLATFORM)
+    assert not run.timed_out and not run.hang_cutoff and not run.completed
+    assert run.error_message.startswith("infrastructure failure")
+    assert reason in run.error_message
+
+
+@pytest.mark.parametrize("stderr,rc", [
+    ("panic: Received error response packet\n", 1),
+    ("quoted earlier: " + _HOST_FATAL, 1),
+    (_HOST_FATAL, 0),
+    (_HOST_ASSERT, 1),
+])
+def test_ambiguous_stderr_does_not_establish_a_guest_outcome(tmp_path, stderr, rc):
+    run = _run(tmp_path, "", dump=_STOPPED, stderr=stderr, returncode=rc,
+               platform=_FORK_PLATFORM)
+    assert not run.timed_out and not run.crashed and not run.completed
+    assert run.error_message.startswith("infrastructure failure")
+    assert "without corroborating process status or guest end record" in run.error_message
+
+
+@pytest.mark.parametrize("platform", ["", _FORK_PLATFORM])
+@pytest.mark.parametrize("stream", ["prefixed_stdout", "stderr"])
+@pytest.mark.parametrize("legacy_cause,exit_cause,timed_out", [
+    ("exiting with last active thread context", "normal_exit", False),
+    ("a thread reached the max instruction count", "max_insts", True),
+])
+def test_legacy_exit_line_keeps_its_fallback(
+        tmp_path, platform, stream, legacy_cause, exit_cause, timed_out):
+    line = f"Exiting @ tick 9 because {legacy_cause}\n"
+    stdout, stderr = ("gem5 notice: " + line, "") if stream == "prefixed_stdout" else ("", line)
+    controller = GEM5Controller(gem5_binary=str(tmp_path / "gem5.opt"))
+    assert controller.get_exit_cause(simout_content=stdout + stderr) == exit_cause
+    run = _run(tmp_path, stdout, stderr=stderr, single_run=False, platform=platform)
+    assert run.timed_out is timed_out and not run.hang_cutoff and not run.crashed
     assert run.error_message is None
 
 
-def test_an_error_response_before_the_fault_is_an_infrastructure_failure(tmp_path):
-    run = _run_fatal(tmp_path, "d1", report=False)
-    assert not run.timed_out
-    assert run.error_message and "infrastructure failure" in run.error_message
+def test_legacy_stderr_exit_marker_is_a_timeout_without_exact_cutoff_proof(tmp_path):
+    run = _run(tmp_path, "", stderr=_BUDGET_STOP + _TOTAL,
+               single_run=False, platform=_FORK_PLATFORM, hang_max_insts=3000)
+    assert run.timed_out and not run.hang_cutoff
 
 
-def test_an_error_response_in_se_mode_stays_a_crash(tmp_path):
-    run = _run_fatal(tmp_path, "")
+@pytest.mark.parametrize("stdout,stderr", [
+    ("Exiting @ tick 22 because exiting with last active thread context\n",
+     "src/decode/check.cc:21: fatal: guest parity mismatch\n"),
+    ("Exiting @ tick 22 because exiting with last active thread context\n",
+     "guest diagnostic /abs/app/src/decode/check.cc:21: fatal: guest parity mismatch\n"),
+])
+def test_shared_console_guest_detection_survives_fatal_lookalikes(tmp_path, stdout, stderr):
+    from fim.analysis.classifier import OutcomeClassifier
+
+    run = _run(tmp_path, stdout, stderr=stderr, returncode=1, single_run=False)
+    assert run.completed and run.simulator_abort and not run.crashed
+    outcome = OutcomeClassifier(golden_output="").classify(
+        timed_out=run.timed_out, crashed=run.crashed, output=run.output,
+        error_message=run.error_message, exit_code=run.exit_code, completed=run.completed)
+    assert outcome == Outcome.DETECTED
+
+
+@pytest.mark.parametrize("text", ["", None])
+def test_the_legacy_exit_cause_accepts_empty_input(tmp_path, text):
+    controller = GEM5Controller(gem5_binary=str(tmp_path / "gem5.opt"))
+    assert controller.get_exit_cause(simout_content=text) == "unknown"
+
+
+@pytest.mark.parametrize("stderr,rc", [
+    ("src/sim/faults.cc:102: panic: Page table fault when accessing virtual address 0x40\n", -6),
+    ("build/RISCV/sim/faults.cc:102: panic: Page table fault when accessing virtual address 0x40\n",
+     134),
+    ("src/arch/riscv/faults.cc:202: panic: Illegal instruction\n", -6),
+    ("build/RISCV/sim/syscall_desc.cc:61: fatal: syscall out of range\n", 1),
+])
+def test_syscall_emulation_preserves_guest_faults_reported_by_gem5(tmp_path, stderr, rc):
+    from fim.analysis.classifier import OutcomeClassifier
+
+    run = _run(tmp_path, "", stderr=stderr + _HOST_BACKTRACE, returncode=rc, single_run=False)
+    assert run.crashed and run.simulator_abort and not run.timed_out
+    outcome = OutcomeClassifier(golden_output="").classify(
+        timed_out=run.timed_out, crashed=run.crashed, output=run.output,
+        error_message=run.error_message, exit_code=run.exit_code, completed=run.completed)
+    assert outcome == Outcome.CRASH
+
+
+def test_a_bare_fatal_does_not_become_guest_detection_in_full_system(tmp_path):
+    from fim.analysis.classifier import OutcomeClassifier
+
+    run = _run(tmp_path, "", stderr="fatal: unexpected end\n", returncode=1,
+               single_run=False, platform=_FORK_PLATFORM)
+    outcome = OutcomeClassifier(golden_output="").classify(
+        timed_out=run.timed_out, crashed=run.crashed, output=run.output,
+        error_message=run.error_message, exit_code=run.exit_code, completed=run.completed)
     assert run.crashed and not run.timed_out
-    assert _run_fatal(tmp_path, "se").crashed
+    assert outcome == Outcome.CRASH
 
 
-def test_the_platform_not_the_script_name_decides(tmp_path):
-    """The resolved platform rules: an SE script named fim_inject_<x>.py
-    keeps its crash, a board script of any name gets the hang."""
-    se = _run_fatal(tmp_path, "", inject_config="/opt/x/fim_inject_application.py")
-    assert se.crashed and not se.timed_out
-    board = _run_fatal(tmp_path, "d1", inject_config="/opt/x/inject_d1.py")
-    assert board.timed_out and not board.crashed
+def test_a_failed_process_cannot_pass_as_a_budget_stop(tmp_path):
+    run = _run(tmp_path, _BUDGET_STOP + _TOTAL, dump=_STOPPED, stderr=_HOST_FATAL,
+               returncode=1, hang_max_insts=3000, platform=_FORK_PLATFORM)
+    assert not run.timed_out and not run.hang_cutoff and not run.completed
+    assert _HOST_FATAL.strip() in run.error_message
 
 
-def test_an_error_response_in_the_cache_miss_path_is_a_hang_too(tmp_path):
-    stderr = ("gem5.opt: src/mem/cache/cache.cc:905: virtual void gem5::Cache::"
-              "serviceMSHRTargets(...): Assertion `!is_error' failed.\n")
-    run = _run_fatal(tmp_path, "d1", stderr=stderr)
-    assert run.timed_out and not run.crashed
+def test_a_clean_budget_stop_keeps_its_cutoff_with_a_diagnostic_lookalike(tmp_path):
+    run = _run(tmp_path, _BUDGET_STOP + _TOTAL, dump=_STOPPED, stderr=_HOST_FATAL,
+               hang_max_insts=3000, platform=_FORK_PLATFORM)
+    assert run.timed_out and run.hang_cutoff
+    assert run.error_message is None
+
+
+@pytest.mark.parametrize("guest_a0", [0, 1, 3])
+def test_a_guest_exit_probe_keeps_its_verdict(tmp_path, guest_a0):
+    run = _run(tmp_path, _EXIT, dump={"fim_exit_icount": 1000, "fim_exit_a0": guest_a0},
+               stderr=_HOST_FATAL, returncode=1, uart=_HOST_PANIC, platform=_FORK_PLATFORM)
+    assert run.completed and not run.timed_out
+    assert run.crashed is (guest_a0 == 3)
+    assert run.exit_code == guest_a0 and run.error_message is None
 
 
 # --- which gem5 campaigns get the instruction budget ---
@@ -748,7 +864,7 @@ def test_a_failed_single_run_golden_is_refused_although_it_left_stats(tmp_path):
 
 def _campaign(tmp_path, monkeypatch, workers, extra=None, gem5_args=("--stop-at-fim-exit",),
               cause="fim_exit", a0=0, report=True, uart="done\n", rc=0, dump=None,
-              console="", platform="d1"):
+              console="", platform="d1", stderr=""):
     """Set up and run a two-injection D1 campaign; gem5 is replaced by the
     files the scripts write (cause None: no FIM_EXIT_CAUSE line; dump: the
     state dump's fields, else only fim_exit_a0). Returns (rows, the gem5
@@ -797,7 +913,7 @@ def _campaign(tmp_path, monkeypatch, workers, extra=None, gem5_args=("--stop-at-
             Path(args["--state-dump"]).write_text(json.dumps(
                 dump if dump is not None else {"fim_exit_a0": a0}))
         stdout = "Exiting @ tick 77 because %s\nFIM_EXIT_CAUSE: %s\n" % (cause, cause) if cause else ""
-        return subprocess.CompletedProcess([], rc, console + stdout, ""), False, 0.1
+        return subprocess.CompletedProcess([], rc, console + stdout, stderr), False, 0.1
 
     # The worker body runs in this process, so the fake applies to it too.
     monkeypatch.setattr(gem5_parallel_runner.GEM5ParallelExecutor, "run",
@@ -941,6 +1057,44 @@ def test_a_quoted_record_leaves_the_csv_and_its_counts(
     assert [r["timed_out"] for r in written] == [str(timed_out)] * 2
     counts, valid, excluded = outcome_counts(r["outcome"] for r in written)
     assert counts[outcome] == 2 and valid == 2 and excluded == 0
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+@pytest.mark.parametrize("cause,rc,stderr,dump,outcome,valid", [
+    (None, -6, _HOST_ASSERT + _HOST_BACKTRACE, {
+        "cache_fault": {"resident": True, "dirty": True, "line_written": False},
+    }, "infrastructure_failure", 0),
+    ("fim_exit", 0, "", {"fim_exit_icount": 900, "fim_exit_a0": 0, "cache_fault": {
+        "resident": True, "dirty": True, "line_written": False,
+    }}, "latent_dirty", 2),
+])
+def test_host_failure_and_latent_guest_exit_flow_to_sampling_and_csv(
+        tmp_path, monkeypatch, workers, cause, rc, stderr, dump, outcome, valid):
+    import csv
+    from fim.analysis.classifier import OutcomeClassifier
+    from fim.analysis.sampling import outcome_counts
+    from fim.campaigns.sampling_runner import classify_copy
+    from fim.scripts.run_campaign import CampaignRunner
+
+    rows, _ = _campaign(tmp_path, monkeypatch, workers, cause=cause,
+                        rc=rc, stderr=stderr, dump=dump, platform=_FORK_PLATFORM)
+    runner = CampaignRunner(str(tmp_path / "campaign.yaml"))
+    runner.campaign_id = "host-failure"
+    runner.classifier = OutcomeClassifier(golden_output="done\n", golden_streams=(b"done\n",))
+    sampled = [classify_copy(runner._apply_classification)(row) for row in rows]
+    runner._apply_classification(rows)
+    runner.output_dir = str(tmp_path / "csv")
+    (tmp_path / "csv").mkdir()
+    runner._save_results(rows)
+    with (tmp_path / "csv" / "injections.csv").open(newline="") as stream:
+        written = list(csv.DictReader(stream))
+    assert sampled == [r["outcome"] for r in written] == [outcome] * 2
+    assert [r["timed_out"] for r in written] == ["False"] * 2
+    assert [r["hang_cutoff"] for r in written] == ["False"] * 2
+    if not valid:
+        assert all(_HOST_ASSERT.strip() in r["error_message"] for r in written)
+    _, n, excluded = outcome_counts(sampled)
+    assert (n, excluded) == (valid, 2 - valid)
 
 
 def test_a_max_insts_in_gem5_args_cannot_lift_the_budget(tmp_path, monkeypatch):

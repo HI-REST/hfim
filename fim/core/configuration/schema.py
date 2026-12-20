@@ -583,6 +583,12 @@ VARIABLES: Tuple[Variable, ...] = (
     Variable("HFIM_JOB_ID", N, records=False, kind="plumbing"),
     Variable("HFIM_QMP_RETRIES", N, records=False, kind="plumbing"),
     Variable("FIM_LOG_DIR", N, records=False, kind="plumbing"),
+    Variable("FIM_GEM5_STDERR_SPILL", N, records=False, kind="plumbing",
+             doc="enable bounded native full-system gem5 stderr capture on this worker"),
+    Variable("FIM_GEM5_STDERR_MAX_BYTES", N, records=False, kind="plumbing",
+             doc="allocated bytes allowed for one bounded stderr capture, default 64 MiB"),
+    Variable("FIM_GEM5_STDERR_MIN_FREE_BYTES", N, records=False, kind="plumbing",
+             doc="free-byte floor for the worker's capture filesystem, default zero"),
     Variable("HFIM_RESULTS_DIR", N, records=False, kind="plumbing"),
     Variable("HFIM_TEMPLATE_ORG", N, records=False, kind="plumbing"),
     Variable("HFIM_INDEX_URL", N, records=False, kind="plumbing",
@@ -680,6 +686,12 @@ READ_EXCEPTIONS: Tuple[ReadException, ...] = (
                   "the log directory a reporting or installing command names for itself, "
                   "set before anything under fim/ is imported, so it leaves no ./logs "
                   "behind. Process wiring, changes no result."),
+    ReadException("fim/core/gem5_controller.py", "env", "FIM_GEM5_STDERR_SPILL", 1,
+                  "the native full-system gem5 worker's opt-in to bounded stderr capture, "
+                  "an operational evidence policy read when launching the simulator."),
+    ReadException("fim/core/stderr_spill.py", "env", "name", 1,
+                  "the capture worker's declared FIM_GEM5_STDERR_MAX_BYTES and "
+                  "FIM_GEM5_STDERR_MIN_FREE_BYTES, validated by the same byte-count reader."),
     ReadException("fim/core/artifacts/inputs.py", "env", "name", 1,
                   "the Records' Environment port: it reads the declared Inputs "
                   "(ENVIRONMENT_INPUTS) by name, so each enters its Record."),
