@@ -392,6 +392,56 @@ def test_an_overlapping_attempt_is_refused_and_leaves_the_running_one_whole(nati
     _excluded(_run(native))
 
 
+@pytest.mark.parametrize("enabled", ["1", "0"])
+def test_an_attempt_that_cannot_own_its_directory_removes_nothing(native, monkeypatch, enabled):
+    """Ownership that fails for any reason but a filesystem without
+    directory locks (here: no descriptor left) is a refusal, before any
+    record of the earlier attempt is removed."""
+    import errno
+    out = Path(native.output_dir)
+    monkeypatch.setenv("FIM_GEM5_STDERR_SPILL", enabled)
+    monkeypatch.setenv("SPILL_STUB_A0", "1")
+    assert _run(native).completed
+    (out / "writer-finished").unlink()
+    kept = {name: (out / name).read_bytes()
+            for name in ("stats.txt", "injection_report.json", "state_dump.json", "simout")}
+    opening = os.open
+
+    def exhausted(path, flags, *args, **kwargs):
+        if flags & os.O_DIRECTORY:
+            raise OSError(errno.EMFILE, os.strerror(errno.EMFILE), str(path))
+        return opening(path, flags, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(spill.os, "open", exhausted)
+        patch.setenv("SPILL_STUB", "abort")
+        run = _run(native)
+    _excluded(run)
+    assert "could not be owned" in run.error_message and "no gem5 was launched" in run.error_message
+    assert not (out / "writer-finished").exists()
+    assert {name: (out / name).read_bytes() for name in kept} == kept
+
+
+def test_a_filesystem_without_directory_locks_runs_the_attempt_unowned(native, monkeypatch):
+    """The one case with no ownership: the kernel says the filesystem has
+    no locks for a directory. The attempt runs as it did before, and the
+    bounded capture, which needs the lock, refuses."""
+    import errno
+
+    def unsupported(fd, operation):
+        raise OSError(errno.ENOTSUP, os.strerror(errno.ENOTSUP))
+
+    monkeypatch.setattr(spill.fcntl, "flock", unsupported)
+    monkeypatch.setenv("FIM_GEM5_STDERR_SPILL", "0")
+    first = _run(replace(native, launch=replace(native.launch, gem5_platform="")))
+    assert first.error_message is None or "owned" not in first.error_message
+    assert (Path(native.output_dir) / "writer-finished").exists()
+    monkeypatch.setenv("FIM_GEM5_STDERR_SPILL", "1")
+    refused = _run(native)
+    _excluded(refused)
+    assert "stderr capture failed" in refused.error_message
+
+
 def test_a_backup_reader_that_cannot_start_ends_the_attempt(native, monkeypatch):
     """Thread exhaustion at the capture's start: the helper is stopped and
     the attempt is excluded, with no simulator launched and nothing waiting

@@ -276,7 +276,15 @@ def _owns_directory(parameter):
             with ExitStack() as owner:
                 try:
                     owner.enter_context(stderr_spill.directory_lock(directory))
-                except stderr_spill.CaptureError as exc:
+                except stderr_spill.LockUnsupported as exc:
+                    # No directory locks on this filesystem: one attempt at
+                    # a time is then the campaign's own guarantee, as before.
+                    logger.warning("Output directory %s cannot be locked: %s", directory, exc)
+                except OSError as exc:
+                    # Held by another attempt, or not known to be free (no
+                    # descriptor left, no permission): nothing is removed.
+                    reason = (exc if isinstance(exc, stderr_spill.CaptureError)
+                              else f"the output directory could not be owned: {exc}")
                     return InjectionRun(
                         output="",
                         exit_code=None,
@@ -284,12 +292,8 @@ def _owns_directory(parameter):
                         crashed=False,
                         execution_time=0.0,
                         completed=False,
-                        error_message=f"infrastructure failure: {exc}; no gem5 was launched",
+                        error_message=f"infrastructure failure: {reason}; no gem5 was launched",
                     )
-                except OSError as exc:
-                    # A filesystem without directory locks: one attempt at
-                    # a time is then the campaign's own guarantee, as before.
-                    logger.warning("Output directory %s cannot be locked: %s", directory, exc)
                 return attempt(self, *args, **kwargs)
 
         return owned

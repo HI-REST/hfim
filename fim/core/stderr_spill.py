@@ -7,6 +7,7 @@ import argparse
 import collections
 import contextlib
 import ctypes
+import errno
 import fcntl
 import hashlib
 import json
@@ -55,6 +56,15 @@ class CaptureError(OSError):
     elapsed = 0.0
 
 
+class LockUnsupported(OSError):
+    """The filesystem has no locks for a directory."""
+
+
+# What flock answers where the operation does not exist. Anything else (no
+# descriptor left, no permission, an interrupted call) says nothing about
+# who owns the directory.
+NO_DIRECTORY_LOCKS = frozenset({errno.ENOSYS, errno.ENOTSUP, errno.EOPNOTSUPP})
+
 _owned = threading.local()
 
 
@@ -66,7 +76,8 @@ def directory_lock(directory):
     file. A second owner, in this process or another, is refused with
     CaptureError. The owning thread may enter again: the controller owns
     the directory for the whole attempt, and the capture inside it needs
-    the same ownership."""
+    the same ownership. LockUnsupported: the filesystem has no such lock.
+    Any other OSError leaves the ownership unknown."""
     fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
     try:
         info = os.fstat(fd)
@@ -79,6 +90,10 @@ def directory_lock(directory):
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise CaptureError("another attempt owns the output directory") from exc
+        except OSError as exc:
+            if exc.errno in NO_DIRECTORY_LOCKS:
+                raise LockUnsupported(exc.errno, exc.strerror, str(directory)) from exc
+            raise
         held.add(key)
         try:
             yield fd
