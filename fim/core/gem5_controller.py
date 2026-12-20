@@ -25,11 +25,13 @@ import re
 import shutil
 import subprocess
 import time
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple, NamedTuple
 
 from fim.analysis.observable_state import load_state_json
+from fim.core import stderr_spill
 from fim.core.simulator_controller import GoldenResult, InjectionRun
 from fim.core.injection_integrity import report_rejection, with_rejection
 
@@ -87,15 +89,46 @@ HANG_EXIT_CAUSES = (EXIT_CAUSE_MAX_INSTS, EXIT_CAUSE_MAX_TICKS, EXIT_CAUSE_MAX_U
 ICOUNT_UNSET = (1 << 64) - 1
 # How gem5 itself names the instruction limit as an exit cause.
 GEM5_MAX_INSTS_TEXT = "a thread reached the max instruction count"
-# MinorCPU ends gem5 with this fatal when a load or store gets an error
-# response (an address nothing answers). On a full-system board that access
-# is an access fault into the image's trap handler; the single-run images
-# set none (no mtvec), so on the board, on QEMU, and for every other trap
-# on gem5's D1 board (a fetch from PC 0 that never commits) the run hangs.
-MINOR_ERROR_RESPONSE_FATAL = "Received error response packet"
-# The same error response met in the L1's miss handling (a miss to an
-# address nothing answers) aborts gem5 on this assertion instead.
-ERROR_RESPONSE_ABORTS = (MINOR_ERROR_RESPONSE_FATAL, "Assertion `!is_error' failed")
+# gem5's C++ logger exits 1 on fatal and aborts on panic. libc assertions
+# name the executable and source location before the failed expression.
+# Only process statuses consistent with these stderr diagnostics match.
+GEM5_SOURCE = r"(?:[^:\s]*/)?(?:src|build)/[^:\s]+:[0-9]+:"
+GEM5_FATAL = re.compile(rf"^{GEM5_SOURCE} fatal: [^\r\n]+", re.MULTILINE)
+GEM5_ABORT = re.compile(
+    rf"^(?:{GEM5_SOURCE} panic: [^\r\n]+|"
+    rf"(?:[^:\s]*/)?gem5[\w.-]*: {GEM5_SOURCE} "
+    r"(?=[^\r\n]*Assertion )[^\r\n]+ failed\.\r?$)",
+    re.MULTILINE,
+)
+# gem5's SIGABRT handler also identifies the abort independently of the
+# executable name printed by libc. An early abort may have no tick yet.
+GEM5_ABORT_BACKTRACE = re.compile(
+    r"^(Program aborted(?: at tick [0-9]+)?)\r?\n"
+    r"(?:\r?\n)*--- BEGIN LIBC BACKTRACE ---\r?$",
+    re.MULTILINE,
+)
+# SIGABRT is negative for a native subprocess and encoded as 128 + 6
+# by Docker and shell wrappers.
+GEM5_ABORT_STATUSES = (-6, 134)
+
+# Reserved by gem5's opt-in full-system model-stop exit event.
+MODEL_STOP_STATUS = 86
+MODEL_STOP_MARKER = "FIM_SIMULATOR_STOP_V1"
+MODEL_STOP_RECORD = re.compile(rf"^{MODEL_STOP_MARKER}\b[^\r\n]*(?:\r?\n|$)", re.MULTILINE)
+MODEL_STOP_REASONS = (
+    "unmodeled_data_response",
+    "unmodeled_store_response",
+    "unmodeled_cache_response",
+)
+
+
+# These two messages were previously treated as a hang without confirming
+# the process status. If the run also has no independent end record, they
+# leave the guest outcome unknown.
+ACCESS_ERROR_DIAGNOSTICS = (
+    "Received error response packet",
+    "Assertion `!is_error' failed",
+)
 
 # The exact committed-instruction count the config script prints at the end
 # of a run, next to FIM_EXIT_CAUSE (_instruction_cutoff).
@@ -152,6 +185,35 @@ def _simulator_abort(console: str) -> bool:
     signatures): read there, whatever stream is the guest's output."""
     from fim.analysis.classifier import looks_like_simulator_abort
     return looks_like_simulator_abort(console)
+
+
+def _model_stop_error(returncode: int, stderr: str) -> Optional[str]:
+    """Recognize the simulator's reserved process status and stderr record."""
+    records = MODEL_STOP_RECORD.finditer(stderr)
+    first = next(records, None)
+    if returncode != MODEL_STOP_STATUS:
+        if first:
+            return f"infrastructure failure: gem5 model stop record with unexpected exit {returncode}"
+        return None
+    if first and first.group().endswith("\n") and next(records, None) is None:
+        record = first.group().rstrip("\r\n")
+        if record in {f"{MODEL_STOP_MARKER} {reason}" for reason in MODEL_STOP_REASONS}:
+            return f"infrastructure failure: gem5 model unavailable (exit {returncode}): {record}"
+    return f"infrastructure failure: gem5 model stop record missing or invalid (exit {returncode})"
+
+
+def _simulator_failure(returncode: Optional[int], stderr: str) -> Optional[str]:
+    """The host diagnostic, corroborated by the status gem5 exits with."""
+    if returncode == 1:
+        match = GEM5_FATAL.search(stderr)
+    elif returncode in GEM5_ABORT_STATUSES:
+        match = GEM5_ABORT.search(stderr)
+        if not match:
+            backtrace = GEM5_ABORT_BACKTRACE.search(stderr)
+            return backtrace.group(1) if backtrace else None
+    else:
+        return None
+    return match.group(0)[:500] if match else None
 
 
 def _exit_records(stdout: Optional[str]) -> Tuple[List[str], List[str]]:
@@ -550,27 +612,26 @@ class GEM5Controller:
         logger.info("Running gem5: %s", " ".join(cmd))
         start_time = time.monotonic()
 
-        # Write gem5 stdout/stderr to log files, not a capture_output
-        # PIPE: with a PIPE, gem5's output writes deadlock during the
-        # Py_FinalizeEx segfault teardown and stats.txt + checkpoint
-        # never reach disk. File-backed streams let the C++ flush its
-        # emit-then-segfault sequence cleanly.
+        # Normally keep both streams file-backed, including during gem5's
+        # teardown. The opt-in native full-system capture uses a continuously
+        # drained stderr pipe to bound its on-disk files.
         stdout_log = os.path.join(outdir, "gem5_stdout.log")
-        stderr_log = os.path.join(outdir, "gem5_stderr.log")
+        stderr_log = os.path.join(outdir, stderr_spill.LOG)
+        native_fs = self._mode == MODE_NATIVE and bool(self.gem5_platform)
+        spill = native_fs and os.environ.get("FIM_GEM5_STDERR_SPILL") == "1"
         try:
-            with open(stdout_log, "wb") as out_f, open(stderr_log, "wb") as err_f:
-                result = subprocess.run(
-                    cmd,
-                    stdout=out_f,
-                    stderr=err_f,
-                    timeout=timeout,
-                )
-            # Re-attach captured output to the result for downstream
-            # parsers (text=True semantics).
-            with open(stdout_log, "r", errors="replace") as f:
-                result.stdout = f.read()
-            with open(stderr_log, "r", errors="replace") as f:
-                result.stderr = f.read()
+            if spill:
+                result = stderr_spill.run(cmd, stdout_log, outdir, timeout)
+            else:
+                previous_spill = native_fs or stderr_spill.has_capture(outdir)
+                guard = stderr_spill.legacy_capture(outdir) if previous_spill else nullcontext()
+                with guard:
+                    with open(stdout_log, "wb") as out_f, open(stderr_log, "wb") as err_f:
+                        result = subprocess.run(cmd, stdout=out_f, stderr=err_f, timeout=timeout)
+                    with open(stdout_log, "r", errors="replace") as f:
+                        result.stdout = f.read()
+                    with open(stderr_log, "r", errors="replace") as f:
+                        result.stderr = f.read()
             elapsed = time.monotonic() - start_time
             logger.debug(
                 "gem5 exited with code %d in %.1fs", result.returncode, elapsed
@@ -759,6 +820,11 @@ class GEM5Controller:
                 f"the campaign is also the Golden's wall cap: raise it, or reduce "
                 f"max_instructions."
             )
+
+        if self.gem5_platform and result:
+            model_error = _model_stop_error(result.returncode, result.stderr or "")
+            if model_error:
+                raise RuntimeError(model_error)
 
         # gem5 v23 SE-mode hits a Py_FinalizeEx segfault at teardown
         # which produces returncode 127 even when the simulation ran
@@ -1125,13 +1191,27 @@ class GEM5Controller:
         if hang_max_insts > 0:
             extra_args.append(f"--max-insts={hang_max_insts}")
 
-        result, timed_out, elapsed = self._run_subprocess(
-            config_script=self.inject_config,
-            outdir=output_dir,
-            extra_args=extra_args,
-            timeout=timeout,
-            volume_mounts=volume_mounts,
-        )
+        try:
+            result, timed_out, elapsed = self._run_subprocess(
+                config_script=self.inject_config,
+                outdir=output_dir,
+                extra_args=extra_args,
+                timeout=timeout,
+                volume_mounts=volume_mounts,
+            )
+        except stderr_spill.CaptureError as exc:
+            ending = f" (gem5 exit {exc.returncode})" if exc.returncode is not None else ""
+            if exc.timed_out:
+                ending += " after the gem5 wall timeout"
+            return InjectionRun(
+                output="",
+                exit_code=exc.returncode,
+                timed_out=False,
+                crashed=False,
+                execution_time=exc.elapsed,
+                completed=False,
+                error_message=f"infrastructure failure: stderr capture failed{ending}: {exc}",
+            )
 
         # Parse outputs even on timeout (partial output may exist)
         stats_file = os.path.join(output_dir, "stats.txt")
@@ -1140,21 +1220,34 @@ class GEM5Controller:
         # The guest's output, read as run_golden reads it (guest_output).
         guest = self.guest_output(output_dir, result)
         simout, output_comparable = guest.text, guest.comparable
-        console = ((result.stdout or "") + (result.stderr or "")) if result else ""
-        # How the run ended is the simulator's record, on gem5's console:
-        # the config script's FIM_EXIT_CAUSE record first, else gem5's own
-        # exit line or abort. Text in the image's output (a "fatal:" log
-        # line, a FIM_EXIT_CAUSE of its own) and a wrapper line that quotes
-        # an earlier record (_exit_records) must not hide the limit or the
-        # stop the simulator reported.
-        exit_cause = self.explicit_exit_cause(result.stdout or "") if result else None
+        stdout = (result.stdout or "") if result else ""
+        stderr = (result.stderr or "") if result else ""
+        console = stdout + stderr
+        model_error = (
+            _model_stop_error(result.returncode, stderr)
+            if self.gem5_platform and result else None
+        )
+        if model_error:
+            return InjectionRun(
+                output=simout,
+                exit_code=result.returncode,
+                timed_out=False,
+                crashed=False,
+                execution_time=elapsed,
+                completed=False,
+                error_message=model_error,
+                output_comparable=output_comparable,
+                output_streams=guest.streams,
+            )
+        # Parse the simulator's stdout exit record before consulting the
+        # legacy console fallback.
+        exit_cause = self.explicit_exit_cause(stdout)
         # A single-run image: the end the script recorded, or the state
         # dump's exit record when gem5 lost that line (_single_run_end).
         record_a0 = None
         if self.single_run:
             exit_cause, record_a0 = self._single_run_end(
-                result.stdout if result else "",
-                os.path.join(output_dir, "state_dump.json"))
+                stdout, os.path.join(output_dir, "state_dump.json"))
         no_record = exit_cause is None
         if exit_cause is None:
             exit_cause = self.get_exit_cause(console)
@@ -1176,19 +1269,6 @@ class GEM5Controller:
         # output is compared (gem5 exits 0 there and writes stats).
         if exit_cause in HANG_EXIT_CAUSES:
             timed_out = True
-        # A full-system platform's load or store that nothing answers: the
-        # access fault the board takes into a missing handler, a hang (see
-        # MINOR_ERROR_RESPONSE_FATAL), not a crash of the image. Only after
-        # the fault was written; the SE route keeps its crash. A run whose
-        # script recorded an end has no such fault.
-        access_fault = (
-            bool(self.gem5_platform)
-            and result is not None
-            and any(m in (result.stderr or "") for m in ERROR_RESPONSE_ABORTS)
-            and not _exit_records(result.stdout)[0])
-        if access_fault:
-            timed_out = True
-            exit_cause = "access_fault"
         # A single-run image stopped at fim_exit: its exit code is a0
         # there (1 = the benchmark detected an error), as QEMU reads it at
         # the fim_exit breakpoint, not gem5's process status.
@@ -1217,8 +1297,20 @@ class GEM5Controller:
                          and fim_exit_a0 is not None)
         else:
             completed = has_stats and bool(report)
-        crashed = (not access_fault) and self._is_crash(
-            exit_cause, exit_code, completed=completed)
+        # In SE, gem5 reports architectural faults through its own panic
+        # and fatal diagnostics. On full-system platforms those diagnostics
+        # describe the host process. A recorded guest exit probe independently
+        # provides its verdict.
+        simulator_failure = (
+            _simulator_failure(result.returncode, stderr)
+            if self.gem5_platform and result and fim_exit_a0 is None else None
+        )
+        unconfirmed_access_error = (
+            self.gem5_platform and result and fim_exit_a0 is None and not simulator_failure
+            and any(message in stderr for message in ACCESS_ERROR_DIAGNOSTICS)
+            and not _exit_records(console)[0] and not GEM5_EXIT_PATTERN.search(console)
+        )
+        crashed = self._is_crash(exit_cause, exit_code, completed=completed)
         # fim_exit(code > 1) is the image's own crash code; QEMU counts it a
         # crash (classifier: exit_code > 1), and a completed gem5 run
         # would otherwise hide it.
@@ -1231,14 +1323,27 @@ class GEM5Controller:
         # what the image computed: neither compared nor counted a crash.
         unrecorded_end = (
             self.single_run and bool(report) and not completed and not timed_out
-            and not access_fault and not missing_a0
+            and not missing_a0
             and ((no_record and exit_cause == EXIT_CAUSE_UNKNOWN) or not crashed))
 
         error_message = None
         # A run that timed out before the fault was written measured
         # nothing about the fault: an infrastructure failure (excluded
         # from a sampling rule's n), not a timeout.
-        if timed_out and not report:
+        if simulator_failure:
+            completed = crashed = timed_out = False
+            detail = "" if report else " before any fault was written (no injection_report.json)"
+            error_message = (
+                f"infrastructure failure: gem5 process failed{detail} "
+                f"(exit {result.returncode}): {simulator_failure}"
+            )
+        elif unconfirmed_access_error:
+            completed = crashed = timed_out = False
+            error_message = (
+                "infrastructure failure: gem5 access error without corroborating"
+                f" process status or guest end record (exit {result.returncode})"
+            )
+        elif timed_out and not report:
             timed_out = False
             error_message = (
                 "infrastructure failure: the run timed out before any fault "
@@ -1265,10 +1370,10 @@ class GEM5Controller:
                 "state dump holds no fim_exit_a0, the image's exit code")
         elif not timed_out and not report:
             error_message = self._no_report_message(
-                crashed, (result.stderr or "")[:500] if result else "")
+                crashed, stderr[:500])
         elif (result and result.returncode != 0 and not timed_out
               and fim_exit_a0 is None):
-            stderr_excerpt = (result.stderr or "")[:500]
+            stderr_excerpt = stderr[:500]
             if completed:
                 # gem5 v23 SE-mode atexit segfault - simulation finished and
                 # stats.txt was written, but Py_FinalizeEx crashed during
@@ -1290,8 +1395,7 @@ class GEM5Controller:
             exit_code=exit_code,
             timed_out=timed_out,
             hang_cutoff=(timed_out
-                         and self._instruction_cutoff(result.stdout if result else "",
-                                                      hang_max_insts)),
+                         and self._instruction_cutoff(stdout, hang_max_insts)),
             crashed=crashed,
             execution_time=elapsed,
             error_message=with_rejection(error_message, rejected),

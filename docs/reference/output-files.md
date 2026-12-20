@@ -72,7 +72,7 @@ One row per injection, sorted by `injection_id`. The header is the union of ever
 | `actual_pc` | QEMU | address where execution stopped. QEMU honours a pending stop only at the end of a translation block, so in a tight loop it can differ from the requested point. Empty for a backend that reports no stop address |
 | `outcome` | classifier | `masked`, `sdc`, `detected`, `crash`, `timeout`, or one of the [other outcomes](#other-outcome-values) |
 | `execution_time` | all | wall-clock seconds of the run |
-| `exit_code` | all | the program's exit code; empty when the run did not end (timeout, crash pattern) |
+| `exit_code` | all | reported exit status. On gem5 a verified guest exit supplies its return value. A gem5 process failure records the simulator's process status. Some backends leave this column empty on a timeout or crash pattern |
 | `timed_out` | all | `True` when the run was stopped by a time or instruction limit |
 | `hang_cutoff` | QEMU, gem5, OVP | `True` when the backend confirms the instruction limit (`hang_icount_factor`) stopped the run, `False` otherwise |
 | `stop_path` | QEMU | `pc_hit_counted` when the plugin counted the hits to a few before the drawn one, gdb the rest, and the plugin's record certified the stop (K hits inside the window, none past it, PC on the target); `pc_hit_at_k` when that stop was refused or missed and the same fault ran again with the plugin firing on K itself; `gdb_ignore_count` when the plugin refused the PC-hit stop and the same fault reached its hit on gdb's count of the hits; empty (and the column pruned) otherwise |
@@ -144,7 +144,7 @@ count.
 
 | Value | Meaning | Counted in rates |
 |---|---|---|
-| `infrastructure_failure` | the injection was not carried out: the simulator did not start, GDB did not connect, or the run never reached its injection point | no |
+| `infrastructure_failure` | HFIM could not apply or verify the fault or establish a usable guest outcome. This includes [full-system gem5 process failures](../manual/fault-classification.md#how-gem5-reports-a-simulator-failure), even after a fault was applied | no |
 | `unknown` | the run could not be classified | no |
 | `stuck_after_wear` | NVMain: a cell exceeded its write endurance | yes |
 | `latent_clean`, `latent_dirty` | gem5 cache ECC: the faulty line was evicted unread, clean or dirty | yes |
@@ -417,3 +417,62 @@ A [golden run](../manual/running-campaigns.md#the-golden-run) is stored under `g
 ## Files kept in git
 
 A campaign repository commits `injections.csv`, `faultlist.json`, `metadata.json`, `provenance.json`, `report.tsv` and `results.txt`. The per-injection tree is ignored and goes to a results store with `hfim results push`, see [Boards](../boards/README.md#results-in-a-campaign-repository).
+
+
+## Bounded gem5 stderr
+
+Set `FIM_GEM5_STDERR_SPILL=1` in the worker environment to enable bounded
+stderr capture for native full-system gem5. It uses the same setting for the
+golden run and each injection. The controller reads the setting on the
+worker. The campaign YAML and client command are unchanged.
+
+`FIM_GEM5_STDERR_MAX_BYTES` sets the per-run storage budget in bytes. It
+defaults to 67,108,864 (64 MiB). The budget covers the log, compressed
+sidecar and index, including their temporary names. The capture charges
+each file in filesystem allocation blocks before writing it. The budget
+covers file data. Directory metadata and other gem5 outputs such as
+stdout, statistics and checkpoints use their regular storage. When a run
+directory is reused, the new attempt supersedes its earlier stderr
+capture. Use a new directory to keep the earlier attempt.
+
+`FIM_GEM5_STDERR_MIN_FREE_BYTES` optionally sets a free-space floor on
+the filesystem containing the run directory. The default is zero.
+Workers using the floor on the same filesystem serialize allocation
+checks while reserving new blocks. This protects the floor against other
+bounded stderr captures. Account for other writers and gem5 artifacts
+when choosing the floor. Use a run directory below the filesystem's
+mount point.
+
+- Small logs use the original bytes in `gem5_stderr.log`. At the default
+  budget they can remain plain up to 4 MiB. A smaller budget can cause an
+  earlier switch to compressed capture.
+- Large logs keep the exact original bytes in `gem5_stderr.full.zst`.
+  The `gem5_stderr.log` view retains non-warning text and context around
+  diagnostic records. It counts omissions of the repeated exact
+  bad-address warning. The view and any buffered line are capped at
+  8 MiB each.
+- The commit marker is `gem5_stderr.spill.json`. Its `sidecar` Boolean
+  identifies where the original bytes are. The `bytes` and `sha256`
+  fields describe the complete original. A compressed capture also
+  records the view and sidecar sizes, its prefix and omission counts and
+  selected diagnostic offsets in the original.
+
+Keep the index, log and any sidecar together. Read the original through
+the verified restore command.
+
+```bash
+python3 -I fim/core/stderr_spill.py restore "$RUN_DIR" > "$RESTORED_LOG"
+```
+
+Compressed captures use checksummed zstd frames and require the system
+`libzstd` library for capture and restore. The command writes the
+original bytes in order and returns zero after verifying the byte count
+and SHA-256. A downstream program can consume the stream directly if it
+also checks the restore process exit status. Treat any bytes from a
+failed restore as incomplete.
+
+An exceeded cap, low-space refusal, write error or incomplete helper
+leaves an infrastructure failure with a reason in the injection row.
+Any `gem5_stderr.log.part`, `gem5_stderr.full.zst.part` or
+`gem5_stderr.spill.json.tmp` files retain partial evidence. The restore
+command refuses a missing commit marker or unfinished capture.

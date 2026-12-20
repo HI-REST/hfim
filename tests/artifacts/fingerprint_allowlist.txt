@@ -5,5 +5,9 @@
 fim/campaigns/base_campaign.py: import hashlib
 fim/campaigns/base_campaign.py: hashlib.sha256(f"{seed}:{stream}:{injection_id}"
 #
+# Output integrity checksum for standalone gem5 stderr capture and restore.
+fim/core/stderr_spill.py: import hashlib
+fim/core/stderr_spill.py: sha, size = hashlib.sha256(), 0
+#
 # Every fingerprint outside fim/core/artifacts/ goes through the Staleness
 # service; this section stays empty.
