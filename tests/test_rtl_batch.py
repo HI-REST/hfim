@@ -16,6 +16,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from pathlib import Path
 
 import pytest
@@ -58,9 +59,24 @@ def form(request):
     return None, str(native_prefix() / "bin" / "hfim-rtl-picorv32")
 
 
+# In the environment of every testbench this test process starts, directly
+# or through an HFIM process it starts.
+TEST_RUN = os.environ["HFIM_RTL_TEST_RUN"] = uuid.uuid4().hex
+
+
+def _ours(pid: str) -> bool:
+    try:
+        with open(f"/proc/{pid}/environ", "rb") as fh:
+            return f"HFIM_RTL_TEST_RUN={TEST_RUN}".encode() in fh.read().split(b"\0")
+    except OSError:
+        return False
+
+
 def _count(form, token=None):
     """The testbench processes (native) or containers (docker) there are
-    now: of this process's run token, or of `token`."""
+    now: of this process's run token, or of `token`; native, the ones that
+    carry this test process's TEST_RUN (other tests may run the same
+    testbench at the time; an orphan keeps its environment)."""
     ref, binary = form
     if ref:
         got = subprocess.run(["docker", "ps", "-a", "-q", "--filter",
@@ -68,6 +84,7 @@ def _count(form, token=None):
                              capture_output=True, text=True)
     else:
         got = subprocess.run(["pgrep", "-f", f"^{binary} "], capture_output=True, text=True)
+        return sum(_ours(pid) for pid in got.stdout.split())
     return len(got.stdout.split())
 
 

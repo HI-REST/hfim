@@ -695,6 +695,17 @@ READ_EXCEPTIONS: Tuple[ReadException, ...] = (
     ReadException("fim/remote/access/credentials/token.py", "env", "str(s['env'])", 1,
                   "the variable a Server Entry names for its access token. A "
                   "credential of the Member, not configuration."),
+    ReadException("fim/core/rtl_protocol.py", "env", "JOB_ENV", 1,
+                  "HFIM_JOB_ID: the Server Job this process runs, in the names of the RTL "
+                  "testbench containers it starts. Process wiring, changes no result."),
+    ReadException("fim/core/rtl_simulator.py", "env", "MAX_TESTBENCHES_ENV", 1,
+                  "HFIM_RTL_MAX_TESTBENCHES: how many RTL testbenches this machine lets one "
+                  "process run at a time. Machine wiring; the rows are the same for any "
+                  "number."),
+    ReadException("fim/scripts/run_campaign.py", "env", "HFIM_JOB_ID", 2,
+                  "whether a Server Job id is already set, and setting it from "
+                  "--campaign-id/--inject-index for the RTL container names. Process "
+                  "wiring, changes no result."),
     ReadException("fim/cli.py", "env", "HFIM_TEMPLATE_ORG", 1,
                   "the git organisation `hfim init` clones templates from (a mirror). "
                   "Read before any repository exists."),
