@@ -24,7 +24,7 @@ hfim sim install rtl --path hfim-sim-rtl
 hfim sim list
 ```
 
-The install builds the image `hfim-sim-rtl:<version>` (about one minute) and registers the package. `rtl` is the short name of `hfim-sim-rtl`. With `HFIM_RUNTIME=native` the same command builds the native form instead: Verilator 5.030 from source, the release in the image, and the testbench with it, into `$HFIM_HOME/sim/hfim-sim-rtl/<version>` (about one minute on many cores). Both forms give the same rows. hfim-sim-rtl 0.3.0 needs hfim 1.20.0 or later; hfim 1.20.0 still runs 0.2.0, one testbench per injection.
+The install builds the image `hfim-sim-rtl:<version>` (about one minute) and registers the package. `rtl` is the short name of `hfim-sim-rtl`. With `HFIM_RUNTIME=native` the same command builds the native form instead: Verilator 5.030 from source, the release in the image, and the testbench with it, into `$HFIM_HOME/sim/hfim-sim-rtl/<version>` (about one minute on many cores). Both forms give the same rows. hfim 1.20.0 runs hfim-sim-rtl 0.3.0 with one testbench per worker and pruned targets, and still runs 0.2.0, one testbench per injection; hfim 1.19.3 runs 0.3.0 one testbench per injection, without pruning.
 
 ## A campaign
 
@@ -54,7 +54,7 @@ timeout: auto
 output_dir: results
 ```
 
-The template's `hfim.yaml` pins `simulator: hfim-sim-rtl@0.2.0`; pin `hfim-sim-rtl@0.3.0` for one testbench per worker. The repository's `board.yaml` must name the board the package simulates, or no board at all:
+The template's `hfim.yaml` (0.3.0) pins `simulator: hfim-sim-rtl@0.3.0`. The repository's `board.yaml` must name the board the package simulates, or no board at all:
 
 ```yaml
 board:
