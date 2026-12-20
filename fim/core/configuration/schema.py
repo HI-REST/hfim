@@ -402,6 +402,9 @@ SETTINGS: Tuple[Setting, ...] = (
     _s("hardware_trigger", IP, "hardware_view", backends=HARDWARE),
     _s("include_floats", IP, "fault_plan"),
     _s("include_int", IP, "fault_plan"),
+    # RTL: the pruned targets (dead by parameter, never read by the golden)
+    # the seeded draw takes back.
+    _s("include_pruned_targets", IP, "rtl_view", backends=RTL),
     _s("inject_at_addr", IP, "fault_plan"),
     _s("inject_at_instruction", IP, "gem5_launch", backends=GEM5),
     _s("inject_at_offset", IP, "fault_plan"),
@@ -573,8 +576,11 @@ VARIABLES: Tuple[Variable, ...] = (
     Variable("FIM_USER_VENV", ES, records=False, kind="machine",
              doc="the interpreter a serial feeder runs with"),
     Variable("FIM_ROOT", N, records=False, kind="machine"),
+    Variable("HFIM_RTL_MAX_TESTBENCHES", N, records=False, kind="machine",
+             doc="the most RTL testbenches one process runs at a time (1 in a Server Job)"),
     # Process wiring.
     Variable("FIM_WORKER_INDEX", N, records=False, kind="plumbing"),
+    Variable("HFIM_JOB_ID", N, records=False, kind="plumbing"),
     Variable("HFIM_QMP_RETRIES", N, records=False, kind="plumbing"),
     Variable("FIM_LOG_DIR", N, records=False, kind="plumbing"),
     Variable("FIM_GEM5_STDERR_SPILL", N, records=False, kind="plumbing",
@@ -701,6 +707,17 @@ READ_EXCEPTIONS: Tuple[ReadException, ...] = (
     ReadException("fim/remote/access/credentials/token.py", "env", "str(s['env'])", 1,
                   "the variable a Server Entry names for its access token. A "
                   "credential of the Member, not configuration."),
+    ReadException("fim/core/rtl_protocol.py", "env", "JOB_ENV", 1,
+                  "HFIM_JOB_ID: the Server Job this process runs, in the names of the RTL "
+                  "testbench containers it starts. Process wiring, changes no result."),
+    ReadException("fim/core/rtl_simulator.py", "env", "MAX_TESTBENCHES_ENV", 1,
+                  "HFIM_RTL_MAX_TESTBENCHES: how many RTL testbenches this machine lets one "
+                  "process run at a time. Machine wiring; the rows are the same for any "
+                  "number."),
+    ReadException("fim/scripts/run_campaign.py", "env", "HFIM_JOB_ID", 2,
+                  "whether a Server Job id is already set, and setting it from "
+                  "--campaign-id/--inject-index for the RTL container names. Process "
+                  "wiring, changes no result."),
     ReadException("fim/cli.py", "env", "HFIM_TEMPLATE_ORG", 1,
                   "the git organisation `hfim init` clones templates from (a mirror). "
                   "Read before any repository exists."),

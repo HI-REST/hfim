@@ -6,7 +6,7 @@ The first design is [PicoRV32](https://github.com/YosysHQ/picorv32), a small RV3
 
 ## How a fault is injected
 
-Each injection is one run of the testbench, `hfim-rtl-picorv32`. In the docker form it runs in a container of its own (`docker run --rm`, named `hfim_rtl_<run>_<n>`, where `<run>` is random per HFIM process and is also the container's `org.hfim.rtl.run` label). The ELF reaches the container on its standard input, so no file of the machine that runs HFIM is mounted, and a worker that itself runs in a container with the host's Docker socket works the same. In the native form it is a process of the native install that reads the ELF where it is. The testbench loads the ELF into the design's RAM, releases reset and clocks the core. Cycle 0 is the first rising edge with reset released.
+Each injection is one run of the testbench, `hfim-rtl-picorv32`, from reset. From hfim-sim-rtl 0.3.0 (its manifest says `batch: true`) HFIM keeps one testbench per worker for the whole campaign and sends it one fault after another on its standard input; for each fault the testbench builds the design's model anew, loads the ELF again and answers with the line a testbench of its own would print, so every row is the one a separate run gives. With 0.2.0 every injection is a testbench of its own. In the docker form a testbench runs in a container (`docker run --rm`, named `hfim_rtl_<run>_<n>`, where `<run>` is random per HFIM process and is also the container's `org.hfim.rtl.run` label; in a Server Job `hfim_rtl_<run>_<job>_<n>`, with the Job's id). The container runs the image by the id its tag had when the campaign started, recorded as `image_id` in the golden's `trace.json` and in `rtl_targets.json`, so a tag moved to another image during a campaign changes nothing that runs; a later setup of the same campaign that finds the tag moved refuses to go on. The ELF reaches the container on its standard input, so no file of the machine that runs HFIM is mounted, and a worker that itself runs in a container with the host's Docker socket works the same. In the native form it is a process of the native install that reads the ELF where it is. The testbench loads the ELF into the design's RAM, releases reset and clocks the core. Cycle 0 is the first rising edge with reset released.
 
 HFIM passes the fault as a target, a bit, a cycle and a model. Right after the rising edge of that cycle the testbench reads the target through VPI (Verilog Procedural Interface), writes it with the bit changed, and reads it back. When the program writes the exit device, the testbench reads the observable variables from RAM and prints one JSON line: how the run ended, the cycle, the bytes it read and the fault's value before and after the write.
 
@@ -24,7 +24,7 @@ hfim sim install rtl --path hfim-sim-rtl
 hfim sim list
 ```
 
-The install builds the image `hfim-sim-rtl:0.2.0` (about one minute) and registers the package. `rtl` is the short name of `hfim-sim-rtl`. With `HFIM_RUNTIME=native` the same command builds the native form instead: Verilator 5.030 from source, the release in the image, and the testbench with it, into `$HFIM_HOME/sim/hfim-sim-rtl/0.2.0` (about one minute on many cores). Both forms give the same rows.
+The install builds the image `hfim-sim-rtl:<version>` (about one minute) and registers the package. `rtl` is the short name of `hfim-sim-rtl`. With `HFIM_RUNTIME=native` the same command builds the native form instead: Verilator 5.030 from source, the release in the image, and the testbench with it, into `$HFIM_HOME/sim/hfim-sim-rtl/<version>` (about one minute on many cores). Both forms give the same rows. hfim 1.20.0 runs hfim-sim-rtl 0.3.0 with one testbench per worker and pruned targets, and still runs 0.2.0, one testbench per injection; hfim 1.19.3 runs 0.3.0 one testbench per injection, without pruning.
 
 ## A campaign
 
@@ -54,7 +54,7 @@ timeout: auto
 output_dir: results
 ```
 
-The template's `hfim.yaml` pins `simulator: hfim-sim-rtl@0.2.0`. The repository's `board.yaml` must name the board the package simulates, or no board at all:
+The template's `hfim.yaml` (0.3.0) pins `simulator: hfim-sim-rtl@0.3.0`. The repository's `board.yaml` must name the board the package simulates, or no board at all:
 
 ```yaml
 board:
@@ -76,7 +76,25 @@ The `hfim-rtl-picorv32` board has 128 KiB of RAM at `0x0`, where PicoRV32 resets
 
 The package lists the targets in `targets.json` in its image: every variable of the design assigned with a non-blocking assignment (a flip-flop, or a register-file word), minus registers that only exist for simulation (the disassembly strings, the `dbg_*` copies, the trace port) and `cpuregs[0]`, which the core reads as 0 and never writes. Combinational nets are not targets. On PicoRV32 there are 155 targets, `cpuregs[1]` to `cpuregs[31]` among them. The list is identified by its SHA-256 in each campaign's `rtl_targets.json`.
 
-A seeded draw is uniform over every bit of the chosen targets, so a 32-bit register is drawn 32 times as often as a 1-bit flag, and over every cycle from the first fetch of `fim_init` to the cycle before the exit write. The draw is also written as `faultlist.csv`, which a campaign replays with `faultlist_csv`.
+A seeded draw is uniform over every bit of the chosen targets but the pruned ones (below), so a 32-bit register is drawn 32 times as often as a 1-bit flag, and over every cycle from the first fetch of `fim_init` to the cycle before the exit write. The draw is also written as `faultlist.csv`, which a campaign replays with `faultlist_csv`.
+
+### Pruned targets
+
+Two kinds of target cannot change the outcome of a run, and a seeded draw leaves them out by default (hfim-sim-rtl 0.3.0 or later):
+
+| Pruned | Why its faults are masked | Where it comes from |
+|---|---|---|
+| `dead_by_parameter` | no output the testbench reads depends on it with the build's parameters (`ENABLE_IRQ=0`, no PCPI) and port ties: the IRQ state and timer, the PCPI handshake, the compressed-ISA prefetch flags, the two-cycle ALU flags, flip-flops only debug code reads; 22 targets, 209 bits on PicoRV32 | `targets.json` tags them `"dead": "param"`, from Yosys (the package's `designs/picorv32/dead.txt`) |
+| `never_read` | the golden run never reads it, and until a fault's element is read the run is the fault-free one: register-file words the program never names, `count_cycle` and `count_instr` when it never executes `rdcycle`/`rdinstr` | the golden's read trace (`trace.json` `rtl.read_trace`), so it depends on the program |
+
+`include_pruned_targets` takes them back: `true` for both, or a list of `dead_by_parameter` and `never_read`. With `true` the draw is the one of hfim 1.19.3 and hfim-sim-rtl 0.2.0, fault for fault. Each campaign's `rtl_targets.json` names what it pruned and why (`pruned`), the golden's read trace, and the targets and bits it drew from (`drawn_from`, `bits`). A `faultlist_csv` is replayed as written, pruned targets included. A campaign whose chosen targets are all pruned is refused.
+
+```yaml
+include_pruned_targets: true          # draw every chosen target
+include_pruned_targets: [never_read]  # leave out only the dead ones
+```
+
+Pruning changes what a campaign measures (the masked share drops), so an RTL campaign or golden of hfim 1.19.x is not reused (`RTL_MEASUREMENT_VERSION` 2).
 
 ## Fault models
 
@@ -97,7 +115,7 @@ The instant is a clock cycle counted from the release of reset. HFIM's instructi
 
 | Key | Values | Default |
 |---|---|---|
-| `simulator` | `hfim-sim-rtl@0.2.0`, or the short `rtl@0.2.0` | required |
+| `simulator` | `hfim-sim-rtl@0.3.0`, or the short `rtl@0.3.0` | required |
 | `simulator_backend` | `rtl` | `qemu` |
 | `target_types` | `[register]` | required |
 | `target_registers` | `all`, register files, state elements | required |
@@ -107,8 +125,9 @@ The instant is a clock cycle counted from the release of reset. HFIM's instructi
 | `faultlist_csv` | a fault list to replay row by row | |
 | `num_workers` | 1 or more | 1 |
 | `max_instructions` | the golden's cycle limit | 50000000 |
+| `include_pruned_targets` | `true`, `false`, or a list of `dead_by_parameter`, `never_read` | `false` |
 
-`num_workers` above 1 runs that many testbenches at a time, a few rows ahead of the one the campaign records. Each run starts from reset, so the rows are the same as on one worker, and an interrupted campaign keeps every row it recorded. A row can therefore run before its `injection_start` hook: a hook that must run before its injection needs `num_workers: 1`. All keys: [Configuration keys](../reference/configuration-keys.md).
+`num_workers` above 1 runs that many testbenches at a time, a few rows ahead of the one the campaign records; there are never more testbench processes (or containers) than workers, nor more than `HFIM_RTL_MAX_TESTBENCHES` when the machine sets it. Each run starts from reset, so the rows are the same as on one worker, and an interrupted campaign keeps every row it recorded and leaves no testbench behind. A row whose testbench passes the campaign's `timeout` (wall clock) or dies is an `infrastructure_failure`; its testbench is removed and a new one runs the rows after it. A row can therefore run before its `injection_start` hook: a hook that must run before its injection needs `num_workers: 1`. All keys: [Configuration keys](../reference/configuration-keys.md).
 
 ## Results
 
@@ -119,7 +138,7 @@ results/<campaign_id>/
 ├── injections.csv          one row per injection
 ├── faultlist.json          what each injection was asked to do
 ├── faultlist.csv           the seeded draw, replayable with faultlist_csv
-├── rtl_targets.json        the target list, its SHA-256, the chosen targets and the window
+├── rtl_targets.json        the target list, its SHA-256, the chosen targets, what was pruned and why, and the window
 ├── metadata.json
 ├── provenance.json
 ├── report.tsv
@@ -139,19 +158,20 @@ In `injections.csv`, `original_value` and `faulty_value` are the target's value 
 | the cycle budget from `hang_icount_factor` ran out | `timeout` |
 | the testbench or its container did not start, died or printed no result; the image or the native install is missing; the fault never landed or its readback is wrong | `infrastructure_failure` |
 
-On PicoRV32, `sum` with 200 single-bit flips over every state element gives about 93% masked: most of the drawn bits are in register-file words the program never reads, in counters nobody reads and in flip-flops reloaded on every instruction.
+On PicoRV32, `sum` with 200 single-bit flips (seed 42) over every state element but the pruned ones gives 174 masked, 11 SDC, 11 crashes and 4 timeouts (87% masked): 108 of the masked faults are in register-file words the program does read (a fault that lands after a word's last read, or that a write replaces before the next read, is masked), the rest mostly in operand and decoder registers reloaded on every instruction. With `include_pruned_targets: true` the same campaign gives 187 masked, 4 SDC, 5 crashes and 4 timeouts (93.5%); 95 of its 200 faults are on pruned targets (22 dead by parameter, 73 never read), every one masked.
 
 ## Cost
 
-One injection takes about 0.30 s on one worker in the docker form: starting and removing the container takes nearly all of it. In the native form it takes about 0.013 s, the simulation of the 851 cycles of `sum` and the process start.
+With hfim-sim-rtl 0.3.0, `sum` with 200 injections on one worker takes about 3 s in the docker form, 0.015 s per injection, and about 2.7 s in the native form, 0.013 s per injection. The testbench's share is 2 to 3 ms per injection (a new model and the 851 cycles of `sum`); the rest is HFIM's own work on each row. The worker's container starts once, in about 0.3 s. With 0.2.0 an injection takes about 0.37 s in the docker form, where starting and removing a container for each injection takes nearly all of it, and about 0.03 s in the native form.
 
 ## On a Server
 
-A Server runs an RTL campaign as it runs a QEMU one: one Injection Job per row, each `run_campaign --inject-index I`, which regenerates the campaign's fault list and runs row I from reset. Every row is the one the whole campaign records at that index. A Server account sets `HFIM_RUNTIME=native`, so the Server needs the native form of the package: `hfim-sim-rtl` in the `simulators:` of its Server Plan, which `hfim server install` and `hfim server update` build into `/opt/hfim/sim` ([Server administration](../developers/server-administration.md#simulators)). A campaign that sets `runtime: docker` is refused before anything is sent. A release with no native form (0.1.0) runs in docker there, when the worker accounts can reach Docker.
+A Server runs an RTL campaign as it runs a QEMU one: one Injection Job per row, each `run_campaign --inject-index I`, which regenerates the campaign's fault list and runs row I from reset. Every row is the one the whole campaign records at that index. A Server Job runs one testbench whatever the campaign's `num_workers` says (also in any process with `FIM_WORKER_INDEX` set); the Server's Worker Fleet and Concurrency Cap set how many run at a time. A Server account sets `HFIM_RUNTIME=native`, so the Server needs the native form of the package: `hfim-sim-rtl` in the `simulators:` of its Server Plan, which `hfim server install` and `hfim server update` build into `/opt/hfim/sim` ([Server administration](../developers/server-administration.md#simulators)). A campaign that sets `runtime: docker` is refused before anything is sent. A release with no native form (0.1.0) runs in docker there, when the worker accounts can reach Docker.
 
 ## Limitations
 
-- **One design.** PicoRV32 with its default parameters (RV32I, no compressed ISA, no multiply or divide, no interrupts). Flip-flops of features those parameters turn off are still targets: removing them needs synthesis.
+- **One design.** PicoRV32 with its default parameters (RV32I, no compressed ISA, no multiply or divide, no interrupts). Flip-flops of features those parameters turn off stay targets, pruned from the draw by default.
+- **Pruning is coarse in time.** A target the golden reads only before the window, or a word last read long before the fault, is still drawn; its faults count as masked.
 - **State elements only.** No transient faults on combinational nets, no memory faults outside the core, no caches.
 - **One bit per fault.**
 - **No console.** The program's output is its observables; the testbench has no UART.

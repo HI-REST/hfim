@@ -11,7 +11,10 @@ release of reset; HFIM's `instruction_count` column holds it.
 
 check_config() runs from validate_config, on the campaign alone.
 check_replay() runs on the loaded faultlist rows, before the first injection.
-draw() is the seeded draw: uniform over every bit of the chosen targets and
+prune() leaves out of the draw the targets whose faults are masked by
+construction: dead by parameter (targets.json "dead": "param") and never read
+by the golden (its read trace); include_pruned_targets puts them back.
+draw() is the seeded draw: uniform over every bit of the targets left and
 every cycle of the golden's window.
 """
 from __future__ import annotations
@@ -21,8 +24,8 @@ import csv
 import json
 import os
 import re
-from dataclasses import dataclass
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from dataclasses import dataclass, replace
+from typing import Any, Collection, Dict, FrozenSet, Iterable, List, Optional, Sequence, Tuple
 
 BACKEND = "rtl"
 ARCH = "riscv32"
@@ -36,6 +39,13 @@ CSV_COLUMNS = ("injection_id", "instruction_count", "target_type", "target_name"
 
 # target_registers: [all] is every state element of the design.
 ALL = "all"
+# Why a target is out of the default draw, as include_pruned_targets names it:
+# no output the testbench reads depends on it with the build's parameters
+# (the package's targets.json), or the golden run never reads it (the
+# golden's read trace, PROTOCOL.md --read-trace).
+DEAD_BY_PARAMETER = "dead_by_parameter"
+NEVER_READ = "never_read"
+PRUNE_REASONS = (DEAD_BY_PARAMETER, NEVER_READ)
 _NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*(\[\d+\])?$")
 
 
@@ -48,6 +58,8 @@ class Target:
     name: str
     width: int
     element: str = "flop"     # flop, or memory_word (a register-file word)
+    dead: Tuple[int, ...] = ()            # the bits dead by parameter
+    live: Optional[Tuple[int, ...]] = None  # the bits the draw picks from; None: all
 
     @property
     def base(self) -> str:
@@ -123,6 +135,10 @@ def check_config(config: Dict[str, Any]) -> None:
         problems.append("checkpoint: every RTL run starts from reset; there are no checkpoints.")
     if _given(v.sampling):
         problems.append("sampling: not on the RTL backend; its replay loop runs a fixed faultlist.")
+    if include_pruned(v.include_pruned_targets) is None:
+        problems.append(
+            f"include_pruned_targets: {v.include_pruned_targets!r} must be true, false or a "
+            f"list of {', '.join(PRUNE_REASONS)} (the pruned targets the draw takes back).")
     if v.hang_icount_factor is not None:
         try:
             ok = float(v.hang_icount_factor) > 1.0
@@ -143,10 +159,24 @@ def parse_targets(text: str) -> Tuple[List[Target], str]:
     from fim.core.artifacts.hashing import hex_bytes
     digest = hex_bytes(text.encode())
     raw = json.loads(text)
-    targets = [Target(str(t["name"]), int(t["width"]), str(t.get("kind", "flop"))) for t in raw]
+    targets = [Target(str(t["name"]), int(t["width"]), str(t.get("kind", "flop")), _dead(t))
+               for t in raw]
     if not targets or any(t.width < 1 for t in targets):
         raise PlanRefused("the package's target list is empty or names a target without width")
     return sorted(targets, key=_order), digest
+
+
+def _dead(entry: Dict[str, Any]) -> Tuple[int, ...]:
+    """The bits a targets.json entry tags dead by parameter: "dead": "param",
+    all of them unless "dead_bits" names some. A package before 0.3.0 tags
+    none."""
+    if entry.get("dead") != "param":
+        return ()
+    width = int(entry["width"])
+    bits = entry.get("dead_bits")
+    if not bits:
+        return tuple(range(width))
+    return tuple(sorted({int(b) for b in bits if 0 <= int(b) < width}))
 
 
 def _order(t: Target):
@@ -176,26 +206,76 @@ def select(targets: Sequence[Target], wanted: Sequence[str]) -> List[Target]:
     return sorted(chosen.values(), key=_order)
 
 
+def include_pruned(value: Any) -> Optional[FrozenSet[str]]:
+    """The reasons include_pruned_targets takes back (empty: the default,
+    every pruned target out of the draw; true: every reason), or None for a
+    value it cannot be."""
+    if value is None or value is False:
+        return frozenset()
+    if value is True:
+        return frozenset(PRUNE_REASONS)
+    if isinstance(value, str):
+        value = [value]
+    if isinstance(value, (list, tuple)) and all(v in PRUNE_REASONS for v in value):
+        return frozenset(value)
+    return None
+
+
+def prune(targets: Sequence[Target], never_read: Optional[Collection[str]],
+          include: FrozenSet[str]) -> Tuple[List[Target], List[Dict[str, Any]]]:
+    """The targets the draw picks from, each with the bits it may pick
+    (Target.live), and what was left out: one {name, bits, why} per target
+    and reason ("bits": "all" or a list). A fault on a bit dead by parameter,
+    or on a target the golden never reads (never_read: None when the golden
+    has no read trace), is masked whatever its cycle. A reason in `include`
+    leaves its targets in; with both, every target is drawn as chosen."""
+    kept: List[Target] = []
+    pruned: List[Dict[str, Any]] = []
+    unread = set(never_read or ())
+    for t in targets:
+        out = set()
+        if t.dead and DEAD_BY_PARAMETER not in include:
+            out.update(t.dead)
+            pruned.append({"name": t.name, "why": DEAD_BY_PARAMETER,
+                           "bits": "all" if len(t.dead) == t.width else list(t.dead)})
+        if t.name in unread and NEVER_READ not in include:
+            out.update(range(t.width))
+            pruned.append({"name": t.name, "why": NEVER_READ, "bits": "all"})
+        if not out:
+            kept.append(t)
+        elif len(out) < t.width:
+            kept.append(replace(t, live=tuple(b for b in range(t.width) if b not in out)))
+    return kept, pruned
+
+
 def draw(prng, n: int, targets: Sequence[Target], window: Tuple[int, int],
          with_replacement: bool = True, max_rejections: int = 1000) -> List[Tuple[str, int, int]]:
     """n faults (target name, bit, cycle): the bit uniform over every bit of
     `targets` (a 32-bit register is drawn 32 times as often as a 1-bit
-    flag), the cycle uniform in `window` (inclusive). Draw order: bit, then
-    cycle, from the campaign's seeded PRNG."""
+    flag; a target with `live` bits, over those only), the cycle uniform in
+    `window` (inclusive). Draw order: bit, then cycle, from the campaign's
+    seeded PRNG."""
     lo, hi = int(window[0]), int(window[1])
     if hi < lo:
         raise PlanRefused(f"the injection window [{lo}, {hi}] is empty")
+    if not targets:
+        raise PlanRefused(
+            "every chosen target is pruned (dead by parameter or never read by the golden): "
+            "its faults are all masked. Choose others in target_registers, or draw them "
+            "with include_pruned_targets: true.")
     starts, total = [], 0
     for t in targets:
         starts.append(total)
-        total += t.width
+        total += t.width if t.live is None else len(t.live)
     faults: List[Tuple[str, int, int]] = []
     seen = set()
     rejected = 0
     while len(faults) < n:
         k = prng.randint(0, total - 1)
         i = bisect.bisect_right(starts, k) - 1
-        fault = (targets[i].name, k - starts[i], prng.randint(lo, hi))
+        t = targets[i]
+        bit = k - starts[i] if t.live is None else t.live[k - starts[i]]
+        fault = (t.name, bit, prng.randint(lo, hi))
         if not with_replacement:
             if fault in seen:
                 rejected += 1

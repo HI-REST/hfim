@@ -226,6 +226,9 @@ class FaultlistBuilder:
         own = getattr(self._campaign, "_sim_controller", None)
         if getattr(own, "draws_own_faults", False) is True:
             c = self._campaign
+            # The golden's record of what it never reads (RTL), for pruning.
+            if hasattr(own, "set_golden_trace"):
+                own.set_golden_trace(getattr(c, "golden_rtl", None))
             faultlist = own.draw_faultlist(self._prng, num_injections,
                                            (c.fim_init_icount, c.total_instructions),
                                            self._plan.sampling_with_replacement)

@@ -813,6 +813,8 @@ class BaseCampaign(ABC):
         # coarse aggregate (max trip count) kept for older consumers.
         self.window_hits: dict = {}
         self.window_hit_count: int = 0
+        # RTL: the golden's trace.json `rtl` record (its read trace).
+        self.golden_rtl: Optional[dict] = None
 
         # Trigger file path for icount mode (set per-injection)
         self._icount_trigger_path: Optional[str] = None
@@ -1512,6 +1514,7 @@ class BaseCampaign(ABC):
             # Why a golden that should hold the map does not (OVP:
             # cpu_harts_unread); absent otherwise.
             self.cpu_harts_unread = trace_data.get('cpu_harts_unread')
+            self.golden_rtl = trace_data.get('rtl')
             raw_hits = trace_data.get('window_hits', {}) or {}
             self.window_hits = {}
             for k, v in raw_hits.items():

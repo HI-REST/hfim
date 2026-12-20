@@ -1557,6 +1557,13 @@ Examples:
         log_file=args.log_file
     )
 
+    # A Server Job (--campaign-id): its id as the Server names it, for what
+    # this process starts to carry (the RTL backend's container names).
+    if args.campaign_id and not os.environ.get("HFIM_JOB_ID"):
+        os.environ["HFIM_JOB_ID"] = (f"{args.campaign_id}-{args.inject_index:08d}"
+                                     if args.inject_index is not None
+                                     else f"{args.campaign_id}-campaign")
+
     try:
         # Create and run campaign
         # --workers is a Command Option of num_workers: the runner and the

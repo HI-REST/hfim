@@ -94,7 +94,7 @@ In the native form a benchmark builds with the compiler its package declares (`s
 | `hfim-sim-qemu` | yes | QEMU and its plugin, several minutes, with the simulator build tools of the [requirements](#requirements) | its injections spread over the worker fleet |
 | `hfim-sim-qemu-xuantie` | no | the XuanTie fork of QEMU, its plugin and XuanTie's compiler, about two minutes on an x86-64 Server | as `hfim-sim-qemu`; the template `nezha-c906-qemu` pins it |
 | `hfim-sim-gem5` | no | DRAMsim3 and the two gem5 binaries (classic caches and Ruby MESI), about one hour, with the packages of [Add gem5](#add-gem5) | one Campaign Job: the whole campaign runs on one worker |
-| `hfim-sim-rtl` | no | Verilator 5.030 from source and the PicoRV32 testbench, about one minute on many cores, with git, g++, make, autoconf, flex, bison, perl and python3; 0.2.0 is the first release with a native form | its injections spread over the worker fleet, one Injection Job per row |
+| `hfim-sim-rtl` | no | Verilator 5.030 from source and the PicoRV32 testbench, about one minute on many cores, with git, g++, make, autoconf, flex, bison, perl and python3; 0.2.0 is the first release with a native form; a Server Job runs one testbench whatever num_workers says | its injections spread over the worker fleet, one Injection Job per row |
 
 ### Add hfim-sim-qemu-xuantie
 

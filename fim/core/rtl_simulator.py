@@ -9,6 +9,10 @@ Imported only when a campaign selects ``simulator_backend: rtl``
 Each attempt (a golden, or one replay row) is one run of the package's
 testbench from reset: in its own `docker run --rm` in the docker form, a
 process of the native install in the native form (fim.core.rtl_protocol).
+A package whose manifest says `batch: true` keeps one testbench per worker
+instead (one process, or one container) and sends it row after row; each
+row still runs from reset, on a new model, and gets the record a process
+of its own prints.
 The fault is a bit of a state element of the design at a clock cycle; the
 testbench writes it and reports the value before and after, which this
 controller checks against fim/core/fault_models.apply_fault_mask. The
@@ -26,7 +30,9 @@ from __future__ import annotations
 import atexit
 import json
 import os
+import queue
 import subprocess
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -46,7 +52,15 @@ GOLDEN_MAX_CYCLES = 50_000_000
 # num_workers > 1: rows submitted ahead of the one the campaign waits for,
 # as a multiple of num_workers.
 LOOKAHEAD = 2
+# The most testbenches (processes or containers) one HFIM process runs at a
+# time, whatever num_workers says. A Server Job, or any parallel worker
+# (FIM_WORKER_INDEX set), is one slot of its Worker Fleet: one testbench.
+MAX_TESTBENCHES_ENV = "HFIM_RTL_MAX_TESTBENCHES"
 _cleanup_registered = False
+# The id each image tag had at its first setup in this process: one
+# campaign sets up more than once (golden, injections), and every setup
+# runs the image its first one resolved.
+_image_ids: Dict[str, str] = {}
 
 
 class RTLSetupError(RuntimeError):
@@ -84,6 +98,9 @@ class RTLSimulatorController(SimulatorController):
         self._config: Dict[str, Any] = {}
         self._view = None
         self._sim = None
+        # Docker form: the image as the manifest names it (a tag), and its id
+        # resolved at setup, which every container runs.
+        self._image_ref: Optional[str] = None
         self._image: Optional[str] = None
         self._binary = ""
         self._elf: Optional[str] = None
@@ -96,11 +113,21 @@ class RTLSimulatorController(SimulatorController):
         self._output_dir = "."
         self._budget: Optional[int] = None
         self._golden_top: Optional[int] = None
+        # The package's testbench takes --read-trace (manifest read_trace:
+        # true), and what the golden reported (trace.json rtl.read_trace).
+        self._read_trace = False
+        self._golden_reads: Optional[Dict[str, Any]] = None
         self._workers = 1
         self._faults: List[Any] = []
         self._position: Dict[int, int] = {}
         self._pool: Optional[ThreadPoolExecutor] = None
         self._futures: Dict[int, Any] = {}
+        # batch: true: one rtl_protocol.Batch per worker, handed out by _free.
+        self._batch = False
+        self._batches: List[rtl_protocol.Batch] = []
+        self._batch_key: Optional[Tuple] = None
+        self._free: "queue.Queue[rtl_protocol.Batch]" = queue.Queue()
+        self._batch_lock = threading.Lock()
         self._done: set = set()
         self._spec = None
         self._pending: Optional[Dict[str, Any]] = None
@@ -140,38 +167,74 @@ class RTLSimulatorController(SimulatorController):
         if sim.form == "docker" and not sim.image:
             raise RTLSetupError(f"{sim.name}@{sim.version} names no image (runtime.docker.image)")
         self._sim = sim
+        self._batch = rtl_protocol.batch_capable(sim.raw)
+        self._read_trace = (sim.raw or {}).get("read_trace") is True
         self._check_board(sim)
         arch = sim.archs.get(rtl_plan.ARCH) or {}
         try:
             self._binary = sim.binary(rtl_plan.ARCH)
         except SimulatorManifestError as e:
             raise RTLSetupError(str(e)) from None
-        self._image = sim.image if sim.form == "docker" else None
+        self._image_ref = sim.image if sim.form == "docker" else None
         self._ram = (int(str(arch.get("ram_base", "0x0")), 0),
                      int(str(arch.get("ram_size", "0x20000")), 0))
-        build = self._inspect_image() if self._image else self._inspect_binary()
+        build = self._inspect_image() if self._image_ref else self._inspect_binary()
+        # The containers run the image by its id: a tag moved to another
+        # image while the campaign runs changes nothing that runs.
+        self._image = build if self._image_ref else None
         self._load_targets(self._targets_path(str(arch.get("targets") or "")))
         try:
             self._chosen = rtl_plan.select(self._targets, self._view.target_registers)
         except rtl_plan.PlanRefused as e:
             raise RTLSetupError(str(e)) from None
-        self._workers = max(1, int(self._view.num_workers or 1))
+        self._workers = self._testbench_limit(max(1, int(self._view.num_workers or 1)))
         self._output_dir = self._view.output_dir
         if self._view.elf_path:
             self._bind_elf(str(self._view.elf_path))
         self.identity = {
             "simulator": f"{sim.name}@{sim.version}",
             "form": sim.form,
-            "image": self._image,
-            # The image's id (docker form), or the testbench's sha256 (native).
+            "image": self._image_ref,
+            # The image's id (docker form), the one every container runs, or
+            # the testbench's sha256 (native).
             ("image_id" if self._image else "binary_sha256"): build,
             "design": str(arch.get("design") or arch.get("cpu") or ""),
             "targets_sha256": self._targets_digest,
             "targets": len(self._targets),
         }
+        if self._image:
+            logger.info("RTL: image %s runs as %s; containers %s%s_*, label %s=%s",
+                        self._image_ref, self._image, rtl_protocol.CONTAINER_PREFIX,
+                        rtl_protocol.RUN_TOKEN, rtl_protocol.RUN_LABEL, rtl_protocol.RUN_TOKEN)
         if not _cleanup_registered:
             atexit.register(rtl_protocol.kill_live)
             _cleanup_registered = True
+
+    @staticmethod
+    def _testbench_limit(workers: int) -> int:
+        """num_workers, at most HFIM_RTL_MAX_TESTBENCHES, and 1 in a Server
+        Job or parallel worker: the testbenches this process may run at a
+        time."""
+        from fim.core.configuration.run_context import in_parallel_worker
+        raw = os.environ.get(MAX_TESTBENCHES_ENV, "").strip()
+        limit = None
+        if raw:
+            try:
+                limit = int(raw)
+            except ValueError:
+                limit = 0
+            if limit < 1:
+                raise RTLSetupError(f"{MAX_TESTBENCHES_ENV}={raw!r}: give a whole number, 1 "
+                                    f"or more")
+        if in_parallel_worker():
+            limit, why = min(limit or 1, 1), "a Server Job or parallel worker (FIM_WORKER_INDEX)"
+        else:
+            why = MAX_TESTBENCHES_ENV
+        if limit is not None and workers > limit:
+            logger.warning("RTL: num_workers %d, but %d testbench(es) at a time (%s)",
+                           workers, limit, why)
+            return limit
+        return workers
 
     def _check_board(self, sim) -> None:
         from fim.utils import board
@@ -185,17 +248,24 @@ class RTLSimulatorController(SimulatorController):
 
     def _inspect_image(self) -> str:
         try:
-            got = subprocess.run(["docker", "image", "inspect", "--format", "{{.Id}}", self._image],
+            got = subprocess.run(["docker", "image", "inspect", "--format", "{{.Id}}",
+                                  self._image_ref],
                                  capture_output=True, text=True)
         except FileNotFoundError:
             raise RTLSetupError("the RTL backend runs its testbench in Docker, which this host "
                                 "does not have") from None
         if got.returncode != 0:
             raise RTLSetupError(
-                f"the docker image {self._image} of {self._sim.name}@{self._sim.version} is not "
+                f"the docker image {self._image_ref} of {self._sim.name}@{self._sim.version} is not "
                 f"on this host; install it with `hfim sim install {self._sim.name}` (or "
                 f"--path <checkout>).")
-        return got.stdout.strip()
+        found = got.stdout.strip()
+        first = _image_ids.setdefault(self._image_ref, found)
+        if found != first:
+            raise RTLSetupError(
+                f"the docker image {self._image_ref} moved from {first} to {found} while this "
+                f"campaign ran; its runs must all be on one image. Run the campaign again.")
+        return first
 
     def _inspect_binary(self) -> str:
         """The native testbench's sha256; refused when it is not there."""
@@ -229,9 +299,9 @@ class RTLSimulatorController(SimulatorController):
                               self._image, "cat", path],
                              capture_output=True, text=True)
         if got.returncode != 0:
-            raise RTLSetupError(f"could not read the target list {path} from {self._image}: "
-                                f"{got.stderr.strip()[-300:]}")
-        self._parse_targets(got.stdout, f"{path} in {self._image}")
+            raise RTLSetupError(f"could not read the target list {path} from {self._image_ref} "
+                                f"({self._image}): {got.stderr.strip()[-300:]}")
+        self._parse_targets(got.stdout, f"{path} in {self._image_ref} ({self._image})")
 
     def _parse_targets(self, text: str, where: str) -> None:
         try:
@@ -290,9 +360,10 @@ class RTLSimulatorController(SimulatorController):
 
     # -- runs --------------------------------------------------------------
 
-    def _argv(self, max_cycles: int, fault=None) -> List[str]:
+    def _argv(self, max_cycles: int, fault=None, read_trace: bool = False) -> List[str]:
         return rtl_protocol.argv(self._image, self._binary, self._elf, max_cycles=max_cycles,
-                                 init_addr=self._init_addr, observe=self._observe, fault=fault)
+                                 init_addr=self._init_addr, observe=self._observe, fault=fault,
+                                 read_trace=read_trace)
 
     def _capture_state(self, observed: Dict[int, bytes]):
         outputs = self._view.observable_outputs
@@ -318,7 +389,7 @@ class RTLSimulatorController(SimulatorController):
             self._bind_elf(benchmark_elf)
         cap = int(self._view.max_instructions or GOLDEN_MAX_CYCLES)
         try:
-            run = rtl_protocol.run(self._argv(cap), float(timeout))
+            run = rtl_protocol.run(self._argv(cap, read_trace=self._read_trace), float(timeout))
         except rtl_protocol.TestbenchError as e:
             raise RTLSetupError(f"RTL golden: {e}") from None
         if run.status != "completed":
@@ -335,6 +406,10 @@ class RTLSimulatorController(SimulatorController):
         state = self._capture_state(run.observed)
         if self._view.observable_outputs and state is None:
             raise RTLSetupError("RTL golden read no declared observable")
+        reads = run.record.get("read_trace") if self._read_trace else None
+        if self._read_trace and not (isinstance(reads, dict) and "never_read" in reads):
+            raise RTLSetupError(f"RTL golden: {self._sim.name}@{self._sim.version} declares "
+                                f"read_trace but its testbench reported none")
         trace = {
             "total_instructions": run.cycles, "fim_init_icount": run.fim_init_cycle,
             "fim_exit_icount": run.cycles, "fim_exit_seen": True,
@@ -344,7 +419,9 @@ class RTLSimulatorController(SimulatorController):
             "icount_convention": "clock cycles: cycle 0 is the first rising edge with resetn "
                                  "high; total_instructions is the cycle of the exit write, "
                                  "fim_init_icount the cycle of the first fetch of fim_init",
-            "rtl": dict(self.identity),
+            # The targets the golden never reads (a fault there is masked):
+            # the draw leaves them out (RTL_MEASUREMENT_VERSION 2).
+            "rtl": dict(self.identity, read_trace=reads),
         }
         return GoldenResult(output="", total_instructions=run.cycles,
                             fim_init_icount=run.fim_init_cycle, checkpoint_dir="", trace=trace,
@@ -356,26 +433,45 @@ class RTLSimulatorController(SimulatorController):
 
     # -- the fault list ----------------------------------------------------
 
+    def set_golden_trace(self, rtl: Optional[Dict[str, Any]]) -> None:
+        """The golden's trace.json `rtl` record, before the draw."""
+        reads = (rtl or {}).get("read_trace")
+        self._golden_reads = reads if isinstance(reads, dict) else None
+
     def draw_faultlist(self, prng, num: int, window: Tuple[int, int],
                        with_replacement: bool = True) -> List[Any]:
         """The campaign's seeded draw (FaultlistBuilder.generate): uniform over
-        every bit of the chosen targets and every cycle of the window. Also
-        written as faultlist.csv, the form faultlist_csv replays, beside the
-        target list it was drawn from."""
+        every bit of the chosen targets, but the pruned ones
+        (rtl_plan.prune, include_pruned_targets), and every cycle of the
+        window. Also written as faultlist.csv, the form faultlist_csv
+        replays, beside the target list it was drawn from and what was
+        pruned."""
         from fim.campaigns.base_campaign import FaultSpec
         # The golden's total is the cycle its exit write is on the bus: the
         # run ends there, so the last cycle a fault can land is the one before.
         window = (int(window[0]), int(window[1]) - 1)
+        include = rtl_plan.include_pruned(self._view.include_pruned_targets)
+        reads = self._golden_reads
+        kept, pruned = rtl_plan.prune(self._chosen, reads.get("never_read") if reads else None,
+                                      include)
         try:
-            drawn = rtl_plan.draw(prng, int(num), self._chosen, window, with_replacement)
+            drawn = rtl_plan.draw(prng, int(num), kept, window, with_replacement)
         except rtl_plan.PlanRefused as e:
             raise RTLSetupError(str(e)) from None
         Path(self._output_dir).mkdir(parents=True, exist_ok=True)
         rtl_plan.write_csv(os.path.join(self._output_dir, "faultlist.csv"), drawn)
         self._write_json(os.path.join(self._output_dir, "rtl_targets.json"), {
-            "sha256": self._targets_digest, "form": self._sim.form, "image": self._image,
+            "sha256": self._targets_digest, "form": self._sim.form, "image": self._image_ref,
+            "image_id": self._image,
             "chosen": [t.name for t in self._chosen],
-            "bits": sum(t.width for t in self._chosen), "window": list(window),
+            "include_pruned_targets": sorted(include),
+            # The golden's read trace, or null: the package's testbench has
+            # none (before hfim-sim-rtl 0.3.0) and nothing is pruned as never read.
+            "read_trace": reads,
+            "pruned": pruned,
+            "drawn_from": [t.name for t in kept],
+            "bits": sum(t.width if t.live is None else len(t.live) for t in kept),
+            "window": list(window),
             "targets": [{"name": t.name, "width": t.width, "kind": t.element} for t in self._targets]})
         return [FaultSpec(index=i, instruction_count=cycle, target_type="register",
                           target_name=name, bit_position=bit)
@@ -425,13 +521,51 @@ class RTLSimulatorController(SimulatorController):
         return (target, bit, cycle, rtl_protocol.TB_MODELS[self._view.fault_model.lower()])
 
     def _attempt(self, target: str, bit: int, cycle: int, timeout: float):
-        """One run, or the TestbenchError it raised, and its wall time."""
+        """One run, or the TestbenchError it raised, and its wall time: on a
+        worker's batch testbench when the package has one, else a process
+        of its own."""
         start = time.monotonic()
         try:
-            return rtl_protocol.run(self._argv(self._budget, self._tb_fault(target, bit, cycle)),
-                                    timeout), time.monotonic() - start
+            if not self._batch:
+                return rtl_protocol.run(self._argv(self._budget, self._tb_fault(target, bit, cycle)),
+                                        timeout), time.monotonic() - start
+            batch, free = self._take_batch()
+            try:
+                return batch.run(self._tb_fault(target, bit, cycle), timeout), \
+                    time.monotonic() - start
+            finally:
+                free.put(batch)
         except rtl_protocol.TestbenchError as e:
             return e, time.monotonic() - start
+
+    def _take_batch(self) -> Tuple[rtl_protocol.Batch, "queue.Queue"]:
+        """A free worker's testbench, and the queue it goes back to. There
+        are num_workers of them, made for the program and budget the rows
+        run with, so at most num_workers testbench processes (or containers)
+        exist at a time."""
+        key = (self._image, self._binary, self._elf, self._budget, self._init_addr,
+               tuple(self._observe))
+        with self._batch_lock:
+            if self._batch_key != key:
+                self._close_batches()
+                self._batches = [
+                    rtl_protocol.Batch(self._image, self._binary, self._elf,
+                                       max_cycles=self._budget, init_addr=self._init_addr,
+                                       observe=self._observe)
+                    for _ in range(self._workers)]
+                self._free = queue.Queue()
+                for b in self._batches:
+                    self._free.put(b)
+                self._batch_key = key
+                logger.info("RTL: one testbench %s per worker (batch), %d worker(s)",
+                            "container" if self._image else "process", self._workers)
+            free = self._free
+        return free.get(), free
+
+    def _close_batches(self) -> None:
+        for b in self._batches:
+            b.close()
+        self._batches, self._batch_key = [], None
 
     def _ahead(self, index: int, timeout: float):
         """num_workers > 1: the run of row `index`, with the rows after it
@@ -459,11 +593,14 @@ class RTLSimulatorController(SimulatorController):
             raise
 
     def _stop_pool(self) -> None:
-        """Cancel the rows not started and remove the running containers."""
+        """Cancel the rows not started, stop the workers' testbenches and
+        remove the running containers."""
         if self._pool is not None:
             self._pool.shutdown(wait=False, cancel_futures=True)
             self._pool = None
         self._futures = {}
+        with self._batch_lock:
+            self._close_batches()
         rtl_protocol.kill_live()
 
     def continue_and_wait(self, timeout: float) -> InjectionRun:
