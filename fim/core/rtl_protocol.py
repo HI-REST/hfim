@@ -21,11 +21,12 @@ readback is checked against fim/core/fault_models.apply_fault_mask, and any
 other value means the run measured another fault.
 
 In the docker form every attempt is one `docker run --rm` named
-CONTAINER_PREFIX + this process's run token + a counter, and labelled with
-the token (RUN_LABEL). The token is random, not the pid: two processes with
-one pid (workers in containers that share the Docker socket) still have
-their own names, and kill_live() removes only this process's containers,
-found by the label. In the native form an attempt is the testbench binary
+CONTAINER_PREFIX + this process's run token + the Server Job's id (when the
+process runs one, JOB_ENV) + a counter, and labelled with the token
+(RUN_LABEL). The token is random, not the pid: two processes with one pid
+(workers in containers that share the Docker socket) still have their own
+names, and kill_live() removes only this process's containers, found by the
+label. The Job's id only says, in `docker ps`, which Job a container is of. In the native form an attempt is the testbench binary
 of the package's native install, a child process of this one.
 
 A package whose manifest says `batch: true` (hfim-sim-rtl 0.3.0) runs its
@@ -42,6 +43,7 @@ import itertools
 import json
 import os
 import queue
+import re
 import subprocess
 import threading
 import time
@@ -56,6 +58,9 @@ CONTAINER_PREFIX = "hfim_rtl_"
 RUN_LABEL = "org.hfim.rtl.run"
 # This process's run token: in every container name and label it creates.
 RUN_TOKEN = uuid.uuid4().hex[:12]
+# The Server Job this process runs (run_campaign sets it from --campaign-id
+# and --inject-index, as the Server names the Job), in its container names.
+JOB_ENV = "HFIM_JOB_ID"
 STATUSES = ("completed", "timeout", "crash")
 # HFIM's fault model names, as the testbench spells them.
 TB_MODELS = {"single_bit_flip": "bitflip", "bit_flip": "bitflip",
@@ -93,7 +98,10 @@ class TestbenchRun:
 
 
 def container_name() -> str:
-    return f"{CONTAINER_PREFIX}{RUN_TOKEN}_{next(_counter)}"
+    """hfim_rtl_<run token>_<n>, or hfim_rtl_<run token>_<job id>_<n> in a
+    Server Job."""
+    job = re.sub(r"[^A-Za-z0-9_.-]", "_", os.environ.get(JOB_ENV, "").strip())[:80]
+    return f"{CONTAINER_PREFIX}{RUN_TOKEN}_{job + '_' if job else ''}{next(_counter)}"
 
 
 class Command(list):

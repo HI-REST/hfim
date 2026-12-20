@@ -293,14 +293,23 @@ def test_an_interrupt_leaves_no_testbench(form, tmp_path, monkeypatch, workers):
     proc = subprocess.Popen([sys.executable, "-c", SCRIPT, json.dumps(cfg)], cwd=str(ROOT),
                             env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     lines = []
-    while len(lines) < 2:
-        line = proc.stdout.readline()
-        assert line, proc.stderr.read()[-3000:]
-        lines.append(line.split())
-    token = lines[1][1]
-    time.sleep(2)            # the second row is running
-    assert _count(form, token) >= 1
-    proc.send_signal(signal.SIGINT)
-    proc.wait(timeout=60)
+    try:
+        while len(lines) < 2:
+            line = proc.stdout.readline()
+            assert line, proc.stderr.read()[-3000:]
+            if line.startswith("ROW "):  # not a log line
+                lines.append(line.split())
+        token = lines[1][1]
+        time.sleep(2)            # the second row is running
+        assert _count(form, token) >= 1
+        proc.send_signal(signal.SIGINT)
+        proc.wait(timeout=60)
+    finally:
+        # A failed check must not leave the hanging row running.
+        if proc.poll() is None:
+            proc.kill()
+            if lines:
+                subprocess.run(f"docker ps -aq --filter label={P.RUN_LABEL}={lines[0][1]} "
+                               f"| xargs -r docker rm -f", shell=True, capture_output=True)
     assert proc.returncode != 0
     assert _gone(form, token)

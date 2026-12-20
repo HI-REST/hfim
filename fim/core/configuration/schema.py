@@ -573,8 +573,11 @@ VARIABLES: Tuple[Variable, ...] = (
     Variable("FIM_USER_VENV", ES, records=False, kind="machine",
              doc="the interpreter a serial feeder runs with"),
     Variable("FIM_ROOT", N, records=False, kind="machine"),
+    Variable("HFIM_RTL_MAX_TESTBENCHES", N, records=False, kind="machine",
+             doc="the most RTL testbenches one process runs at a time (1 in a Server Job)"),
     # Process wiring.
     Variable("FIM_WORKER_INDEX", N, records=False, kind="plumbing"),
+    Variable("HFIM_JOB_ID", N, records=False, kind="plumbing"),
     Variable("HFIM_QMP_RETRIES", N, records=False, kind="plumbing"),
     Variable("FIM_LOG_DIR", N, records=False, kind="plumbing"),
     Variable("HFIM_RESULTS_DIR", N, records=False, kind="plumbing"),

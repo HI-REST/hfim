@@ -52,6 +52,10 @@ GOLDEN_MAX_CYCLES = 50_000_000
 # num_workers > 1: rows submitted ahead of the one the campaign waits for,
 # as a multiple of num_workers.
 LOOKAHEAD = 2
+# The most testbenches (processes or containers) one HFIM process runs at a
+# time, whatever num_workers says. A Server Job, or any parallel worker
+# (FIM_WORKER_INDEX set), is one slot of its Worker Fleet: one testbench.
+MAX_TESTBENCHES_ENV = "HFIM_RTL_MAX_TESTBENCHES"
 _cleanup_registered = False
 
 
@@ -90,6 +94,9 @@ class RTLSimulatorController(SimulatorController):
         self._config: Dict[str, Any] = {}
         self._view = None
         self._sim = None
+        # Docker form: the image as the manifest names it (a tag), and its id
+        # resolved at setup, which every container runs.
+        self._image_ref: Optional[str] = None
         self._image: Optional[str] = None
         self._binary = ""
         self._elf: Optional[str] = None
@@ -159,32 +166,66 @@ class RTLSimulatorController(SimulatorController):
             self._binary = sim.binary(rtl_plan.ARCH)
         except SimulatorManifestError as e:
             raise RTLSetupError(str(e)) from None
-        self._image = sim.image if sim.form == "docker" else None
+        self._image_ref = sim.image if sim.form == "docker" else None
         self._ram = (int(str(arch.get("ram_base", "0x0")), 0),
                      int(str(arch.get("ram_size", "0x20000")), 0))
-        build = self._inspect_image() if self._image else self._inspect_binary()
+        build = self._inspect_image() if self._image_ref else self._inspect_binary()
+        # The containers run the image by its id: a tag moved to another
+        # image while the campaign runs changes nothing that runs.
+        self._image = build if self._image_ref else None
         self._load_targets(self._targets_path(str(arch.get("targets") or "")))
         try:
             self._chosen = rtl_plan.select(self._targets, self._view.target_registers)
         except rtl_plan.PlanRefused as e:
             raise RTLSetupError(str(e)) from None
-        self._workers = max(1, int(self._view.num_workers or 1))
+        self._workers = self._testbench_limit(max(1, int(self._view.num_workers or 1)))
         self._output_dir = self._view.output_dir
         if self._view.elf_path:
             self._bind_elf(str(self._view.elf_path))
         self.identity = {
             "simulator": f"{sim.name}@{sim.version}",
             "form": sim.form,
-            "image": self._image,
-            # The image's id (docker form), or the testbench's sha256 (native).
+            "image": self._image_ref,
+            # The image's id (docker form), the one every container runs, or
+            # the testbench's sha256 (native).
             ("image_id" if self._image else "binary_sha256"): build,
             "design": str(arch.get("design") or arch.get("cpu") or ""),
             "targets_sha256": self._targets_digest,
             "targets": len(self._targets),
         }
+        if self._image:
+            logger.info("RTL: image %s runs as %s; containers %s%s_*, label %s=%s",
+                        self._image_ref, self._image, rtl_protocol.CONTAINER_PREFIX,
+                        rtl_protocol.RUN_TOKEN, rtl_protocol.RUN_LABEL, rtl_protocol.RUN_TOKEN)
         if not _cleanup_registered:
             atexit.register(rtl_protocol.kill_live)
             _cleanup_registered = True
+
+    @staticmethod
+    def _testbench_limit(workers: int) -> int:
+        """num_workers, at most HFIM_RTL_MAX_TESTBENCHES, and 1 in a Server
+        Job or parallel worker: the testbenches this process may run at a
+        time."""
+        from fim.core.configuration.run_context import in_parallel_worker
+        raw = os.environ.get(MAX_TESTBENCHES_ENV, "").strip()
+        limit = None
+        if raw:
+            try:
+                limit = int(raw)
+            except ValueError:
+                limit = 0
+            if limit < 1:
+                raise RTLSetupError(f"{MAX_TESTBENCHES_ENV}={raw!r}: give a whole number, 1 "
+                                    f"or more")
+        if in_parallel_worker():
+            limit, why = min(limit or 1, 1), "a Server Job or parallel worker (FIM_WORKER_INDEX)"
+        else:
+            why = MAX_TESTBENCHES_ENV
+        if limit is not None and workers > limit:
+            logger.warning("RTL: num_workers %d, but %d testbench(es) at a time (%s)",
+                           workers, limit, why)
+            return limit
+        return workers
 
     def _check_board(self, sim) -> None:
         from fim.utils import board
@@ -198,14 +239,15 @@ class RTLSimulatorController(SimulatorController):
 
     def _inspect_image(self) -> str:
         try:
-            got = subprocess.run(["docker", "image", "inspect", "--format", "{{.Id}}", self._image],
+            got = subprocess.run(["docker", "image", "inspect", "--format", "{{.Id}}",
+                                  self._image_ref],
                                  capture_output=True, text=True)
         except FileNotFoundError:
             raise RTLSetupError("the RTL backend runs its testbench in Docker, which this host "
                                 "does not have") from None
         if got.returncode != 0:
             raise RTLSetupError(
-                f"the docker image {self._image} of {self._sim.name}@{self._sim.version} is not "
+                f"the docker image {self._image_ref} of {self._sim.name}@{self._sim.version} is not "
                 f"on this host; install it with `hfim sim install {self._sim.name}` (or "
                 f"--path <checkout>).")
         return got.stdout.strip()
@@ -242,9 +284,9 @@ class RTLSimulatorController(SimulatorController):
                               self._image, "cat", path],
                              capture_output=True, text=True)
         if got.returncode != 0:
-            raise RTLSetupError(f"could not read the target list {path} from {self._image}: "
-                                f"{got.stderr.strip()[-300:]}")
-        self._parse_targets(got.stdout, f"{path} in {self._image}")
+            raise RTLSetupError(f"could not read the target list {path} from {self._image_ref} "
+                                f"({self._image}): {got.stderr.strip()[-300:]}")
+        self._parse_targets(got.stdout, f"{path} in {self._image_ref} ({self._image})")
 
     def _parse_targets(self, text: str, where: str) -> None:
         try:
@@ -386,7 +428,8 @@ class RTLSimulatorController(SimulatorController):
         Path(self._output_dir).mkdir(parents=True, exist_ok=True)
         rtl_plan.write_csv(os.path.join(self._output_dir, "faultlist.csv"), drawn)
         self._write_json(os.path.join(self._output_dir, "rtl_targets.json"), {
-            "sha256": self._targets_digest, "form": self._sim.form, "image": self._image,
+            "sha256": self._targets_digest, "form": self._sim.form, "image": self._image_ref,
+            "image_id": self._image,
             "chosen": [t.name for t in self._chosen],
             "bits": sum(t.width for t in self._chosen), "window": list(window),
             "targets": [{"name": t.name, "width": t.width, "kind": t.element} for t in self._targets]})
