@@ -57,6 +57,10 @@ LOOKAHEAD = 2
 # (FIM_WORKER_INDEX set), is one slot of its Worker Fleet: one testbench.
 MAX_TESTBENCHES_ENV = "HFIM_RTL_MAX_TESTBENCHES"
 _cleanup_registered = False
+# The id each image tag had at its first setup in this process: one
+# campaign sets up more than once (golden, injections), and every setup
+# runs the image its first one resolved.
+_image_ids: Dict[str, str] = {}
 
 
 class RTLSetupError(RuntimeError):
@@ -250,7 +254,13 @@ class RTLSimulatorController(SimulatorController):
                 f"the docker image {self._image_ref} of {self._sim.name}@{self._sim.version} is not "
                 f"on this host; install it with `hfim sim install {self._sim.name}` (or "
                 f"--path <checkout>).")
-        return got.stdout.strip()
+        found = got.stdout.strip()
+        first = _image_ids.setdefault(self._image_ref, found)
+        if found != first:
+            raise RTLSetupError(
+                f"the docker image {self._image_ref} moved from {first} to {found} while this "
+                f"campaign ran; its runs must all be on one image. Run the campaign again.")
+        return first
 
     def _inspect_binary(self) -> str:
         """The native testbench's sha256; refused when it is not there."""

@@ -207,6 +207,7 @@ def test_the_image_runs_by_the_id_it_had_at_setup(tmp_path, monkeypatch):
     """The manifest names a tag; the tag moves to an image without the
     testbench while the campaign runs: every row still runs the image the
     campaign started with, and its id is recorded."""
+    from fim.core.rtl_simulator import RTLSetupError
     base = image()
     binary = manifest()["runtime"]["docker"]["binary"]["riscv32"]
     tag = f"hfim_rtl_test_moving:{P.RUN_TOKEN}"
@@ -233,6 +234,10 @@ def test_the_image_runs_by_the_id_it_had_at_setup(tmp_path, monkeypatch):
         c.draw_faultlist(random.Random(1), 2, (63, 851))
         targets = json.loads((tmp_path / "out" / "rtl_targets.json").read_text())
         assert (targets["image"], targets["image_id"]) == (tag, ids[0])
+        # A later setup in the same process (one campaign sets up more than
+        # once) finds the tag moved: refused, never run on the other image.
+        with pytest.raises(RTLSetupError, match="moved from"):
+            new_controller(rtl_config(tmp_path, rows=ROWS, num_workers=2))
     finally:
         P.kill_live()
         subprocess.run(["docker", "rmi", "-f", tag, *ids], capture_output=True)
