@@ -75,6 +75,7 @@ def test_check_replay_names_every_bad_row():
 def _image_targets():
     ref = image()
     path = manifest()["archs"]["riscv32"]["targets"]
+    path = str(Path(manifest()["runtime"]["docker"]["root"]) / path)   # under the image's root
     text = subprocess.run(["docker", "run", "--rm", "--name", rtl_protocol.container_name(),
                            ref, "cat", path], capture_output=True, text=True, check=True).stdout
     sums = subprocess.run(["docker", "run", "--rm", "--name", rtl_protocol.container_name(),

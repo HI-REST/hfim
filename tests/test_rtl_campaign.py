@@ -14,7 +14,8 @@ import sys
 import pytest
 import yaml
 
-from tests.rtl_support import ROOT, SUM_ELF, install_package, pin, write_faultlist
+from tests.rtl_support import (ROOT, SUM_ELF, install_native, install_package, pin,
+                                write_faultlist)
 
 KNOWN = [(1, 300, "cpuregs[27]", 5), (2, 300, "cpuregs[14]", 4), (3, 300, "cpuregs[12]", 1),
          (4, 300, "reg_next_pc", 31)]
@@ -107,10 +108,59 @@ def test_workers_give_the_same_rows(tmp_path, monkeypatch):
 
 def test_a_server_account_runs_the_campaign(tmp_path, monkeypatch):
     """As a Server worker runs it: HFIM_RUNTIME=native in the account's
-    environment, golden and campaign both on the docker form."""
-    install_package(tmp_path, monkeypatch)
-    monkeypatch.setenv("HFIM_RUNTIME", "native")
+    environment, golden and campaign both on the package's native install."""
+    install_native(tmp_path, monkeypatch)
+    root, elf = _repo(tmp_path, faultlist_csv="campaigns/faults.csv")
+    write_faultlist(root / "campaigns" / "faults.csv", KNOWN)
+    out, rows = _campaign(root, elf)
+    assert [r["outcome"] for r in rows] == ["masked", "sdc", "timeout", "crash"]
+    traces = [json.loads(t.read_text()) for t in (root / "golden").rglob("trace.json")]
+    assert traces and all(t["rtl"]["form"] == "native" for t in traces)
+
+
+SAME = ("injection_id", "instruction_count", "target_name", "bit_position", "original_value",
+        "faulty_value", "outcome", "exit_code", "hang_cutoff", "error_message")
+
+
+def _every_index(root, n):
+    """Each row alone, as Server Injection Jobs run them; the rows."""
+    for i in range(n):
+        r = _run(root, "fim.scripts.run_campaign", "campaigns/rtl.yaml",
+                 "--inject-index", str(i), "--campaign-id", "fleet")
+        assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-3000:]
+    fleet = root / "results" / "fleet"
+    rows = []
+    for i in range(n):
+        with open(fleet / "injections" / f"{i + 1:04d}" / "injections.csv", newline="") as f:
+            got = list(csv.DictReader(f))
+        assert len(got) == 1
+        rows.append({k: got[0].get(k, "") for k in SAME})
+    assert sorted(p.name for p in (fleet / "rtl_evidence").iterdir()) == \
+        [f"injection_{i + 1:04d}.json" for i in range(n)]
+    return fleet, rows
+
+
+@pytest.mark.parametrize("form", ["docker", "native"])
+def test_every_index_alone_gives_the_campaign_row(tmp_path, monkeypatch, form):
+    """As a Server runs a campaign: one `run_campaign --inject-index I
+    --campaign-id CID` per row, each regenerating the seeded draw. Every row
+    is the one the whole campaign records at that index."""
+    (install_package if form == "docker" else install_native)(tmp_path, monkeypatch)
+    root, elf = _repo(tmp_path, num_injections=12, target_registers=["cpuregs", "reg_pc",
+                                                                     "reg_next_pc", "cpu_state"])
+    whole, rows = _campaign(root, elf)
+    fleet, alone = _every_index(root, len(rows))
+    # The campaign's CSV leaves out a column empty on every row.
+    assert alone == [{k: r.get(k, "") for k in SAME} for r in rows]
+    assert (fleet / "faultlist.csv").read_text() == (whole / "faultlist.csv").read_text()
+
+
+def test_every_index_alone_replays_the_known_faults(tmp_path, monkeypatch):
+    """The same on a Server account's native form, one row of each class."""
+    install_native(tmp_path, monkeypatch)
     root, elf = _repo(tmp_path, faultlist_csv="campaigns/faults.csv")
     write_faultlist(root / "campaigns" / "faults.csv", KNOWN)
     _, rows = _campaign(root, elf)
-    assert [r["outcome"] for r in rows] == ["masked", "sdc", "timeout", "crash"]
+    _, alone = _every_index(root, len(KNOWN))
+    assert [r["outcome"] for r in alone] == ["masked", "sdc", "timeout", "crash"]
+    assert alone == [{k: r.get(k, "") for k in SAME} for r in rows]

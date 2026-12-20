@@ -1,26 +1,30 @@
 # SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
 # SPDX-License-Identifier: MIT
 
-"""The RTL testbench contract (protocol 1), run in the package's real image.
+"""The RTL testbench contract (protocol 1), on the package's real testbench.
 
-Every case runs the PicoRV32 testbench in Docker; the module skips without
-Docker or the image (tests/rtl_support.py).
+Every case runs the PicoRV32 testbench in both forms: in Docker (skipped
+without Docker or the image) and natively (skipped without a native install,
+HFIM_SIM_RTL_NATIVE); tests/rtl_support.py.
 """
 from pathlib import Path
 
 import pytest
 
 from fim.core import rtl_protocol as P
-from tests.rtl_support import image, manifest
+from tests.rtl_support import image, manifest, native_prefix
 
 FIX = Path(__file__).parent / "fixtures" / "rtl"
 SUM = str(FIX / "sum.hex")
 
 
-@pytest.fixture(scope="module")
-def tb():
-    ref = image()
-    binary = manifest()["runtime"]["docker"]["binary"]["riscv32"]
+@pytest.fixture(scope="module", params=["docker", "native"])
+def tb(request):
+    if request.param == "docker":
+        ref = image()
+        binary = manifest()["runtime"]["docker"]["binary"]["riscv32"]
+    else:
+        ref, binary = None, str(native_prefix() / "bin" / "hfim-rtl-picorv32")
 
     def run(program=SUM, max_cycles=7410, fault=None, observe=()):
         return P.run(P.argv(ref, binary, program, max_cycles=max_cycles, fault=fault,
@@ -105,6 +109,29 @@ def test_a_missing_image_is_an_error_not_a_run():
     cmd = P.argv("rtl_hfim_no_such_image:0", "/x", SUM, max_cycles=10)
     with pytest.raises(P.TestbenchError):
         P.run(cmd, timeout=60)
+
+
+def test_the_native_form_runs_the_testbench_on_this_host():
+    cmd = P.argv(None, "/prefix/bin/hfim-rtl-picorv32", SUM, max_cycles=10,
+                 fault=("cpuregs[10]", 4, 3, "bitflip"))
+    assert cmd[:3] == ["/prefix/bin/hfim-rtl-picorv32", "--program", SUM]
+    assert "docker" not in cmd and cmd.name is None and cmd.program is None
+    assert cmd[-2:] == ["--fault", "cpuregs[10]:4:3:bitflip"]
+
+
+def test_a_native_testbench_past_its_wall_clock_is_killed():
+    binary = str(native_prefix() / "bin" / "hfim-rtl-picorv32")
+    # t4 flipped before the end marker is stored: the program spins on its
+    # last jump, with no cycle budget to stop it.
+    cmd = P.argv(None, binary, SUM, max_cycles=10**12, fault=("cpuregs[29]", 0, 731, "bitflip"))
+    with pytest.raises(P.TestbenchError, match="wall-clock timeout"):
+        P.run(cmd, timeout=1)
+    assert not P._live
+
+
+def test_a_missing_native_testbench_is_an_error_not_a_run(tmp_path):
+    with pytest.raises(P.TestbenchError, match="is not on this host"):
+        P.run(P.argv(None, str(tmp_path / "nope"), SUM, max_cycles=10), timeout=60)
 
 
 def test_parse_refuses_another_protocol():

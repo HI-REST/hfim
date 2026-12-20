@@ -456,18 +456,24 @@ class CampaignRunner:
         fault_spec = self.campaign.faultlist[index]
         injection_id = fault_spec.index + 1
 
-        if self.campaign_spec.backend != 'qemu':
-            # The gem5 per-injection logic is inlined in _run_gem5_campaign's
-            # loop (base_campaign.py ~1357), not yet a reusable single-spec
-            # method. The distributed path is QEMU-first; factoring out a
-            # gem5 single-injection runner is separate work. Fail loud
-            # rather than call a phantom.
+        # The backend's own single-row runner: QEMU's, or a replay
+        # backend's (RTL, OVP), whose every row starts from reset and is
+        # checked as the whole loop checks it. The gem5 per-injection logic
+        # is inlined in _run_gem5_campaign's loop, not a single-spec method,
+        # so a gem5 index fails loud rather than call a phantom.
+        _sim = getattr(self.campaign, '_sim_controller', None)
+        if self.campaign_spec.backend == 'qemu':
+            run_one = self.campaign._run_single_injection_from_spec
+        elif getattr(_sim, 'injection_loop', 'staged') == 'replay':
+            run_one = self.campaign._run_replay_single
+        else:
             raise CampaignRunnerError(
-                "run_single_index is QEMU-only today; gem5 per-injection "
-                "extraction from _run_gem5_campaign is not yet implemented"
+                f"run_single_index runs QEMU and replay backends (rtl, ovp); "
+                f"{self.campaign_spec.backend} per-injection extraction from "
+                f"_run_gem5_campaign is not yet implemented"
             )
         try:
-            results = [self.campaign._run_single_injection_from_spec(fault_spec)]
+            results = [run_one(fault_spec)]
         except Exception as e:  # match the sequential loop's tolerance
             if results_spec(self.config).continue_on_error:
                 self.logger.warning("Injection %d failed: %s", injection_id, e)

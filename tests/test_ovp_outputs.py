@@ -159,3 +159,21 @@ def test_replay_bytes_preserved(campaign):
             for f in faults] == expect
     assert hashlib.sha256(src).hexdigest() == hashlib.sha256(
         (campaign["root"] / "campaigns" / "faults.csv").read_bytes()).hexdigest()
+
+
+def test_every_index_alone_gives_the_campaign_row(campaign):
+    """As a Server runs it: one `run_campaign --inject-index I` per row
+    (the replay backends' single-row path) gives the row the whole campaign
+    records at that index."""
+    root = campaign["root"]
+    keys = ("injection_id", "instruction_count", "target_name", "bit_position",
+            "original_value", "faulty_value", "outcome")
+    whole = [{k: r.get(k, "") for k in keys} for r in _rows(campaign["out"])]
+    alone = []
+    for i in range(len(ROWS)):
+        r = _run(root, "fim.scripts.run_campaign", "campaigns/ovp.yaml",
+                 "--inject-index", str(i), "--campaign-id", "fleet")
+        assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-3000:]
+        alone += [{k: row.get(k, "") for k in keys}
+                  for row in _rows(root / "results" / "fleet" / "injections" / f"{i + 1:04d}")]
+    assert alone == whole
