@@ -405,7 +405,10 @@ class RTLSimulatorController(SimulatorController):
             low, size = parser.get_stack_region()
             self._stack_top = low + size
         except Exception:
-            self._stack_top = None
+            try:
+                self._stack_top = parser.get_symbol_address("__stack_top")
+            except Exception:
+                self._stack_top = None
         self._elf = elf
 
     def _check_load_segments(self, elf: str) -> None:
