@@ -114,6 +114,10 @@ OVP_MEASUREMENT_VERSION = 6
 #    by parameter (targets.json "dead": "param") out unless the campaign
 #    states include_pruned_targets: a campaign of version 1 drew faults that
 #    are masked by construction, so its counts are not this one's.
+#    hfim 1.21.0 takes the golden's checkpoints beside it (rtl_checkpoints)
+#    and may end a bit flip early with the golden's end: every record is the
+#    one of a run from reset to the end (1000 of 1000 rows of sum equal), so
+#    nothing measured changes and the version stays 2.
 RTL_MEASUREMENT_VERSION = 2
 
 ABSENT = "absent"

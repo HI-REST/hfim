@@ -6,8 +6,15 @@
 The RTL backend runs one CPU design in a Verilator testbench (hfim-sim-rtl)
 and injects one fault per run into a state element of the design: a
 flip-flop, or a word of a register file, named as the design names it
-(`reg_pc`, `cpuregs[10]`). The instant is a clock cycle counted from the
-release of reset; HFIM's `instruction_count` column holds it.
+(`reg_pc`, `cpuregs[10]`, or an instance path below the top module such as
+`x_cpu_top.x_aq_top_0.x_aq_core.x_aq_rtu_top.x_aq_rtu_retire.retire_vld`).
+A target the package tags with an architectural register (targets.json
+"arch_reg": "x10") can be named by it as well. The instant is a clock cycle
+counted from the release of reset; HFIM's `instruction_count` column holds it.
+
+One package may verilate one design per architecture: the campaign's `arch`
+picks the manifest's archs.<arch> entry (design, board, binary, targets);
+a campaign that states none gets riscv32 (arch_of).
 
 check_config() runs from validate_config, on the campaign alone.
 check_replay() runs on the loaded faultlist rows, before the first injection.
@@ -28,6 +35,8 @@ from dataclasses import dataclass, replace
 from typing import Any, Collection, Dict, FrozenSet, Iterable, List, Optional, Sequence, Tuple
 
 BACKEND = "rtl"
+# The architecture a campaign that states no `arch` runs: the only one the
+# packages before hfim-sim-rtl 0.4.0 had (PicoRV32).
 ARCH = "riscv32"
 FAULT_MODELS = frozenset({"single_bit_flip", "bit_flip", "stuck_at_0", "stuck_at_1"})
 FLIP_MODELS = frozenset({"single_bit_flip", "bit_flip"})
@@ -46,7 +55,11 @@ ALL = "all"
 DEAD_BY_PARAMETER = "dead_by_parameter"
 NEVER_READ = "never_read"
 PRUNE_REASONS = (DEAD_BY_PARAMETER, NEVER_READ)
-_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*(\[\d+\])?$")
+# A name: identifiers, each maybe indexed (a register-file word, a
+# generate scope), joined by dots (an instance path).
+_PART = r"[A-Za-z_][A-Za-z0-9_$]*(\[\d+\])?"
+_NAME = re.compile(rf"^{_PART}(\.{_PART})*$")
+_WORD = re.compile(r"\[\d+\]$")
 
 
 class PlanRefused(ValueError):
@@ -60,10 +73,26 @@ class Target:
     element: str = "flop"     # flop, or memory_word (a register-file word)
     dead: Tuple[int, ...] = ()            # the bits dead by parameter
     live: Optional[Tuple[int, ...]] = None  # the bits the draw picks from; None: all
+    arch_reg: Optional[str] = None         # the ISA register it holds (x10), if any
 
     @property
     def base(self) -> str:
-        return self.name.split("[", 1)[0]
+        """The register file a word belongs to (`cpuregs` of `cpuregs[10]`),
+        else the name itself."""
+        return _WORD.sub("", self.name)
+
+
+def arch_of(arch: Any, archs: Collection[str]) -> str:
+    """The manifest's archs entry a campaign runs: its `arch` (the RTL
+    View's), else ARCH (riscv32) when the package has it, else the
+    package's only one."""
+    stated = str(arch or "").strip()
+    if stated:
+        return stated
+    archs = list(archs)
+    if ARCH in archs or len(archs) != 1:
+        return ARCH
+    return archs[0]
 
 
 def _given(value: Any) -> bool:
@@ -92,7 +121,7 @@ def check_config(config: Dict[str, Any]) -> None:
         if not _NAME.match(name):
             problems.append(
                 f"target_registers: {name!r} is not a state element name (reg_pc, cpuregs, "
-                f"cpuregs[10]).")
+                f"cpuregs[10], an instance path a.b.c, or an architectural register x10).")
     # The testbench has no console: a run's only output is its observables.
     # Without them every run that exits with 0 would compare equal to the
     # golden, and a wrong result would be counted masked.
@@ -132,9 +161,12 @@ def check_config(config: Dict[str, Any]) -> None:
     if cores > 1:
         problems.append(f"num_cores: {cores}; the RTL design has one core.")
     if _given(v.checkpoint) or _given(v.checkpoint_locations):
-        problems.append("checkpoint: every RTL run starts from reset; there are no checkpoints.")
+        problems.append("checkpoint: not on RTL; the RTL backend takes its own checkpoints of "
+                        "the golden (rtl_checkpoints).")
     if _given(v.sampling):
         problems.append("sampling: not on the RTL backend; its replay loop runs a fixed faultlist.")
+    if not (v.rtl_checkpoints is None or isinstance(v.rtl_checkpoints, bool)):
+        problems.append(f"rtl_checkpoints: {v.rtl_checkpoints!r} must be true or false.")
     if include_pruned(v.include_pruned_targets) is None:
         problems.append(
             f"include_pruned_targets: {v.include_pruned_targets!r} must be true, false or a "
@@ -159,7 +191,8 @@ def parse_targets(text: str) -> Tuple[List[Target], str]:
     from fim.core.artifacts.hashing import hex_bytes
     digest = hex_bytes(text.encode())
     raw = json.loads(text)
-    targets = [Target(str(t["name"]), int(t["width"]), str(t.get("kind", "flop")), _dead(t))
+    targets = [Target(str(t["name"]), int(t["width"]), str(t.get("kind", "flop")), _dead(t),
+                      arch_reg=str(t["arch_reg"]) if t.get("arch_reg") else None)
                for t in raw]
     if not targets or any(t.width < 1 for t in targets):
         raise PlanRefused("the package's target list is empty or names a target without width")
@@ -186,14 +219,21 @@ def _order(t: Target):
 
 def select(targets: Sequence[Target], wanted: Sequence[str]) -> List[Target]:
     """The targets a campaign names: each entry is a target's name, the
-    name of a register file for all its words, or `all` for every target."""
+    name of a register file for all its words, the architectural register
+    a target holds (arch_reg), or `all` for every target."""
     if not wanted or ALL in wanted:
         return list(targets)
     by_name = {t.name: t for t in targets}
+    by_reg = {t.arch_reg: t for t in targets if t.arch_reg}
     chosen: Dict[str, Target] = {}
     unknown = []
     for w in wanted:
-        hits = [by_name[w]] if w in by_name else [t for t in targets if t.base == w and "[" in t.name]
+        if w in by_name:
+            hits = [by_name[w]]
+        elif w in by_reg:
+            hits = [by_reg[w]]
+        else:
+            hits = [t for t in targets if t.base == w and t.base != t.name]
         if not hits:
             unknown.append(w)
         for t in hits:

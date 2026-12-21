@@ -35,6 +35,14 @@ fault after fault, one line of stdin per fault and one record per line,
 each from reset on a new model (Batch). The record is the one the
 one-attempt form prints for that fault. In the docker form the program
 reaches the container on stdin there too, before the fault lines.
+
+A package whose manifest says `checkpoints: true` (hfim-sim-rtl 0.4.0)
+records the golden's checkpoints (--checkpoints-out -: framed on stdout
+before the result line, split off by run()) and starts a fault run from the
+last one at or before its cycle (--checkpoints), stopping a bit flip early
+when its state is the golden's again (--early-stop). The checkpoint file
+reaches a container on stdin, after the program; a native testbench reads
+it where it is.
 """
 from __future__ import annotations
 
@@ -62,6 +70,8 @@ RUN_TOKEN = uuid.uuid4().hex[:12]
 # and --inject-index, as the Server names the Job), in its container names.
 JOB_ENV = "HFIM_JOB_ID"
 STATUSES = ("completed", "timeout", "crash")
+# The record's field on a run from the golden's checkpoints (PROTOCOL.md).
+CHECKPOINT_FIELD = "checkpoint"
 # HFIM's fault model names, as the testbench spells them.
 TB_MODELS = {"single_bit_flip": "bitflip", "bit_flip": "bitflip",
              "stuck_at_0": "stuck0", "stuck_at_1": "stuck1"}
@@ -95,6 +105,8 @@ class TestbenchRun:
     wall_seconds: float
     record: Dict = field(default_factory=dict)
     stderr: str = ""
+    # Where a run with --checkpoints started and whether it ended early.
+    checkpoint: Optional[Dict] = None
 
 
 def container_name() -> str:
@@ -106,25 +118,82 @@ def container_name() -> str:
 
 class Command(list):
     """A command line; in the docker form also its container's name and the
-    program file run() sends on its stdin."""
+    files run() sends on its stdin: `program` as it is (the one-attempt
+    form writes it to a file in the container), or `framed`, each as a line
+    with its size and then its bytes (--program -, --checkpoints -)."""
     program: Optional[str] = None
+    framed: Tuple[str, ...] = ()
     name: Optional[str] = None
+    # --checkpoints-out -: the testbench frames the checkpoint file on stdout.
+    checkpoints_out: bool = False
+
+
+def _stdin(cmd) -> bytes:
+    """The bytes a command's stdin gets before any fault line."""
+    try:
+        if getattr(cmd, "framed", ()):
+            data = b""
+            for path in cmd.framed:
+                blob = open(path, "rb").read()
+                data += f"{len(blob)}\n".encode() + blob
+            return data
+        program = getattr(cmd, "program", None)
+        return open(program, "rb").read() if program else b""
+    except OSError as e:
+        raise TestbenchError(f"cannot read {e.filename}: {e.strerror}") from None
+
+
+def split_checkpoints(out: bytes) -> Tuple[bytes, Optional[bytes]]:
+    """stdout without the checkpoint file --checkpoints-out - framed in it
+    (a line `hfim-checkpoints <size>`, the bytes, a newline), and the file;
+    None when there is none."""
+    mark = b"hfim-checkpoints "
+    if out.startswith(mark):
+        at = 0
+    else:
+        at = out.find(b"\n" + mark) + 1
+        if at == 0:
+            return out, None
+    eol = out.find(b"\n", at)
+    try:
+        size = int(out[at + len(mark):eol]) if eol > 0 else -1
+    except ValueError:
+        size = -1
+    start, stop = eol + 1, eol + 1 + size
+    if size < 0 or out[stop:stop + 1] != b"\n":
+        return out, None
+    return out[:at] + out[stop + 1:], out[start:stop]
 
 
 def argv(image: Optional[str], binary: str, program: str, *, max_cycles: int,
          init_addr: Optional[int] = None, observe: Sequence[Tuple[int, int]] = (),
          fault: Optional[Tuple[str, int, int, str]] = None,
-         name: Optional[str] = None, read_trace: bool = False) -> Command:
+         name: Optional[str] = None, read_trace: bool = False,
+         checkpoints_out: bool = False, checkpoints: Optional[str] = None,
+         early_stop: int = 0) -> Command:
     """The command line of one attempt; `fault` is (target, bit, cycle,
     testbench model). With an image (the docker form) the program reaches
     the container on its stdin, written to a file there before the
     testbench starts: no path of the client's filesystem is mounted, so a
     client that is itself in a container (sharing the Docker socket of the
     host) works the same. Without one (the native form) `binary` is the
-    testbench on this host and reads the program where it is."""
+    testbench on this host and reads the program where it is.
+
+    `checkpoints_out`: the golden records its checkpoints (run() writes
+    them where its `checkpoints_to` says). `checkpoints`: the golden's
+    checkpoint file this fault run starts from, with `early_stop` the
+    checkpoints it compares after the fault; in the docker form the program
+    and the file both come on stdin (--program - --checkpoints -)."""
     if image is None:
         cmd = Command([binary, "--program", os.path.abspath(program),
                        "--max-cycles", str(int(max_cycles))])
+        if checkpoints:
+            cmd += ["--checkpoints", os.path.abspath(checkpoints)]
+    elif checkpoints:
+        cmd = Command(_docker(image, name) + [binary, "--program", "-", "--checkpoints", "-",
+                                              "--max-cycles", str(int(max_cycles))])
+        cmd.framed = (os.path.abspath(program), os.path.abspath(checkpoints))
+        cmd.name = cmd[cmd.index("--name") + 1]
     else:
         cmd = Command(_docker(image, name) + ["sh", "-c", f'cat > {_IN} && exec "$0" "$@"', binary,
                                               "--program", _IN, "--max-cycles", str(int(max_cycles))])
@@ -136,22 +205,36 @@ def argv(image: Optional[str], binary: str, program: str, *, max_cycles: int,
     if read_trace:
         # The targets the run never reads, in the record's read_trace.
         cmd += ["--read-trace"]
+    if checkpoints and early_stop:
+        cmd += ["--early-stop", str(int(early_stop))]
+    if checkpoints_out:
+        cmd += ["--checkpoints-out", "-"]
+        cmd.checkpoints_out = True
     return cmd
 
 
 def batch_argv(image: Optional[str], binary: str, program: str, *, max_cycles: int,
                init_addr: Optional[int] = None, observe: Sequence[Tuple[int, int]] = (),
-               name: Optional[str] = None) -> Command:
+               name: Optional[str] = None, checkpoints: Optional[str] = None,
+               early_stop: int = 0) -> Command:
     """The command line of a batch (--batch): the faults come on stdin. In
     the docker form the program comes first on stdin too (--program -, its
-    size on a line and then its bytes), so nothing is mounted."""
+    size on a line and then its bytes), so nothing is mounted; and so does
+    the golden's checkpoint file after it (--checkpoints -)."""
     if image is None:
         cmd = Command([binary, "--batch", "--program", os.path.abspath(program)])
+        if checkpoints:
+            cmd += ["--checkpoints", os.path.abspath(checkpoints)]
     else:
         cmd = Command(_docker(image, name) + [binary, "--batch", "--program", "-"])
-        cmd.program = os.path.abspath(program)
+        cmd.framed = (os.path.abspath(program),)
+        if checkpoints:
+            cmd += ["--checkpoints", "-"]
+            cmd.framed += (os.path.abspath(checkpoints),)
         cmd.name = cmd[cmd.index("--name") + 1]
     cmd += ["--max-cycles", str(int(max_cycles))] + _options(init_addr, observe)
+    if checkpoints and early_stop:
+        cmd += ["--early-stop", str(int(early_stop))]
     return cmd
 
 
@@ -177,6 +260,13 @@ def batch_capable(manifest: Optional[Dict]) -> bool:
     """Whether the package's testbench takes --batch (its manifest's
     `batch: true`). A package without the key runs one process per fault."""
     return (manifest or {}).get("batch") is True
+
+
+def checkpoints_capable(manifest: Optional[Dict]) -> bool:
+    """Whether the package's testbench takes --checkpoints-out,
+    --checkpoints and --early-stop (its manifest's `checkpoints: true`). A
+    package without the key runs every fault from reset."""
+    return (manifest or {}).get("checkpoints") is True
 
 
 def parse(stdout: str) -> Dict:
@@ -208,21 +298,20 @@ def to_run(record: Dict, wall: float, stderr: str = "") -> TestbenchRun:
         exit_code=record.get("exit_code"), cycles=int(record["cycles"]),
         max_cycles=int(record["max_cycles"]), fim_init_cycle=record.get("fim_init_cycle"),
         mmio_result=int(mmio, 0) if mmio else None, observed=observed,
-        fault=record.get("fault"), wall_seconds=wall, record=record, stderr=stderr)
+        fault=record.get("fault"), wall_seconds=wall, record=record, stderr=stderr,
+        checkpoint=record.get(CHECKPOINT_FIELD))
 
 
-def run(cmd: List[str], timeout: float) -> TestbenchRun:
+def run(cmd: List[str], timeout: float, checkpoints_to: Optional[str] = None) -> TestbenchRun:
     """Run one attempt. A wall-clock timeout, a testbench that exits with an
     error or prints no record raises TestbenchError; the container (docker
-    form) or the process (native form) is removed in every case."""
+    form) or the process (native form) is removed in every case. A command
+    with --checkpoints-out - writes the checkpoint file the testbench framed
+    on stdout to `checkpoints_to`."""
     name = getattr(cmd, "name", None) or (cmd[cmd.index("--name") + 1] if "--name" in cmd
                                           else None)
     key = name or f"native_{next(_counter)}"
-    program = getattr(cmd, "program", None)
-    try:
-        data = open(program, "rb").read() if program else b""
-    except OSError as e:
-        raise TestbenchError(f"cannot read the program {program}: {e}") from None
+    data = _stdin(cmd)
     start = time.monotonic()
     try:
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -235,8 +324,12 @@ def run(cmd: List[str], timeout: float) -> TestbenchRun:
     with _lock:
         _live[key] = proc
     try:
-        out, err = proc.communicate(input=data, timeout=timeout)
-        out, err = out.decode(errors="replace"), err.decode(errors="replace")
+        raw, err = proc.communicate(input=data, timeout=timeout)
+        err = err.decode(errors="replace")
+        blob = None
+        if getattr(cmd, "checkpoints_out", False):
+            raw, blob = split_checkpoints(raw)
+        out = raw.decode(errors="replace")
     except subprocess.TimeoutExpired:
         _stop(proc, name)
         raise TestbenchError(f"wall-clock timeout after {timeout:.0f}s "
@@ -258,7 +351,15 @@ def run(cmd: List[str], timeout: float) -> TestbenchRun:
         tail = "; ".join(l.strip() for l in err.splitlines() if l.strip())[-400:]
         raise TestbenchError(f"the testbench {'container ' if name else ''}exited with "
                              f"{proc.returncode}: {tail}")
-    return to_run(parse(out), wall, err)
+    result = to_run(parse(out), wall, err)
+    if getattr(cmd, "checkpoints_out", False) and checkpoints_to:
+        if blob is None:
+            raise TestbenchError("the testbench was asked for its checkpoints and printed none")
+        tmp = f"{checkpoints_to}.{os.getpid()}.tmp"
+        with open(tmp, "wb") as fh:
+            fh.write(blob)
+        os.replace(tmp, checkpoints_to)
+    return result
 
 
 class Batch:
@@ -272,9 +373,11 @@ class Batch:
     The process is in _live while it runs, so kill_live() removes it."""
 
     def __init__(self, image: Optional[str], binary: str, program: str, *, max_cycles: int,
-                 init_addr: Optional[int] = None, observe: Sequence[Tuple[int, int]] = ()):
+                 init_addr: Optional[int] = None, observe: Sequence[Tuple[int, int]] = (),
+                 checkpoints: Optional[str] = None, early_stop: int = 0):
         self._argv = dict(image=image, binary=binary, program=program, max_cycles=max_cycles,
-                          init_addr=init_addr, observe=tuple(observe))
+                          init_addr=init_addr, observe=tuple(observe), checkpoints=checkpoints,
+                          early_stop=early_stop)
         self._proc: Optional[subprocess.Popen] = None
         self._name: Optional[str] = None
         self._key = ""
@@ -287,10 +390,7 @@ class Batch:
     def _start(self) -> None:
         cmd = batch_argv(**self._argv)
         name = cmd.name
-        try:
-            data = open(cmd.program, "rb").read() if cmd.program else b""
-        except OSError as e:
-            raise TestbenchError(f"cannot read the program {cmd.program}: {e}") from None
+        data = _stdin(cmd)
         with self._lock:
             if self._closed:
                 raise TestbenchError("the testbench batch was stopped")
@@ -311,8 +411,9 @@ class Batch:
         threading.Thread(target=_pump, args=(proc.stdout, self._lines.put), daemon=True).start()
         threading.Thread(target=_pump, args=(proc.stderr, self._err.append), daemon=True).start()
         if data:
-            # The program first (--program -): its size on a line, then its bytes.
-            self._write(f"{len(data)}\n".encode() + data)
+            # The program first (--program -): its size on a line, then its
+            # bytes; the checkpoint file after it the same way (--checkpoints -).
+            self._write(data)
 
     def _write(self, data: bytes) -> None:
         try:

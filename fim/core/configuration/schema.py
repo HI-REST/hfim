@@ -259,7 +259,7 @@ RESULTS_FIELDS = frozenset({"save_per_injection", "save_uart_output", "save_regi
 
 SETTINGS: Tuple[Setting, ...] = (
     # -- Program: a change rebuilds -----------------------------------------
-    _s("arch", P, "build campaign_view fault_plan", probe=("build", "riscv64", "aarch64", "aarch64")),
+    _s("arch", P, "build campaign_view fault_plan rtl_view", probe=("build", "riscv64", "aarch64", "aarch64")),
     # The register width GDB and the hardware session use. No
     # build takes it (build.sh compiles rv64 whatever it says), so it is
     # Execution Setup; unstated, the width comes from the ELF's arch.
@@ -457,6 +457,10 @@ SETTINGS: Tuple[Setting, ...] = (
     _s("num_workers", N, "campaign_view", type="int", batch_aliases=("workers",),
        sources=(Source.COMMAND_OPTION,) + CAMPAIGN_SOURCES, command_option="--workers"),
     _s("output_dir", N, "results_view", default="results"),
+    # RTL: start each fault from the golden's checkpoints and stop a bit flip
+    # whose state is the golden's again. It changes no record, only the time.
+    # No default: absent is on (rtl_view), and other backends never see it.
+    _s("rtl_checkpoints", N, "rtl_view", type="bool", backends=RTL),
     _s("precise_stop_margin", N, "clock"),
     # The escape hatch that lets precise_stop_margin act (base_campaign).
     _s("precise_stop_margin_i_know_it_is_broken", ES, "clock"),

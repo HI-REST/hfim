@@ -3,7 +3,9 @@
 # SPDX-License-Identifier: MIT
 # Rebuild sum_riscv32.elf and sum_dmr_riscv32.elf (checked in, so the tests
 # need no toolchain) from src/ and an hfim-sdk checkout (HFIM_SDK_SRC, else
-# the sibling of this repository), as hfim-sdk 1.6 builds --arch riscv32.
+# the sibling of this repository), as hfim-sdk 1.6 builds --arch riscv32;
+# and sum_riscv64.elf, the same sum for the openC906 design, as hfim-sdk
+# builds --arch riscv64, with the c906-baremetal-rtl template's startup.
 set -euo pipefail
 cd "$(dirname "$0")"
 sdk="${HFIM_SDK_SRC:-../../../../hfim-sdk}"
@@ -23,3 +25,12 @@ for b in sum sum_dmr; do
         -T "$OLDPWD/src/link.ld" start.o "$b.o" fim_instrumentation.o c_string.o \
         -o "$OLDPWD/${b}_riscv32.elf" -lgcc)
 done
+flags64=(-O1 -g -march=rv64imafdc -mabi=lp64d -mcmodel=medany -nostdlib -static -ffreestanding
+         -ffile-prefix-map="$PWD"=. -ffile-prefix-map="$sdk"=hfim-sdk -I"$sdk/include")
+riscv64-unknown-elf-gcc "${flags64[@]}" -c src/start_rv64.S -o "$obj/start.o"
+riscv64-unknown-elf-gcc "${flags64[@]}" -c src/sum.c -o "$obj/sum.o"
+riscv64-unknown-elf-gcc "${flags64[@]}" -c "$sdk/src/fim_instrumentation.c" -o "$obj/fim_instrumentation.o"
+riscv64-unknown-elf-gcc "${flags64[@]}" -c "$sdk/src/c_string.c" -o "$obj/c_string.o"
+(cd "$obj" && riscv64-unknown-elf-gcc "${flags64[@]}" -Wl,--no-warn-rwx-segments -Wl,--build-id=none \
+    -T "$OLDPWD/src/link_rv64.ld" start.o sum.o fim_instrumentation.o c_string.o \
+    -o "$OLDPWD/sum_riscv64.elf" -lgcc)

@@ -2,11 +2,11 @@
 
 On the RTL backend HFIM runs your program on the CPU design itself: the Verilog of the core, compiled to a cycle-accurate model by [Verilator](https://www.veripool.org/verilator/). A fault is one bit of one state element of the design (a flip-flop, or a word of the register file) at one clock cycle. As on every backend, each run applies one fault and HFIM compares the run with a fault-free golden run of the same program, so every fault gets its own verdict.
 
-The first design is [PicoRV32](https://github.com/YosysHQ/picorv32), a small RV32I core, in the simulator package `hfim-sim-rtl`. The package has two forms with the same testbench and the same target list: a Docker image with the verilated core and HFIM's testbench, and a native install that builds Verilator and the testbench on the host, without root. A Server account runs the native form.
+The simulator package `hfim-sim-rtl` has two designs: [PicoRV32](https://github.com/YosysHQ/picorv32), a small RV32I core, and from 0.4.0 [openC906](https://github.com/T-Head-Semi/openc906), T-Head's RV64GC C906 ([openC906](#openc906)). A campaign's `arch` picks the design: `riscv32` (also when the campaign states no `arch`) is PicoRV32, `riscv64` is openC906; its board must be the one the package names for that arch. The package has two forms with the same testbenches and the same target lists: a Docker image with the verilated core and HFIM's testbench, and a native install that builds Verilator and the testbench on the host, without root. A Server account runs the native form.
 
 ## How a fault is injected
 
-Each injection is one run of the testbench, `hfim-rtl-picorv32`, from reset. From hfim-sim-rtl 0.3.0 (its manifest says `batch: true`) HFIM keeps one testbench per worker for the whole campaign and sends it one fault after another on its standard input; for each fault the testbench builds the design's model anew, loads the ELF again and answers with the line a testbench of its own would print, so every row is the one a separate run gives. With 0.2.0 every injection is a testbench of its own. In the docker form a testbench runs in a container (`docker run --rm`, named `hfim_rtl_<run>_<n>`, where `<run>` is random per HFIM process and is also the container's `org.hfim.rtl.run` label; in a Server Job `hfim_rtl_<run>_<job>_<n>`, with the Job's id). The container runs the image by the id its tag had when the campaign started, recorded as `image_id` in the golden's `trace.json` and in `rtl_targets.json`, so a tag moved to another image during a campaign changes nothing that runs; a later setup of the same campaign that finds the tag moved refuses to go on. The ELF reaches the container on its standard input, so no file of the machine that runs HFIM is mounted, and a worker that itself runs in a container with the host's Docker socket works the same. In the native form it is a process of the native install that reads the ELF where it is. The testbench loads the ELF into the design's RAM, releases reset and clocks the core. Cycle 0 is the first rising edge with reset released.
+Each injection is one run of the testbench, `hfim-rtl-picorv32`, from reset, or from hfim-sim-rtl 0.4.0 from the golden's last checkpoint before the fault ([Checkpoints and early stop](#checkpoints-and-early-stop)). From hfim-sim-rtl 0.3.0 (its manifest says `batch: true`) HFIM keeps one testbench per worker for the whole campaign and sends it one fault after another on its standard input; for each fault the testbench builds the design's model anew, loads the ELF again and answers with the line a testbench of its own would print, so every row is the one a separate run gives. With 0.2.0 every injection is a testbench of its own. In the docker form a testbench runs in a container (`docker run --rm`, named `hfim_rtl_<run>_<n>`, where `<run>` is random per HFIM process and is also the container's `org.hfim.rtl.run` label; in a Server Job `hfim_rtl_<run>_<job>_<n>`, with the Job's id). The container runs the image by the id its tag had when the campaign started, recorded as `image_id` in the golden's `trace.json` and in `rtl_targets.json`, so a tag moved to another image during a campaign changes nothing that runs; a later setup of the same campaign that finds the tag moved refuses to go on. The ELF reaches the container on its standard input, so no file of the machine that runs HFIM is mounted, and a worker that itself runs in a container with the host's Docker socket works the same. In the native form it is a process of the native install that reads the ELF where it is. The testbench loads the ELF into the design's RAM, releases reset and clocks the core. Cycle 0 is the first rising edge with reset released.
 
 HFIM passes the fault as a target, a bit, a cycle and a model. Right after the rising edge of that cycle the testbench reads the target through VPI (Verilog Procedural Interface), writes it with the bit changed, and reads it back. When the program writes the exit device, the testbench reads the observable variables from RAM and prints one JSON line: how the run ended, the cycle, the bytes it read and the fault's value before and after the write.
 
@@ -24,7 +24,7 @@ hfim sim install rtl --path hfim-sim-rtl
 hfim sim list
 ```
 
-The install builds the image `hfim-sim-rtl:<version>` (about one minute) and registers the package. `rtl` is the short name of `hfim-sim-rtl`. With `HFIM_RUNTIME=native` the same command builds the native form instead: Verilator 5.030 from source, the release in the image, and the testbench with it, into `$HFIM_HOME/sim/hfim-sim-rtl/<version>` (about one minute on many cores). Both forms give the same rows. hfim 1.20.0 runs hfim-sim-rtl 0.3.0 with one testbench per worker and pruned targets, and still runs 0.2.0, one testbench per injection; hfim 1.19.3 runs 0.3.0 one testbench per injection, without pruning.
+The install builds the image `hfim-sim-rtl:<version>` (about one minute) and registers the package. `rtl` is the short name of `hfim-sim-rtl`. With `HFIM_RUNTIME=native` the same command builds the native form instead: Verilator 5.030 from source, the release in the image, and the testbench with it, into `$HFIM_HOME/sim/hfim-sim-rtl/<version>` (about one minute on many cores). Both forms give the same rows. hfim 1.21.0 runs hfim-sim-rtl 0.4.0 from the golden's checkpoints (below), and runs 0.3.0 and 0.2.0 as hfim 1.20.0 does. hfim 1.20.0 runs hfim-sim-rtl 0.3.0 with one testbench per worker and pruned targets, and still runs 0.2.0, one testbench per injection; hfim 1.19.3 runs 0.3.0 one testbench per injection, without pruning. hfim 1.20.0 and 1.19.3 run 0.4.0 as they run 0.3.0, every row from reset.
 
 ## A campaign
 
@@ -96,6 +96,36 @@ include_pruned_targets: [never_read]  # leave out only the dead ones
 
 Pruning changes what a campaign measures (the masked share drops), so an RTL campaign or golden of hfim 1.19.x is not reused (`RTL_MEASUREMENT_VERSION` 2).
 
+## Checkpoints and early stop
+
+From hfim 1.21.0 with hfim-sim-rtl 0.4.0 (its manifest says `checkpoints: true`), the golden run also takes checkpoints of its whole state: the design's (every variable of the verilated model, saved by Verilator's `--savable`) and the testbench's (the RAM, the cycle of the first fetch of `fim_init`, the MMIO result word). It keeps between 32 and 64 of them, evenly spaced (on `sum`, 54 at every 16th cycle), in `rtl_checkpoints.bin` beside the golden's `trace.json`, which names the file and its SHA-256 (`rtl.checkpoints`). The file is part of the Golden: it is published, snapshotted and reused with it, so a Server's Injection Job finds it where it finds `trace.json`, with no new mount; in the docker form it reaches the container on its standard input, after the ELF.
+
+With `rtl_checkpoints: true` (the default) every row starts from the last checkpoint at or before its cycle instead of from reset: until then a faulty run is the golden. A bit flip then compares its state with the golden's at each of the next 16 checkpoints; at the first one where the whole state is equal (byte for byte, and the hash), the rest of the run would be the golden's, so the testbench stops there and reports the golden's end: the outcome, exit code, cycles and observables of the golden, and this fault's values before and after. That is the record the run to the end gives, column for column. A fault still different after 16 checkpoints runs to the end (latent), and so does every stuck-at fault (it keeps forcing its bit). Each row's evidence says where it started and whether it stopped early (`rtl_evidence/*.json`, `observed.checkpoint`).
+
+`rtl_checkpoints: false` runs every row from reset to the end, as hfim 1.20.0. The rows are the same either way, so the key changes no Record and no measured value (`RTL_MEASUREMENT_VERSION` stays 2). A golden without checkpoints (an older package, or one measured by hfim 1.20.0), or a checkpoint file that is not the one its `trace.json` names or was taken on another testbench build, is not used: the rows run from reset and the log says why.
+
+On `sum` (seed 42, default draw, native form, one worker, the lab loaded) 1000 rows give the same 1000 records with and without checkpoints; 414 stop early. The campaign takes 9.4 and 11.5 s with checkpoints against 10.7 and 11.8 s without, and the testbench's own time (`execution_time`, summed) is 1.3 to 1.4 s against 1.5 to 1.9 s; in the docker form 11.6 s against 11.4 s. `sum` ends after 851 cycles, and a run of the testbench costs about 0.3 ms to build its model and 0.1 ms to clock it, so a short program gains little: the gain grows with the program's length and the design's size. Many masked faults do not stop early: a flipped register-file word that the program never writes again stays different to the end.
+
+## openC906
+
+From hfim 1.21.0 with hfim-sim-rtl 0.4.0, `arch: riscv64` runs openC906 at commit b0c06eb in its default configuration (RV64GC with the FPU, 32 KiB I-cache and D-cache, Sv39 MMU, PMP), testbench `hfim-rtl-c906`, board `hfim-rtl-c906`. The template [hfim-template-c906-baremetal-rtl](https://github.com/HI-REST/hfim-template-c906-baremetal-rtl) has the board, the startup and `mmult`:
+
+```sh
+cd hfim-template-c906-baremetal-rtl
+hfim run campaigns/mmult/register.yaml    # 200 flips over every flip-flop
+hfim run campaigns/mmult/gpr.yaml         # 100 flips in x1..x31
+```
+
+- The board has the memory map of QEMU virt (64 MiB of RAM at `0x80000000`, the exit device at `0x100000`, a UART at `0x10000000`), so the ELF of the nezha-c906-qemu template runs unchanged and a fault list can be replayed on QEMU's `c906fdv`. The template's startup turns the I-cache on; the D-cache stays off.
+- The targets are the 4,317 flip-flops of the core (30,128 bits), named by their instance path below the wrapper. `target_registers` also takes the integer registers by their ISA name, `x1` to `x31`: the package tags each one's flip-flops (`"arch_reg"` in `targets.json`). 317 targets (2,127 bits: the debug module, the vector unit's fields, the PLIC's bus) are dead by parameter, from Yosys, and pruned by default. The cache, BHT and JTLB arrays are no targets (a package built with `HFIM_RTL_C906_MEMORIES=1` adds them, one target per word).
+- A run ends as `crash` at the first exception the core takes; the message names the cause (`trap: load access fault (mcause 5), first bus error at 0x1f0`). An address outside the map is answered with a bus error, which the core turns into an access fault. This is a policy, not what the program would do next: the template's program has no trap handler (`mtvec` is 0). On QEMU (the nezha-c906-qemu template, the same program) an unhandled trap jumps to `mtvec` and loops until the campaign's timeout, so the same fault is `crash` here and `timeout` there; a comparison of the two backends counts them as one class only where QEMU is seen to take the exception.
+- Nothing is pruned as never read: the testbench's read trace judges no element of this design.
+- `timeout: auto` is 1.5x the golden's wall time with a 30 s floor; a hang runs to the cycle budget (10x the golden's cycles), which on `mmult` takes about 80 s, so the template states `timeout: 600`.
+
+On `mmult` (108,325 cycles, 59,199 instructions), 200 flips over every flip-flop (seed 42) give 198 masked and 2 timeouts: most of the core's flip-flops are in units `mmult` does not use (the vector unit, the debug trigger unit, the MMU with translation off). 200 flips in x1..x31 (`gpr.yaml`, seed 7) give 160 masked, 14 SDC, 3 crashes and 23 timeouts.
+
+On openC906 most masked faults never return to the golden's state: of 146 masked rows of the 200 that did not stop early, 133 differed at every later checkpoint in the flipped flip-flop alone (a vector-unit or debug-trigger register, a CSR, an FP or integer register the program never writes again). hfim-sim-rtl 0.4.0 also stops a bit flip whose state differs only in integer or floating-point registers the golden never reads again (their index on no read port of the register file until its end; such a register reaches nothing else, [PROTOCOL.md](https://github.com/HI-REST/hfim-sim-rtl/blob/main/PROTOCOL.md#openc906)); any other difference runs to the end. On `mmult`, 1000 flips over every flip-flop (seed 42, four workers, native form) give the same 1000 rows with and without checkpoints (every column but the timestamp and the wall time), 286 stop early (43 by unread registers); the testbench's time is 3,427 s against 14,988 s (4.4x) and the campaign 1,380 s against 4,597 s (3.3x). On `gpr.yaml` (200 flips in x1..x31) 149 rows stop early (112 by unread registers), the same 200 rows, 1,512 s of testbench time against 2,679 s and 814 s against 1,000 s of campaign: its 23 timeouts run to the cycle budget either way and take 90% of the time.
+
 ## Fault models
 
 | Model | Keys | What happens |
@@ -115,10 +145,11 @@ The instant is a clock cycle counted from the release of reset. HFIM's instructi
 
 | Key | Values | Default |
 |---|---|---|
-| `simulator` | `hfim-sim-rtl@0.3.0`, or the short `rtl@0.3.0` | required |
+| `simulator` | `hfim-sim-rtl@0.4.0`, or the short `rtl@0.4.0` | required |
+| `arch` | `riscv32` (PicoRV32), `riscv64` (openC906, hfim-sim-rtl 0.4.0) | `riscv32` |
 | `simulator_backend` | `rtl` | `qemu` |
 | `target_types` | `[register]` | required |
-| `target_registers` | `all`, register files, state elements | required |
+| `target_registers` | `all`, register files, state elements, `x1` to `x31` (openC906) | required |
 | `fault_model` | `single_bit_flip`, `stuck_at_0`, `stuck_at_1` | required |
 | `fault_persistence` | `transient` (bit flip), `permanent` (stuck-at) | `transient` |
 | `hang_icount_factor` | number above 1.0, a multiple of the golden's cycles | `10` |
@@ -126,8 +157,9 @@ The instant is a clock cycle counted from the release of reset. HFIM's instructi
 | `num_workers` | 1 or more | 1 |
 | `max_instructions` | the golden's cycle limit | 50000000 |
 | `include_pruned_targets` | `true`, `false`, or a list of `dead_by_parameter`, `never_read` | `false` |
+| `rtl_checkpoints` | `true`, `false`: start each row from the golden's checkpoints and stop a bit flip early | `true` |
 
-`num_workers` above 1 runs that many testbenches at a time, a few rows ahead of the one the campaign records; there are never more testbench processes (or containers) than workers, nor more than `HFIM_RTL_MAX_TESTBENCHES` when the machine sets it. Each run starts from reset, so the rows are the same as on one worker, and an interrupted campaign keeps every row it recorded and leaves no testbench behind. A row whose testbench passes the campaign's `timeout` (wall clock) or dies is an `infrastructure_failure`; its testbench is removed and a new one runs the rows after it. A row can therefore run before its `injection_start` hook: a hook that must run before its injection needs `num_workers: 1`. All keys: [Configuration keys](../reference/configuration-keys.md).
+`num_workers` above 1 runs that many testbenches at a time, a few rows ahead of the one the campaign records; there are never more testbench processes (or containers) than workers, nor more than `HFIM_RTL_MAX_TESTBENCHES` when the machine sets it. Each run starts from reset or from the golden's checkpoints, so the rows are the same as on one worker, and an interrupted campaign keeps every row it recorded and leaves no testbench behind. A row whose testbench passes the campaign's `timeout` (wall clock) or dies is an `infrastructure_failure`; its testbench is removed and a new one runs the rows after it. A row can therefore run before its `injection_start` hook: a hook that must run before its injection needs `num_workers: 1`. All keys: [Configuration keys](../reference/configuration-keys.md).
 
 ## Results
 
@@ -166,15 +198,15 @@ With hfim-sim-rtl 0.3.0, `sum` with 200 injections on one worker takes about 3 s
 
 ## On a Server
 
-A Server runs an RTL campaign as it runs a QEMU one: one Injection Job per row, each `run_campaign --inject-index I`, which regenerates the campaign's fault list and runs row I from reset. Every row is the one the whole campaign records at that index. A Server Job runs one testbench whatever the campaign's `num_workers` says (also in any process with `FIM_WORKER_INDEX` set); the Server's Worker Fleet and Concurrency Cap set how many run at a time. A Server account sets `HFIM_RUNTIME=native`, so the Server needs the native form of the package: `hfim-sim-rtl` in the `simulators:` of its Server Plan, which `hfim server install` and `hfim server update` build into `/opt/hfim/sim` ([Server administration](../developers/server-administration.md#simulators)). A campaign that sets `runtime: docker` is refused before anything is sent. A release with no native form (0.1.0) runs in docker there, when the worker accounts can reach Docker.
+A Server runs an RTL campaign as it runs a QEMU one: one Injection Job per row, each `run_campaign --inject-index I`, which regenerates the campaign's fault list and runs row I from reset, or from the golden's checkpoints (the prepare step's golden left them beside its `trace.json`). Every row is the one the whole campaign records at that index. A Server Job runs one testbench whatever the campaign's `num_workers` says (also in any process with `FIM_WORKER_INDEX` set); the Server's Worker Fleet and Concurrency Cap set how many run at a time. A Server account sets `HFIM_RUNTIME=native`, so the Server needs the native form of the package: `hfim-sim-rtl` in the `simulators:` of its Server Plan, which `hfim server install` and `hfim server update` build into `/opt/hfim/sim` ([Server administration](../developers/server-administration.md#simulators)). A campaign that sets `runtime: docker` is refused before anything is sent. A release with no native form (0.1.0) runs in docker there, when the worker accounts can reach Docker.
 
 ## Limitations
 
-- **One design.** PicoRV32 with its default parameters (RV32I, no compressed ISA, no multiply or divide, no interrupts). Flip-flops of features those parameters turn off stay targets, pruned from the draw by default.
+- **Two designs, one per arch.** PicoRV32 with its default parameters (RV32I, no compressed ISA, no multiply or divide, no interrupts), and openC906 in its default configuration, flip-flops only (no cache arrays). Flip-flops of features the parameters or the board's ties turn off stay targets, pruned from the draw by default.
 - **Pruning is coarse in time.** A target the golden reads only before the window, or a word last read long before the fault, is still drawn; its faults count as masked.
 - **State elements only.** No transient faults on combinational nets, no memory faults outside the core, no caches.
 - **One bit per fault.**
 - **No console.** The program's output is its observables; the testbench has no UART.
-- **Every injection runs from reset.** No checkpoints.
+- **Checkpoints are of the golden only.** A fault run starts from the golden's state and compares with it; a fault whose state never returns to the golden's (a flipped register-file word the program never writes again, a stuck-at) runs to the end.
 
 See also: [OVP backend](ovp.md) · [QEMU backend](qemu.md) · [Use another simulator](../manual/another-simulator.md)
