@@ -187,6 +187,10 @@ def test_controller_classes(installed, tmp_path, reg, bit, want):
     report = run.stats["injection_report"]
     assert report["cycle"] == 1300 and 0 <= report["instret"] < 72
     assert run.output == "" and res.output == ""
+    # hfim-sim-rtl 0.5.0: a run that did not end as the golden did is not
+    # in the golden's state at its end; 0.4.x does not say.
+    if want != Outcome.MASKED and "state_equal_at_end" in report:
+        assert report["state_equal_at_end"] is False
     c.cleanup()
 
 

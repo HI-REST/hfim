@@ -788,10 +788,11 @@ class RTLSimulatorController(SimulatorController):
             init = result.record.get("fim_init_instret")
             if isinstance(f.get("instret"), int) and isinstance(init, int) and init >= 0:
                 report["instret"] = f["instret"] - init
-        # hfim-sim-rtl 0.5.0: the model's state at the end of the run equals
-        # the golden's at its end (true on an early stop). Absent: unknown.
-        if isinstance(result.record.get("state_equal_at_end"), bool):
-            report["state_equal_at_end"] = result.record["state_equal_at_end"]
+        # hfim-sim-rtl 0.5.0 (fault.state_equal_at_end): the run ended as the
+        # golden did and the model's whole state then is the golden's (true
+        # on an early stop). Absent: unknown.
+        if isinstance(f.get("state_equal_at_end"), bool):
+            report["state_equal_at_end"] = f["state_equal_at_end"]
         return {"injection_report": report,
                 "rtl": {"status": result.status, "cycles": result.cycles,
                         "crash_reason": result.crash_reason, "exit_code": result.exit_code,
