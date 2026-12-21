@@ -104,6 +104,7 @@ nav:
       - Fault targets:
           - manual/fault-targets/README.md
           - Registers: manual/fault-targets/registers.md
+          - Flip-flops: manual/fault-targets/flops.md
           - Control and status registers: manual/fault-targets/csr.md
           - Memory: manual/fault-targets/memory.md
           - Cache data: manual/fault-targets/cache-data.md

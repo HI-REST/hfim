@@ -31,10 +31,12 @@ Backends column: **all** = QEMU, gem5 and hardware; **QEMU**, **gem5** = that ba
 | Key | Type / values | Default | Backends | Meaning | Manual |
 |---|---|---|---|---|---|
 | `fault` | `register`, `memory` | required | all | target family | [Fault targets](../manual/fault-targets/README.md) |
+| `fault` | `flop` | | RTL | a state element of the RTL design (flip-flop or register-file word); refused on every other backend | [Flip-flops](../manual/fault-targets/flops.md) |
 | `fault` | `cache_l1d`, `cache_l1i`, `cache_l2`, `cache_tag`, `cache_tag_parity`, `ecc_parity_l1d`, `ecc_parity_l1i`, `ecc_parity_l2`, `dram`, `nvm_tags`, `branch_pred`, `tlb`, `phys_reg`, `rename_map`, `rob`, `lsq`, `coherence`, `ruby_directory`, `ruby_mshr`, `ruby_tbe`, `ruby_message_buffer` | | gem5 | target family | [gem5 backend](../backends/gem5.md#fault-targets) |
 | `target_types` | list with one `fault` value | required | all | list form of `fault`; `fault` wins if both are set | [Required keys](../manual/campaign-configuration.md#required-keys) |
 | `fault_target` | a `fault` value | | all | internal name of `fault`; setting both to different values is rejected | |
-| `target_registers` | list of ABI or `xN` names; on RTL, state elements of the design or `all` | required for `register` without `auto_registers` | all | register pool | [Registers](../manual/fault-targets/registers.md) |
+| `target_registers` | list of ABI or `xN` names; on RTL `x1` to `x31` (or ABI names) only | required for `register` without `auto_registers` | all | register pool | [Registers](../manual/fault-targets/registers.md) |
+| `target_elements` | list of `all`, state element names, register files, path globs (`*`, `?`) | required for `flop` | rtl | the state elements a `flop` campaign draws from | [Flip-flops](../manual/fault-targets/flops.md) |
 | `include_pruned_targets` | `true`, `false`, or a list of `dead_by_parameter`, `never_read` | `false` | rtl | draw the targets whose faults are masked by construction: dead with the build's parameters, or never read by the golden | [RTL backend](../backends/rtl.md#pruned-targets) |
 | `auto_registers` | boolean | `false` | QEMU, gem5 | pool = registers the ELF uses (objdump); a `target_registers` list is added to it | [Registers](../manual/fault-targets/registers.md) |
 | `include_int` | boolean | `true` | QEMU, gem5 | with `auto_registers`: include integer registers | [Registers](../manual/fault-targets/registers.md) |
@@ -46,6 +48,7 @@ Backends column: **all** = QEMU, gem5 and hardware; **QEMU**, **gem5** = that ba
 | `memory_start` | address or section name | required for `memory` without `target_symbol` / `section` | all | start of the memory window | [Memory, address range](../manual/fault-targets/memory.md#address-range) |
 | `memory_end` | address or section name | required with `memory_start` | all | end of the memory window; a section name means its end | [Memory, address range](../manual/fault-targets/memory.md#address-range) |
 | `memory_access_size` | `1`, `2`, `4`, `8` | `1` | all | bytes one memory fault writes; the address is aligned to it | [Memory](../manual/fault-targets/memory.md#how-hfim-applies-the-fault) |
+| `prune_unread_memory` | boolean | `false` | rtl | leave out of a `memory` draw the accesses the golden never reads (masked by construction) | [Memory, on RTL](../manual/fault-targets/memory.md#on-rtl) |
 | `memory_random_fallback` | boolean | `false` | gem5 | draw a random word of the whole DRAM instead of a window | [Memory, random DRAM word](../manual/fault-targets/memory.md#random-dram-word) |
 
 ## Fault model
