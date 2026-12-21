@@ -115,12 +115,14 @@ def test_checkpoints_give_the_record_from_reset(form, tmp_path):
         rec = dict(ck.record)
         assert rec.pop("checkpoint")["restored"] is not None
         assert json.dumps(rec) == json.dumps(from_reset), fault
-        cuts[fault] = ck.checkpoint["cut"]
+        cuts[fault] = ck.checkpoint
     # a3 flipped before `li a3, 0` overwrites it: the golden's state again,
-    # cut at the next checkpoint. x27 is never written: masked, but it
-    # differs to the end, and so runs to the end.
-    assert cuts[(X13, 4, 1150, "bitflip")] is not None
-    assert cuts[(GPR.format(27), 9, 1200, "bitflip")] is None
+    # cut at the next checkpoint. x27 is never written, so its state differs
+    # to the end; but the golden never reads it again (hfim-sim-rtl 0.5.0,
+    # the unread-register cut), so it is cut there too, naming x27.
+    assert cuts[(X13, 4, 1150, "bitflip")]["cut"] is not None
+    x27 = cuts[(GPR.format(27), 9, 1200, "bitflip")]
+    assert x27["cut"] is not None and x27.get("unread") == ["x27"]
 
 
 def test_targets_name_the_gprs_and_the_dead():
