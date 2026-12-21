@@ -459,7 +459,8 @@ SETTINGS: Tuple[Setting, ...] = (
     _s("output_dir", N, "results_view", default="results"),
     # RTL: start each fault from the golden's checkpoints and stop a bit flip
     # whose state is the golden's again. It changes no record, only the time.
-    _s("rtl_checkpoints", N, "rtl_view", type="bool", default=True, backends=RTL),
+    # No default: absent is on (rtl_view), and other backends never see it.
+    _s("rtl_checkpoints", N, "rtl_view", type="bool", backends=RTL),
     _s("precise_stop_margin", N, "clock"),
     # The escape hatch that lets precise_stop_margin act (base_campaign).
     _s("precise_stop_margin_i_know_it_is_broken", ES, "clock"),

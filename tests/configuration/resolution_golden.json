@@ -46,7 +46,6 @@
    "save_register_dump": true,
    "save_uart_output": true
   },
-  "rtl_checkpoints": true,
   "sampling_with_replacement": true,
   "seed": 42,
   "state_capture_function": null,
@@ -108,7 +107,6 @@
    "save_register_dump": true,
    "save_uart_output": true
   },
-  "rtl_checkpoints": true,
   "sampling_with_replacement": true,
   "seed": 42,
   "state_capture_function": null,
@@ -177,7 +175,6 @@
    "save_register_dump": false,
    "save_uart_output": true
   },
-  "rtl_checkpoints": true,
   "sampling_with_replacement": true,
   "seed": 7,
   "simulator_backend": "gem5",
@@ -236,7 +233,6 @@
    "save_register_dump": true,
    "save_uart_output": true
   },
-  "rtl_checkpoints": true,
   "sampling_with_replacement": true,
   "seed": 42,
   "state_capture_function": null,
@@ -296,7 +292,6 @@
    "save_register_dump": false,
    "save_uart_output": true
   },
-  "rtl_checkpoints": true,
   "sampling_with_replacement": true,
   "seed": 42,
   "target_types": [
@@ -338,7 +333,6 @@
    "save_register_dump": false,
    "save_uart_output": true
   },
-  "rtl_checkpoints": true,
   "sampling_with_replacement": true,
   "seed": 42,
   "target_types": [
@@ -400,7 +394,6 @@
    "save_register_dump": true,
    "save_uart_output": true
   },
-  "rtl_checkpoints": true,
   "sampling_with_replacement": true,
   "seed": 42,
   "state_capture_function": null,
@@ -489,7 +482,6 @@
    "save_register_dump": false,
    "save_uart_output": true
   },
-  "rtl_checkpoints": true,
   "sampling_with_replacement": true,
   "seed": 1,
   "serial_feeder_cmd": "python3 {benchmark_dir}/feeder.py --pty {pty}",
@@ -564,7 +556,6 @@
    "save_register_dump": false,
    "save_uart_output": true
   },
-  "rtl_checkpoints": true,
   "sampling_with_replacement": true,
   "seed": 3,
   "serial_feeder_cmd": "python3 {benchmark_dir}/feeder.py --pty {pty}",
@@ -633,7 +624,6 @@
    "save_register_dump": false,
    "save_uart_output": true
   },
-  "rtl_checkpoints": true,
   "sampling_with_replacement": true,
   "section": ".bss",
   "seed": 7,
@@ -703,7 +693,6 @@
    "save_register_dump": false,
    "save_uart_output": true
   },
-  "rtl_checkpoints": true,
   "sampling_with_replacement": true,
   "seed": 7,
   "serial_feeder_cmd": "python3 {benchmark_dir}/feeder.py --pty {pty}",
@@ -776,7 +765,6 @@
    "save_register_dump": false,
    "save_uart_output": true
   },
-  "rtl_checkpoints": true,
   "sampling_with_replacement": true,
   "seed": 7,
   "serial_feeder_cmd": "python3 {benchmark_dir}/feeder.py --pty {pty}",
