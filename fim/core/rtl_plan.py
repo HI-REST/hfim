@@ -132,9 +132,12 @@ def check_config(config: Dict[str, Any]) -> None:
     if cores > 1:
         problems.append(f"num_cores: {cores}; the RTL design has one core.")
     if _given(v.checkpoint) or _given(v.checkpoint_locations):
-        problems.append("checkpoint: every RTL run starts from reset; there are no checkpoints.")
+        problems.append("checkpoint: not on RTL; the RTL backend takes its own checkpoints of "
+                        "the golden (rtl_checkpoints).")
     if _given(v.sampling):
         problems.append("sampling: not on the RTL backend; its replay loop runs a fixed faultlist.")
+    if not (v.rtl_checkpoints is None or isinstance(v.rtl_checkpoints, bool)):
+        problems.append(f"rtl_checkpoints: {v.rtl_checkpoints!r} must be true or false.")
     if include_pruned(v.include_pruned_targets) is None:
         problems.append(
             f"include_pruned_targets: {v.include_pruned_targets!r} must be true, false or a "

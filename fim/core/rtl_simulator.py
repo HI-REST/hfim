@@ -13,6 +13,13 @@ A package whose manifest says `batch: true` keeps one testbench per worker
 instead (one process, or one container) and sends it row after row; each
 row still runs from reset, on a new model, and gets the record a process
 of its own prints.
+A package whose manifest says `checkpoints: true` takes checkpoints of the
+golden (CHECKPOINTS_FILE in the golden's directory, beside trace.json, so
+it travels with the Golden wherever the Golden goes). With rtl_checkpoints
+(the default) a row starts from the last one at or before its cycle, and a
+bit flip whose whole state is the golden's again at one of the next
+EARLY_STOP checkpoints ends there with the golden's end: the record a run
+from reset to the end gives.
 The fault is a bit of a state element of the design at a clock cycle; the
 testbench writes it and reports the value before and after, which this
 controller checks against fim/core/fault_models.apply_fault_mask. The
@@ -49,6 +56,11 @@ EVIDENCE_DIR = "rtl_evidence"
 INFRA = "infrastructure failure: "
 # The golden's own cycle cap when the campaign states no max_instructions.
 GOLDEN_MAX_CYCLES = 50_000_000
+# The golden's checkpoints (hfim-sim-rtl 0.4.0, PROTOCOL.md), in its directory.
+CHECKPOINTS_FILE = "rtl_checkpoints.bin"
+# The checkpoints after a bit flip at which its state is compared with the
+# golden's; past them a fault that still differs runs to the end (latent).
+EARLY_STOP = 16
 # num_workers > 1: rows submitted ahead of the one the campaign waits for,
 # as a multiple of num_workers.
 LOOKAHEAD = 2
@@ -117,6 +129,10 @@ class RTLSimulatorController(SimulatorController):
         # true), and what the golden reported (trace.json rtl.read_trace).
         self._read_trace = False
         self._golden_reads: Optional[Dict[str, Any]] = None
+        # The package's testbench takes checkpoints (manifest checkpoints:
+        # true); the golden's checkpoint file the rows start from, if any.
+        self._checkpoints = False
+        self._ck_path: Optional[str] = None
         self._workers = 1
         self._faults: List[Any] = []
         self._position: Dict[int, int] = {}
@@ -169,6 +185,8 @@ class RTLSimulatorController(SimulatorController):
         self._sim = sim
         self._batch = rtl_protocol.batch_capable(sim.raw)
         self._read_trace = (sim.raw or {}).get("read_trace") is True
+        self._checkpoints = rtl_protocol.checkpoints_capable(sim.raw)
+        self._ck_path = None
         self._check_board(sim)
         arch = sim.archs.get(rtl_plan.ARCH) or {}
         try:
@@ -360,10 +378,13 @@ class RTLSimulatorController(SimulatorController):
 
     # -- runs --------------------------------------------------------------
 
-    def _argv(self, max_cycles: int, fault=None, read_trace: bool = False) -> List[str]:
+    def _argv(self, max_cycles: int, fault=None, read_trace: bool = False,
+              checkpoints_out: bool = False) -> List[str]:
         return rtl_protocol.argv(self._image, self._binary, self._elf, max_cycles=max_cycles,
                                  init_addr=self._init_addr, observe=self._observe, fault=fault,
-                                 read_trace=read_trace)
+                                 read_trace=read_trace, checkpoints_out=checkpoints_out,
+                                 checkpoints=self._ck_path if fault is not None else None,
+                                 early_stop=EARLY_STOP)
 
     def _capture_state(self, observed: Dict[int, bytes]):
         outputs = self._view.observable_outputs
@@ -388,8 +409,17 @@ class RTLSimulatorController(SimulatorController):
         if benchmark_elf != self._elf:
             self._bind_elf(benchmark_elf)
         cap = int(self._view.max_instructions or GOLDEN_MAX_CYCLES)
+        # The checkpoints go beside trace.json: in the golden's directory,
+        # which run_golden makes the output directory, whatever the
+        # campaign's rtl_checkpoints says, since one Golden serves both.
+        ck_file = (os.path.join(self._output_dir, CHECKPOINTS_FILE)
+                   if self._checkpoints else None)
+        if ck_file:
+            Path(ck_file).parent.mkdir(parents=True, exist_ok=True)
         try:
-            run = rtl_protocol.run(self._argv(cap, read_trace=self._read_trace), float(timeout))
+            run = rtl_protocol.run(self._argv(cap, read_trace=self._read_trace,
+                                              checkpoints_out=bool(ck_file)),
+                                   float(timeout), checkpoints_to=ck_file)
         except rtl_protocol.TestbenchError as e:
             raise RTLSetupError(f"RTL golden: {e}") from None
         if run.status != "completed":
@@ -421,15 +451,60 @@ class RTLSimulatorController(SimulatorController):
                                  "fim_init_icount the cycle of the first fetch of fim_init",
             # The targets the golden never reads (a fault there is masked):
             # the draw leaves them out (RTL_MEASUREMENT_VERSION 2).
-            "rtl": dict(self.identity, read_trace=reads),
+            "rtl": dict(self.identity, read_trace=reads, checkpoints=self._checkpoint_record(ck_file)),
         }
         return GoldenResult(output="", total_instructions=run.cycles,
                             fim_init_icount=run.fim_init_cycle, checkpoint_dir="", trace=trace,
                             observable_state=state.to_dict() if state is not None else None,
                             fim_exit_icount=run.cycles, execution_time=run.wall_seconds)
 
+    @staticmethod
+    def _checkpoint_record(path: Optional[str]) -> Optional[Dict[str, Any]]:
+        """trace.json's rtl.checkpoints: the file beside it and its sha256,
+        or None (the package takes no checkpoints)."""
+        if not path:
+            return None
+        from fim.core.artifacts.hashing import hex_file
+        return {"file": CHECKPOINTS_FILE, "sha256": hex_file(path),
+                "bytes": os.path.getsize(path)}
+
     def restore_checkpoint(self, checkpoint_name: str) -> None:
-        raise RTLSetupError("the RTL backend replays from reset and has no checkpoints")
+        raise RTLSetupError("the RTL backend restores its own checkpoints (rtl_checkpoints)")
+
+    def set_golden_dir(self, golden_dir: Optional[str]) -> None:
+        """The Golden the rows run against (base_campaign, before the first
+        row): its checkpoint file, when the campaign wants it
+        (rtl_checkpoints), the package takes checkpoints, and the file is
+        the one its trace.json names, taken on this testbench. Else every
+        row runs from reset, as before."""
+        self._ck_path = None
+        if self._view.rtl_checkpoints is False or not self._checkpoints or not golden_dir:
+            return
+        why = None
+        try:
+            trace = json.loads((Path(golden_dir) / "trace.json").read_text())
+        except (OSError, ValueError):
+            trace = {}
+        rtl = trace.get("rtl") if isinstance(trace, dict) else None
+        record = (rtl or {}).get("checkpoints") if isinstance(rtl, dict) else None
+        path = os.path.join(str(golden_dir), CHECKPOINTS_FILE)
+        build = "image_id" if self._image else "binary_sha256"
+        if not isinstance(record, dict):
+            why = "its golden has none (measured by an older core or package)"
+        elif (rtl or {}).get(build) != self.identity.get(build):
+            why = f"they were taken on another testbench ({build} {(rtl or {}).get(build)})"
+        elif not os.path.isfile(path):
+            why = f"{path} is missing"
+        else:
+            from fim.core.artifacts.hashing import hex_file
+            if hex_file(path) != record.get("sha256"):
+                why = f"{path} is not the file the golden's trace.json names"
+        if why:
+            logger.info("RTL: every row runs from reset: no checkpoints, %s", why)
+            return
+        self._ck_path = path
+        logger.info("RTL: rows start from the golden's checkpoints (%s), early stop after %d",
+                    path, EARLY_STOP)
 
     # -- the fault list ----------------------------------------------------
 
@@ -544,14 +619,15 @@ class RTLSimulatorController(SimulatorController):
         run with, so at most num_workers testbench processes (or containers)
         exist at a time."""
         key = (self._image, self._binary, self._elf, self._budget, self._init_addr,
-               tuple(self._observe))
+               tuple(self._observe), self._ck_path)
         with self._batch_lock:
             if self._batch_key != key:
                 self._close_batches()
                 self._batches = [
                     rtl_protocol.Batch(self._image, self._binary, self._elf,
                                        max_cycles=self._budget, init_addr=self._init_addr,
-                                       observe=self._observe)
+                                       observe=self._observe, checkpoints=self._ck_path,
+                                       early_stop=EARLY_STOP)
                     for _ in range(self._workers)]
                 self._free = queue.Queue()
                 for b in self._batches:
@@ -670,7 +746,10 @@ class RTLSimulatorController(SimulatorController):
                 "rtl": {"status": result.status, "cycles": result.cycles,
                         "crash_reason": result.crash_reason, "exit_code": result.exit_code,
                         "testbench_seconds": round(result.wall_seconds, 4),
-                        "reapplied": f.get("reapplied")}}
+                        "reapplied": f.get("reapplied"),
+                        # Where the row started and whether it ended early
+                        # (rtl_checkpoints); absent from reset.
+                        "checkpoint": result.checkpoint}}
 
     def _write_sidecar(self, pending: Dict[str, Any], result, run: InjectionRun) -> None:
         """Per-fault evidence keyed by HFIM injection ID: what was asked for,

@@ -171,6 +171,13 @@ def golden_dir_from(controller, tmp_path, elf=SUM_ELF, name="sum"):
     g.mkdir(parents=True, exist_ok=True)
     res = controller.run_golden(str(elf), timeout=60)
     (g / "trace.json").write_text(json.dumps(res.trace, default=str))
+    # The checkpoints (a package with checkpoints: true) beside trace.json,
+    # as run_golden leaves them; the rows start from them.
+    from fim.core.rtl_simulator import CHECKPOINTS_FILE
+    taken = Path(controller._output_dir) / CHECKPOINTS_FILE
+    if taken.is_file():
+        shutil.copy(taken, g / CHECKPOINTS_FILE)
+    controller.set_golden_dir(str(g))
     (g / "observable_state.json").write_text(json.dumps(res.observable_state, default=str))
     (g / "expected_output.txt").write_text(res.output)
     return g, res

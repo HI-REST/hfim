@@ -134,6 +134,7 @@ Backends column: **all** = QEMU, gem5 and hardware; **QEMU**, **gem5** = that ba
 | `num_workers` | integer >= 1 | `1` | QEMU, gem5 | injections run at once; `hfim run --workers N` | [Workers](../manual/campaign-configuration.md#workers) |
 | `continue_on_error` | boolean | `true` | all | continue the campaign after an injection that fails to run <!-- VERIFY: continue_on_error meaning inferred from run_campaign.py --> | |
 | `log_level` | `DEBUG`, `INFO`, `WARNING`, `ERROR` | `INFO` | all | campaign log verbosity | |
+| `rtl_checkpoints` | boolean | `true` | rtl | start each fault from the golden's last checkpoint before its cycle, and end a bit flip early when the whole state is the golden's again; the records are the ones of a run from reset to the end | [RTL backend](../backends/rtl.md#checkpoints-and-early-stop) |
 
 ## Statistical sampling
 

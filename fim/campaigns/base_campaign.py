@@ -2811,6 +2811,9 @@ class BaseCampaign(ABC):
         sim = self._sim_controller
         if hasattr(sim, "set_golden_top"):
             sim.set_golden_top(self.total_instructions)
+        if hasattr(sim, "set_golden_dir"):
+            # RTL: the Golden's checkpoints, beside its trace.json.
+            sim.set_golden_dir(self._golden_dir())
         try:
             sim.check_replay(faults)
         except PlanRefused as e:

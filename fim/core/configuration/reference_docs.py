@@ -202,6 +202,8 @@ SECTIONS = (
             'continue the campaign after an injection that fails to run <!-- VERIFY: continue_on_error meaning inferred from run_campaign.py -->', ''),
         Row(('log_level',), '`DEBUG`, `INFO`, `WARNING`, `ERROR`', '`INFO`', 'all',
             'campaign log verbosity', ''),
+        Row(('rtl_checkpoints',), 'boolean', '`true`', 'RTL',
+            'start each fault from the golden\'s last checkpoint before its cycle, and end a bit flip early when the whole state is the golden\'s again; the records are the ones of a run from reset to the end', '[RTL backend](../backends/rtl.md#checkpoints-and-early-stop)'),
     ), notes=()),
     Section('Statistical sampling', 'With `sampling:`, `num_injections` is the cap: the campaign runs its faults in index order and stops at the first checkpoint where the interval of the monitored outcome is within the margin. Which other keys it combines with is in the decision matrix of [Statistical sampling](../manual/statistical-sampling.md).', (
         Row(('sampling.margin',), 'number in (0, 0.5)', '`0.01`', 'QEMU, gem5, hardware',
