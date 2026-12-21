@@ -67,11 +67,12 @@ output_dir: "results"
     return c
 
 
-def _drive(campaign, monkeypatch, tmp_path, stops, process_exits_after, cutoff):
+def _drive(campaign, monkeypatch, tmp_path, stops, process_exits_after, cutoff, code=0):
     """Run one icount faultlist row past the injection. stops[i] is what
     the i-th resume does (a stop reason, or a GDBError message it raises).
     The watched process reads as exited process_exits_after seconds after
-    the first resume (None: never). cutoff: the plugin wrote its marker."""
+    the first resume (None: never), with `code`. cutoff: the plugin wrote
+    its marker."""
     marker = tmp_path / "fim_2.hang"
     resumed = []
 
@@ -90,7 +91,7 @@ def _drive(campaign, monkeypatch, tmp_path, stops, process_exits_after, cutoff):
     def exit_status():
         ended = (process_exits_after is not None and resumed
                  and time.monotonic() - resumed[0] >= process_exits_after)
-        return (True, 0) if ended else (False, None)
+        return (True, code) if ended else (False, None)
 
     monkeypatch.setattr(campaign, "_start_qemu_for_injection", start)
     for step in ("_connect_gdb_for_injection", "_restore_checkpoint",
@@ -138,6 +139,97 @@ def test_a_rejected_resume_without_a_cutoff_is_an_infrastructure_failure(tmp_pat
     with pytest.raises(CampaignExecutionError,
                        match=r"GDB rejected the resume \(-exec-continue\): Cannot insert"):
         _drive(c, monkeypatch, tmp_path, ["breakpoint-hit", refused], None, cutoff=False)
+
+
+# ---- a QEMU killed under the docker runtime ---------------------------------------
+#
+# The `docker run` client reports a QEMU killed by signal N as 128+N (docker
+# kill: 137), a number a guest can also exit with (fim_exit(137)). QEMU says
+# on QMP when the guest asked it to stop; a killed QEMU never does.
+
+def _row(code, hang_cutoff=False):
+    from fim.campaigns.base_campaign import InjectionResult
+    r = InjectionResult(injection_id=1, instruction_count=300, target_type="register",
+                        target_name="x10", original_value=0, faulty_value=1, bit_position=3)
+    r.exit_code = code
+    r.hang_cutoff = hang_cutoff
+    r.timed_out = hang_cutoff
+    return r
+
+
+def _docker_qemu(asked):
+    q = Mock()
+    q.docker_image = "hfim-sim-qemu:9.2.4"
+    q.guest_shutdown_reported.return_value = asked
+    return q
+
+
+def test_a_docker_qemu_killed_by_a_signal_is_an_infrastructure_failure(tmp_path, monkeypatch):
+    c = _campaign(tmp_path, monkeypatch)
+    c.qemu = _docker_qemu(False)
+    r = _row(137)
+    c._flag_qemu_self_exit(r)
+    assert r.error_message == ("infrastructure failure: QEMU was killed by signal 9 "
+                               "(docker run exited 137, and QEMU reported no guest shutdown)")
+
+
+def test_a_guest_that_exits_137_under_docker_is_its_own_code(tmp_path, monkeypatch):
+    c = _campaign(tmp_path, monkeypatch)
+    for asked in (True, None):   # QEMU reported the guest's stop, or nothing can be read
+        c.qemu = _docker_qemu(asked)
+        r = _row(137)
+        c._flag_qemu_self_exit(r)
+        assert r.error_message is None and r.exit_code == 137
+
+
+def test_the_cutoff_and_the_native_runtime_are_not_read_as_docker_signals(tmp_path, monkeypatch):
+    c = _campaign(tmp_path, monkeypatch)
+    c.qemu = _docker_qemu(False)
+    r = _row(137, hang_cutoff=True)
+    c._flag_qemu_self_exit(r)
+    assert r.error_message is None and r.timed_out is True
+    c.qemu = _docker_qemu(False)
+    c.qemu.docker_image = None   # natively a signal is -N, and 137 is the guest's
+    r = _row(137)
+    c._flag_qemu_self_exit(r)
+    assert r.error_message is None
+    r = _row(-9)
+    c._flag_qemu_self_exit(r)
+    assert r.error_message == "infrastructure failure: QEMU was killed by signal 9"
+
+
+def test_a_docker_kill_during_a_row_is_an_infrastructure_failure(tmp_path, monkeypatch):
+    # gdb sees the stub go, the client exits 137, QMP has no guest shutdown.
+    c = _campaign(tmp_path, monkeypatch)
+    c.qemu.docker_image = "hfim-sim-qemu:9.2.4"
+    c.qemu.guest_shutdown_reported.return_value = False
+    result = _drive(c, monkeypatch, tmp_path, ["exited"], 0.2, cutoff=False, code=137)
+    assert result.exit_code == 137
+    assert result.error_message == ("infrastructure failure: QEMU was killed by signal 9 "
+                                    "(docker run exited 137, and QEMU reported no guest shutdown)")
+
+
+def test_qmp_tells_a_guest_shutdown_from_a_closed_socket(tmp_path):
+    import socket
+    from fim.core.qemu_controller import QEMUController
+    elf = tmp_path / "p.elf"
+    elf.write_bytes(b"\x7fELF")
+    for sent, expected in (
+            (b'{"event": "SHUTDOWN", "data": {"guest": true, "reason": "guest-panic"}}\r\n', True),
+            (b'{"event": "SHUTDOWN", "data": {"guest": false, "reason": "host-signal"}}\r\n', False),
+            (b"", False)):
+        q = QEMUController(elf_path=str(elf), qemu_binary=IMAGE_QEMU, docker_image="img")
+        here, there = socket.socketpair()
+        q._qmp_socket = here
+        there.sendall(sent)
+        there.close()
+        try:
+            assert q.guest_shutdown_reported(wait=2) is expected
+        finally:
+            here.close()
+    q._qmp_socket = None
+    q._guest_shutdown = False
+    assert q.guest_shutdown_reported() is None
 
 
 # ---- real QEMU in its docker image -----------------------------------------------
@@ -225,3 +317,45 @@ def test_a_hang_cutoff_under_the_docker_runtime_is_a_timeout(tmp_path, monkeypat
     assert result.error_message is None, result.error_message
     assert result.timed_out is True and result.hang_cutoff is True
     assert result.exit_code == 0
+
+
+GUEST_137 = """\
+.option norvc
+.text
+.globl _start
+_start:
+    li t0, 0x100000
+    li t1, (137 << 16) | 0x3333
+    sw t1, 0(t0)
+1:  j 1b
+"""
+
+
+@pytest.mark.live_simulator
+@pytest.mark.skipif(not (GCC and _have_image()),
+                    reason="needs docker with the hfim-sim-qemu image (HFIM_TEST_QEMU_IMAGE) "
+                           "and riscv64-unknown-elf-gcc")
+def test_docker_reports_a_kill_and_a_guest_exit_137_alike_and_qmp_tells_them_apart(tmp_path):
+    from fim.core.qemu_controller import QEMUController, alloc_free_port_pair
+    elfs = {}
+    for name, text in (("guest", GUEST_137), ("loop", HANG)):
+        (tmp_path / f"{name}.S").write_text(text)
+        elfs[name] = tmp_path / f"{name}.elf"
+        subprocess.run([GCC, "-nostdlib", "-nostartfiles", "-Wl,-Ttext=0x80000000",
+                        "-o", str(elfs[name]), str(tmp_path / f"{name}.S")], check=True)
+    seen = {}
+    for name in ("guest", "loop"):
+        gdb_port, qmp_port = alloc_free_port_pair()
+        q = QEMUController(elf_path=str(elfs[name]), qemu_binary=IMAGE_QEMU,
+                           docker_image=IMAGE, cpu="rv64", memory="64M",
+                           gdb_port=gdb_port, qmp_port=qmp_port)
+        try:
+            q.start()
+            q.resume_vm()
+            if name == "loop":
+                time.sleep(1)
+                subprocess.run(["docker", "kill", q._container_name], capture_output=True)
+            seen[name] = (q._process.wait(timeout=60), q.guest_shutdown_reported())
+        finally:
+            q.stop()
+    assert seen == {"guest": (137, True), "loop": (137, False)}

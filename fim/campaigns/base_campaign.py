@@ -5003,6 +5003,24 @@ class BaseCampaign(ABC):
                 f"infrastructure failure: QEMU was killed by signal "
                 f"{-result.exit_code}")
             return
+        if result.exit_code > 128 and not getattr(result, "hang_cutoff", False) \
+                and getattr(self.qemu, "docker_image", None):
+            # Under the docker runtime the code is the `docker run`
+            # client's, which reports a QEMU killed by signal N as 128+N
+            # (docker kill: 137, a segfault: 139). A guest's own code can
+            # be the same number (fim_exit(137)), so the code alone cannot
+            # tell them apart: QEMU says on QMP when the guest asked it to
+            # stop, and a killed QEMU never does.
+            try:
+                asked = self.qemu.guest_shutdown_reported()
+            except Exception:
+                asked = None
+            if asked is False:
+                result.error_message = (
+                    f"infrastructure failure: QEMU was killed by signal "
+                    f"{result.exit_code - 128} (docker run exited "
+                    f"{result.exit_code}, and QEMU reported no guest shutdown)")
+            return
         if result.exit_code != 1:
             return
         err = None
