@@ -6,7 +6,7 @@ The simulator package `hfim-sim-rtl` has two designs: [PicoRV32](https://github.
 
 ## How a fault is injected
 
-Each injection is one run of the testbench, `hfim-rtl-picorv32`, from reset, or from hfim-sim-rtl 0.4.0 from the golden's last checkpoint before the fault ([Checkpoints and early stop](#checkpoints-and-early-stop)). From hfim-sim-rtl 0.3.0 (its manifest says `batch: true`) HFIM keeps one testbench per worker for the whole campaign and sends it one fault after another on its standard input; for each fault the testbench builds the design's model anew, loads the ELF again and answers with the line a testbench of its own would print, so every row is the one a separate run gives. With 0.2.0 every injection is a testbench of its own. In the docker form a testbench runs in a container (`docker run --rm`, named `hfim_rtl_<run>_<n>`, where `<run>` is random per HFIM process and is also the container's `org.hfim.rtl.run` label; in a Server Job `hfim_rtl_<run>_<job>_<n>`, with the Job's id). The container runs the image by the id its tag had when the campaign started, recorded as `image_id` in the golden's `trace.json` and in `rtl_targets.json`, so a tag moved to another image during a campaign changes nothing that runs; a later setup of the same campaign that finds the tag moved refuses to go on. The ELF reaches the container on its standard input, so no file of the machine that runs HFIM is mounted, and a worker that itself runs in a container with the host's Docker socket works the same. In the native form it is a process of the native install that reads the ELF where it is. The testbench loads the ELF into the design's RAM, releases reset and clocks the core. Cycle 0 is the first rising edge with reset released.
+Each injection is one run of the testbench, `hfim-rtl-picorv32` (`hfim-rtl-c906` for openC906), from reset, or from hfim-sim-rtl 0.4.0 from the golden's last checkpoint before the fault ([Checkpoints and early stop](#checkpoints-and-early-stop)). From hfim-sim-rtl 0.3.0 (its manifest says `batch: true`) HFIM keeps one testbench per worker for the whole campaign and sends it one fault after another on its standard input; for each fault the testbench builds the design's model anew, loads the ELF again and answers with the line a testbench of its own would print, so every row is the one a separate run gives. With 0.2.0 every injection is a testbench of its own. In the docker form a testbench runs in a container (`docker run --rm`, named `hfim_rtl_<run>_<n>`, where `<run>` is random per HFIM process and is also the container's `org.hfim.rtl.run` label; in a Server Job `hfim_rtl_<run>_<job>_<n>`, with the Job's id). The container runs the image by the id its tag had when the campaign started, recorded as `image_id` in the golden's `trace.json` and in `rtl_targets.json`, so a tag moved to another image during a campaign changes nothing that runs; a later setup of the same campaign that finds the tag moved refuses to go on. The ELF reaches the container on its standard input, so no file of the machine that runs HFIM is mounted, and a worker that itself runs in a container with the host's Docker socket works the same. In the native form it is a process of the native install that reads the ELF where it is. The testbench loads the ELF into the design's RAM, releases reset and clocks the core. Cycle 0 is the first rising edge with reset released.
 
 HFIM passes the fault as a target, a bit, a cycle and a model. Right after the rising edge of that cycle the testbench reads the target through VPI (Verilog Procedural Interface), writes it with the bit changed, and reads it back. When the program writes the exit device, the testbench reads the observable variables from RAM and prints one JSON line: how the run ended, the cycle, the bytes it read and the fault's value before and after the write.
 
@@ -24,7 +24,7 @@ hfim sim install rtl --path hfim-sim-rtl
 hfim sim list
 ```
 
-The install builds the image `hfim-sim-rtl:<version>` (about one minute) and registers the package. `rtl` is the short name of `hfim-sim-rtl`. With `HFIM_RUNTIME=native` the same command builds the native form instead: Verilator 5.030 from source, the release in the image, and the testbench with it, into `$HFIM_HOME/sim/hfim-sim-rtl/<version>` (about one minute on many cores). Both forms give the same rows. hfim 1.21.0 runs hfim-sim-rtl 0.4.0 from the golden's checkpoints (below), and runs 0.3.0 and 0.2.0 as hfim 1.20.0 does. hfim 1.20.0 runs hfim-sim-rtl 0.3.0 with one testbench per worker and pruned targets, and still runs 0.2.0, one testbench per injection; hfim 1.19.3 runs 0.3.0 one testbench per injection, without pruning. hfim 1.20.0 and 1.19.3 run 0.4.0 as they run 0.3.0, every row from reset.
+The install builds the image `hfim-sim-rtl:<version>` (about two minutes on 8 cores; about three from 0.4.0, which adds openC906) and registers the package. `rtl` is the short name of `hfim-sim-rtl`. With `HFIM_RUNTIME=native` the same command builds the native form instead: Verilator 5.030 from source, the release in the image, and the testbench with it, into `$HFIM_HOME/sim/hfim-sim-rtl/<version>` (about one minute on many cores, and from 0.4.0 about 1.5 minutes more for openC906). Both forms give the same rows. hfim 1.21.0 runs hfim-sim-rtl 0.4.0 from the golden's checkpoints (below), and runs 0.3.0 and 0.2.0 as hfim 1.20.0 does. hfim 1.20.0 runs hfim-sim-rtl 0.3.0 with one testbench per worker and pruned targets, and still runs 0.2.0, one testbench per injection; hfim 1.19.3 runs 0.3.0 one testbench per injection, without pruning. hfim 1.20.0 and 1.19.3 run 0.4.0's PicoRV32 as they run 0.3.0, every row from reset; openC906 needs hfim 1.21.0.
 
 ## A campaign
 
@@ -54,7 +54,7 @@ timeout: auto
 output_dir: results
 ```
 
-The template's `hfim.yaml` (0.3.0) pins `simulator: hfim-sim-rtl@0.3.0`. The repository's `board.yaml` must name the board the package simulates, or no board at all:
+The template's `hfim.yaml` (0.4.0) pins `simulator: hfim-sim-rtl@0.4.0`. The repository's `board.yaml` must name the board the package simulates, or no board at all:
 
 ```yaml
 board:
@@ -113,7 +113,7 @@ From hfim 1.21.0 with hfim-sim-rtl 0.4.0, `arch: riscv64` runs openC906 at commi
 ```sh
 cd hfim-template-c906-baremetal-rtl
 hfim run campaigns/mmult/register.yaml    # 200 flips over every flip-flop
-hfim run campaigns/mmult/gpr.yaml         # 100 flips in x1..x31
+hfim run campaigns/mmult/gpr.yaml         # 200 flips in x1..x31
 ```
 
 - The board has the memory map of QEMU virt (64 MiB of RAM at `0x80000000`, the exit device at `0x100000`, a UART at `0x10000000`), so the ELF of the nezha-c906-qemu template runs unchanged and a fault list can be replayed on QEMU's `c906fdv`. The template's startup turns the I-cache on; the D-cache stays off.
