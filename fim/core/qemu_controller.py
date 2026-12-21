@@ -429,6 +429,8 @@ class QEMUController:
         # The -name of the QEMU this controller launched last (start()).
         self.launch_name: Optional[str] = None
         self._qmp_buffer = b""
+        # This launch's QMP reported a SHUTDOWN the guest asked for.
+        self._guest_shutdown = False
         self._uart_output: List[str] = []
         self._reader_thread: Optional[threading.Thread] = None
         self._stderr_reader_thread: Optional[threading.Thread] = None
@@ -1014,6 +1016,7 @@ class QEMUController:
                 self._qmp_socket.settimeout(self.QMP_CONNECT_TIMEOUT)
                 self._qmp_socket.connect(("127.0.0.1", self.qmp_port))
                 self._qmp_buffer = b""
+                self._guest_shutdown = False
                 greeting = self._qmp_receive(
                     timeout=max(0.0, min(self.QMP_CONNECT_TIMEOUT,
                                          ready_by - time.monotonic())),
@@ -1120,13 +1123,58 @@ class QEMUController:
 
             # Parse first complete JSON object, keep remainder in buffer
             line, self._qmp_buffer = self._qmp_buffer.split(b'\n', 1)
-            return json.loads(line.decode('utf-8'))
+            message = json.loads(line.decode('utf-8'))
+            self._note_guest_shutdown(message)
+            return message
         except json.JSONDecodeError as e:
             raise QMPError(f"Invalid QMP JSON response: {e}") from e
         except QMPError:
             raise
         except Exception as e:
             raise QMPError(f"QMP receive error: {e}") from e
+
+    def _note_guest_shutdown(self, message: Any) -> None:
+        if (isinstance(message, dict) and message.get("event") == "SHUTDOWN"
+                and (message.get("data") or {}).get("guest") is True):
+            self._guest_shutdown = True
+
+    def guest_shutdown_reported(self, wait: float = 1.0) -> Optional[bool]:
+        """Whether this launch's QEMU said, over QMP, that the guest asked
+        it to stop (a SHUTDOWN event with guest true, sent before it exits:
+        the test device's pass or fail code, fim_exit). A QEMU that was
+        killed, crashed or was ended by the icount plugin's _exit sends no
+        such event. Reads what is left on the QMP socket, for at most
+        `wait` seconds or until it closes. None when there is no QMP
+        connection to read, so nothing can be said."""
+        if self._guest_shutdown:
+            return True
+        sock = self._qmp_socket
+        if sock is None:
+            return None
+        import select
+        data = self._qmp_buffer
+        deadline = time.monotonic() + wait
+        try:
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                ready, _, _ = select.select([sock], [], [], remaining)
+                if not ready:
+                    break
+                chunk = sock.recv(65536)
+                if not chunk:
+                    break
+                data += chunk
+        except OSError:
+            pass
+        self._qmp_buffer = b""
+        for line in data.split(b"\n"):
+            try:
+                self._note_guest_shutdown(json.loads(line.decode("utf-8")))
+            except (ValueError, UnicodeDecodeError):
+                continue
+        return self._guest_shutdown
 
     def _qmp_command(self, command: str, arguments: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """
