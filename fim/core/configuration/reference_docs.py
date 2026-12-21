@@ -93,7 +93,7 @@ SECTIONS = (
         Row(('fault_mask',), 'integer', 'none', 'gem5',
             'explicit bit mask, used by `nvm_tags` <!-- VERIFY: fault_mask semantics; source reads it only for nvm_tags and the gem5 fault params -->', '[gem5 backend](../backends/gem5.md)'),
         Row(('faultlist_csv',), 'path', 'none', 'all',
-            'inject the rows of this faultlist or `injections.csv` instead of drawing', '[Replaying](../manual/running-campaigns.md#replaying-exact-faults)'),
+            'inject the rows of this faultlist or `injections.csv` instead of drawing; a row with `instret` and no `instruction_count` (an RTL campaign\'s `faultlist_qemu.csv`) lands at the golden\'s `fim_init_icount` + `instret` (not on RTL)', '[Replaying](../manual/running-campaigns.md#replaying-exact-faults)'),
         Row(('verify_injection',), 'boolean', '`false`', 'QEMU, hardware',
             'read the target back after the write; a mismatch is an infrastructure failure', ''),
     ), notes=()),
@@ -224,7 +224,7 @@ SECTIONS = (
     Section('Simulator', None, (
         Row(('simulator',), '`name@version`', 'from the toolchain configuration', 'all',
             'installed simulator package', '[Which simulator](../manual/campaign-configuration.md#which-simulator)'),
-        Row(('simulator_backend',), '`qemu`, `gem5`, `gem5-ruby`, `hardware`', '`qemu`', 'all',
+        Row(('simulator_backend',), '`qemu`, `gem5`, `gem5-ruby`, `ovp`, `rtl`, `hardware`', '`qemu`', 'all',
             'backend; `hardware` is in development', '[Which simulator](../manual/campaign-configuration.md#which-simulator)'),
         Row(('simulator_manifest',), 'path', 'none', 'all',
             'manifest file to use instead of the installed one <!-- VERIFY: simulator_manifest meaning from simulator_manifest.py find_manifest -->', ''),
