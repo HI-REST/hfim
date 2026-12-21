@@ -122,6 +122,8 @@ class RTLSimulatorController(SimulatorController):
         self._targets_digest = ""
         self._chosen: List[rtl_plan.Target] = []
         self._ram: Tuple[int, int] = (0, 0x20000)
+        # The manifest's archs entry the campaign runs (rtl_plan.arch_of).
+        self._arch = rtl_plan.ARCH
         self._output_dir = "."
         self._budget: Optional[int] = None
         self._golden_top: Optional[int] = None
@@ -187,10 +189,16 @@ class RTLSimulatorController(SimulatorController):
         self._read_trace = (sim.raw or {}).get("read_trace") is True
         self._checkpoints = rtl_protocol.checkpoints_capable(sim.raw)
         self._ck_path = None
-        self._check_board(sim)
-        arch = sim.archs.get(rtl_plan.ARCH) or {}
+        self._arch = rtl_plan.arch_of(config, sim.archs)
+        if self._arch not in sim.archs:
+            raise RTLSetupError(
+                f"arch {self._arch}: {sim.name}@{sim.version} verilates no design for it "
+                f"(archs: {sorted(sim.archs)}); state the arch of the package's design "
+                f"(arch: {' or '.join(sorted(sim.archs))}).")
+        arch = sim.archs.get(self._arch) or {}
+        self._check_board(sim, arch)
         try:
-            self._binary = sim.binary(rtl_plan.ARCH)
+            self._binary = sim.binary(self._arch)
         except SimulatorManifestError as e:
             raise RTLSetupError(str(e)) from None
         self._image_ref = sim.image if sim.form == "docker" else None
@@ -254,7 +262,11 @@ class RTLSimulatorController(SimulatorController):
             return limit
         return workers
 
-    def _check_board(self, sim) -> None:
+    def _check_board(self, sim, arch: Dict[str, Any]) -> None:
+        """The board.yaml's board.name must be one the package simulates and,
+        when the package has more than one design, the arch's own (its
+        archs.<arch>.machine): a campaign names its design twice, by arch
+        and by board, and both must agree."""
         from fim.utils import board
         spec = board.board(self._config)
         name = str((spec.get("board") or {}).get("name") or "") if spec else ""
@@ -263,6 +275,12 @@ class RTLSimulatorController(SimulatorController):
                 f"board {name!r} is not one {sim.name}@{sim.version} simulates "
                 f"(manifest boards: {sim.boards or '[]'}). Use a board.yaml whose "
                 f"board.name is one of those.")
+        machine = str(arch.get("machine") or "")
+        if name and machine and len(sim.archs) > 1 and name != machine:
+            raise RTLSetupError(
+                f"board {name!r} is not the {self._arch} design of {sim.name}@{sim.version} "
+                f"(archs.{self._arch}.machine: {machine}); state the arch of the board's "
+                f"design or use its board.yaml.")
 
     def _inspect_image(self) -> str:
         try:
@@ -296,11 +314,11 @@ class RTLSimulatorController(SimulatorController):
         return hex_file(self._binary)
 
     def _targets_path(self, path: str) -> str:
-        """The target list the manifest names (archs.riscv32.targets): as
+        """The target list the manifest names (archs.<arch>.targets): as
         written when absolute, else under the form's root."""
         if not path:
             raise RTLSetupError(f"{self._sim.name}@{self._sim.version} names no target list "
-                                f"(archs.{rtl_plan.ARCH}.targets)")
+                                f"(archs.{self._arch}.targets)")
         return path if os.path.isabs(path) else os.path.join(self._sim.root, path)
 
     def _load_targets(self, path: str) -> None:
@@ -359,10 +377,12 @@ class RTLSimulatorController(SimulatorController):
         from elftools.elf.elffile import ELFFile
         lo, size = self._ram
         outside = []
+        bits = 64 if self._arch.endswith("64") else 32
         with open(elf, "rb") as f:
             ef = ELFFile(f)
-            if ef.elfclass != 32 or ef["e_machine"] != "EM_RISCV":
-                raise RTLSetupError(f"{elf} is not a 32-bit RISC-V ELF; the design is RV32.")
+            if ef.elfclass != bits or ef["e_machine"] != "EM_RISCV":
+                raise RTLSetupError(f"{elf} is not a {bits}-bit RISC-V ELF; the design is "
+                                    f"RV{bits}.")
             if ef["e_entry"] != lo:
                 raise RTLSetupError(f"{elf} enters at 0x{ef['e_entry']:x}; the design resets to "
                                     f"0x{lo:x}. Link the startup code there.")

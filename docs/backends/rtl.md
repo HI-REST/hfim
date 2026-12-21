@@ -2,7 +2,7 @@
 
 On the RTL backend HFIM runs your program on the CPU design itself: the Verilog of the core, compiled to a cycle-accurate model by [Verilator](https://www.veripool.org/verilator/). A fault is one bit of one state element of the design (a flip-flop, or a word of the register file) at one clock cycle. As on every backend, each run applies one fault and HFIM compares the run with a fault-free golden run of the same program, so every fault gets its own verdict.
 
-The first design is [PicoRV32](https://github.com/YosysHQ/picorv32), a small RV32I core, in the simulator package `hfim-sim-rtl`. The package has two forms with the same testbench and the same target list: a Docker image with the verilated core and HFIM's testbench, and a native install that builds Verilator and the testbench on the host, without root. A Server account runs the native form.
+The simulator package `hfim-sim-rtl` has two designs: [PicoRV32](https://github.com/YosysHQ/picorv32), a small RV32I core, and from 0.5.0 [openC906](https://github.com/T-Head-Semi/openc906), T-Head's RV64GC C906 ([openC906](#openc906)). A campaign's `arch` picks the design: `riscv32` (also when the campaign states no `arch`) is PicoRV32, `riscv64` is openC906; its board must be the one the package names for that arch. The package has two forms with the same testbenches and the same target lists: a Docker image with the verilated core and HFIM's testbench, and a native install that builds Verilator and the testbench on the host, without root. A Server account runs the native form.
 
 ## How a fault is injected
 
@@ -106,6 +106,24 @@ With `rtl_checkpoints: true` (the default) every row starts from the last checkp
 
 On `sum` (seed 42, default draw, native form, one worker, the lab loaded) 1000 rows give the same 1000 records with and without checkpoints; 414 stop early. The campaign takes 9.4 and 11.5 s with checkpoints against 10.7 and 11.8 s without, and the testbench's own time (`execution_time`, summed) is 1.3 to 1.4 s against 1.5 to 1.9 s; in the docker form 11.6 s against 11.4 s. `sum` ends after 851 cycles, and a run of the testbench costs about 0.3 ms to build its model and 0.1 ms to clock it, so a short program gains little: the gain grows with the program's length and the design's size. Many masked faults do not stop early: a flipped register-file word that the program never writes again stays different to the end.
 
+## openC906
+
+From hfim 1.21.0 with hfim-sim-rtl 0.5.0, `arch: riscv64` runs openC906 at commit b0c06eb in its default configuration (RV64GC with the FPU, 32 KiB I-cache and D-cache, Sv39 MMU, PMP), testbench `hfim-rtl-c906`, board `hfim-rtl-c906`. The template [hfim-template-c906-baremetal-rtl](https://github.com/HI-REST/hfim-template-c906-baremetal-rtl) has the board, the startup and `mmult`:
+
+```sh
+cd hfim-template-c906-baremetal-rtl
+hfim run campaigns/mmult/register.yaml    # 200 flips over every flip-flop
+hfim run campaigns/mmult/gpr.yaml         # 100 flips in x1..x31
+```
+
+- The board has the memory map of QEMU virt (64 MiB of RAM at `0x80000000`, the exit device at `0x100000`, a UART at `0x10000000`), so the ELF of the nezha-c906-qemu template runs unchanged and a fault list can be replayed on QEMU's `c906fdv`. The template's startup turns the I-cache on; the D-cache stays off.
+- The targets are the 4,317 flip-flops of the core (30,128 bits), named by their instance path below the wrapper. `target_registers` also takes the integer registers by their ISA name, `x1` to `x31`: the package tags each one's flip-flops (`"arch_reg"` in `targets.json`). 317 targets (2,127 bits: the debug module, the vector unit's fields, the PLIC's bus) are dead by parameter, from Yosys, and pruned by default. The cache, BHT and JTLB arrays are no targets (a package built with `HFIM_RTL_C906_MEMORIES=1` adds them, one target per word).
+- A run ends as `crash` at the first exception the core takes; the message names the cause (`trap: load access fault (mcause 5), first bus error at 0x1f0`). An address outside the map is answered with a bus error, which the core turns into an access fault.
+- Nothing is pruned as never read: the testbench's read trace judges no element of this design.
+- `timeout: auto` is 1.5x the golden's wall time with a 30 s floor; a hang runs to the cycle budget (10x the golden's cycles), which on `mmult` takes about 80 s, so the template states `timeout: 600`.
+
+On `mmult` (108,325 cycles, 59,199 instructions), 200 flips over every flip-flop (seed 42) give 198 masked and 2 timeouts: most of the core's flip-flops are in units `mmult` does not use (the vector unit, the debug trigger unit, the MMU with translation off). 100 flips in x1..x31 (seed 7) give 82 masked, 4 SDC, 2 crashes and 12 timeouts.
+
 ## Fault models
 
 | Model | Keys | What happens |
@@ -125,10 +143,11 @@ The instant is a clock cycle counted from the release of reset. HFIM's instructi
 
 | Key | Values | Default |
 |---|---|---|
-| `simulator` | `hfim-sim-rtl@0.4.0`, or the short `rtl@0.4.0` | required |
+| `simulator` | `hfim-sim-rtl@0.5.0`, or the short `rtl@0.5.0` | required |
+| `arch` | `riscv32` (PicoRV32), `riscv64` (openC906, hfim-sim-rtl 0.5.0) | `riscv32` |
 | `simulator_backend` | `rtl` | `qemu` |
 | `target_types` | `[register]` | required |
-| `target_registers` | `all`, register files, state elements | required |
+| `target_registers` | `all`, register files, state elements, `x1` to `x31` (openC906) | required |
 | `fault_model` | `single_bit_flip`, `stuck_at_0`, `stuck_at_1` | required |
 | `fault_persistence` | `transient` (bit flip), `permanent` (stuck-at) | `transient` |
 | `hang_icount_factor` | number above 1.0, a multiple of the golden's cycles | `10` |
@@ -181,7 +200,7 @@ A Server runs an RTL campaign as it runs a QEMU one: one Injection Job per row, 
 
 ## Limitations
 
-- **One design.** PicoRV32 with its default parameters (RV32I, no compressed ISA, no multiply or divide, no interrupts). Flip-flops of features those parameters turn off stay targets, pruned from the draw by default.
+- **Two designs, one per arch.** PicoRV32 with its default parameters (RV32I, no compressed ISA, no multiply or divide, no interrupts), and openC906 in its default configuration, flip-flops only (no cache arrays). Flip-flops of features the parameters or the board's ties turn off stay targets, pruned from the draw by default.
 - **Pruning is coarse in time.** A target the golden reads only before the window, or a word last read long before the fault, is still drawn; its faults count as masked.
 - **State elements only.** No transient faults on combinational nets, no memory faults outside the core, no caches.
 - **One bit per fault.**
