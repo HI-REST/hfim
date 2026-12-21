@@ -181,6 +181,12 @@ def test_controller_classes(installed, tmp_path, reg, bit, want):
     outcome = clf.classify(run.timed_out, run.crashed, run.output, run.error_message,
                            run.exit_code, c.last_observed_state(), run.completed)
     assert outcome == want
+    # The row's cycle, and where the fault is in the program: the
+    # instructions retired from the first one of fim_init (72 in all from
+    # reset at cycle 1300, test_known_faults); the UART is the output.
+    report = run.stats["injection_report"]
+    assert report["cycle"] == 1300 and 0 <= report["instret"] < 72
+    assert run.output == "" and res.output == ""
     c.cleanup()
 
 

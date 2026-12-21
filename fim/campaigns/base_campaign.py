@@ -223,6 +223,15 @@ class InjectionResult:
         self.observed_state: Optional[Any] = None  # ObservableState (TYPE_CHECKING import to avoid circular dependency)
         self.sdc_details: Optional[str] = None  # Detailed SDC information from state comparison
         self.state_match: Optional[bool] = None  # True if observed_state matches golden, False on mismatch, None if not captured
+        # RTL: the clock cycle of the fault (instruction_count carries it
+        # too, for the readers and the replay that take it there), the
+        # instructions retired from the first one of fim_init when the
+        # testbench counts them (openC906), and whether the model's whole
+        # state at the end of the run is the golden's (hfim-sim-rtl 0.5.0;
+        # None: not said). Blank, and pruned, on the other backends.
+        self.cycle: Optional[int] = None
+        self.instret: Optional[int] = None
+        self.state_equal_at_end: Optional[bool] = None
         # Cache-injection coordinates (blank for non-cache targets, populated by gem5 cache campaigns)
         self.cache_level: str = ""      # 'l1d', 'l1i', 'l2', or '' for non-cache injections
         self.set: Optional[int] = None  # cache set index
@@ -297,6 +306,9 @@ class InjectionResult:
             'injection_id': self.injection_id,
             'timestamp': self.timestamp,
             'instruction_count': self.instruction_count,
+            # RTL: the cycle, and the instructions from fim_init (above).
+            'cycle': self.cycle if self.cycle is not None else '',
+            'instret': self.instret if self.instret is not None else '',
             'target_type': self.target_type,
             'target_name': self.target_name,
             'original_value': f"0x{self.original_value:x}",
@@ -344,6 +356,15 @@ class InjectionResult:
             'stop_path': self.stop_path,
             'sdc_details': self.sdc_details or '',
             'state_match': self.state_match if self.state_match is not None else '',
+            # A masked row split by its state at the end (RTL, hfim-sim-rtl
+            # 0.5.0): state_equal, the run ended in the golden's state;
+            # latent, the outcome is the golden's but some state differs.
+            # Blank: not masked, or not said. The outcome is unchanged.
+            'masked_state': (
+                ('state_equal' if self.state_equal_at_end else 'latent')
+                if self.state_equal_at_end is not None
+                and (self.outcome or '').lower() == 'masked' else ''
+            ),
             # Cache-injection columns (blank for non-cache targets)
             'cache_level': self.cache_level,
             'set': self.set if self.set is not None else '',
@@ -458,6 +479,7 @@ class FaultSpec:
         cache_way: Optional[int] = None,
         cache_byte: Optional[int] = None,
         cache_valid_pick: Optional[int] = None,
+        instret: Optional[int] = None,
     ):
         """Initialize fault specification.
 
@@ -483,6 +505,11 @@ class FaultSpec:
         self.cache_way = cache_way
         self.cache_byte = cache_byte
         self.cache_valid_pick = cache_valid_pick
+        # A row that places the fault by instructions from fim_init (the
+        # `instret` column of an RTL campaign's faultlist_qemu.csv) instead
+        # of instruction_count; FaultlistBuilder.load_from_csv makes it the
+        # golden's fim_init_icount + instret.
+        self.instret = instret
 
     @property
     def fault_mask(self) -> int:
@@ -509,6 +536,8 @@ class FaultSpec:
             d['bit_positions'] = list(self.bit_positions)
         if self.target_core is not None:
             d['target_core'] = self.target_core
+        if self.instret is not None:
+            d['instret'] = self.instret
         for key in CACHE_CELL_KEYS:
             if getattr(self, key) is not None:
                 d[key] = getattr(self, key)
@@ -527,6 +556,7 @@ class FaultSpec:
             hit_instance=data.get('hit_instance', 0),
             target_core=data.get('target_core'),
             **{key: data.get(key) for key in CACHE_CELL_KEYS},
+            instret=data.get('instret'),
         )
 
     # Columns a pre-generated faultlist CSV must carry. A strict subset of
@@ -555,6 +585,14 @@ class FaultSpec:
         # row a memory_random_fallback campaign writes. Whether the campaign
         # allows it is the faultlist builder's call (check_memory_fault).
         blank_ok = {'target_name'} if str(row.get('target_type') or '').strip() == 'memory' else set()
+        # A row may place its fault by `instret`, the instructions retired
+        # from the first one of fim_init (an RTL campaign's
+        # faultlist_qemu.csv), and leave instruction_count blank: the
+        # loader adds the golden's fim_init_icount to it.
+        raw_instret = row.get('instret')
+        by_instret = row.get('instruction_count') in (None, '') and raw_instret not in (None, '')
+        if by_instret:
+            blank_ok.add('instruction_count')
         missing = [c for c in cls.CSV_REQUIRED_COLUMNS
                    if c not in blank_ok and row.get(c) in (None, '')]
         if missing:
@@ -565,7 +603,8 @@ class FaultSpec:
 
         try:
             injection_id = int(row['injection_id'])
-            instruction_count = int(row['instruction_count'])
+            instruction_count = None if by_instret else int(row['instruction_count'])
+            instret = int(raw_instret) if by_instret else None
             bit_position = int(row['bit_position'])
         except (TypeError, ValueError) as e:
             raise ValueError(
@@ -696,6 +735,7 @@ class FaultSpec:
             hit_instance=hit_instance,
             target_core=target_core,
             **cache_cell,
+            instret=instret,
         )
 
 
@@ -2924,6 +2964,12 @@ class BaseCampaign(ABC):
         result.hit_instance = int(getattr(fault_spec, "hit_instance", 0) or 0)
         if self.campaign_spec.num_cores > 1:
             self._stamp_target_core(result)
+        # What only an RTL testbench reports (InjectionResult.cycle).
+        for key in ("cycle", "instret"):
+            if isinstance(report.get(key), int):
+                setattr(result, key, report[key])
+        if isinstance(report.get("state_equal_at_end"), bool):
+            result.state_equal_at_end = report["state_equal_at_end"]
         result.uart_output = run.output
         result.execution_time = run.execution_time
         result.timed_out = run.timed_out

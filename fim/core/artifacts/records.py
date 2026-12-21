@@ -118,7 +118,14 @@ OVP_MEASUREMENT_VERSION = 6
 #    and may end a bit flip early with the golden's end: every record is the
 #    one of a run from reset to the end (1000 of 1000 rows of sum equal), so
 #    nothing measured changes and the version stays 2.
-RTL_MEASUREMENT_VERSION = 2
+# 3: a stuck-at fault (permanent) starts at the window's first cycle, the
+#    first fetch of fim_init, and the draw picks only its bit; version 2
+#    drew its cycle as a bit flip's, so a stuck-at campaign of version 2
+#    measured faults that start anywhere in the window. The Golden records
+#    the program's UART output (openC906) as its output. A bit flip's draw
+#    and record are unchanged (the reference campaigns are equal row for
+#    row).
+RTL_MEASUREMENT_VERSION = 3
 
 ABSENT = "absent"
 KEY_LENGTH = 16

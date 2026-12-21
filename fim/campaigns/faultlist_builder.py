@@ -630,6 +630,7 @@ class FaultlistBuilder:
                 f"Invalid row in faultlist_csv {csv_path}: {e}"
             )
 
+        self._place_by_instret(faultlist, csv_path)
         # Authoritative order is injection_id; the file may be unsorted.
         faultlist.sort(key=lambda fs: fs.index)
         # Each row is one injection: injection_id names its worker result,
@@ -679,6 +680,30 @@ class FaultlistBuilder:
             len(faultlist), csv_path,
         )
         return faultlist
+
+    def _place_by_instret(self, faultlist: List[FaultSpec], csv_path: str) -> None:
+        """A row with `instret` and no instruction_count (an RTL campaign's
+        faultlist_qemu.csv) lands after that many instructions from the
+        first one of fim_init: at the golden's fim_init_icount + instret,
+        the same point of the same program on any backend that counts
+        instructions. RTL counts cycles, so it refuses such a row."""
+        placed = [f for f in faultlist if f.instruction_count is None]
+        if not placed:
+            return
+        if self._plan.simulator_backend == "rtl":
+            raise CampaignSetupError(
+                f"faultlist_csv {csv_path}: injection_id {placed[0].index + 1} places its "
+                "fault by instret, and the RTL backend places a fault by its clock cycle "
+                "(instruction_count); replay the campaign's faultlist.csv instead")
+        base = int(getattr(self._campaign, "fim_init_icount", 0) or 0)
+        if base <= 0:
+            raise CampaignSetupError(
+                f"faultlist_csv {csv_path}: injection_id {placed[0].index + 1} places its "
+                "fault by instret from fim_init, and the golden run has no fim_init_icount")
+        for f in placed:
+            f.instruction_count = base + int(f.instret)
+        self._logger.info("faultlist_csv: %d row(s) placed by instret from fim_init "
+                          "(fim_init_icount %d)", len(placed), base)
 
     def save(self, faultlist: List[FaultSpec], campaign_id: Optional[str] = None) -> None:
         """

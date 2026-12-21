@@ -162,7 +162,10 @@ def check_sampling(config: Mapping[str, Any],
             "and run the list as a fixed campaign")
 
     backend = str(config.get("simulator_backend") or "qemu")
-    if backend in ("ovp", "rtl"):
+    if backend == "rtl":
+        from fim.core.rtl_plan import SAMPLING_REFUSED
+        raise _error(SAMPLING_REFUSED)
+    if backend == "ovp":
         raise _error(
             f"sampling does not run on the {backend.upper()} backend: its replay loop runs an "
             f"explicit fault list row by row and has no seeded draw to stop on")
