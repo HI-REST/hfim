@@ -1357,16 +1357,18 @@ def validate_config(config: Dict[str, Any]) -> None:
                 f"fault_persistence must be 'transient' or 'permanent', "
                 f"got {fault_persistence!r}"
             )
-        # Only the gem5 and OVP injectors re-apply a fault (OVP: stuck-at).
+        # Only the gem5, OVP and RTL injectors re-apply a fault (OVP and
+        # RTL: stuck-at; RTL takes only permanent, rtl_plan.check_config).
         # On QEMU the bit is written once and
         # the program's next store erases it, so a "permanent" campaign
         # would silently measure a transient one.
         backend = str(config.get("simulator_backend") or "qemu")
         if fault_persistence == "permanent" and not (backend.startswith("gem5")
-                                                     or backend == "ovp"):
+                                                     or backend in ("ovp", "rtl")):
             raise ConfigValidationError(
-                "fault_persistence: permanent is only implemented on gem5 and OVP; "
-                "the QEMU backend writes the fault once (transient)")
+                "fault_persistence: permanent is only implemented on gem5, OVP and RTL; "
+                f"the {'QEMU' if backend == 'qemu' else backend} backend writes the fault "
+                "once (transient)")
 
     # An OVP-native permanent model.
     if config.get("ovp_permanent_model") not in (None, ""):

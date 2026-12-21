@@ -126,7 +126,7 @@ All keys with their backends: [Configuration keys](../../reference/configuration
 
 ## Limits
 
-- **`permanent` is rejected on QEMU and hardware** before anything runs: `fault_persistence: permanent is only implemented on gem5 and OVP; the QEMU backend writes the fault once (transient)`. Those backends write the fault once, so a permanent campaign there would measure a transient fault.
+- **`permanent` is rejected on QEMU and hardware** before anything runs: `fault_persistence: permanent is only implemented on gem5, OVP and RTL; the QEMU backend writes the fault once (transient)`. Those backends write the fault once, so a permanent campaign there would measure a transient fault.
 - **RTL takes `permanent` only.** A transient stuck-at is refused: `fault_model: stuck_at_1 on RTL holds the bit from the start of the window (the first fetch of fim_init) to the end of the run; state fault_persistence: permanent.`
 - **gem5 holds register faults only.** gem5 accepts `permanent` with any target, but the injector re-applies only integer and float register faults, so a memory, cache or other stuck-at is written once.
 - **gem5 skips a cache stuck-at that changes nothing.** When the bit of the cache byte already holds the stuck value, the injector logs `... is a no-op on original=0x.. (masked bits already at the stuck value); injection NOT performed.` and does not write.

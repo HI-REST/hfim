@@ -130,7 +130,7 @@ Two outcomes are common for these combinations. A run whose output matches the g
 
 `multi_bit_count` cannot exceed the number of bits the target can flip. A memory target with the default `memory_access_size: 1` has 8 bits, so `multi_bit_count: 9` is rejected with `multi_bit_count=9 exceeds bit_width=8`. gem5 cache targets are also 8 bits wide, one byte of the cache line, whatever the line size.
 
-`fault_persistence: permanent` loads only on gem5 and OVP. On QEMU and hardware the campaign stops at load with `fault_persistence: permanent is only implemented on gem5 and OVP; the QEMU backend writes the fault once (transient)`. Those backends write the fault once, so a permanent campaign there would measure a transient fault.
+`fault_persistence: permanent` loads only on gem5, OVP and RTL. On QEMU and hardware the campaign stops at load with `fault_persistence: permanent is only implemented on gem5, OVP and RTL; the QEMU backend writes the fault once (transient)`. Those backends write the fault once, so a permanent campaign there would measure a transient fault.
 
 On gem5, a `permanent` fault is applied again only on integer and float register targets. A memory or cache target with `fault_persistence: permanent` is accepted but written once, exactly as `transient`.
 

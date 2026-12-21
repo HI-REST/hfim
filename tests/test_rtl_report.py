@@ -142,3 +142,16 @@ def test_sampling_is_refused_with_its_real_reason():
                                "observable_outputs": {"variables": [{"name": "result"}]},
                                "sampling": {"margin": 0.05}})
     assert "STATISTICAL SAMPLING" in str(e.value) and "no seeded draw" not in str(e.value)
+
+
+def test_a_permanent_stuck_at_loads_on_rtl_and_not_on_qemu():
+    from fim.utils.config import ConfigValidationError, validate_config
+    rtl = {"simulator_backend": "rtl", "fault_model": "stuck_at_1", "fault_persistence": "permanent",
+           "benchmark": "sum", "num_injections": 1, "seed": 1, "target_types": ["register"],
+           "target_registers": ["x5"], "timeout": 10}
+    try:
+        validate_config(dict(rtl))
+    except ConfigValidationError as e:
+        assert "permanent" not in str(e), e
+    with pytest.raises(ConfigValidationError, match="the QEMU backend writes the fault once"):
+        validate_config(dict(rtl, simulator_backend="qemu"))
