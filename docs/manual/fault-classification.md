@@ -129,7 +129,7 @@ These values describe the chip, so they count in the rates. Their pages explain 
 
 ## Differences between backends
 
-The checks are the same on every backend: QEMU, gem5, OVP (the Open Virtual Platforms simulator) and real hardware. What changes is where the evidence comes from.
+The checks are the same on every backend: QEMU, gem5, OVP (the Open Virtual Platforms simulator), RTL (the CPU design in a Verilator testbench) and real hardware. What changes is where the evidence comes from.
 
 | | QEMU | gem5 | OVP | Hardware |
 |---|---|---|---|---|
@@ -139,6 +139,8 @@ The checks are the same on every backend: QEMU, gem5, OVP (the Open Virtual Plat
 | Crash evidence | exit code and debugger errors | exit code and abort messages; a run that completed is not a crash only because gem5 exits non-zero on teardown | a trap in the program, reported with its `mcause` (the RISC-V trap cause register) | a run that neither completed nor timed out, or a `crash_patterns` match |
 
 On OVP, a fault that never landed before the program ended is `infrastructure_failure`, not `masked`.
+
+On RTL the limit is in clock cycles: a run past `hang_icount_factor` times the golden's cycles (10 by default) is `timeout`. The compared output is the observables the testbench reads from its RAM when the program writes the exit device; openC906's UART is the run's output, used as on QEMU (a `detection_string`), and PicoRV32 has none. A run ends as `crash` at the first exception the core takes, named by its cause. A fault the testbench did not write as asked, or whose cycle the run never reached, is `infrastructure_failure`. With hfim-sim-rtl 0.5.0 the testbench also says whether the model's whole state at the end of the run equals the golden's: a `masked` row then has `masked_state` `state_equal` (the fault left no trace) or `latent` (the result is right, but some state still differs, such as a register the program never reads again). The split is a sub-label: the row stays `masked` and every rate is unchanged; `results.txt` counts both. A row without it (an older package, or any other outcome) has the column empty. See [RTL backend](../backends/rtl.md#results).
 
 ## Comparing rates between campaigns
 

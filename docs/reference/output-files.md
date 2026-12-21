@@ -62,7 +62,9 @@ One row per injection, sorted by `injection_id`. The header is the union of ever
 |---|---|---|
 | `injection_id` | all | 1-based index; equals the faultlist `index` plus 1 |
 | `timestamp` | all | ISO 8601 time the row was recorded |
-| `instruction_count` | all | `icount` mode: the retired-instruction count at which the fault was applied. `breakpoint` mode: the drawn program counter, in decimal. gem5: committed-instruction count |
+| `instruction_count` | all | `icount` mode: the retired-instruction count at which the fault was applied. `breakpoint` mode: the drawn program counter, in decimal. gem5: committed-instruction count. RTL: the clock cycle (as `cycle`), so a replay and older readers find it here |
+| `cycle` | RTL | the clock cycle from the release of reset at which the fault was written |
+| `instret` | RTL (openC906) | the instructions the core retired from the first one of `fim_init` to the fault: the same point of the program on a backend that counts instructions (`faultlist_qemu.csv`). Empty on PicoRV32 |
 | `target_type` | all | `register`, `memory`, or a gem5 target such as `cache`, `dram`, `phys_reg` |
 | `target_name` | all | register name (`x14`, `fa0`), byte address (`0x80000210`), or gem5 structure (`cache_l1d`) |
 | `original_value` | all | value read before the fault, hex |
@@ -78,6 +80,7 @@ One row per injection, sorted by `injection_id`. The header is the union of ever
 | `stop_path` | QEMU | `pc_hit_counted` when the plugin counted the hits to a few before the drawn one, gdb the rest, and the plugin's record certified the stop (K hits inside the window, none past it, PC on the target); `pc_hit_at_k` when that stop was refused or missed and the same fault ran again with the plugin firing on K itself; `gdb_ignore_count` when the plugin refused the PC-hit stop and the same fault reached its hit on gdb's count of the hits; empty (and the column pruned) otherwise |
 | `sdc_details` | classifier | for `sdc`: which observable differed, for example `result[6]: expected 8, got 24` |
 | `state_match` | classifier | `True` when the observables equal the golden run, `False` when not, empty when no state was compared |
+| `masked_state` | RTL (hfim-sim-rtl 0.5.0) | for a `masked` row: `state_equal` when the model's whole state at the end of the run is the golden's, `latent` when some state still differs; empty otherwise. The outcome is the same either way |
 
 `hit_instance`, `actual_pc` and `hang_cutoff` are outside the always-kept set but carry a value in every QEMU row, so they appear in every QEMU campaign.
 
