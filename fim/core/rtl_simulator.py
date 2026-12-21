@@ -189,7 +189,7 @@ class RTLSimulatorController(SimulatorController):
         self._read_trace = (sim.raw or {}).get("read_trace") is True
         self._checkpoints = rtl_protocol.checkpoints_capable(sim.raw)
         self._ck_path = None
-        self._arch = rtl_plan.arch_of(config, sim.archs)
+        self._arch = rtl_plan.arch_of(self._view.arch, sim.archs)
         if self._arch not in sim.archs:
             raise RTLSetupError(
                 f"arch {self._arch}: {sim.name}@{sim.version} verilates no design for it "

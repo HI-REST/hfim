@@ -259,7 +259,7 @@ RESULTS_FIELDS = frozenset({"save_per_injection", "save_uart_output", "save_regi
 
 SETTINGS: Tuple[Setting, ...] = (
     # -- Program: a change rebuilds -----------------------------------------
-    _s("arch", P, "build campaign_view fault_plan", probe=("build", "riscv64", "aarch64", "aarch64")),
+    _s("arch", P, "build campaign_view fault_plan rtl_view", probe=("build", "riscv64", "aarch64", "aarch64")),
     # The register width GDB and the hardware session use. No
     # build takes it (build.sh compiles rv64 whatever it says), so it is
     # Execution Setup; unstated, the width comes from the ELF's arch.

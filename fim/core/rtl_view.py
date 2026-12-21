@@ -41,6 +41,7 @@ class RTLView:
     memory_per_core: Any = None
     include_pruned_targets: Any = None
     rtl_checkpoints: Any = None
+    arch: Any = None
 
 
 def rtl_view(config: Mapping[str, Any]) -> RTLView:
@@ -77,4 +78,5 @@ def rtl_view(config: Mapping[str, Any]) -> RTLView:
         memory_per_core=g("memory_per_core"),
         include_pruned_targets=g("include_pruned_targets"),
         rtl_checkpoints=g("rtl_checkpoints"),
+        arch=g("arch"),
     )

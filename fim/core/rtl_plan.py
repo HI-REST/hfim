@@ -82,10 +82,11 @@ class Target:
         return _WORD.sub("", self.name)
 
 
-def arch_of(config: Dict[str, Any], archs: Collection[str]) -> str:
-    """The manifest's archs entry a campaign runs: its `arch`, else ARCH
-    (riscv32) when the package has it, else the package's only one."""
-    stated = str(config.get("arch") or "").strip()
+def arch_of(arch: Any, archs: Collection[str]) -> str:
+    """The manifest's archs entry a campaign runs: its `arch` (the RTL
+    View's), else ARCH (riscv32) when the package has it, else the
+    package's only one."""
+    stated = str(arch or "").strip()
     if stated:
         return stated
     archs = list(archs)
