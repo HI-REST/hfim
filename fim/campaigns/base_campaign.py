@@ -3643,18 +3643,22 @@ class BaseCampaign(ABC):
 
             except Exception as e:
                 self.logger.warning(f"Failed to capture state at breakpoint/UART detection: {e}")
-        if resume_failure is not None:
-            msg = str(resume_failure)
-            if "infrastructure failure" not in msg:
-                msg = f"infrastructure failure: resume after the state capture failed: {msg}"
-            raise CampaignExecutionError(msg)
 
         # Detect the icount hang cutoff. The plugin _exit(0)s the
         # QEMU process when the run passes factor x golden_icount, leaving the
         # hang-trigger file behind. A clean process exit otherwise looks like a
         # normal completion, so check the marker and force the TIMEOUT
-        # classification (matching SOFIA's hang detection).
-        if self._consume_hang_trigger():
+        # classification (matching SOFIA's hang detection). It is read before
+        # a failed resume is raised: once the cutoff ended QEMU, gdb refusing
+        # to resume ("The program is not being run") is that end, not a fault
+        # of the infrastructure.
+        hang_cutoff = self._consume_hang_trigger()
+        if resume_failure is not None and not hang_cutoff:
+            msg = str(resume_failure)
+            if "infrastructure failure" not in msg:
+                msg = f"infrastructure failure: resume after the state capture failed: {msg}"
+            raise CampaignExecutionError(msg)
+        if hang_cutoff:
             timed_out = True
             result.hang_cutoff = True
 
@@ -4105,18 +4109,22 @@ class BaseCampaign(ABC):
 
             except Exception as e:
                 self.logger.warning(f"Failed to capture state at breakpoint/UART detection: {e}")
-        if resume_failure is not None:
-            msg = str(resume_failure)
-            if "infrastructure failure" not in msg:
-                msg = f"infrastructure failure: resume after the state capture failed: {msg}"
-            raise CampaignExecutionError(msg)
 
         # Detect the icount hang cutoff. The plugin _exit(0)s the
         # QEMU process when the run passes factor x golden_icount, leaving the
         # hang-trigger file behind. A clean process exit otherwise looks like a
         # normal completion, so check the marker and force the TIMEOUT
-        # classification (matching SOFIA's hang detection).
-        if self._consume_hang_trigger():
+        # classification (matching SOFIA's hang detection). It is read before
+        # a failed resume is raised: once the cutoff ended QEMU, gdb refusing
+        # to resume ("The program is not being run") is that end, not a fault
+        # of the infrastructure.
+        hang_cutoff = self._consume_hang_trigger()
+        if resume_failure is not None and not hang_cutoff:
+            msg = str(resume_failure)
+            if "infrastructure failure" not in msg:
+                msg = f"infrastructure failure: resume after the state capture failed: {msg}"
+            raise CampaignExecutionError(msg)
+        if hang_cutoff:
             timed_out = True
             result.hang_cutoff = True
 
@@ -5792,6 +5800,24 @@ class BaseCampaign(ABC):
         # (no fim_exit, no observables) still needs a way to say it is done.
         return self.classification.campaign_completion_patterns()
 
+    # Stop reasons that say the program ended and the machine is gone, so
+    # nothing is left to resume (gdb_controller._wait_for_stop).
+    _PROGRAM_ENDED = ("qemu-exited", "target-disconnected", "exited", "exited-normally")
+    # How long a run whose program ended waits for the watched process to
+    # exit. Natively it already has; a `docker run` client exits once the
+    # container is removed, about a second after QEMU on a loaded host.
+    PROGRAM_END_EXIT_WAIT_S = 15.0
+
+    def _await_process_end(self) -> Tuple[bool, Optional[int]]:
+        """The watched process's (exited, exit code), polled until it has
+        exited or PROGRAM_END_EXIT_WAIT_S has passed."""
+        deadline = time.monotonic() + self.PROGRAM_END_EXIT_WAIT_S
+        while True:
+            exited, exit_code = self.qemu.get_exit_status()
+            if exited or time.monotonic() >= deadline:
+                return exited, exit_code
+            time.sleep(0.05)
+
     def _execute_with_timeout(self, uart_patterns: Optional[list] = None) -> Tuple[str, Optional[int], bool]:
         """
         Continue execution until completion or timeout.
@@ -5835,9 +5861,13 @@ class BaseCampaign(ABC):
                 uart_output = self.qemu.get_uart_output(wait_time=0)
                 return (uart_output, None, False)
 
-            # Check for QEMU exit (fim_exit() was called)
-            if stop_reason in ("qemu-exited", "target-disconnected"):
-                exited, exit_code = self.qemu.get_exit_status()
+            # The program ended: QEMU exited (fim_exit, or the icount hang
+            # cutoff's _exit) and gdb saw its stub go. Under the docker
+            # runtime the process watched is the `docker run` client, which
+            # outlives QEMU by the container's teardown; read as "still
+            # running", the run would go on to resume a machine that is gone.
+            if stop_reason in self._PROGRAM_ENDED:
+                exited, exit_code = self._await_process_end()
                 if exited:
                     # Get UART output before QEMU cleanup
                     uart_output = self.qemu.get_uart_output(wait_time=0)
