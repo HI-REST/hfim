@@ -125,7 +125,14 @@ OVP_MEASUREMENT_VERSION = 6
 #    the program's UART output (openC906) as its output. A bit flip's draw
 #    and record are unchanged (the reference campaigns are equal row for
 #    row).
-RTL_MEASUREMENT_VERSION = 3
+# 4: three fault families (fim/core/rtl_plan.py): a row's target_type is its
+#    family, flop for a state element (the draw of version 3, row for row),
+#    register for an ISA register, whose row names xN where version 3 named
+#    the state element that holds it, and memory for an access of the
+#    testbench's RAM. With a package that writes memory faults
+#    (hfim-sim-rtl 0.6.0) the Golden records the lowest sp from fim_init
+#    (stack_sp_min, .stack-live) and the RAM words it reads (rtl.ram_trace).
+RTL_MEASUREMENT_VERSION = 4
 
 ABSENT = "absent"
 KEY_LENGTH = 16

@@ -171,7 +171,7 @@ def test_the_controller_draws_without_the_pruned_targets(tmp_path, monkeypatch):
     out = {}
     for include in (False, True):
         (tmp_path / str(include)).mkdir()
-        cfg = rtl_config(tmp_path / str(include), rows=None, target_registers=["all"],
+        cfg = rtl_config(tmp_path / str(include), rows=None, target_elements=["all"],
                          include_pruned_targets=include)
         c = new_controller(cfg)
         _, res = golden_dir_from(c, tmp_path / str(include))

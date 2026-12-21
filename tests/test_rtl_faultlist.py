@@ -16,8 +16,8 @@ from fim.utils.prng import SeededPRNG
 from tests.rtl_support import image, manifest
 
 FIX = Path(__file__).parent / "fixtures" / "rtl"
-TARGETS = [rtl_plan.Target("flag", 1), rtl_plan.Target("cpuregs[2]", 32, "memory_word"),
-           rtl_plan.Target("cpuregs[10]", 32, "memory_word"), rtl_plan.Target("reg_pc", 32)]
+TARGETS = [rtl_plan.Target("flag", 1), rtl_plan.Target("cpuregs[2]", 32, arch_reg="x2"),
+           rtl_plan.Target("cpuregs[10]", 32, arch_reg="x10"), rtl_plan.Target("reg_pc", 32)]
 
 
 def _csv(tmp_path, name, seed, n=50):
@@ -49,8 +49,75 @@ def test_the_csv_is_what_the_hfim_replay_reads(tmp_path):
     rows = list(csv.DictReader(open(path)))
     specs = [FaultSpec.from_csv_row(r) for r in rows]
     assert [s.index for s in specs] == [0, 1, 2, 3, 4]
-    assert all(s.target_type == "register" for s in specs)
+    assert all(s.target_type == "flop" for s in specs)
     assert rtl_plan.check_replay(specs, TARGETS, 741) == []
+
+
+def test_a_register_list_names_xn_and_replays():
+    """A register campaign's rows name the ISA register, as QEMU's do, and
+    replay by it; the state element is the one tagged with it."""
+    chosen = rtl_plan.select_registers(TARGETS, ["a0", "x2"])
+    assert [t.name for t in chosen] == ["cpuregs[2]", "cpuregs[10]"]
+    assert rtl_plan.select_registers(TARGETS, ["sp"]) == [TARGETS[1]]
+    with pytest.raises(rtl_plan.PlanRefused, match="x11 is held by no state element"):
+        rtl_plan.select_registers(TARGETS, ["a1"])
+    with pytest.raises(rtl_plan.PlanRefused, match="tags no state element"):
+        rtl_plan.select_registers([rtl_plan.Target("cpuregs[2]", 32)], ["x2"])
+    rows = [FaultSpec(0, 10, "register", "x10", 31), FaultSpec(1, 10, "register", "cpuregs[2]", 0),
+            FaultSpec(2, 10, "register", "x5", 0), FaultSpec(3, 10, "flop", "reg_pc", 0)]
+    problems = rtl_plan.check_replay(rows, TARGETS, 741, rtl_plan.REGISTER)
+    assert len(problems) == 3 and not any("injection 1:" in p for p in problems)
+    assert "'cpuregs[2]' is not an ISA register" in problems[0]
+    assert "a flop row in a fault: register campaign" in problems[2]
+
+
+def test_target_elements_take_names_files_and_globs():
+    regs = rtl_plan.select(TARGETS, ["cpuregs[*]"])
+    assert [t.name for t in regs] == ["cpuregs[2]", "cpuregs[10]"]
+    # Brackets are literal, so cpuregs[1?] is a word index of two digits.
+    assert [t.name for t in rtl_plan.select(TARGETS, ["cpuregs[1?]"])] == ["cpuregs[10]"]
+    assert [t.name for t in rtl_plan.select(TARGETS, ["*pc", "flag"])] == ["flag", "reg_pc"]
+    with pytest.raises(rtl_plan.PlanRefused, match=r"target_elements: x_\* names no state"):
+        rtl_plan.select(TARGETS, ["x_*"])
+
+
+def test_the_memory_draw_is_aligned_inside_the_window():
+    faults = rtl_plan.draw_memory(SeededPRNG(seed=5), 4000, (0x1002, 0x1100), 4, 32, (10, 19))
+    addrs = Counter(a for a, _, _ in faults)
+    assert min(addrs) == 0x1004 and max(addrs) == 0x10fc and all(a % 4 == 0 for a in addrs)
+    assert len(addrs) == 63 and all(len(b) == 1 and 0 <= b[0] < 32 for _, b, _ in faults)
+    assert {c for _, _, c in faults} == set(range(10, 20))
+    multi = rtl_plan.draw_memory(SeededPRNG(seed=5), 50, (0, 64), 8, 64, (0, 9), multi_bit_count=3)
+    assert all(len(set(b)) == 3 and list(b) == sorted(b) for _, b, _ in multi)
+    stuck = rtl_plan.draw_memory(SeededPRNG(seed=5), 20, (0, 64), 8, 64, (7, 90), permanent=True)
+    assert {c for _, _, c in stuck} == {7}
+
+
+def test_unread_memory_is_pruned_only_when_asked():
+    trace = {"word": 8, "reads": [[0x80000000, 1, 5], [0x80000010, 2, 9]]}
+    unread = rtl_plan.unread_accesses(trace, (0x80000000, 0x80000020), 4)
+    assert unread == {0x80000008, 0x8000000c, 0x80000018, 0x8000001c}
+    faults = rtl_plan.draw_memory(SeededPRNG(seed=1), 200, (0x80000000, 0x80000020), 4, 32, (0, 9),
+                                  unread=unread)
+    assert {a for a, _, _ in faults} == {0x80000000, 0x80000004, 0x80000010, 0x80000014}
+    assert rtl_plan.unread_accesses(None, (0, 8), 4) is None
+    with pytest.raises(rtl_plan.PlanRefused, match="reads no word"):
+        rtl_plan.draw_memory(SeededPRNG(seed=1), 1, (0, 8), 4, 32, (0, 9), unread={0, 4})
+
+
+def test_a_memory_list_writes_addresses_and_replays(tmp_path):
+    faults = [(0x2e4, (3,), 300), (0x2e8, (1, 9), 301)]
+    path = tmp_path / "m.csv"
+    rtl_plan.write_csv(str(path), faults, rtl_plan.MEMORY)
+    specs = [FaultSpec.from_csv_row(r, 32) for r in csv.DictReader(open(path))]
+    assert [(s.target_type, s.target_name, s.bit_positions) for s in specs] == [
+        ("memory", "0x2e4", None), ("memory", "0x2e8", [1, 9])]
+    assert rtl_plan.check_replay(specs, TARGETS, 741, rtl_plan.MEMORY, (0, 0x20000), 4) == []
+    bad = [FaultSpec(0, 1, "memory", "0x2e6", 0), FaultSpec(1, 1, "memory", "0x20000", 0),
+           FaultSpec(2, 1, "memory", "0x0", 32), FaultSpec(3, 1, "flop", "reg_pc", 0)]
+    problems = rtl_plan.check_replay(bad, TARGETS, 741, rtl_plan.MEMORY, (0, 0x20000), 4)
+    assert len(problems) == 4 and "not aligned" in problems[0] and "not aligned" in problems[1]
+    assert "inside the 4-byte access" in problems[2]
 
 
 def test_select_by_name_and_by_register_file():
@@ -62,8 +129,8 @@ def test_select_by_name_and_by_register_file():
 
 
 def test_check_replay_names_every_bad_row():
-    rows = [FaultSpec(0, 10, "register", "reg_pc", 32), FaultSpec(1, 741, "register", "flag", 0),
-            FaultSpec(2, 1, "register", "x10", 0), FaultSpec(3, 1, "memory", "0x10", 0)]
+    rows = [FaultSpec(0, 10, "flop", "reg_pc", 32), FaultSpec(1, 741, "flop", "flag", 0),
+            FaultSpec(2, 1, "flop", "x10", 0), FaultSpec(3, 1, "memory", "0x10", 0)]
     problems = rtl_plan.check_replay(rows, TARGETS, 741)
     assert len(problems) == 4
     # cycle 741 is the golden's exit write: no fault lands there

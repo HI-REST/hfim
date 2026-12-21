@@ -4,12 +4,23 @@
 """What an RTL campaign may ask for, and the faults it draws.
 
 The RTL backend runs one CPU design in a Verilator testbench (hfim-sim-rtl)
-and injects one fault per run into a state element of the design: a
-flip-flop, or a word of a register file, named as the design names it
-(`reg_pc`, `cpuregs[10]`, or an instance path below the top module such as
-`x_cpu_top.x_aq_top_0.x_aq_core.x_aq_rtu_top.x_aq_rtu_retire.retire_vld`).
-A target the package tags with an architectural register (targets.json
-"arch_reg": "x10") can be named by it as well. The instant is a clock cycle
+and injects one fault per run, in one of three families (FAMILIES):
+
+- `flop`: a state element of the design, a flip-flop or a word of a
+  register file, named as the design names it (`reg_pc`, `cpuregs[10]`, or
+  an instance path below the top module such as
+  `x_cpu_top.x_aq_top_0.x_aq_core.x_aq_rtu_top.x_aq_rtu_retire.retire_vld`),
+  chosen by target_elements (a name, a register file, a path glob, `all`).
+  Only RTL has it.
+- `register`: an integer register x1 to x31 of the ISA, the state element
+  the package tags with it (targets.json "arch_reg": "x10"); the row names
+  xN, as on QEMU.
+- `memory`: the memory_access_size bytes at an address of the testbench's
+  RAM (the memory chip, not the design), in the window of fault: memory on
+  QEMU (target_symbol, section, memory_start/memory_end).
+
+Every other fault target is refused at load with its reason and the family
+that reaches the same state (UNSUPPORTED). The instant is a clock cycle
 counted from the release of reset; HFIM's `instruction_count` column holds it.
 
 One package may verilate one design per architecture: the campaign's `arch`
@@ -22,7 +33,8 @@ prune() leaves out of the draw the targets whose faults are masked by
 construction: dead by parameter (targets.json "dead": "param") and never read
 by the golden (its read trace); include_pruned_targets puts them back.
 draw() is the seeded draw: uniform over every bit of the targets left and
-every cycle of the golden's window.
+every cycle of the golden's window; draw_memory() its memory form, uniform
+over every aligned access of the window, its bits and every cycle.
 """
 from __future__ import annotations
 
@@ -43,8 +55,57 @@ FLIP_MODELS = frozenset({"single_bit_flip", "bit_flip"})
 # A run that reaches this multiple of the golden's cycles is a hang, unless
 # the campaign states hang_icount_factor.
 DEFAULT_HANG_FACTOR = 10.0
-# The faultlist columns a replay needs (FaultSpec.CSV_REQUIRED_COLUMNS).
+# The faultlist columns a replay needs (FaultSpec.CSV_REQUIRED_COLUMNS),
+# and bit_positions for a memory fault of several bits.
 CSV_COLUMNS = ("injection_id", "instruction_count", "target_type", "target_name", "bit_position")
+
+# The fault families the RTL backend injects (the module's docstring).
+REGISTER, FLOP, MEMORY = "register", "flop", "memory"
+FAMILIES = (REGISTER, FLOP, MEMORY)
+_STATE = ("the core's state is flip-flops: fault: flop with target_elements naming them "
+          "(a name, a register file or a path glob such as '*x_lsu*')")
+_RAM = "the memory the program reads is the testbench's RAM: fault: memory"
+# Every other fault target (schema.FAULT_TARGETS), as the load refuses it:
+# why the RTL backend has no such family, and what reaches the same state.
+UNSUPPORTED = {
+    "csr": ("a CSR is a group of flip-flops of the design, not a family of its own "
+            "on RTL yet", _STATE),
+    "cache_l1d": ("the cache arrays are memories of the design, and the draw over "
+                  "their valid lines is not on RTL yet (openC906's D-cache is off in "
+                  "the template)", f"{_STATE}; for the data itself, {_RAM}"),
+    "cache_l1i": ("the cache arrays are memories of the design, and the draw over "
+                  "their valid lines is not on RTL yet", f"{_STATE}; for the code itself, {_RAM}"),
+    "cache_l2": ("neither design has an L2 cache", _RAM),
+    "dram": ("the RAM is the testbench's array, with no DRAM device or error model",
+             f"{_RAM} (memory_access_size up to 8 bytes)"),
+    "phys_reg": ("neither design renames registers (in-order cores)",
+                 "fault: register (x1..x31) for the architectural registers"),
+    "rename_map": ("neither design renames registers (in-order cores)", _STATE),
+    "rob": ("neither design has a reorder buffer (in-order cores)", _STATE),
+    "lsq": ("the load-store unit is flip-flops of the design, not a gem5 queue", _STATE),
+    "branch_pred": ("the branch predictor (openC906's BHT) is a memory of the design, "
+                    "with no family of its own", _STATE),
+    "cache_tag": ("the cache tags are memories of the design, with no family of their own",
+                  _STATE),
+    "coherence": ("one core and no coherence protocol", _RAM),
+    "tlb": ("the TLB (openC906's JTLB) is state of the design with no family of its own",
+            _STATE),
+    "ecc_parity_l1d": ("neither design has check bits on its caches", _STATE),
+    "ecc_parity_l1i": ("neither design has check bits on its caches", _STATE),
+    "ecc_parity_l2": ("neither design has an L2 cache or check bits", _RAM),
+    "cache_tag_parity": ("neither design has check bits on its cache tags", _STATE),
+    "ruby_mshr": ("Ruby is gem5's memory system; the RTL testbench has none", _RAM),
+    "ruby_tbe": ("Ruby is gem5's memory system; the RTL testbench has none", _RAM),
+    "ruby_directory": ("Ruby is gem5's memory system; the RTL testbench has none", _RAM),
+    "ruby_message_buffer": ("Ruby is gem5's memory system; the RTL testbench has none", _RAM),
+    "nvm_tags": ("the RTL testbench models no non-volatile memory", _RAM),
+}
+# The integer registers of the ISA a register campaign names, by ABI name.
+ABI = {"ra": 1, "sp": 2, "gp": 3, "tp": 4, "t0": 5, "t1": 6, "t2": 7, "s0": 8, "fp": 8,
+       "s1": 9, **{f"a{i}": 10 + i for i in range(8)}, **{f"s{i}": 16 + i for i in range(2, 12)},
+       "t3": 28, "t4": 29, "t5": 30, "t6": 31}
+_XREG = re.compile(r"^x([0-9]|[12][0-9]|3[01])$")
+_FREG = re.compile(r"^(f([0-9]|[12][0-9]|3[01])|f[ast]\d+)$")
 
 # sampling: is the adaptive stop; an RTL draw is seeded and uniform, so a
 # fixed-n campaign already gets its intervals (results.txt).
@@ -56,7 +117,7 @@ SAMPLING_REFUSED = (
     "sampling: and set num_injections (sampling.margin's Leveugle size: about 385 for "
     "+/-0.05 at 95%).")
 
-# target_registers: [all] is every state element of the design.
+# target_elements: [all] is every state element of the design.
 ALL = "all"
 # Why a target is out of the default draw, as include_pruned_targets names it:
 # no output the testbench reads depends on it with the build's parameters
@@ -70,6 +131,9 @@ PRUNE_REASONS = (DEAD_BY_PARAMETER, NEVER_READ)
 _PART = r"[A-Za-z_][A-Za-z0-9_$]*(\[\d+\])?"
 _NAME = re.compile(rf"^{_PART}(\.{_PART})*$")
 _WORD = re.compile(r"\[\d+\]$")
+# A path glob of target_elements: `*` any run of characters (dots
+# included), `?` one; everything else, brackets too, is literal.
+_GLOB = re.compile(r"^[A-Za-z0-9_$.\[\]*?]+$")
 
 
 class PlanRefused(ValueError):
@@ -80,7 +144,7 @@ class PlanRefused(ValueError):
 class Target:
     name: str
     width: int
-    element: str = "flop"     # flop, or memory_word (a register-file word)
+    element: str = "flop"     # targets.json kind (memory_word: a register-file word, before 0.6.0)
     dead: Tuple[int, ...] = ()            # the bits dead by parameter
     live: Optional[Tuple[int, ...]] = None  # the bits the draw picks from; None: all
     arch_reg: Optional[str] = None         # the ISA register it holds (x10), if any
@@ -109,6 +173,50 @@ def _given(value: Any) -> bool:
     return value not in (None, "", [], {}, False)
 
 
+def family(v) -> str:
+    """The fault family of an RTL View: fault (fault_target), else the
+    first of target_types, else register."""
+    return str(v.fault_target or (v.target_types[0] if v.target_types else REGISTER))
+
+
+def refusal(target: str) -> str:
+    """The load's message for a fault target the RTL backend has no family
+    for: why, and the family that reaches the same state."""
+    why, instead = UNSUPPORTED[target]
+    return f"fault: {target} is not on the RTL backend: {why}. Instead, {instead}."
+
+
+def register_name(name: str) -> Optional[str]:
+    """xN for an integer register x1..x31 named as xN or by its ABI name;
+    None for anything else."""
+    name = str(name).strip()
+    if name in ABI:
+        return f"x{ABI[name]}"
+    m = _XREG.match(name)
+    return name if m and name != "x0" else None
+
+
+def register_problem(name: str) -> Optional[str]:
+    """Why target_registers cannot name `name` on RTL, or None: a register
+    campaign names the ISA's integer registers x1..x31 (or ABI names)."""
+    if register_name(name):
+        return None
+    flop = ("fault: flop with target_elements: [all] (every state element) or names, "
+            "register files and path globs of the design")
+    if name == ALL:
+        return (f"target_registers: all is every state element of the design on RTL, not a "
+                f"register of the ISA; use {flop}. A register campaign names x1..x31.")
+    if name in ("x0", "zero"):
+        return "target_registers: x0 is hardwired to zero and holds no state."
+    if name == "pc" or _FREG.match(name):
+        return (f"target_registers: {name} is not a register campaign on RTL yet (x1..x31 "
+                f"only); the state element that holds it is reachable with {flop}.")
+    if _NAME.match(name) or _GLOB.match(name):
+        return (f"target_registers: {name!r} is a state element of the design, not a "
+                f"register of the ISA (x1..x31 or ABI names); name it with {flop}.")
+    return f"target_registers: {name!r} is not a register of the ISA (x1..x31 or ABI names)."
+
+
 def check_config(config: Dict[str, Any]) -> None:
     """Refuse, with one message per problem, every campaign setting the RTL
     backend cannot honour."""
@@ -121,17 +229,30 @@ def check_config(config: Dict[str, Any]) -> None:
             "simulator: an RTL campaign names its simulator package (simulator: "
             "hfim-sim-rtl@<version>); without one the run would be identified as a "
             "QEMU binary. Install it with `hfim sim install rtl`.")
-    if (v.fault_target not in (None, "register")) or any(t != "register" for t in v.target_types):
-        problems.append(
-            f"fault_target/target_types: the RTL backend injects into the design's state "
-            f"elements, named in target_registers (target_types: [register]); got "
-            f"fault_target={v.fault_target!r}, target_types={list(v.target_types)!r}. Memory "
-            f"outside the core, caches and CSRs are not targets of this backend.")
-    for name in v.target_registers:
-        if not _NAME.match(name):
-            problems.append(
-                f"target_registers: {name!r} is not a state element name (reg_pc, cpuregs, "
-                f"cpuregs[10], an instance path a.b.c, or an architectural register x10).")
+    fam = family(v)
+    if len(set(v.target_types)) > 1:
+        problems.append(f"target_types: {list(v.target_types)!r}; an RTL campaign injects "
+                        f"one family ({', '.join(FAMILIES)}).")
+    if fam in UNSUPPORTED:
+        problems.append(refusal(fam))
+    elif fam not in FAMILIES:
+        problems.append(f"fault: {fam!r} is not a fault family of the RTL backend "
+                        f"({', '.join(FAMILIES)}).")
+    if fam == REGISTER:
+        for name in v.target_registers:
+            why = register_problem(name)
+            if why:
+                problems.append(why)
+    elif fam == FLOP:
+        if not v.target_elements:
+            problems.append("target_elements: a flop campaign names the state elements it "
+                            "draws from: [all], names (reg_pc), register files (cpuregs) "
+                            "or path globs ('*x_aq_lsu*').")
+        for name in v.target_elements:
+            if not (name == ALL or _NAME.match(name) or _GLOB.match(name)):
+                problems.append(
+                    f"target_elements: {name!r} is not a state element name (reg_pc, cpuregs, "
+                    f"cpuregs[10], an instance path a.b.c), a path glob (*, ?) or all.")
     # PicoRV32's testbench has no console, and a program on openC906 need
     # not write its UART: the observables are what a run is judged by.
     # Without them every run that exits with 0 would compare equal to the
@@ -158,11 +279,17 @@ def check_config(config: Dict[str, Any]) -> None:
             f"fault_model: {model} on RTL holds the bit from the start of the window (the "
             f"first fetch of fim_init) to the end of the run; state fault_persistence: "
             f"permanent.")
-    if _given(v.multi_bit_count) and int(v.multi_bit_count) != 1:
-        problems.append("multi_bit_count: the RTL testbench writes one bit per fault.")
-    if _given(v.bit_width):
+    # A memory fault names its bits, as on QEMU; a state element takes one.
+    if fam != MEMORY and _given(v.multi_bit_count) and int(v.multi_bit_count) != 1:
+        problems.append("multi_bit_count: the RTL testbench writes one bit of a state "
+                        "element per fault (fault: memory takes several).")
+    if fam != MEMORY and _given(v.bit_width):
         problems.append("bit_width: on RTL every bit of each target is drawn; its width is "
-                        "the design's.")
+                        "the design's (fault: memory takes bit_width, as on QEMU).")
+    if fam != MEMORY and _given(v.prune_unread_memory):
+        problems.append("prune_unread_memory: only a memory campaign draws memory words.")
+    if not (v.prune_unread_memory is None or isinstance(v.prune_unread_memory, bool)):
+        problems.append(f"prune_unread_memory: {v.prune_unread_memory!r} must be true or false.")
     if v.injection_mode not in (None, "icount"):
         problems.append(
             f"injection_mode: {v.injection_mode} is not an RTL clock; the instant is a clock "
@@ -230,21 +357,26 @@ def _order(t: Target):
     return (m.group(1), int(m.group(2))) if m else (t.name, -1)
 
 
+def _glob(pattern: str):
+    return re.compile("".join(".*" if c == "*" else "." if c == "?" else re.escape(c)
+                              for c in pattern) + r"\Z")
+
+
 def select(targets: Sequence[Target], wanted: Sequence[str]) -> List[Target]:
-    """The targets a campaign names: each entry is a target's name, the
-    name of a register file for all its words, the architectural register
-    a target holds (arch_reg), or `all` for every target."""
+    """The targets a flop campaign names (target_elements): each entry is a
+    target's name, the name of a register file for all its words, a path
+    glob (`*` any run of characters, `?` one), or `all` for every target."""
     if not wanted or ALL in wanted:
         return list(targets)
     by_name = {t.name: t for t in targets}
-    by_reg = {t.arch_reg: t for t in targets if t.arch_reg}
     chosen: Dict[str, Target] = {}
     unknown = []
     for w in wanted:
         if w in by_name:
             hits = [by_name[w]]
-        elif w in by_reg:
-            hits = [by_reg[w]]
+        elif "*" in w or "?" in w:
+            rx = _glob(w)
+            hits = [t for t in targets if rx.match(t.name)]
         else:
             hits = [t for t in targets if t.base == w and t.base != t.name]
         if not hits:
@@ -254,9 +386,28 @@ def select(targets: Sequence[Target], wanted: Sequence[str]) -> List[Target]:
     if unknown:
         sample = ", ".join(t.name for t in targets[:8])
         raise PlanRefused(
-            f"target_registers: {', '.join(unknown)} is not a state element of the design "
+            f"target_elements: {', '.join(unknown)} names no state element of the design "
             f"(it has {len(targets)}, such as {sample}; the package's targets.json lists them).")
     return sorted(chosen.values(), key=_order)
+
+
+def select_registers(targets: Sequence[Target], wanted: Sequence[str]) -> List[Target]:
+    """The state elements that hold the ISA registers a register campaign
+    names (x1..x31 or ABI names; the package's arch_reg tags), in the
+    order of the target list."""
+    regs = {t.arch_reg: t for t in targets if t.arch_reg}
+    if not regs:
+        raise PlanRefused(
+            "fault: register: the package's target list tags no state element with an "
+            "architectural register (targets.json arch_reg; hfim-sim-rtl 0.6.0 tags both "
+            "designs). Use fault: flop, or install a package that tags them.")
+    names = {register_name(w) or w for w in wanted}
+    missing = sorted(n for n in names if n not in regs)
+    if missing:
+        raise PlanRefused(
+            f"target_registers: {', '.join(missing)} is held by no state element the package "
+            f"tags (it tags {len(regs)}: {', '.join(sorted(regs, key=lambda r: int(r[1:])))}).")
+    return sorted((t for t in targets if t.arch_reg in names), key=_order)
 
 
 def include_pruned(value: Any) -> Optional[FrozenSet[str]]:
@@ -344,38 +495,147 @@ def draw(prng, n: int, targets: Sequence[Target], window: Tuple[int, int],
     return faults
 
 
-def write_csv(path: str, faults: Iterable[Tuple[str, int, int]]) -> None:
+def draw_memory(prng, n: int, span: Tuple[int, int], size: int, bits: int, window: Tuple[int, int],
+                with_replacement: bool = True, max_rejections: int = 1000,
+                permanent: bool = False, multi_bit_count: int = 1,
+                unread: Optional[Collection[int]] = None) -> List[Tuple[int, Tuple[int, ...], int]]:
+    """n memory faults (address, bits, cycle): the address uniform over the
+    accesses of `size` bytes aligned to it in `span` [start, end) (as on
+    QEMU, MemoryCampaign._draw_aligned_address), the bits uniform below
+    `bits` (8 * size, or a narrower bit_width), the cycle uniform in
+    `window` (inclusive; a stuck-at starts at its first cycle). An access in
+    `unread` (prune_unread_memory) is left out. Draw order: address, bits,
+    cycle."""
+    lo, hi = int(window[0]), int(window[1])
+    if hi < lo:
+        raise PlanRefused(f"the injection window [{lo}, {hi}] is empty")
+    first = (span[0] + size - 1) // size * size
+    count = (span[1] // size * size - first) // size
+    if count <= 0:
+        raise PlanRefused(f"the memory window 0x{span[0]:x}-0x{span[1]:x} holds no aligned "
+                          f"access of memory_access_size {size}")
+    unread = set(unread or ())
+    live = None
+    if unread:
+        live = [a for a in (first + i * size for i in range(count)) if a not in unread]
+        if not live:
+            raise PlanRefused(
+                "prune_unread_memory: the golden reads no word of the memory window; every "
+                "fault there is masked. Choose another window, or drop prune_unread_memory.")
+    faults: List[Tuple[int, Tuple[int, ...], int]] = []
+    seen = set()
+    rejected = 0
+    while len(faults) < n:
+        k = prng.randint(0, (len(live) if live is not None else count) - 1)
+        address = live[k] if live is not None else first + k * size
+        if multi_bit_count == 1:
+            picked: Tuple[int, ...] = (prng.randint(0, bits - 1),)
+        else:
+            chosen = set()
+            while len(chosen) < multi_bit_count:
+                chosen.add(prng.randint(0, bits - 1))
+            picked = tuple(sorted(chosen))
+        fault = (address, picked, lo if permanent else prng.randint(lo, hi))
+        if not with_replacement:
+            if fault in seen:
+                rejected += 1
+                if rejected >= max_rejections:
+                    raise PlanRefused(
+                        f"sampling_with_replacement: false could not draw a new fault after "
+                        f"{max_rejections} duplicates; widen the window or allow replacement.")
+                continue
+            seen.add(fault)
+        rejected = 0
+        faults.append(fault)
+    return faults
+
+
+def unread_accesses(ram_trace: Optional[Dict[str, Any]], span: Tuple[int, int],
+                    size: int) -> Optional[FrozenSet[int]]:
+    """The aligned accesses of `size` bytes in `span` none of whose bytes
+    the golden reads (its ram_trace, hfim-sim-rtl 0.6.0): a fault there is
+    masked at any cycle. None without a trace."""
+    if not isinstance(ram_trace, dict) or not isinstance(ram_trace.get("word"), int):
+        return None
+    word = int(ram_trace["word"])
+    read = {int(r[0]) for r in ram_trace.get("reads") or []}
+    first = (span[0] + size - 1) // size * size
+    out = set()
+    for a in range(first, span[1] // size * size, size):
+        words = range(a // word * word, a + size, word)
+        if not any(w in read for w in words):
+            out.add(a)
+    return frozenset(out)
+
+
+def write_csv(path: str, faults: Iterable[Tuple[Any, ...]], target_type: str = FLOP) -> None:
     """A faultlist CSV the HFIM replay reads (faultlist_csv): one row per
-    fault, instruction_count holding the cycle. Written whole and renamed:
+    fault, instruction_count holding the cycle; `faults` are (name, bit,
+    cycle), or (address, bits, cycle) for memory. Written whole and renamed:
     the workers of a fleet campaign each write the same list into one
     campaign directory."""
+    faults = list(faults)
+    multi = target_type == MEMORY and any(len(f[1]) > 1 for f in faults)
     tmp = f"{path}.{os.getpid()}.tmp"
     with open(tmp, "w", newline="") as fh:
         w = csv.writer(fh, lineterminator="\n")
-        w.writerow(CSV_COLUMNS)
+        w.writerow(CSV_COLUMNS + (("bit_positions",) if multi else ()))
         for i, (name, bit, cycle) in enumerate(faults, 1):
-            w.writerow((i, cycle, "register", name, bit))
+            if target_type == MEMORY:
+                row = (i, cycle, MEMORY, f"0x{int(name):x}", bit[0])
+                positions = ";".join(str(b) for b in bit) if len(bit) > 1 else ""
+                w.writerow(row + ((positions,) if multi else ()))
+            else:
+                w.writerow((i, cycle, target_type, name, bit))
     os.replace(tmp, path)
 
 
-def check_replay(faults, targets: Sequence[Target], golden_cycles: Optional[int]) -> List[str]:
+def check_replay(faults, targets: Sequence[Target], golden_cycles: Optional[int],
+                 fam: str = FLOP, ram: Optional[Tuple[int, int]] = None,
+                 size: int = 1) -> List[str]:
     """The problems of a faultlist on this design, one per row (empty: it
-    runs). Each row names a target of the design, one bit inside its width
-    and a cycle the golden reaches."""
+    runs). Each row is of the campaign's family `fam` and names a state
+    element of the design (flop), an ISA register x1..x31 the package tags
+    (register) or an access of `size` bytes inside the RAM `ram` (base,
+    size) (memory); its bits lie inside it and its cycle is one the golden
+    reaches."""
     by_name = {t.name: t for t in targets}
+    by_reg = {t.arch_reg: t for t in targets if t.arch_reg}
     problems = []
     for f in faults:
         where = f"injection {f.index + 1}"
-        t = by_name.get(str(f.target_name))
-        if f.target_type != "register" or t is None:
-            problems.append(f"{where}: {f.target_type} {f.target_name!r} is not a state element "
-                            f"of the design")
-            continue
+        name = str(f.target_name)
         bits = f.bit_positions or [f.bit_position]
-        if len(bits) != 1:
-            problems.append(f"{where}: {len(bits)} bits; the RTL testbench writes one bit per fault")
-        elif not 0 <= int(bits[0]) < t.width:
-            problems.append(f"{where}: bit {bits[0]} outside {t.name} (width {t.width})")
+        if f.target_type != fam:
+            hint = (" (a row of a state element is a flop row: target_type flop)"
+                    if f.target_type == REGISTER and name in by_name else "")
+            problems.append(f"{where}: a {f.target_type} row in a fault: {fam} campaign{hint}")
+            continue
+        if fam == MEMORY:
+            try:
+                address = int(name, 0)
+            except ValueError:
+                problems.append(f"{where}: {name!r} is not an address")
+                continue
+            base, length = ram or (0, 0)
+            if address % size or not base <= address <= base + length - size:
+                problems.append(f"{where}: the {size}-byte access at 0x{address:x} is not aligned "
+                                f"inside the RAM 0x{base:x}-0x{base + length - 1:x}")
+            elif any(not 0 <= int(b) < 8 * size for b in bits) or len(set(bits)) != len(bits):
+                problems.append(f"{where}: bits {list(bits)} not each once inside the {size}-byte "
+                                f"access")
+        else:
+            t = (by_reg.get(name) if fam == REGISTER else by_name.get(name))
+            if t is None:
+                what = ("an ISA register (x1..x31) the package tags" if fam == REGISTER
+                        else "a state element of the design")
+                problems.append(f"{where}: {f.target_type} {f.target_name!r} is not {what}")
+                continue
+            if len(bits) != 1:
+                problems.append(f"{where}: {len(bits)} bits; the RTL testbench writes one bit "
+                                f"per fault")
+            elif not 0 <= int(bits[0]) < t.width:
+                problems.append(f"{where}: bit {bits[0]} outside {t.name} (width {t.width})")
         # The golden ends on the cycle of its exit write: a fault lands at
         # the latest on the cycle before.
         cycle = int(f.instruction_count)

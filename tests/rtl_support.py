@@ -123,10 +123,10 @@ def unset_root(monkeypatch):
     monkeypatch.delenv("HFIM_SIM_RTL")
 
 
-def write_faultlist(path, rows):
+def write_faultlist(path, rows, target_type="flop"):
     """rows: (injection_id, cycle, target, bit)."""
     lines = ["injection_id,instruction_count,target_type,target_name,bit_position"]
-    lines += [f"{i},{n},register,{r},{b}" for i, n, r, b in rows]
+    lines += [f"{i},{n},{target_type},{r},{b}" for i, n, r, b in rows]
     Path(path).write_text("\n".join(lines) + "\n")
     return str(path)
 
@@ -137,12 +137,13 @@ def rtl_config(tmp_path, elf=SUM_ELF, rows=((1, 300, "cpuregs[14]", 4),), **over
     cfg = {
         "benchmark": "sum", "seed": 1, "num_injections": len(rows) if rows else 10,
         "timeout": 60, "simulator": pin(), "simulator_backend": "rtl",
-        "target_types": ["register"], "fault_model": "single_bit_flip",
+        "target_types": ["flop"], "target_elements": ["all"], "fault_model": "single_bit_flip",
         "observable_outputs": {"comparison": "exact", "variables": [{"name": "result"}]},
         "elf_path": str(elf), "output_dir": str(out),
     }
     if rows:
-        cfg["faultlist_csv"] = write_faultlist(tmp_path / "faults.csv", rows)
+        cfg["faultlist_csv"] = write_faultlist(tmp_path / "faults.csv", rows,
+                                               (over.get("target_types") or ["flop"])[0])
     cfg.update(over)
     return cfg
 

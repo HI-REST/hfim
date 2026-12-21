@@ -32,7 +32,7 @@ def _repo(tmp_path, **over):
     shutil.copy(SUM_ELF, elf)
     cfg = {"benchmark": "sum", "arch": "riscv32", "seed": 7, "num_injections": 4, "timeout": 60,
            "simulator": pin(), "simulator_backend": "rtl",
-           "target_types": ["register"], "target_registers": ["all"],
+           "target_types": ["flop"], "target_elements": ["all"],
            "fault_model": "single_bit_flip",
            "observable_outputs": {"comparison": "exact", "variables": [{"name": "result"}]}}
     cfg.update(over)
@@ -77,7 +77,7 @@ def test_replayed_known_faults(tmp_path, monkeypatch):
 
 def test_a_seeded_draw_runs_and_is_written_as_a_replayable_csv(tmp_path, monkeypatch):
     install_package(tmp_path, monkeypatch)
-    root, elf = _repo(tmp_path, num_injections=12, target_registers=["cpuregs", "reg_pc",
+    root, elf = _repo(tmp_path, num_injections=12, target_elements=["cpuregs", "reg_pc",
                                                                      "reg_next_pc", "cpu_state"])
     out, rows = _campaign(root, elf)
     assert len(rows) == 12
@@ -146,7 +146,7 @@ def test_every_index_alone_gives_the_campaign_row(tmp_path, monkeypatch, form):
     --campaign-id CID` per row, each regenerating the seeded draw. Every row
     is the one the whole campaign records at that index."""
     (install_package if form == "docker" else install_native)(tmp_path, monkeypatch)
-    root, elf = _repo(tmp_path, num_injections=12, target_registers=["cpuregs", "reg_pc",
+    root, elf = _repo(tmp_path, num_injections=12, target_elements=["cpuregs", "reg_pc",
                                                                      "reg_next_pc", "cpu_state"])
     whole, rows = _campaign(root, elf)
     fleet, alone = _every_index(root, len(rows))
@@ -164,3 +164,31 @@ def test_every_index_alone_replays_the_known_faults(tmp_path, monkeypatch):
     _, alone = _every_index(root, len(KNOWN))
     assert [r["outcome"] for r in alone] == ["masked", "sdc", "timeout", "crash"]
     assert alone == [{k: r.get(k, "") for k in SAME} for r in rows]
+
+
+def test_a_memory_campaign_draws_the_elf_window_and_stops_early_alike(tmp_path, monkeypatch):
+    """fault: memory with section: .rodata (the 32 integers sum reads), as a
+    QEMU memory campaign states it: every row lands in the window, aligned,
+    and the rows with the golden's checkpoints (early stop) are the rows
+    from reset."""
+    from tests.rtl_support import manifest
+    if manifest().get("memory_faults") is not True:
+        pytest.skip("needs a package that writes memory faults (hfim-sim-rtl 0.6.0)")
+    install_native(tmp_path, monkeypatch)
+    runs = {}
+    for ck in (True, False):
+        root, elf = _repo(tmp_path / str(ck), num_injections=40, target_types=None,
+                          target_elements=None, fault="memory", section=".rodata",
+                          memory_access_size=4, rtl_checkpoints=ck)
+        out, rows = _campaign(root, elf)
+        runs[ck] = [{k: v for k, v in r.items() if k not in ("timestamp", "execution_time")}
+                    for r in rows]
+    rows = runs[True]
+    assert runs[True] == runs[False]
+    assert {r["target_type"] for r in rows} == {"memory"}
+    assert all(0x264 <= int(r["target_name"], 0) < 0x2e4 and int(r["target_name"], 0) % 4 == 0
+               for r in rows)
+    assert "infrastructure_failure" not in {r["outcome"] for r in rows}
+    assert {"masked", "sdc"} <= {r["outcome"] for r in rows}
+    targets = json.loads((out / "rtl_targets.json").read_text())
+    assert targets["memory"]["start"] == "0x264" and targets["family"] == "memory"

@@ -548,8 +548,11 @@ class MemoryCampaign(BaseCampaign):
         sp_min = trace_data.get('stack_sp_min')
         sp_initial = trace_data.get('stack_sp_initial')
         # OVP steps every instruction, so its minimum is exact without probes.
+        # RTL reads sp through the register file at every cycle from
+        # fim_init (rtl_simulator.STACK_SP_METHOD): exact as well.
+        exact = ('sp-write-probes', 'rtl-x2-every-cycle')
         if (sp_min is not None and self.fault_plan.simulator_backend != 'ovp'
-                and trace_data.get('stack_sp_method') != 'sp-write-probes'):
+                and trace_data.get('stack_sp_method') not in exact):
             raise CampaignSetupError(
                 f"stack_sp_min in {trace_path} was not captured by exact sp "
                 "probes (a trace-sampled minimum covers only a few frames). "

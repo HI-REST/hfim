@@ -178,6 +178,8 @@ BUILD = (Source.OPERATOR_OVERRIDE,) + CAMPAIGN_SOURCES
 
 FAULT_TARGETS = frozenset({
     "register", "memory", "csr",
+    # RTL only: a state element of the design (fim/core/rtl_plan.py).
+    "flop",
     "cache_l1d", "cache_l1i", "cache_l2",
     "dram",
     "phys_reg", "rename_map", "rob", "lsq", "branch_pred", "cache_tag", "coherence", "tlb",
@@ -405,6 +407,9 @@ SETTINGS: Tuple[Setting, ...] = (
     # RTL: the pruned targets (dead by parameter, never read by the golden)
     # the seeded draw takes back.
     _s("include_pruned_targets", IP, "rtl_view", backends=RTL),
+    # RTL, fault: memory: leave out the accesses the golden never reads
+    # (masked by construction); off by default, so the draw is QEMU's.
+    _s("prune_unread_memory", IP, "rtl_view", type="bool", backends=RTL, family="memory"),
     _s("inject_at_addr", IP, "fault_plan"),
     _s("inject_at_instruction", IP, "gem5_launch", backends=GEM5),
     _s("inject_at_offset", IP, "fault_plan"),
@@ -431,6 +436,9 @@ SETTINGS: Tuple[Setting, ...] = (
     _s("target_cluster", IP, "campaign_view"),
     _s("target_core", IP, "board_view"),
     _s("target_registers", IP, "fault_plan", family="register"),
+    # RTL, fault: flop: the state elements drawn from (all, names, register
+    # files, path globs).
+    _s("target_elements", IP, "rtl_view", backends=RTL, family="flop"),
     _s("target_types", IP, "campaign_view", required=True, choices=FAULT_TARGETS),
     _s("target_variable", IP, "fault_plan", aliases=("target_symbol",)),
     _s("timeout", IP, "clock", required=True),

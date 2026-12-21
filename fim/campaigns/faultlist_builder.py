@@ -229,11 +229,18 @@ class FaultlistBuilder:
             # The golden's record of what it never reads (RTL), for pruning.
             if hasattr(own, "set_golden_trace"):
                 own.set_golden_trace(getattr(c, "golden_rtl", None))
+            # A memory campaign's window (MemoryCampaign.setup resolved it
+            # from the ELF, as for QEMU), the access and the bits it draws.
+            if hasattr(own, "set_memory_target") and getattr(c, "_memory_start", None) is not None:
+                access = memory_word_bytes(self._config)
+                own.set_memory_target(c._memory_start, c._memory_end, access,
+                                      fault_draw_width(self._plan, 'memory', access))
             faultlist = own.draw_faultlist(self._prng, num_injections,
                                            (c.fim_init_icount, c.total_instructions),
                                            self._plan.sampling_with_replacement)
             for fault in faultlist:
                 self.validate_target(fault.index, fault.target_type, fault.target_name)
+                self.check_memory_fault(fault, f"Faultlist entry {fault.index}")
             self._logger.info(f"Faultlist generated: {len(faultlist)} entries")
             return faultlist
 

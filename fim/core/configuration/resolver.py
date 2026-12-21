@@ -285,6 +285,7 @@ def resolve(config_path: str, options: Optional[Mapping[str, Any]] = None,
             origins["_included_files"] = Origin("derived")
         included = {k: o.where for k, o in origins.items()
                     if o.source == _schema.Source.INCLUDED_FILE.value}
+        L.refuse_flop_off_rtl(config)
         L._check_backend(config, included)
         L._check_operator_overrides(config, included)
 
