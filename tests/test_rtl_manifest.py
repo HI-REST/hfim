@@ -33,7 +33,7 @@ def test_a_campaign_resolves_the_docker_form(monkeypatch):
     assert sim.binary("riscv32") == "/opt/hfim-rtl/bin/hfim-rtl-picorv32"
     assert sim.cpus("riscv32") == ["picorv32"]
     assert sim.boards[0] == "hfim-rtl-picorv32"
-    if "riscv64" in sim.archs:  # 0.5.0: openC906
+    if "riscv64" in sim.archs:  # 0.4.0: openC906
         assert sim.boards == ["hfim-rtl-picorv32", "hfim-rtl-c906"]
         assert sim.binary("riscv64") == "/opt/hfim-rtl/bin/hfim-rtl-c906"
         assert sim.cpus("riscv64") == ["c906"]

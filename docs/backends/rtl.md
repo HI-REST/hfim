@@ -2,7 +2,7 @@
 
 On the RTL backend HFIM runs your program on the CPU design itself: the Verilog of the core, compiled to a cycle-accurate model by [Verilator](https://www.veripool.org/verilator/). A fault is one bit of one state element of the design (a flip-flop, or a word of the register file) at one clock cycle. As on every backend, each run applies one fault and HFIM compares the run with a fault-free golden run of the same program, so every fault gets its own verdict.
 
-The simulator package `hfim-sim-rtl` has two designs: [PicoRV32](https://github.com/YosysHQ/picorv32), a small RV32I core, and from 0.5.0 [openC906](https://github.com/T-Head-Semi/openc906), T-Head's RV64GC C906 ([openC906](#openc906)). A campaign's `arch` picks the design: `riscv32` (also when the campaign states no `arch`) is PicoRV32, `riscv64` is openC906; its board must be the one the package names for that arch. The package has two forms with the same testbenches and the same target lists: a Docker image with the verilated core and HFIM's testbench, and a native install that builds Verilator and the testbench on the host, without root. A Server account runs the native form.
+The simulator package `hfim-sim-rtl` has two designs: [PicoRV32](https://github.com/YosysHQ/picorv32), a small RV32I core, and from 0.4.0 [openC906](https://github.com/T-Head-Semi/openc906), T-Head's RV64GC C906 ([openC906](#openc906)). A campaign's `arch` picks the design: `riscv32` (also when the campaign states no `arch`) is PicoRV32, `riscv64` is openC906; its board must be the one the package names for that arch. The package has two forms with the same testbenches and the same target lists: a Docker image with the verilated core and HFIM's testbench, and a native install that builds Verilator and the testbench on the host, without root. A Server account runs the native form.
 
 ## How a fault is injected
 
@@ -108,7 +108,7 @@ On `sum` (seed 42, default draw, native form, one worker, the lab loaded) 1000 r
 
 ## openC906
 
-From hfim 1.21.0 with hfim-sim-rtl 0.5.0, `arch: riscv64` runs openC906 at commit b0c06eb in its default configuration (RV64GC with the FPU, 32 KiB I-cache and D-cache, Sv39 MMU, PMP), testbench `hfim-rtl-c906`, board `hfim-rtl-c906`. The template [hfim-template-c906-baremetal-rtl](https://github.com/HI-REST/hfim-template-c906-baremetal-rtl) has the board, the startup and `mmult`:
+From hfim 1.21.0 with hfim-sim-rtl 0.4.0, `arch: riscv64` runs openC906 at commit b0c06eb in its default configuration (RV64GC with the FPU, 32 KiB I-cache and D-cache, Sv39 MMU, PMP), testbench `hfim-rtl-c906`, board `hfim-rtl-c906`. The template [hfim-template-c906-baremetal-rtl](https://github.com/HI-REST/hfim-template-c906-baremetal-rtl) has the board, the startup and `mmult`:
 
 ```sh
 cd hfim-template-c906-baremetal-rtl
@@ -124,7 +124,7 @@ hfim run campaigns/mmult/gpr.yaml         # 100 flips in x1..x31
 
 On `mmult` (108,325 cycles, 59,199 instructions), 200 flips over every flip-flop (seed 42) give 198 masked and 2 timeouts: most of the core's flip-flops are in units `mmult` does not use (the vector unit, the debug trigger unit, the MMU with translation off). 200 flips in x1..x31 (`gpr.yaml`, seed 7) give 160 masked, 14 SDC, 3 crashes and 23 timeouts.
 
-On openC906 most masked faults never return to the golden's state: of 146 masked rows of the 200 that did not stop early, 133 differed at every later checkpoint in the flipped flip-flop alone (a vector-unit or debug-trigger register, a CSR, an FP or integer register the program never writes again). hfim-sim-rtl 0.5.0 also stops a bit flip whose state differs only in integer or floating-point registers the golden never reads again (their index on no read port of the register file until its end; such a register reaches nothing else, [PROTOCOL.md](https://github.com/HI-REST/hfim-sim-rtl/blob/main/PROTOCOL.md#openc906)); any other difference runs to the end. On `mmult`, 1000 flips over every flip-flop (seed 42, four workers, native form) give the same 1000 rows with and without checkpoints (every column but the timestamp and the wall time), 286 stop early (43 by unread registers); the testbench's time is 3,427 s against 14,988 s (4.4x) and the campaign 1,380 s against 4,597 s (3.3x). On `gpr.yaml` (200 flips in x1..x31) 149 rows stop early (112 by unread registers), the same 200 rows, 1,512 s of testbench time against 2,679 s and 814 s against 1,000 s of campaign: its 23 timeouts run to the cycle budget either way and take 90% of the time.
+On openC906 most masked faults never return to the golden's state: of 146 masked rows of the 200 that did not stop early, 133 differed at every later checkpoint in the flipped flip-flop alone (a vector-unit or debug-trigger register, a CSR, an FP or integer register the program never writes again). hfim-sim-rtl 0.4.0 also stops a bit flip whose state differs only in integer or floating-point registers the golden never reads again (their index on no read port of the register file until its end; such a register reaches nothing else, [PROTOCOL.md](https://github.com/HI-REST/hfim-sim-rtl/blob/main/PROTOCOL.md#openc906)); any other difference runs to the end. On `mmult`, 1000 flips over every flip-flop (seed 42, four workers, native form) give the same 1000 rows with and without checkpoints (every column but the timestamp and the wall time), 286 stop early (43 by unread registers); the testbench's time is 3,427 s against 14,988 s (4.4x) and the campaign 1,380 s against 4,597 s (3.3x). On `gpr.yaml` (200 flips in x1..x31) 149 rows stop early (112 by unread registers), the same 200 rows, 1,512 s of testbench time against 2,679 s and 814 s against 1,000 s of campaign: its 23 timeouts run to the cycle budget either way and take 90% of the time.
 
 ## Fault models
 
@@ -145,8 +145,8 @@ The instant is a clock cycle counted from the release of reset. HFIM's instructi
 
 | Key | Values | Default |
 |---|---|---|
-| `simulator` | `hfim-sim-rtl@0.5.0`, or the short `rtl@0.5.0` | required |
-| `arch` | `riscv32` (PicoRV32), `riscv64` (openC906, hfim-sim-rtl 0.5.0) | `riscv32` |
+| `simulator` | `hfim-sim-rtl@0.4.0`, or the short `rtl@0.4.0` | required |
+| `arch` | `riscv32` (PicoRV32), `riscv64` (openC906, hfim-sim-rtl 0.4.0) | `riscv32` |
 | `simulator_backend` | `rtl` | `qemu` |
 | `target_types` | `[register]` | required |
 | `target_registers` | `all`, register files, state elements, `x1` to `x31` (openC906) | required |

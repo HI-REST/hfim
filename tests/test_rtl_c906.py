@@ -118,7 +118,7 @@ def test_checkpoints_give_the_record_from_reset(form, tmp_path):
         cuts[fault] = ck.checkpoint
     # a3 flipped before `li a3, 0` overwrites it: the golden's state again,
     # cut at the next checkpoint. x27 is never written, so its state differs
-    # to the end; but the golden never reads it again (hfim-sim-rtl 0.5.0,
+    # to the end; but the golden never reads it again (hfim-sim-rtl 0.4.0,
     # the unread-register cut), so it is cut there too, naming x27.
     assert cuts[(X13, 4, 1150, "bitflip")]["cut"] is not None
     x27 = cuts[(GPR.format(27), 9, 1200, "bitflip")]
