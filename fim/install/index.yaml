@@ -3,6 +3,11 @@
 schema: 1
 entries:
 - kind: template
+  name: c906-baremetal-rtl
+  repo: https://github.com/HI-REST/hfim-template-c906-baremetal-rtl
+  description: openC906 (RV64GC) bare metal on the RTL backend
+  tier: official
+- kind: template
   name: nezha-c906-gem5
   repo: https://github.com/HI-REST/hfim-template-nezha-c906-gem5
   description: Allwinner Nezha C906 on gem5, caches and NVMain
@@ -50,7 +55,7 @@ entries:
 - kind: simulator
   name: rtl
   repo: https://github.com/HI-REST/hfim-sim-rtl
-  description: HFIM's Verilator testbench for RTL CPU designs (PicoRV32); faults in flip-flops at a clock cycle
+  description: Verilator testbenches for RTL CPU designs (PicoRV32, openC906); flip-flop, memory and cache faults
   tier: official
 - kind: probe
   name: openocd-esp32
