@@ -221,9 +221,11 @@ def _rtl_measurement_digest():
     from fim.core.rtl_simulator import RTLSimulatorController as C
     src = "".join(inspect.getsource(f) for f in (
         C.run_golden, C.draw_faultlist, C._draw_memory, C._draw_cache, C._stack_envelope,
+        C._check_dcache,
         rtl_plan.parse_targets, rtl_plan.select, rtl_plan.select_registers,
         rtl_plan.select_cache, rtl_plan.prune, rtl_plan.draw, rtl_plan.draw_memory,
-        rtl_plan.unread_accesses, rtl_plan.cache_lines, rtl_plan.draw_valid_lines))
+        rtl_plan.unread_accesses, rtl_plan.cache_lines, rtl_plan.draw_valid_lines,
+        rtl_plan._spans, rtl_plan.check_problem, rtl_plan.dcache_unread))
     return "sha256:" + hashlib.sha256(src.encode()).hexdigest()
 
 
