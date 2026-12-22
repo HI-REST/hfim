@@ -133,15 +133,142 @@ def test_a_valid_draw_hits_a_line_valid_at_its_cycle():
         rtl_plan.draw_valid_lines(SeededPRNG(seed=1), 2, lines, (50, 999), permanent=True)
 
 
-def test_a_valid_draw_of_the_dcache_says_it_is_off():
+def test_a_valid_draw_of_the_dcache_says_why_no_line_is_valid():
     lines = rtl_plan.cache_lines(TRACE, "cache_l1d", rtl_plan.select_cache(_targets(), "cache_l1d"),
                                  999)
+    note = rtl_plan.dcache_warning({"mhcr": MHCR_OFF})
     with pytest.raises(rtl_plan.PlanRefused) as e:
-        rtl_plan.draw_valid_lines(SeededPRNG(seed=1), 2, lines, (0, 999))
+        rtl_plan.draw_valid_lines(SeededPRNG(seed=1), 2, lines, (0, 999), note=note)
     assert "no line of the l1d cache is valid" in str(e.value)
-    assert "turns openC906's D-cache off" in str(e.value) and "cache_lines: all" in str(e.value)
+    assert "the program keeps the D-cache off (MHCR 0x171" in str(e.value)
+    assert "start.S" not in str(e.value) and "cache_lines: all" in str(e.value)
     with pytest.raises(rtl_plan.PlanRefused, match="the golden has no line trace"):
         rtl_plan.cache_lines(None, "cache_l1i", [], 9)
+
+
+# -- the D-cache (hfim-sim-rtl 0.8.0): its line layout, dirty bits, MHCR ------
+
+DDATA = ("x_cpu_top.x_aq_top_0.x_aq_core.x_aq_lsu_top.x_aq_dcache_top.x_aq_dcache_data_array_bank{}"
+         ".x_aq_spsram_1024x64.x_aq_f_spsram_1024x64.RAM_DIN_VEC[{}].ram_instance.mem")
+DIRTY = ("x_cpu_top.x_aq_top_0.x_aq_core.x_aq_lsu_top.x_aq_dcache_top.x_aq_dcache_dirty_array"
+         ".x_aq_spsram_128x8.x_aq_f_spsram_128x8.RAM_DIN_VEC[{}].ram_instance.mem")
+
+
+def _dtargets():
+    mems = [{"name": DDATA.format(k, n), "width": 1, "kind": "memory", "depth": 1024,
+             "family": "cache_l1d"} for k in range(4) for n in range(64)]
+    return rtl_plan.parse_targets(json.dumps(mems))[0]
+
+
+def _dlayout():
+    """The D-cache layout as PROTOCOL.md (0.8.0) states it: way w is f = w %
+    4 of tag bank t = w / 4; bit j of byte 8d + i of quarter q is RAM 8i + j
+    of bank 2 * (f / 2) + (d xor f % 2), at word t << 9 | set << 3 | q << 1 | d."""
+    ways = []
+    for w in range(8):
+        f, t = w % 4, w // 4
+        cells = []
+        for byte in range(64):
+            q, d, i = byte // 16, (byte % 16) // 8, byte % 8
+            bank = 2 * (f // 2) + (d ^ (f % 2))
+            cells += [[bank * 64 + 8 * i + j, t << 9 | q << 1 | d] for j in range(8)]
+        ways.append(cells)
+    return {"set_shift": 3, "word_bits": 1,
+            "memories": [DDATA.format(k, n) for k in range(4) for n in range(64)], "ways": ways}
+
+
+# Line 9 (set 1, way 1) valid from 100, dirty from 120 to 199 (written back
+# at 200), line 33 (set 4, way 1) valid from 150, dirty from 160.
+DTRACE = {"l1d": {"sets": 64, "ways": 8, "line_bytes": 64, "tag_low_bit": 12, "initial": [],
+                  "events": [[100, 9, 1, "0x80000"], [150, 33, 1, "0x80004"]],
+                  "layout": _dlayout(),
+                  "dirty": {"set_shift": 0, "memories": [DIRTY.format(n) for n in range(4)],
+                            "ways": [[w % 4, (w // 4) << 6] for w in range(8)]},
+                  "dirty_events": [[120, 9, 1], [160, 33, 1], [200, 9, 0]],
+                  "check": {"valid": 2, "clean": 1, "dirty": 1, "equal": 2,
+                            "stored": {"bytes": 8, "equal": 8}}}}
+MHCR_ON = {"reset": "0x108", "changes": [[1043, "0x17f"]], "fim_init": "0x17f", "end": "0x17f",
+           "de_window": "on"}
+MHCR_OFF = {"reset": "0x108", "changes": [[1043, "0x171"]], "fim_init": "0x171", "end": "0x171",
+            "de_window": "off"}
+
+
+def test_a_dcache_line_is_512_one_bit_words():
+    lines = rtl_plan.cache_lines(DTRACE, "cache_l1d", _dtargets(), 999)
+    assert lines.line_bits(9) == 512 and lines.address(33, 0x80004) == 0x80004100
+    # Bit 3 of byte 8 of line 33 (set 4, way 1: f 1, t 0; quarter 0, d 1,
+    # i 0): bank 2 * 0 + (1 xor 1) = 0, RAM 3, word 4 << 3 | 1.
+    assert lines.word(33, 8 * 8 + 3) == (f"{DDATA.format(0, 3)}[33]", 0, 8)
+    # Way 5 is way 1 of tag bank 1: word 1 << 9 | set << 3 | q << 1 | d.
+    assert lines.word(5 * 1 + 8 * 2, 63 * 8 + 7) == (f"{DDATA.format(0, 63)}[{512 | 2 << 3 | 7}]",
+                                                     0, 63)
+    assert [lines.dirty_at(9, c) for c in (119, 120, 199, 200)] == [False, True, True, False]
+    assert lines.dirty_at(33, 999) is True and lines.dirty_at(1, 500) is False
+    # The I-cache has no dirty bits.
+    assert rtl_plan.cache_lines(TRACE, "cache_l1i", rtl_plan.select_cache(_targets(), "cache_l1i"),
+                                999).dirty_at(2, 150) is None
+
+
+def test_a_valid_dcache_draw_hits_clean_and_dirty_lines_valid_at_its_cycle():
+    lines = rtl_plan.cache_lines(DTRACE, "cache_l1d", _dtargets(), 999)
+    drawn = rtl_plan.draw_valid_lines(SeededPRNG(seed=42), 400, lines, (50, 999))
+    assert drawn == rtl_plan.draw_valid_lines(SeededPRNG(seed=42), 400, lines, (50, 999))
+    for name, bit, cycle, where in drawn:
+        assert (where["line"], where["tag"]) in lines.valid_at(cycle) and bit == 0
+        assert lines.word(where["line"], where["byte"] * 8 + where["bit"]) == \
+            (name, 0, where["byte"])
+        assert where["dirty"] is lines.dirty_at(where["line"], cycle)
+    assert min(c for _, _, c, _ in drawn) >= 100
+    assert {w["dirty"] for *_, w in drawn} == {True, False}
+
+
+@pytest.mark.parametrize("check,needle", [
+    ({"valid": 2, "clean": 1, "dirty": 1, "equal": 1, "stored": {"bytes": 8, "equal": 8}},
+     "1 of the 2 lines valid at the end"),
+    ({"valid": 2, "clean": 1, "dirty": 1, "equal": 2, "stored": {"bytes": 8, "equal": 7}},
+     "7 of the 8 bytes the core stored"),
+])
+def test_a_failed_layout_check_refuses_the_valid_draw(check, needle):
+    bad = {"l1d": dict(DTRACE["l1d"], check=check)}
+    with pytest.raises(rtl_plan.PlanRefused, match=needle):
+        rtl_plan.cache_lines(bad, "cache_l1d", _dtargets(), 999)
+    bad = {"l1i": dict(TRACE["l1i"], check={"valid": 3, "equal": 2})}
+    with pytest.raises(rtl_plan.PlanRefused, match="check of the l1i cache's line layout fails"):
+        rtl_plan.cache_lines(bad, "cache_l1i", rtl_plan.select_cache(_targets(), "cache_l1i"), 999)
+    assert rtl_plan.cache_lines(DTRACE, "cache_l1d", _dtargets(), 999).check == \
+        DTRACE["l1d"]["check"]
+
+
+def test_the_dcache_warning_is_what_the_golden_measured():
+    # The D-cache on over the whole window: no warning.
+    assert rtl_plan.dcache_warning({"mhcr": MHCR_ON}) is None
+    off = rtl_plan.dcache_warning({"mhcr": MHCR_OFF})
+    assert off.startswith("cache_l1d: the program keeps the D-cache off (MHCR 0x171, DE 0 at "
+                          "every cycle of the injection window, measured by the golden)")
+    mixed = rtl_plan.dcache_warning({"mhcr": dict(MHCR_ON, end="0x171", de_window="mixed")})
+    assert "turns the D-cache on and off" in mixed and "0x17f at fim_init, 0x171 at the end" in mixed
+    # No MHCR trace (hfim-sim-rtl 0.7.0): only what the line trace shows,
+    # no claim about the program's start.S.
+    for said in (rtl_plan.dcache_warning({"cache_trace": TRACE}), rtl_plan.dcache_warning(None)):
+        assert "start.S" not in said and "MHCR 0x" not in said
+    assert "fills no line of the D-cache" in rtl_plan.dcache_warning({"cache_trace": TRACE})
+    assert "neither the MHCR nor the D-cache's lines" in rtl_plan.dcache_warning(None)
+    assert rtl_plan.mhcr_text(MHCR_ON) == ("0x17f at fim_init and at the end, the D-cache on over "
+                                           "the injection window (1 change from reset)")
+    assert rtl_plan.mhcr_text(None) is None
+
+
+def test_a_dcache_on_golden_of_a_package_that_reads_the_ram_is_refused():
+    """The golden of fixtures/rtl/sum_dcache_riscv64.elf (MHCR 0x7F) as
+    hfim-sim-rtl 0.7.0 prints it: `result` reads 0 from the RAM where the
+    program stored 155 (0x9b), still in a dirty D-cache line. Its line trace
+    shows the fills; the template's sum (D-cache off) fills none."""
+    record = json.loads((FIX / "golden_sum_dcache_c906_0.7.0.json").read_text())
+    assert record["observed"] == {"0x80000250": "00000000"}
+    why = rtl_plan.dcache_unread(record["cache_trace"])
+    assert why == ("the program turns openC906's D-cache on (the golden fills 4 D-cache lines, "
+                   "the first at cycle 1129)")
+    assert rtl_plan.dcache_unread(TRACE) == "" and rtl_plan.dcache_unread(None) is None
 
 
 def test_a_cache_row_is_a_word_of_the_family():

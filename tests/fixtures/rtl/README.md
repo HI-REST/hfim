@@ -16,3 +16,11 @@
   (`src/link_rv64.ld`, RAM at 0x80000000); `./build.sh` rebuilds it byte for byte. Golden: 1702
   cycles, 200 instructions, `fim_init` (0x80000070) fetched at cycle 1142, `result` at 0x80000250.
   Registers: a3 (x13) accumulator, a4 (x14) pointer, a2 (x12) loop bound.
+- `sum_dcache_riscv64.elf`: that `sum` with the D-cache on too (`src/start_rv64_dcache.S`, MHCR
+  0x7F: IE, DE, WA, WB, RS, BPE, BTB, as the boot firmware of real C906 parts writes it); the
+  store of `result` stays in a dirty D-cache line to the end. `./build.sh` rebuilds it byte for
+  byte.
+- `golden_sum_dcache_c906_0.7.0.json`: the record hfim-sim-rtl 0.7.0's `hfim-rtl-c906` prints
+  for it (`--max-cycles 100000 --init-addr 0x80000070 --observe 0x80000250:4 --cache-trace
+  --sp-min --ram-trace`): `observed` reads `result` from the RAM, 0 where the program stored 155,
+  and the D-cache line trace shows the 4 lines it fills (the first at cycle 1129).

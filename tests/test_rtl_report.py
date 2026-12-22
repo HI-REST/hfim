@@ -62,6 +62,22 @@ def test_a_replay_has_no_population(tmp_path):
     assert "a replayed faultlist" in text and "Bits chosen" not in text
 
 
+def test_the_section_states_the_measured_mhcr(tmp_path):
+    mhcr = {"reset": "0x108", "changes": [[1043, "0x171"]], "fim_init": "0x171", "end": "0x171",
+            "de_window": "off"}
+    warning = rtl_plan.dcache_warning({"mhcr": mhcr})
+    data = {"chosen": ["a"], "chosen_bits": 100, "bits": 100, "window": [10, 99], "mhcr": mhcr,
+            "warning": warning, "targets": [{"name": "a", "width": 100, "kind": "flop"}]}
+    (tmp_path / "rtl_targets.json").write_text(json.dumps(data))
+    text = rtl_report.section(str(tmp_path), _rows(["masked"] * 3))
+    assert ("  MHCR:            0x171 at fim_init and at the end, the D-cache off over the "
+            "injection window (1 change from reset), measured by the golden") in text
+    assert f"  Warning:         {warning}" in text and "MHCR 0x171" in warning
+    # PicoRV32 or a package without the MHCR trace: no MHCR line.
+    _targets(tmp_path)
+    assert "MHCR" not in rtl_report.section(str(tmp_path), _rows(["masked"] * 3))
+
+
 def test_masked_split_by_state_at_end(tmp_path):
     rows = []
     for i, (outcome, equal) in enumerate([("masked", True), ("masked", False), ("masked", None),

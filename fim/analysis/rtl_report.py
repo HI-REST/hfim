@@ -105,6 +105,11 @@ def section(out_dir: str, rows: Iterable[Any], confidence: float = 0.95) -> str:
             lines.append("  Population:      cache_lines: valid, faults in the lines valid at "
                          "their cycle in the golden (a conditioned population, not the whole "
                          "array)")
+        if "mhcr" in targets:
+            # The MHCR the golden ran with (hfim-sim-rtl 0.8.0, openC906).
+            from fim.core.rtl_plan import mhcr_text
+            said = mhcr_text(targets["mhcr"])
+            lines.append(f"  MHCR:            {said or 'not traced by the golden'}, measured by the golden")
         if targets.get("warning"):
             lines.append(f"  Warning:         {targets['warning']}")
     elif replay:
