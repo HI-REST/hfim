@@ -1,6 +1,6 @@
 # gem5 backend
 
-Injects into microarchitectural state: caches, ECC check bits, DRAM, non-volatile memory, pipeline structures and coherence, in addition to registers and memory. RISC-V, in syscall-emulation mode or, for the Allwinner D1, in full system ([below](#full-system-d1-platform)). About 3.5 s (`mmult` with TMR, 2000 injections) to 20 to 45 s (a small CNN, 100 injections) per injection: the simulator's time, median of each campaign, on the D1 full system (hfim-sim-gem5 23.0, docker, local, one worker).
+Injects into microarchitectural state: caches, ECC check bits, DRAM, non-volatile memory, pipeline structures and coherence, in addition to registers and memory. RISC-V, in syscall-emulation mode or, for the Allwinner D1, in full system ([below](#full-system-d1-platform)). About 3.5 s (`mmult` with TMR, 2000 injections), and 20 to 60 s (a small CNN, 100 injections), per injection: the simulator's time, median of each campaign, on the D1 full system (hfim-sim-gem5 23.0, docker, local, one worker).
 
 The SimObject tree of each configuration (classic, DRAMsim3, NVMain, Ruby) is drawn in [gem5 diagrams](gem5-diagrams/README.md).
 

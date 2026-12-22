@@ -253,13 +253,13 @@ Each campaign writes `results/<campaign_id>/`. The main file is `injections.csv`
 | Multicore, fault on one hart | yes | yes | up to 4 harts | one core | yes |
 | Parallel workers on one machine | yes | yes | | yes | |
 | Server worker fleet | yes | | | yes | |
-| Time per injection | about 0.7 s | about 3.5 to 45 s | | about 0.016 s (PicoRV32) to 1.3 s (openC906) | one board at a time |
+| Time per injection | about 0.7 s | about 3.5 to 60 s | | about 0.016 s (PicoRV32); about 1.3 s (openC906, four workers) | one board at a time |
 
 How each time per injection was measured:
 
 - QEMU: `mmult` on QEMU virt rv64, native, local, one worker, 200 register injections, mean of the rows that end on their own. A hang runs to the campaign's `timeout` (30 s there).
-- gem5: the simulator's time per injection (`execution_time`), median of each campaign, on the Allwinner D1 full system, hfim-sim-gem5 23.0, docker, local, one worker: about 3.5 s for `mmult` with TMR (2000 injections), 20 to 45 s for a small CNN (100 injections).
-- RTL: `sum` on PicoRV32, hfim-sim-rtl 0.6.0, native, Server, one job per injection, 200 injections, mean `execution_time`: 0.016 s. `mmult` on openC906, hfim-sim-rtl 0.7.0, native, local, four workers, 200 injections: 1.3 s, the rows' time divided by 200; one row alone takes 3.4 s on average.
+- gem5: the simulator's time per injection (`execution_time`), median of each campaign, on the Allwinner D1 full system, hfim-sim-gem5 23.0, docker, local, one worker: about 3.5 s for `mmult` with TMR (2000 injections), 20 to 60 s for a small CNN (100 injections).
+- RTL: `sum` on PicoRV32, hfim-sim-rtl 0.6.0, native, Server, one job per injection, 200 injections, mean `execution_time`: 0.016 s. `mmult` on openC906, hfim-sim-rtl 0.7.0, native, local, four workers, 200 injections: 1.3 s, the rows' time divided by 200; one row alone takes 2.3 s on average, leaving out the four hangs (52 to 58 s each).
 - OVP and boards: no measurement on record with its benchmark.
 
 The microarchitecture abbreviations are the translation lookaside buffer (TLB), the reorder buffer (ROB) and the miss status holding register (MSHR). A hart is one hardware thread of a RISC-V processor.
