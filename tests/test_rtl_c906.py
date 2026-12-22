@@ -137,7 +137,12 @@ def test_targets_name_the_gprs_and_the_dead():
     assert all(t.width == 64 and t.element == "flop" for t in regs.values())
     assert rtl_plan.select_registers(targets, ["x13"]) == [regs["x13"]]
     assert all(not t.dead for t in regs.values())
-    assert any(t.dead for t in targets) and all(t.element == "flop" for t in targets)
+    assert any(t.dead for t in targets)
+    # hfim-sim-rtl 0.7.0: every target is a flip-flop or a whole memory of
+    # the design with its family (memories.txt); flop's `all` is the
+    # flip-flops alone.
+    assert all(t.element == "flop" or (t.memory and t.family) for t in targets)
+    assert all(t.element == "flop" for t in rtl_plan.select(targets, ["all"]))
 
 
 # -- through the controller ---------------------------------------------------

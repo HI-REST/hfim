@@ -178,7 +178,8 @@ def argv(image: Optional[str], binary: str, program: str, *, max_cycles: int,
          fault: Optional[Tuple[str, int, int, str]] = None,
          name: Optional[str] = None, read_trace: bool = False,
          checkpoints_out: bool = False, checkpoints: Optional[str] = None,
-         early_stop: int = 0, sp_min: bool = False, ram_trace: bool = False) -> Command:
+         early_stop: int = 0, sp_min: bool = False, ram_trace: bool = False,
+         cache_trace: bool = False) -> Command:
     """The command line of one attempt; `fault` is (target, bit, cycle,
     testbench model). With an image (the docker form) the program reaches
     the container on its stdin, written to a file there before the
@@ -220,6 +221,8 @@ def argv(image: Optional[str], binary: str, program: str, *, max_cycles: int,
         # (memory_faults: true).
         cmd += ["--sp-min"] if sp_min else []
         cmd += ["--ram-trace"] if ram_trace else []
+        # Each L1 line's valid bit and tag over the run (cache_trace: true).
+        cmd += ["--cache-trace"] if cache_trace else []
     if checkpoints_out:
         cmd += ["--checkpoints-out", "-"]
         cmd.checkpoints_out = True

@@ -583,7 +583,11 @@ class CampaignRunner:
 
         # fault: flop (RTL only) draws state elements of the design, as a
         # register campaign does, from the RTL controller's own draw.
-        if target_type in ("register", "flop"):
+        # A cache campaign on RTL (cache_l1i, cache_l1d: words of the
+        # design's cache arrays) is drawn by the RTL controller the same way.
+        rtl_cache = (self.campaign_spec.backend == "rtl"
+                     and target_type in ("cache_l1d", "cache_l1i"))
+        if target_type in ("register", "flop") or rtl_cache:
             self.logger.info("Creating %s fault injection campaign", target_type)
             return RegisterCampaign(self.config_path, self.options)
         elif target_type == "memory":

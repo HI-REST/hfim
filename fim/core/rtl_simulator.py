@@ -25,7 +25,11 @@ The fault is a bit of a state element of the design at a clock cycle
 of an access of the testbench's RAM (fault: memory, a package with
 `memory_faults: true`, hfim-sim-rtl 0.6.0); the testbench writes it and
 reports the value before and after, which this controller checks against
-fim/core/fault_models.apply_fault_mask. The
+fim/core/fault_models.apply_fault_mask. A cache fault (fault: cache_l1i,
+cache_l1d, hfim-sim-rtl 0.7.0) is a bit of a word of the cache's data
+array, a memory of the design, written as a state element's; with
+cache_lines: valid its line is one the golden's cache_trace says is valid
+at its cycle. The
 verdict is the common classifier's, from the observed bytes, the program's
 exit code and the cycle budget.
 
@@ -135,6 +139,10 @@ class RTLSimulatorController(SimulatorController):
         # memory_faults: true), and the window, access and bits the
         # campaign draws (set_memory_target).
         self._memory_faults = False
+        # The design's golden takes --cache-trace (manifest
+        # archs.<arch>.cache_trace: true, hfim-sim-rtl 0.7.0 on openC906):
+        # each L1 line's valid bit and tag.
+        self._cache_trace = False
         self._memory: Optional[Tuple[int, int, int, int]] = None
         self._stack_top: Optional[int] = None
         self._ram: Tuple[int, int] = (0, 0x20000)
@@ -219,6 +227,8 @@ class RTLSimulatorController(SimulatorController):
                 f"(archs: {sorted(sim.archs)}); state the arch of the package's design "
                 f"(arch: {' or '.join(sorted(sim.archs))}).")
         arch = sim.archs.get(self._arch) or {}
+        # The design's golden traces its caches' lines (archs.<arch>.cache_trace).
+        self._cache_trace = arch.get("cache_trace") is True
         self._check_board(sim, arch)
         try:
             self._binary = sim.binary(self._arch)
@@ -239,10 +249,25 @@ class RTLSimulatorController(SimulatorController):
                                                          self._view.target_registers)
             elif self._family == rtl_plan.FLOP:
                 self._chosen = rtl_plan.select(self._targets, self._view.target_elements)
+            elif self._family in rtl_plan.CACHES:
+                self._chosen = rtl_plan.select_cache(
+                    self._targets, self._family,
+                    str(arch.get("design") or arch.get("cpu") or self._arch))
             else:
                 self._chosen = []
         except rtl_plan.PlanRefused as e:
             raise RTLSetupError(str(e)) from None
+        if self._family in rtl_plan.CACHES and self._cache_lines() == "valid" \
+                and not self._cache_trace:
+            raise RTLSetupError(
+                f"fault: {self._family} with cache_lines: valid: the {self._arch} design of "
+                f"{sim.name}@{sim.version} traces no cache line (its manifest has no "
+                f"archs.{self._arch}.cache_trace: true; hfim-sim-rtl 0.7.0 on openC906 does). "
+                f"Use cache_lines: all, or that package.")
+        if self._family == rtl_plan.CACHE_L1D:
+            # D3: openC906's template keeps the D-cache off.
+            logger.warning("RTL: %s; a draw over its valid lines (cache_lines: valid) is "
+                           "refused when the golden fills none.", rtl_plan.DCACHE_OFF)
         self._workers = self._testbench_limit(max(1, int(self._view.num_workers or 1)))
         self._output_dir = self._view.output_dir
         if self._view.elf_path:
@@ -439,13 +464,18 @@ class RTLSimulatorController(SimulatorController):
     # -- runs --------------------------------------------------------------
 
     def _argv(self, max_cycles: int, fault=None, read_trace: bool = False,
-              checkpoints_out: bool = False, memory_golden: bool = False) -> List[str]:
+              checkpoints_out: bool = False, memory_golden: bool = False,
+              cache_golden: bool = False) -> List[str]:
         return rtl_protocol.argv(self._image, self._binary, self._elf, max_cycles=max_cycles,
                                  init_addr=self._init_addr, observe=self._observe, fault=fault,
                                  read_trace=read_trace, checkpoints_out=checkpoints_out,
                                  checkpoints=self._ck_path if fault is not None else None,
                                  early_stop=EARLY_STOP, sp_min=memory_golden,
-                                 ram_trace=memory_golden)
+                                 ram_trace=memory_golden, cache_trace=cache_golden)
+
+    def _cache_lines(self) -> str:
+        """cache_lines of a cache campaign: valid (the default, as on gem5) or all."""
+        return str(self._view.cache_lines or "valid")
 
     def _capture_state(self, observed: Dict[int, bytes]):
         outputs = self._view.observable_outputs
@@ -480,11 +510,13 @@ class RTLSimulatorController(SimulatorController):
         try:
             # A package that writes memory faults also gives, on every
             # golden, the lowest sp from fim_init (.stack-live) and the RAM
-            # words it reads (prune_unread_memory): one Golden serves every
-            # family.
+            # words it reads (prune_unread_memory), and one that traces the
+            # caches each L1 line's valid bit and tag (cache_lines: valid):
+            # one Golden serves every family.
             run = rtl_protocol.run(self._argv(cap, read_trace=self._read_trace,
                                               checkpoints_out=bool(ck_file),
-                                              memory_golden=self._memory_faults),
+                                              memory_golden=self._memory_faults,
+                                              cache_golden=self._cache_trace),
                                    float(timeout), checkpoints_to=ck_file)
         except rtl_protocol.TestbenchError as e:
             raise RTLSetupError(f"RTL golden: {e}") from None
@@ -519,7 +551,9 @@ class RTLSimulatorController(SimulatorController):
             # the draw leaves them out (RTL_MEASUREMENT_VERSION 2).
             "rtl": dict(self.identity, read_trace=reads, checkpoints=self._checkpoint_record(ck_file),
                         **({"ram_trace": run.record.get("ram_trace")}
-                           if self._memory_faults else {})),
+                           if self._memory_faults else {}),
+                        **({"cache_trace": run.record.get("cache_trace")}
+                           if self._cache_trace else {})),
         }
         trace.update(self._stack_envelope(run.record))
         # The bytes the program wrote to the UART (openC906; PicoRV32 has
@@ -626,6 +660,8 @@ class RTLSimulatorController(SimulatorController):
         Path(self._output_dir).mkdir(parents=True, exist_ok=True)
         if self._family == rtl_plan.MEMORY:
             return self._draw_memory(prng, int(num), window, with_replacement, permanent)
+        if self._family in rtl_plan.CACHES:
+            return self._draw_cache(prng, int(num), window, with_replacement, permanent)
         include = rtl_plan.include_pruned(self._view.include_pruned_targets)
         reads = self._golden_reads
         kept, pruned = rtl_plan.prune(self._chosen, reads.get("never_read") if reads else None,
@@ -649,21 +685,72 @@ class RTLSimulatorController(SimulatorController):
             # Every bit of the chosen targets; `bits` is what the draw
             # picked from. The pruned difference is masked by construction,
             # so results.txt rescales the rates by bits / chosen_bits.
-            "chosen_bits": sum(t.width for t in self._chosen),
+            "chosen_bits": sum(t.width * t.depth for t in self._chosen),
             "include_pruned_targets": sorted(include),
             # The golden's read trace, or null: the package's testbench has
             # none (before hfim-sim-rtl 0.3.0) and nothing is pruned as never read.
             "read_trace": reads,
             "pruned": pruned,
             "drawn_from": [t.name for t in kept],
-            "bits": sum(t.width if t.live is None else len(t.live) for t in kept),
+            "bits": sum(t.bits for t in kept),
             "window": list(window),
-            "targets": [dict({"name": t.name, "width": t.width, "kind": t.element},
-                             **({"arch_reg": t.arch_reg} if t.arch_reg else {}))
-                        for t in self._targets]})
+            "targets": self._target_records()})
         return [FaultSpec(index=i, instruction_count=cycle, target_type=self._family,
                           target_name=name, bit_position=bit)
                 for i, (name, bit, cycle) in enumerate(drawn)]
+
+    def _target_records(self) -> List[Dict[str, Any]]:
+        """rtl_targets.json's copy of the target list: name, width, kind and
+        the arch_reg, depth and family a target has."""
+        return [dict({"name": t.name, "width": t.width, "kind": t.element},
+                     **({"arch_reg": t.arch_reg} if t.arch_reg else {}),
+                     **({"depth": t.depth, "family": t.family} if t.memory else {}))
+                for t in self._targets]
+
+    def _draw_cache(self, prng, num: int, window: Tuple[int, int], with_replacement: bool,
+                    permanent: bool) -> List[Any]:
+        """The cache draw: every bit of the family's data array (cache_lines:
+        all, rtl_plan.draw over its memories) or a bit of a line valid at the
+        fault's cycle in the golden (valid, rtl_plan.draw_valid_lines). The
+        row names the word and its bit; rtl_targets.json says, for valid,
+        which line each row hits and the golden's tag."""
+        from fim.campaigns.base_campaign import FaultSpec
+        how = self._cache_lines()
+        chosen_bits = sum(t.width * t.depth for t in self._chosen)
+        record: Dict[str, Any] = {
+            "sha256": self._targets_digest, "form": self._sim.form, "image": self._image_ref,
+            "image_id": self._image, "family": self._family, "cache_lines": how,
+            "chosen": [t.name for t in self._chosen], "chosen_bits": chosen_bits,
+            "window": list(window)}
+        if self._family == rtl_plan.CACHE_L1D:
+            record["warning"] = rtl_plan.DCACHE_OFF
+        try:
+            if how == "all":
+                drawn = rtl_plan.draw(prng, num, self._chosen, window, with_replacement,
+                                      permanent=permanent)
+                record.update(bits=chosen_bits, drawn_from=record["chosen"])
+            else:
+                lines = rtl_plan.cache_lines((self._golden_rtl or {}).get("cache_trace"),
+                                             self._family, self._chosen, window[1])
+                drawn = rtl_plan.draw_valid_lines(prng, num, lines, window, with_replacement,
+                                                  permanent=permanent)
+                # The population is conditioned (faults in lines holding
+                # data at their cycle), as gem5's cache_lines: valid: no
+                # rescaling to the whole array.
+                line_bits = lines.line_bits(0)
+                record.update(bits=chosen_bits, lines={
+                    "sets": lines.sets, "ways": lines.ways, "line_bits": line_bits,
+                    "valid_lines_in_golden": len(lines.valid)},
+                    rows=[dict(f[3], injection_id=i + 1, address=hex(f[3]["address"]),
+                               tag=hex(f[3]["tag"])) for i, f in enumerate(drawn)])
+        except rtl_plan.PlanRefused as e:
+            raise RTLSetupError(str(e)) from None
+        rtl_plan.write_csv(os.path.join(self._output_dir, "faultlist.csv"), drawn, self._family)
+        self._write_json(os.path.join(self._output_dir, "rtl_targets.json"),
+                         dict(record, targets=self._target_records()))
+        return [FaultSpec(index=i, instruction_count=f[2], target_type=self._family,
+                          target_name=f[0], bit_position=f[1])
+                for i, f in enumerate(drawn)]
 
     def _draw_memory(self, prng, num: int, window: Tuple[int, int], with_replacement: bool,
                      permanent: bool) -> List[Any]:

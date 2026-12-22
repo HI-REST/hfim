@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: MIT
 
 """The fault families of the RTL backend at load: register (x1..x31),
-flop (RTL only) and memory are accepted; every other fault target is
-refused with its reason and the family that reaches the same state, and
-flop is refused on every other backend."""
+flop (RTL only), memory and the L1 caches (cache_l1i, cache_l1d) are
+accepted; every other fault target is refused with its reason and the
+family that reaches the same state, and flop is refused on every other
+backend."""
 import pytest
 import yaml
 
@@ -20,8 +21,6 @@ BASE = {"simulator": "hfim-sim-rtl@0.6.0", "simulator_backend": "rtl",
 # (the reason, then the alternative it points to).
 REFUSED = {
     "csr": ("a CSR is a group of flip-flops", "fault: flop"),
-    "cache_l1d": ("draw over their valid lines is not on RTL yet", "fault: memory"),
-    "cache_l1i": ("draw over their valid lines is not on RTL yet", "fault: memory"),
     "cache_l2": ("neither design has an L2 cache", "fault: memory"),
     "dram": ("no DRAM device or error model", "fault: memory"),
     "phys_reg": ("neither design renames registers", "fault: register (x1..x31)"),

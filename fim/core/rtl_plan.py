@@ -4,7 +4,7 @@
 """What an RTL campaign may ask for, and the faults it draws.
 
 The RTL backend runs one CPU design in a Verilator testbench (hfim-sim-rtl)
-and injects one fault per run, in one of three families (FAMILIES):
+and injects one fault per run, in one of five families (FAMILIES):
 
 - `flop`: a state element of the design, a flip-flop or a word of a
   register file, named as the design names it (`reg_pc`, `cpuregs[10]`, or
@@ -18,6 +18,13 @@ and injects one fault per run, in one of three families (FAMILIES):
 - `memory`: the memory_access_size bytes at an address of the testbench's
   RAM (the memory chip, not the design), in the window of fault: memory on
   QEMU (target_symbol, section, memory_start/memory_end).
+- `cache_l1i`, `cache_l1d`: a bit of a word of the data array of the L1
+  instruction or data cache, the memories of the design the package tags
+  with that family (targets.json "kind": "memory", "family", hfim-sim-rtl
+  0.7.0, openC906 only); cache_lines: all draws over every bit of the
+  array, valid (the default, as on gem5) over the lines valid at the
+  fault's cycle in the golden (its cache_trace). The row names the word
+  (`<memory>[<index>]`) and its bit.
 
 Every other fault target is refused at load with its reason and the family
 that reaches the same state (UNSUPPORTED). The instant is a clock cycle
@@ -34,7 +41,9 @@ construction: dead by parameter (targets.json "dead": "param") and never read
 by the golden (its read trace); include_pruned_targets puts them back.
 draw() is the seeded draw: uniform over every bit of the targets left and
 every cycle of the golden's window; draw_memory() its memory form, uniform
-over every aligned access of the window, its bits and every cycle.
+over every aligned access of the window, its bits and every cycle;
+draw_valid_lines() the cache_lines: valid form, a cycle, a line valid then
+and a bit of the line.
 """
 from __future__ import annotations
 
@@ -61,7 +70,19 @@ CSV_COLUMNS = ("injection_id", "instruction_count", "target_type", "target_name"
 
 # The fault families the RTL backend injects (the module's docstring).
 REGISTER, FLOP, MEMORY = "register", "flop", "memory"
-FAMILIES = (REGISTER, FLOP, MEMORY)
+CACHE_L1I, CACHE_L1D = "cache_l1i", "cache_l1d"
+CACHES = (CACHE_L1I, CACHE_L1D)
+FAMILIES = (REGISTER, FLOP, MEMORY) + CACHES
+# cache_lines (the key of gem5's cache campaigns): which lines a cache
+# fault can hit.
+CACHE_LINES = ("valid", "all")
+# The golden's cache_trace key of each cache family (hfim-sim-rtl 0.7.0).
+CACHE_KEY = {CACHE_L1I: "l1i", CACHE_L1D: "l1d"}
+# openC906's template turns the D-cache off (D3): every cache_l1d fault is
+# masked until a program turns it on.
+DCACHE_OFF = ("cache_l1d: the template's start.S turns openC906's D-cache off (MHCR 0x71, "
+              "only the I-cache on), so the D-cache holds no line and every cache_l1d fault "
+              "is masked until the program turns it on")
 _STATE = ("the core's state is flip-flops: fault: flop with target_elements naming them "
           "(a name, a register file or a path glob such as '*x_lsu*')")
 _RAM = "the memory the program reads is the testbench's RAM: fault: memory"
@@ -70,11 +91,6 @@ _RAM = "the memory the program reads is the testbench's RAM: fault: memory"
 UNSUPPORTED = {
     "csr": ("a CSR is a group of flip-flops of the design, not a family of its own "
             "on RTL yet", _STATE),
-    "cache_l1d": ("the cache arrays are memories of the design, and the draw over "
-                  "their valid lines is not on RTL yet (openC906's D-cache is off in "
-                  "the template)", f"{_STATE}; for the data itself, {_RAM}"),
-    "cache_l1i": ("the cache arrays are memories of the design, and the draw over "
-                  "their valid lines is not on RTL yet", f"{_STATE}; for the code itself, {_RAM}"),
     "cache_l2": ("neither design has an L2 cache", _RAM),
     "dram": ("the RAM is the testbench's array, with no DRAM device or error model",
              f"{_RAM} (memory_access_size up to 8 bytes)"),
@@ -86,7 +102,8 @@ UNSUPPORTED = {
     "branch_pred": ("the branch predictor (openC906's BHT) is a memory of the design, "
                     "with no family of its own", _STATE),
     "cache_tag": ("the cache tags are memories of the design, with no family of their own",
-                  _STATE),
+                  "fault: flop with target_elements naming the tag array (a path glob such "
+                  "as '*icache_tag_array*', hfim-sim-rtl 0.7.0)"),
     "coherence": ("one core and no coherence protocol", _RAM),
     "tlb": ("the TLB (openC906's JTLB) is state of the design with no family of its own",
             _STATE),
@@ -145,19 +162,37 @@ class Target:
     name: str
     width: int
     # targets.json kind, recorded as given: flop (every target from
-    # hfim-sim-rtl 0.6.0), or memory_word for a word of a design memory
-    # (PicoRV32's cpuregs before 0.6.0, openC906's opt-in memories build).
-    # The draw treats both alike: a name, a width and its bits.
+    # hfim-sim-rtl 0.6.0), memory_word for a word of a design memory
+    # (PicoRV32's cpuregs before 0.6.0, openC906's opt-in memories build),
+    # both drawn alike (a name, a width and its bits), or memory (0.7.0):
+    # a whole memory of `depth` words of `width` bits, drawn as its
+    # words, `name[index]` (MEMORY_KIND).
     element: str = "flop"
     dead: Tuple[int, ...] = ()            # the bits dead by parameter
     live: Optional[Tuple[int, ...]] = None  # the bits the draw picks from; None: all
     arch_reg: Optional[str] = None         # the ISA register it holds (x10), if any
+    depth: int = 1                         # a memory's words
+    family: Optional[str] = None           # a memory's family (memories.txt)
 
     @property
     def base(self) -> str:
         """The register file a word belongs to (`cpuregs` of `cpuregs[10]`),
         else the name itself."""
         return _WORD.sub("", self.name)
+
+    @property
+    def memory(self) -> bool:
+        """A whole memory of the design: its faults name a word."""
+        return self.element == MEMORY_KIND
+
+    @property
+    def bits(self) -> int:
+        """Every bit the draw may pick (live ones), over every word."""
+        return (self.width if self.live is None else len(self.live)) * self.depth
+
+
+# targets.json kind of a whole memory of the design (hfim-sim-rtl 0.7.0).
+MEMORY_KIND = "memory"
 
 
 def arch_of(arch: Any, archs: Collection[str]) -> str:
@@ -262,6 +297,14 @@ def check_config(config: Dict[str, Any]) -> None:
                 problems.append(
                     f"target_elements: {name!r} is not a state element name (reg_pc, cpuregs, "
                     f"cpuregs[10], an instance path a.b.c), a path glob (*, ?) or all.")
+    elif fam in CACHES:
+        if v.cache_lines is not None and v.cache_lines not in CACHE_LINES:
+            problems.append(f"cache_lines: {v.cache_lines!r} must be valid (the lines valid at "
+                            f"the fault's cycle, the default) or all (every line).")
+        if _given(v.include_pruned_targets):
+            problems.append(f"include_pruned_targets: a {fam} campaign prunes nothing (every "
+                            f"bit of the cache's data array is drawn, cache_lines says which "
+                            f"lines).")
     # PicoRV32's testbench has no console, and a program on openC906 need
     # not write its UART: the observables are what a run is judged by.
     # Without them every run that exits with 0 would compare equal to the
@@ -341,9 +384,11 @@ def parse_targets(text: str) -> Tuple[List[Target], str]:
     digest = hex_bytes(text.encode())
     raw = json.loads(text)
     targets = [Target(str(t["name"]), int(t["width"]), str(t.get("kind", "flop")), _dead(t),
-                      arch_reg=str(t["arch_reg"]) if t.get("arch_reg") else None)
+                      arch_reg=str(t["arch_reg"]) if t.get("arch_reg") else None,
+                      depth=int(t.get("depth") or 1) if t.get("kind") == MEMORY_KIND else 1,
+                      family=str(t["family"]) if t.get("family") else None)
                for t in raw]
-    if not targets or any(t.width < 1 for t in targets):
+    if not targets or any(t.width < 1 or t.depth < 1 for t in targets):
         raise PlanRefused("the package's target list is empty or names a target without width")
     return sorted(targets, key=_order), digest
 
@@ -374,9 +419,12 @@ def _glob(pattern: str):
 def select(targets: Sequence[Target], wanted: Sequence[str]) -> List[Target]:
     """The targets a flop campaign names (target_elements): each entry is a
     target's name, the name of a register file for all its words, a path
-    glob (`*` any run of characters, `?` one), or `all` for every target."""
+    glob (`*` any run of characters, `?` one), or `all` for every
+    flip-flop. A whole memory of the design (hfim-sim-rtl 0.7.0: openC906's
+    caches, BHT, JTLB) is in `all` of no campaign: a name or a glob names
+    it, and it is drawn word by word."""
     if not wanted or ALL in wanted:
-        return list(targets)
+        return [t for t in targets if not t.memory]
     by_name = {t.name: t for t in targets}
     chosen: Dict[str, Target] = {}
     unknown = []
@@ -419,6 +467,24 @@ def select_registers(targets: Sequence[Target], wanted: Sequence[str]) -> List[T
             f"target_registers: {', '.join(missing)} is held by no state element the package "
             f"tags (it tags {len(regs)}: {', '.join(sorted(regs, key=lambda r: int(r[1:])))}).")
     return sorted((t for t in targets if t.arch_reg in names), key=_order)
+
+
+def select_cache(targets: Sequence[Target], fam: str, design: str = "") -> List[Target]:
+    """The memories a cache campaign draws: those the package tags with the
+    family (targets.json "family", hfim-sim-rtl 0.7.0), in list order."""
+    chosen = [t for t in targets if t.memory and t.family == fam]
+    if chosen:
+        return chosen
+    what = f"the {design} design" if design else "the design"
+    if not any(t.memory for t in targets):
+        raise PlanRefused(
+            f"fault: {fam}: the package's target list of {what} has no memory of the design "
+            f"(targets.json kind memory, hfim-sim-rtl 0.7.0 on openC906); PicoRV32 has no "
+            f"cache. Use the openC906 design (arch: riscv64) of hfim-sim-rtl 0.7.0 or newer.")
+    raise PlanRefused(
+        f"fault: {fam}: {what} has no memory of family {fam} (it has "
+        f"{', '.join(sorted({str(t.family) for t in targets if t.memory}))}); PicoRV32 has no "
+        f"cache. Use the openC906 design (arch: riscv64).")
 
 
 def include_pruned(value: Any) -> Optional[FrozenSet[str]]:
@@ -482,7 +548,7 @@ def draw(prng, n: int, targets: Sequence[Target], window: Tuple[int, int],
     starts, total = [], 0
     for t in targets:
         starts.append(total)
-        total += t.width if t.live is None else len(t.live)
+        total += t.bits
     faults: List[Tuple[str, int, int]] = []
     seen = set()
     rejected = 0
@@ -490,8 +556,13 @@ def draw(prng, n: int, targets: Sequence[Target], window: Tuple[int, int],
         k = prng.randint(0, total - 1)
         i = bisect.bisect_right(starts, k) - 1
         t = targets[i]
-        bit = k - starts[i] if t.live is None else t.live[k - starts[i]]
-        fault = (t.name, bit, lo if permanent else prng.randint(lo, hi))
+        name, k = t.name, k - starts[i]
+        if t.memory:
+            # A memory's bits word after word: word k // width, its bit.
+            per = t.width if t.live is None else len(t.live)
+            name, k = f"{t.name}[{k // per}]", k % per
+        bit = k if t.live is None else t.live[k]
+        fault = (name, bit, lo if permanent else prng.randint(lo, hi))
         if not with_replacement:
             if fault in seen:
                 rejected += 1
@@ -503,6 +574,167 @@ def draw(prng, n: int, targets: Sequence[Target], window: Tuple[int, int],
             seen.add(fault)
         rejected = 0
         faults.append(fault)
+    return faults
+
+
+@dataclass(frozen=True)
+class CacheLines:
+    """One cache's lines in the golden (its trace.json rtl.cache_trace
+    entry, hfim-sim-rtl 0.7.0): when each line was valid and with which tag,
+    and where its bytes are in the data array (the testbench's layout).
+
+    `valid[line]` holds (first, last, tag): the line is valid from the
+    rising edge of cycle `first` (its fill, or reset) to that of `last`
+    (inclusive; its invalidation or refill is at last + 1), line = set *
+    ways + way. `cells[way]` are the line's bytes in address order, each
+    (memory, low index bits, width): the word is memory[set << set_shift |
+    low]."""
+    key: str
+    sets: int
+    ways: int
+    tag_low_bit: int
+    line_bytes: int
+    valid: Dict[int, Tuple[Tuple[int, int, int], ...]]
+    set_shift: int = 0
+    cells: Optional[Tuple[Tuple[Tuple[str, int, int], ...], ...]] = None
+
+    def valid_at(self, cycle: int) -> List[Tuple[int, int]]:
+        """The lines valid after the rising edge of `cycle`, in line order,
+        each (line, tag)."""
+        return [(line, tag) for line, spans in sorted(self.valid.items())
+                for first, last, tag in spans if first <= cycle <= last]
+
+    def address(self, line: int, tag: int) -> int:
+        """The address of the line's first byte (its tag and set)."""
+        mask = (1 << self.tag_low_bit) - 1
+        return (tag << self.tag_low_bit) | ((line // self.ways) * self.line_bytes & mask)
+
+    def word(self, line: int, bit: int) -> Tuple[str, int, int]:
+        """Bit `bit` of the line (bit 0: the low bit of its first byte) as
+        (word name, bit of the word, byte of the line)."""
+        set_, way = divmod(line, self.ways)
+        for byte, (memory, low, width) in enumerate(self.cells[way]):
+            if bit < width:
+                return f"{memory}[{(set_ << self.set_shift) | low}]", bit, byte
+            bit -= width
+        raise ValueError(f"bit outside line {line}")
+
+    def line_bits(self, line: int) -> int:
+        return sum(c[2] for c in self.cells[line % self.ways])
+
+
+def cache_lines(trace: Any, fam: str, memories: Sequence[Target], end: int) -> CacheLines:
+    """The golden's CacheLines of family `fam` (rtl.cache_trace[l1i|l1d]),
+    its line layout checked against the family's memories; PlanRefused
+    when the golden has none (a package before hfim-sim-rtl 0.7.0, or a
+    golden an older core took)."""
+    entry = trace.get(CACHE_KEY[fam]) if isinstance(trace, dict) else None
+    if not isinstance(entry, dict):
+        raise PlanRefused(
+            f"cache_lines: valid: the golden has no line trace of the {CACHE_KEY[fam]} cache "
+            f"(rtl.cache_trace, hfim-sim-rtl 0.7.0 with hfim 1.24.0); run the golden again on "
+            f"such a package, or draw over every line with cache_lines: all.")
+    sets, ways = int(entry["sets"]), int(entry["ways"])
+    spans: Dict[int, List[Tuple[int, int, int]]] = {}
+    state: Dict[int, Tuple[int, int]] = {}  # line -> (first, tag) while valid
+    for line, v, tag in entry.get("initial") or []:
+        if v:
+            state[int(line)] = (-(1 << 62), int(str(tag), 0))
+    for cycle, line, v, tag in entry.get("events") or []:
+        cycle, line = int(cycle), int(line)
+        if line in state:
+            first, old = state.pop(line)
+            spans.setdefault(line, []).append((first, cycle - 1, old))
+        if v:
+            state[line] = (cycle, int(str(tag), 0))
+    for line, (first, tag) in state.items():
+        spans.setdefault(line, []).append((first, int(end), tag))
+    cells = None
+    layout = entry.get("layout")
+    set_shift = 0
+    if isinstance(layout, dict):
+        width = {t.name: t for t in memories}
+        names = [str(m) for m in layout["memories"]]
+        unknown = [m for m in names if m not in width]
+        if unknown:
+            raise PlanRefused(f"fault: {fam}: the golden's line layout names {unknown[0]}, no "
+                              f"memory of family {fam} in the package's target list")
+        set_shift = int(layout["set_shift"])
+        cells = tuple(tuple((names[m], int(low), width[names[m]].width) for m, low in way)
+                      for way in layout["ways"])
+    return CacheLines(CACHE_KEY[fam], sets, ways, int(entry.get("tag_low_bit", 12)),
+                      int(entry.get("line_bytes", 64)),
+                      {line: tuple(v) for line, v in spans.items()}, set_shift, cells)
+
+
+def draw_valid_lines(prng, n: int, lines: CacheLines, window: Tuple[int, int],
+                     with_replacement: bool = True, max_rejections: int = 1000,
+                     permanent: bool = False) -> List[Tuple[str, int, int, Dict[str, int]]]:
+    """n cache faults over the lines valid at their cycle (cache_lines:
+    valid): the cycle uniform over the cycles of `window` at which some line
+    is valid (a stuck-at: the window's first), then the line uniform among
+    those valid after its rising edge, then the bit uniform over the line's
+    bits. Each is (word name, bit, cycle, {line, set, way, byte, tag,
+    address}). Draw order: cycle, line, bit."""
+    lo, hi = int(window[0]), int(window[1])
+    if hi < lo:
+        raise PlanRefused(f"the injection window [{lo}, {hi}] is empty")
+    # The cycles of the window with a valid line, as disjoint spans.
+    spans = sorted((max(lo, a), min(hi, b)) for v in lines.valid.values() for a, b, _ in v
+                   if a <= hi and b >= lo)
+    merged: List[List[int]] = []
+    for a, b in spans:
+        if merged and a <= merged[-1][1] + 1:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    if not merged:
+        raise PlanRefused(
+            f"cache_lines: valid: no line of the {lines.key} cache is valid at any cycle of the "
+            f"injection window ({lo} to {hi}) in the golden, so every fault there is masked"
+            + (f" ({DCACHE_OFF})" if lines.key == CACHE_KEY[CACHE_L1D] else "")
+            + ". Draw over every line with cache_lines: all.")
+    if lines.cells is None:
+        raise PlanRefused(
+            f"cache_lines: valid: the package gives no layout of the {lines.key} cache's lines "
+            f"in its data array (the golden's cache_trace layout), so a valid line has no bits "
+            f"to draw. Draw over every line with cache_lines: all.")
+    if permanent and merged[0][0] != lo:
+        raise PlanRefused(
+            f"cache_lines: valid: a stuck-at holds from the window's first cycle ({lo}), at "
+            f"which no line of the {lines.key} cache is valid in the golden. Use cache_lines: all.")
+    starts, total = [], 0
+    for a, b in merged:
+        starts.append(total)
+        total += b - a + 1
+    faults: List[Tuple[str, int, int, Dict[str, int]]] = []
+    seen = set()
+    rejected = 0
+    while len(faults) < n:
+        if permanent:
+            cycle = lo
+        else:
+            k = prng.randint(0, total - 1)
+            i = bisect.bisect_right(starts, k) - 1
+            cycle = merged[i][0] + k - starts[i]
+        valid = lines.valid_at(cycle)
+        line, tag = valid[prng.randint(0, len(valid) - 1)]
+        bit = prng.randint(0, lines.line_bits(line) - 1)
+        name, word_bit, byte = lines.word(line, bit)
+        fault = (name, word_bit, cycle)
+        if not with_replacement:
+            if fault in seen:
+                rejected += 1
+                if rejected >= max_rejections:
+                    raise PlanRefused(
+                        f"sampling_with_replacement: false could not draw a new fault after "
+                        f"{max_rejections} duplicates; allow replacement.")
+                continue
+            seen.add(fault)
+        rejected = 0
+        set_, way = divmod(line, lines.ways)
+        faults.append(fault + ({"line": line, "set": set_, "way": way, "byte": byte,
+                                "tag": tag, "address": lines.address(line, tag)},))
     return faults
 
 
@@ -585,7 +817,7 @@ def write_csv(path: str, faults: Iterable[Tuple[Any, ...]], target_type: str = F
     cycle), or (address, bits, cycle) for memory. Written whole and renamed:
     the workers of a fleet campaign each write the same list into one
     campaign directory."""
-    faults = list(faults)
+    faults = [f[:3] for f in faults]
     multi = target_type == MEMORY and any(len(f[1]) > 1 for f in faults)
     tmp = f"{path}.{os.getpid()}.tmp"
     with open(tmp, "w", newline="") as fh:
@@ -613,6 +845,7 @@ def check_replay(faults, targets: Sequence[Target], golden_cycles: Optional[int]
     by_name = {t.name: t for t in targets}
     by_reg = {t.arch_reg: t for t in targets if t.arch_reg}
     problems = []
+    memories = {t.name: t for t in targets if t.memory}
     for f in faults:
         where = f"injection {f.index + 1}"
         name = str(f.target_name)
@@ -635,6 +868,18 @@ def check_replay(faults, targets: Sequence[Target], golden_cycles: Optional[int]
             elif any(not 0 <= int(b) < 8 * size for b in bits) or len(set(bits)) != len(bits):
                 problems.append(f"{where}: bits {list(bits)} not each once inside the {size}-byte "
                                 f"access")
+        elif fam in CACHES or (fam == FLOP and _WORD.search(name) and _WORD.sub("", name) in memories):
+            # A word of a memory of the design: memory[index].
+            m = re.match(r"^(.*)\[(\d+)\]$", name)
+            t = memories.get(m.group(1)) if m else None
+            if t is None or (fam in CACHES and t.family != fam):
+                problems.append(f"{where}: {name!r} is not a word of a memory of family {fam}"
+                                if fam in CACHES else f"{where}: {name!r} is not a memory word")
+            elif int(m.group(2)) >= t.depth:
+                problems.append(f"{where}: {name}: {t.name} has {t.depth} words")
+            elif len(bits) != 1 or not 0 <= int(bits[0]) < t.width:
+                problems.append(f"{where}: bit {list(bits)} not one bit inside {name} (width "
+                                f"{t.width})")
         else:
             t = (by_reg.get(name) if fam == REGISTER else by_name.get(name))
             if t is None:

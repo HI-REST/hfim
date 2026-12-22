@@ -46,6 +46,8 @@ class RTLView:
     target_elements: Tuple[str, ...] = ()
     # fault: memory: leave out of the draw the accesses the golden never reads.
     prune_unread_memory: Any = None
+    # fault: cache_l1i, cache_l1d: valid (the default) or all.
+    cache_lines: Any = None
 
 
 def rtl_view(config: Mapping[str, Any]) -> RTLView:
@@ -88,4 +90,5 @@ def rtl_view(config: Mapping[str, Any]) -> RTLView:
         arch=g("arch"),
         target_elements=tuple(str(e) for e in elements),
         prune_unread_memory=g("prune_unread_memory"),
+        cache_lines=g("cache_lines"),
     )
