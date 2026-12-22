@@ -144,6 +144,22 @@ On `mmult` (108,325 cycles, 59,199 instructions), 200 flips over every flip-flop
 
 On openC906 most masked faults never return to the golden's state: of 146 masked rows of the 200 that did not stop early, 133 differed at every later checkpoint in the flipped flip-flop alone (a vector-unit or debug-trigger register, a CSR, an FP or integer register the program never writes again). hfim-sim-rtl 0.4.0 also stops a bit flip whose state differs only in integer or floating-point registers the golden never reads again (their index on no read port of the register file until its end; such a register reaches nothing else, [PROTOCOL.md](https://github.com/HI-REST/hfim-sim-rtl/blob/main/PROTOCOL.md#openc906)); any other difference runs to the end. On `mmult`, 1000 flips over every flip-flop (seed 42, four workers, native form) give the same 1000 rows with and without checkpoints (every column but the timestamp and the wall time), 286 stop early (43 by unread registers); the testbench's time is 3,427 s against 14,988 s (4.4x) and the campaign 1,380 s against 4,597 s (3.3x). On `gpr.yaml` (200 flips in x1..x31) 149 rows stop early (112 by unread registers), the same 200 rows, 1,512 s of testbench time against 2,679 s and 814 s against 1,000 s of campaign: its 23 timeouts run to the cycle budget either way and take 90% of the time.
 
+## Memory
+
+From hfim 1.23.0 with hfim-sim-rtl 0.6.0 (its manifest says `memory_faults: true`), `fault: memory` corrupts the testbench's RAM, the memory chip outside the design, with the keys and rules of `fault: memory` on QEMU ([Memory](../manual/fault-targets/memory.md#on-rtl)): the window from the ELF, an access of `memory_access_size` bytes aligned to it, its bits, and a clock cycle of the golden's window. The testbench writes the access after the rising edge of the cycle and after that edge's RAM writes, and reads it back; HFIM checks the readback against its fault arithmetic, as for a state element. A stuck-at is forced again after every later bus write to a byte of the access. With such a package every golden also records the lowest `sp` from `fim_init` (`stack_sp_min`, the bottom of `.stack-live`) and the RAM words it reads (`rtl.ram_trace`, used by `prune_unread_memory`, off by default). The checkpoints hold the RAM, so a memory bit flip the program overwrites stops early.
+
+Measured (hfim-sim-rtl 0.6.0, native form, seed 42, `memory_access_size: 4` but 8 on the C906 stack):
+
+| Campaign | Window | Rows | Early stops |
+|---|---|---|---|
+| `sum`, `memory_bss.yaml` | `.bss`: `result`, 4 bytes | 187 masked, 13 SDC | 61, the 200 rows equal to `rtl_checkpoints: false` |
+| `sum`, `.rodata` | the 32 integers, 128 bytes | 103 masked, 97 SDC | none (a flipped integer stays in RAM); rows equal |
+| `sum`, `memory_stack.yaml` | `.stack-live`, 32 bytes | 200 masked | |
+| `mmult`, `memory_bss.yaml` | `.bss`: A, B, result, 3,072 bytes | 59 masked, 141 SDC | 17, the 200 rows equal to `rtl_checkpoints: false` (267 s against 415 s) |
+| `mmult`, `memory_stack.yaml` | `.stack-live`, 32 bytes | 200 masked | |
+
+The 200 rows of `mmult` `memory_bss.yaml`, replayed on QEMU `c906fdv` from its `faultlist_qemu.csv` (each at the golden's `fim_init_icount` + `instret`, same ELF, same window and access size), read the same value before the flip on 199 rows, and all 199 end in the same class (58 masked, 141 SDC). The other row flips a word of `result` while the store that writes it is in flight: the core has retired the store, so QEMU has written the word (0x22f) and the flip stays (`sdc`), but the bus write lands on the RTL RAM after the cycle of the fault, reads 0x0 before it and overwrites the flip (`masked`). On PicoRV32 there is no QEMU model to compare with.
+
 ## Fault models
 
 | Model | Keys | What happens |
