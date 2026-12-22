@@ -323,6 +323,8 @@ def test_the_icount_draw_gives_each_fault_a_core(tmp_path, monkeypatch):
     assert [int(r["target_core"]) for r in rows] == [f.target_core for f in faults]
     record = json.loads((tmp_path / "out" / "rtl_targets.json").read_text())
     assert (record["cores"], record["target_core"]) == (4, [1, 3])
+    # The population is the registers of both cores the draw picks from.
+    assert (record["bits_per_core"], record["chosen_bits"], record["bits"]) == (640, 1280, 1280)
 
 
 def test_a_row_runs_on_its_core_at_its_cycle(tmp_path, monkeypatch):
@@ -468,6 +470,9 @@ def test_a_drawn_campaign_on_four_cores(tmp_path, monkeypatch):
     assert "arrival_core" not in rows[0] and "inject_symbol" not in rows[0]
     text = (out / "results.txt").read_text()
     assert "PER-HART BREAKDOWN (target_core)" in text and "rocket3 (0/3)" in text
+    assert "Bits chosen:     2560" in text and "of cores [0, 1, 2, 3], 640 bits a core" in text
+    assert "faultlist_qemu.csv: not written" in text
+    assert not (out / "faultlist_qemu.csv").exists()
     header = (out / "report.tsv").read_text().splitlines()[0].split("\t")
     assert header[-3:] == ["target_core", "target_cluster", "target_pc"]
 
@@ -494,6 +499,11 @@ def test_a_breakpoint_campaign_draws_as_the_other_backends(tmp_path, monkeypatch
         assert int(r["target_core"]) == prng.randint(0, 3)
     header = (out / "report.tsv").read_text().splitlines()[0].split("\t")
     assert header[-2:] == ["arrival_core", "harts_at_pc"]
+    text = (out / "results.txt").read_text()
+    assert f"Point:           test_thread ({hex(point)}), 5 arrivals in the golden's window " \
+           f"(by core: 0: 2, 1: 1, 2: 1, 3: 1)" in text
+    assert "Population:      12800 faults (arrival x core x register x bit)" in text
+    assert "a replayed faultlist" not in text
 
     # Its injections.csv, with instruction_count blanked, replays the same
     # rows by symbol (the form a list shared with another ELF takes).
@@ -510,6 +520,7 @@ def test_a_breakpoint_campaign_draws_as_the_other_backends(tmp_path, monkeypatch
     (root / "campaigns" / "rtl.yaml").write_text(yaml.safe_dump(cfg))
     shutil.move(str(out), str(tmp_path / "first"))
     again, replayed = _campaign(root, elf)
+    assert "Population:      a replayed faultlist at these arrivals" in (again / "results.txt").read_text()
     keep = ("injection_id", "instruction_count", "cycle", "target_name", "bit_position",
             "hit_instance", "target_core", "arrival_core", "harts_at_pc", "outcome")
     assert [{k: r[k] for k in keep} for r in replayed] == [{k: r[k] for k in keep}

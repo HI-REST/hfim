@@ -21,8 +21,11 @@ golden's fim_init_icount + instret).
 """
 import csv
 import json
+import logging
 import os
 from typing import Any, Dict, Iterable, List, Mapping, Optional
+
+logger = logging.getLogger(__name__)
 
 TARGETS_FILE = "rtl_targets.json"
 QEMU_FAULTLIST = "faultlist_qemu.csv"
@@ -85,8 +88,17 @@ def section(out_dir: str, rows: Iterable[Any], confidence: float = 0.95) -> str:
                                                if excluded else ""),
              f"  Intervals:       Wilson at {confidence:.0%} per outcome; rule of three "
              f"(upper bound) for an outcome with no event"]
-    if pop:
+    if targets and targets.get("population") == "breakpoint":
+        lines += breakpoint_population(targets)
+    elif pop:
         pruned = pop["chosen_bits"] - pop["bits"]
+        if targets.get("registers") and targets.get("target_core"):
+            # A design of several cores: one core's registers and bits,
+            # then the core, uniform over target_core's.
+            cores = targets["target_core"]
+            lines.append(f"  Registers:       {len(targets['registers'])} "
+                         f"({', '.join(targets['registers'])}) of cores {cores}, "
+                         f"{targets.get('bits_per_core')} bits a core")
         lines.append(f"  Bits chosen:     {pop['chosen_bits']}")
         valid_lines = targets.get("lines") if targets.get("cache_lines") == "valid" else None
         if isinstance(valid_lines, dict):
@@ -153,8 +165,39 @@ def section(out_dir: str, rows: Iterable[Any], confidence: float = 0.95) -> str:
         lines += ["", f"  Masked by state at the end: {split['state_equal']} state equal to the "
                       f"golden's, {split['latent']} latent (some state differs)"
                       + (f", {split['unknown']} not said" if split["unknown"] else "")]
+    if any(t.get("core") is not None for t in (targets or {}).get("targets") or []):
+        lines.append(f"  {QEMU_FAULTLIST}: not written: a design of several cores counts "
+                     f"instructions per core, and an instret does not place a row on a backend "
+                     f"that counts them over every hart")
     lines.append("  Adaptive stop (sampling:) is not on RTL yet: num_injections is the sample.")
     return "\n".join(lines) + "\n\n"
+
+
+def breakpoint_population(targets: Mapping[str, Any]) -> List[str]:
+    """What results.txt says of the population of injection_mode:
+    breakpoint on RTL (rtl_targets.json population breakpoint)."""
+    point = targets.get("point") or {}
+    where = point.get("symbol") or point.get("address")
+    if point.get("symbol") and point.get("offset"):
+        where = f"{where}+{point['offset']}"
+    per_core = targets.get("arrivals_per_core")
+    regs = targets.get("registers") or []
+    out = [f"  Point:           {where} ({point.get('address')}), {targets.get('arrivals')} "
+           f"arrivals in the golden's window"
+           + (f" (by core: {', '.join(f'{k}: {n}' for k, n in enumerate(per_core))})"
+              if isinstance(per_core, list) else ""),
+           f"  Cores:           target_core {targets.get('target_core')}, drawn apart from the "
+           f"arriving core",
+           f"  Registers:       {len(regs)} ({', '.join(regs)}), {targets.get('register_bits')} bits "
+           f"each"]
+    if targets.get("replayed"):
+        out.append("  Population:      a replayed faultlist at these arrivals; the rows are a "
+                   "sample only if the list was drawn at random")
+    else:
+        out.append(f"  Population:      {targets.get('faults')} faults (arrival x core x register "
+                   f"x bit), each part uniform, drawn as QEMU and the hardware draw a "
+                   f"breakpoint campaign")
+    return out
 
 
 def incomplete_rows(out_dir: str) -> List[int]:
@@ -194,6 +237,18 @@ def write_qemu_faultlist(out_dir: str, rows: Iterable[Any]) -> Optional[str]:
     xN that many instructions after the first one of fim_init. None (and
     no file) when there is no such row."""
     targets = load_targets(out_dir)
+    if any(t.get("core") is not None for t in (targets or {}).get("targets") or []):
+        # A design of several cores: each core counts its own instret, from
+        # its own first fim_init (none on a core that never ran it), and a
+        # backend that counts instructions counts them over every hart, so
+        # no row can be placed there by instret.
+        logger.warning("RTL: no %s: a design of several cores counts instructions per core, "
+                       "and a row's instret does not place it on a backend that counts them "
+                       "over every hart", QEMU_FAULTLIST)
+        stale = os.path.join(out_dir, QEMU_FAULTLIST)
+        if os.path.isfile(stale):
+            os.remove(stale)
+        return None
     tagged = [t for t in (targets or {}).get("targets") or [] if t.get("arch_reg")]
     regs = {t.get("name"): t.get("arch_reg") for t in tagged}
     paths = {t.get("arch_reg"): t.get("name") for t in tagged}

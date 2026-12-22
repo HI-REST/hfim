@@ -217,6 +217,7 @@ class RTLSimulatorController(SimulatorController):
         self._crash_addr: Optional[int] = None
         self._arrival_addr: Optional[int] = None
         self._arrivals: Optional[rtl_plan.Arrivals] = None
+        self._arrivals_record: Optional[Dict[str, Any]] = None
         # The program's CPU-to-hart map (fim_cpu_hart, docs/manual/multicore.md),
         # read with the observed bytes on a design of several cores.
         self._cpu_harts_at: Optional[Tuple[int, int]] = None
@@ -959,6 +960,8 @@ class RTLSimulatorController(SimulatorController):
         # hits name (check_replay refuses a golden without them).
         self._arrivals = (rtl_plan.arrivals_of((rtl or {}).get("arrivals"))
                           if self._breakpoint() and isinstance(rtl, dict) else None)
+        self._arrivals_record = ((rtl or {}).get("arrivals")
+                                 if self._breakpoint() and isinstance(rtl, dict) else None)
         if self._family == rtl_plan.CACHE_L1D and golden_dir:
             note = rtl_plan.dcache_warning(rtl)
             if note:
@@ -1049,26 +1052,60 @@ class RTLSimulatorController(SimulatorController):
             "chosen": [t.name for t in self._chosen],
             # Every bit of the chosen targets; `bits` is what the draw
             # picked from. The pruned difference is masked by construction,
-            # so results.txt rescales the rates by bits / chosen_bits.
-            "chosen_bits": sum(t.width * t.depth for t in self._chosen),
+            # so results.txt rescales the rates by bits / chosen_bits. On a
+            # design of several cores the population is the chosen
+            # registers of every core target_core allows: the bits of one
+            # core's (the draw picks the register and bit there) times the
+            # cores (the core is drawn after them, uniform).
+            "chosen_bits": sum(t.width * t.depth for t in self._chosen) * max(1, len(cores)),
             "include_pruned_targets": sorted(include),
             # The golden's read trace, or null: the package's testbench has
             # none (before hfim-sim-rtl 0.3.0) and nothing is pruned as never read.
             "read_trace": reads,
             "pruned": pruned,
             "drawn_from": [t.name for t in kept],
-            "bits": sum(t.bits for t in kept),
+            "bits": sum(t.bits for t in kept) * max(1, len(cores)),
             "window": list(window),
             **self._mhcr_record(),
             # A design of several cores: its cores, the ones target_core
             # allows (each fault's core is drawn among them), and the
             # register targets of the first, which the draw picks from.
-            **({"cores": self._cores, "target_core": list(self._candidates)} if cores else {}),
+            **({"cores": self._cores, "target_core": list(self._candidates),
+                "registers": [t.arch_reg for t in self._chosen],
+                "bits_per_core": sum(t.bits for t in kept)} if cores else {}),
             "targets": self._target_records()})
         return [FaultSpec(index=i, instruction_count=cycle, target_type=self._family,
                           target_name=name, bit_position=bit,
                           target_core=on[i] if on is not None else None)
                 for i, (name, bit, cycle) in enumerate(drawn)]
+
+    def _write_breakpoint_population(self) -> None:
+        """rtl_targets.json of injection_mode: breakpoint, where
+        FaultlistBuilder draws the rows (draw_faultlist does not run): the
+        population they are drawn from, every (arrival, core, register,
+        bit) uniform, from the golden's arrivals at the point, the cores
+        target_core allows and the chosen registers; or, for a replayed
+        faultlist, the population its rows name points of."""
+        a = self._arrivals
+        rec = self._arrivals_record if isinstance(self._arrivals_record, dict) else {}
+        regs = [t.arch_reg for t in self._chosen]
+        width = self._chosen[0].width if self._chosen else 0
+        n = len(a.window) if a is not None else 0
+        self._write_json(os.path.join(self._output_dir, "rtl_targets.json"), {
+            "sha256": self._targets_digest, "form": self._sim.form, "image": self._image_ref,
+            "image_id": self._image, "family": self._family,
+            "population": rtl_plan.BREAKPOINT,
+            "replayed": bool(self._view.faultlist_csv),
+            "point": {"symbol": self._view.inject_at_symbol,
+                      "offset": int(str(self._view.inject_at_offset or 0), 0),
+                      "address": hex(self._arrival_addr) if self._arrival_addr is not None else None},
+            "arrivals": n, "arrivals_per_core": rec.get("per_core"),
+            "cores": self._cores, "target_core": list(self._candidates),
+            "registers": regs, "register_bits": width,
+            # Every fault the draw can make: an arrival, a core, a register
+            # and a bit, each uniform and drawn apart.
+            "faults": n * len(self._candidates) * len(regs) * width,
+            "targets": self._target_records()})
 
     def _mhcr_record(self) -> Dict[str, Any]:
         """rtl_targets.json's `mhcr`: the MHCR the golden ran with (its
@@ -1208,6 +1245,8 @@ class RTLSimulatorController(SimulatorController):
                     f"(trace.json rtl.arrivals"
                     f"{', it records them at ' + hex(a.address) if a is not None else ''}); run "
                     f"the golden again with this campaign's inject_at_symbol.")
+        if self._breakpoint():
+            self._write_breakpoint_population()
         problems = rtl_plan.check_replay(faults, self._targets, self._golden_top, self._family,
                                          self._ram, self._access_size(),
                                          design_cores=self._cores,
