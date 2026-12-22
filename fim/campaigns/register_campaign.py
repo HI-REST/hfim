@@ -380,7 +380,17 @@ class RegisterCampaign(BaseCampaign):
             if caches:
                 return caches
             regs = self.fault_plan.target_registers
-            return [regs] if isinstance(regs, str) else list(regs or [])
+            regs = [regs] if isinstance(regs, str) else list(regs or [])
+            # As xN, once each and in order, as the list QEMU draws from:
+            # injection_mode: breakpoint draws the register here
+            # (FaultlistBuilder), so one seed names the same registers on
+            # both backends. The RTL controller checks the names.
+            from fim.core.rtl_plan import register_name
+            out = []
+            for r in (register_name(str(r)) or str(r) for r in regs):
+                if r not in out:
+                    out.append(r)
+            return out
 
         arch = self._detect_arch()
         arch_regs = ARCH_REGISTERS.get(arch, ARCH_REGISTERS['riscv64'])

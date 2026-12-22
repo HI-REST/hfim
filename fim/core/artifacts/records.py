@@ -152,7 +152,19 @@ OVP_MEASUREMENT_VERSION = 6
 #    cache_lines: valid. A version 5 Golden has neither, so it is measured
 #    again. The draw of every family is unchanged for a given Golden
 #    (PicoRV32 records are byte for byte 0.7.0's).
-RTL_MEASUREMENT_VERSION = 6
+# 7: designs of several cores (hfim-sim-rtl 0.9.0, rocket4), chosen by the
+#    campaign's board (machines). Their Golden records each core's counts,
+#    the cores of fim_init and of the end, the proof of the observed reading
+#    (rtl.dcache_check) and, for injection_mode: breakpoint, every arrival of
+#    a core at the point in the window (rtl.arrivals, window_hits; the point
+#    is in the simulator key, rtl_arrivals), and the program's CPU-to-hart
+#    map (cpu_harts); a run ends at the retirement of fim_exit, and is a
+#    crash at that of z_fatal_error. The draw gives each fault a core,
+#    after its register, bit and cycle. A single-core Golden records what a
+#    version 6 one records, and its draw is unchanged (PicoRV32 and
+#    openC906 rows are those of 1.25.1); it is measured again only because
+#    the version is in its key.
+RTL_MEASUREMENT_VERSION = 7
 
 ABSENT = "absent"
 KEY_LENGTH = 16

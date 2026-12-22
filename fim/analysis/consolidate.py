@@ -425,6 +425,9 @@ def _write_report_tsv(out_dir: str, rows: list, tally: dict,
     multicore = cfg.num_cores > 1
     if multicore:
         header += ["target_core", "target_cluster", "target_pc"]
+    arrivals = multicore and _plan(config).injection_mode == "breakpoint"
+    if arrivals:
+        header += ["arrival_core", "harts_at_pc"]
     with open(tsv_path, "w") as f:
         f.write("\t".join(header) + "\n")
         for r in rows:
@@ -454,6 +457,9 @@ def _write_report_tsv(out_dir: str, rows: list, tally: dict,
             if multicore:
                 fields += ["" if r.get(k) is None else str(r.get(k)) for k in
                            ("target_core", "target_cluster", "target_pc")]
+            if arrivals:
+                fields += ["" if r.get(k) is None else str(r.get(k)) for k in
+                           ("arrival_core", "harts_at_pc")]
             f.write("\t".join(fields) + "\n")
 
         total = len(rows)

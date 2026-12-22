@@ -188,6 +188,17 @@ class InjectionResult:
         # be read, or for a backend that does not report it.
         self.actual_pc: Optional[int] = None
         self.target_pc: Optional[int] = None
+        # Breakpoint mode on several harts: the hart whose arrival at the
+        # point was the stop (arrival_core; it need not be target_core) and
+        # every hart at the point at that stop (harts_at_pc, `;` between
+        # them). Blank, and pruned, where a backend does not record them.
+        self.arrival_core: Optional[int] = None
+        self.harts_at_pc: Optional[str] = None
+        # The symbol (and offset) the row's point was given by, a row of
+        # faultlist_csv with inject_symbol: instruction_count holds the
+        # address it resolves to in this campaign's ELF. Blank otherwise.
+        self.inject_symbol: Optional[str] = None
+        self.inject_offset: Optional[int] = None
         # True when exit_code was read from fim_exit's argument at its
         # breakpoint (QEMU still running), not from QEMU's own exit.
         self.exit_code_from_fim_exit: bool = False
@@ -342,6 +353,14 @@ class InjectionResult:
             # Cluster of the injected hart (0 single-cluster,
             # 1 = PolarFire U54 u-cluster). Blank for single-core.
             'target_cluster': self.target_cluster if self.target_cluster is not None else '',
+            # Breakpoint mode on several harts: the hart whose arrival was
+            # the stop, and the harts at the point then. Blank elsewhere.
+            'arrival_core': self.arrival_core if self.arrival_core is not None else '',
+            'harts_at_pc': self.harts_at_pc or '',
+            # A row given by symbol (faultlist_csv inject_symbol): the
+            # symbol and offset instruction_count was resolved from.
+            'inject_symbol': self.inject_symbol or '',
+            'inject_offset': self.inject_offset if self.inject_offset is not None else '',
             'outcome': self.outcome or 'unknown',
             'execution_time': f"{self.execution_time:.3f}",
             'error_message': self.error_message or '',
@@ -484,6 +503,8 @@ class FaultSpec:
         cache_byte: Optional[int] = None,
         cache_valid_pick: Optional[int] = None,
         instret: Optional[int] = None,
+        inject_symbol: Optional[str] = None,
+        inject_offset: Optional[int] = None,
     ):
         """Initialize fault specification.
 
@@ -514,6 +535,13 @@ class FaultSpec:
         # of instruction_count; FaultlistBuilder.load_from_csv makes it the
         # golden's fim_init_icount + instret.
         self.instret = instret
+        # A row that names its breakpoint point by symbol (the
+        # `inject_symbol` and `inject_offset` columns), so one list runs
+        # on two ELFs that place the symbol at other addresses;
+        # FaultlistBuilder.load_from_csv resolves instruction_count from
+        # this campaign's ELF.
+        self.inject_symbol = inject_symbol
+        self.inject_offset = inject_offset
 
     @property
     def fault_mask(self) -> int:
@@ -542,6 +570,10 @@ class FaultSpec:
             d['target_core'] = self.target_core
         if self.instret is not None:
             d['instret'] = self.instret
+        if self.inject_symbol is not None:
+            d['inject_symbol'] = self.inject_symbol
+            if self.inject_offset:
+                d['inject_offset'] = self.inject_offset
         for key in CACHE_CELL_KEYS:
             if getattr(self, key) is not None:
                 d[key] = getattr(self, key)
@@ -561,6 +593,8 @@ class FaultSpec:
             target_core=data.get('target_core'),
             **{key: data.get(key) for key in CACHE_CELL_KEYS},
             instret=data.get('instret'),
+            inject_symbol=data.get('inject_symbol'),
+            inject_offset=data.get('inject_offset'),
         )
 
     # Columns a pre-generated faultlist CSV must carry. A strict subset of
@@ -597,6 +631,15 @@ class FaultSpec:
         by_instret = row.get('instruction_count') in (None, '') and raw_instret not in (None, '')
         if by_instret:
             blank_ok.add('instruction_count')
+        # A breakpoint row may name its point by symbol (inject_symbol, and
+        # inject_offset bytes after it) and leave instruction_count blank:
+        # the loader resolves it in the campaign's ELF, and checks an
+        # instruction_count given with it against that.
+        symbol = str(row.get('inject_symbol') or '').strip() or None
+        raw_offset = row.get('inject_offset')
+        by_symbol = symbol is not None and row.get('instruction_count') in (None, '')
+        if by_symbol:
+            blank_ok.add('instruction_count')
         missing = [c for c in cls.CSV_REQUIRED_COLUMNS
                    if c not in blank_ok and row.get(c) in (None, '')]
         if missing:
@@ -607,7 +650,10 @@ class FaultSpec:
 
         try:
             injection_id = int(row['injection_id'])
-            instruction_count = None if by_instret else int(row['instruction_count'])
+            instruction_count = (None if by_instret or by_symbol
+                                 else int(row['instruction_count']))
+            inject_offset = (int(str(raw_offset), 0) if symbol is not None
+                             and raw_offset not in (None, '') else None)
             instret = int(raw_instret) if by_instret else None
             bit_position = int(row['bit_position'])
         except (TypeError, ValueError) as e:
@@ -742,6 +788,8 @@ class FaultSpec:
             target_core=target_core,
             **cache_cell,
             instret=instret,
+            inject_symbol=symbol,
+            inject_offset=inject_offset,
         )
 
 
@@ -2970,10 +3018,16 @@ class BaseCampaign(ABC):
         result.hit_instance = int(getattr(fault_spec, "hit_instance", 0) or 0)
         if self.campaign_spec.num_cores > 1:
             self._stamp_target_core(result)
-        # What only an RTL testbench reports (InjectionResult.cycle).
-        for key in ("cycle", "instret"):
+        # What only an RTL testbench reports (InjectionResult.cycle), and
+        # in breakpoint mode on several cores the arrival the row's fault
+        # was at (arrival_core, harts_at_pc).
+        for key in ("cycle", "instret", "arrival_core"):
             if isinstance(report.get(key), int):
                 setattr(result, key, report[key])
+        if isinstance(report.get("harts_at_pc"), str):
+            result.harts_at_pc = report["harts_at_pc"]
+        result.inject_symbol = getattr(fault_spec, "inject_symbol", None)
+        result.inject_offset = getattr(fault_spec, "inject_offset", None)
         if isinstance(report.get("state_equal_at_end"), bool):
             result.state_equal_at_end = report["state_equal_at_end"]
         result.uart_output = run.output
@@ -3809,8 +3863,10 @@ class BaseCampaign(ABC):
         stop_rung = "counted"
         # Set once a stop for this fault was refused or the plugin fired
         # early for it: from then on the fault (PC, K, hart, target, bit)
-        # is kept whatever happens, never redrawn.
-        pinned = False
+        # is kept whatever happens, never redrawn. A breakpoint row of
+        # faultlist_csv is pinned from the start: a replay runs the hit it
+        # names or fails it, on every backend.
+        pinned = bool(self.fault_plan.faultlist_csv) and self.clock.injection_mode == "breakpoint"
 
         while True:
             self._exact_stop = exact_stop
@@ -4063,6 +4119,10 @@ class BaseCampaign(ABC):
             hit_instance=hit_instance,
         )
         self._stamp_target_core(result)  # record injected hart
+        # The symbol the point was named by, while the point is the row's.
+        if instruction_count == fault_spec.instruction_count:
+            result.inject_symbol = getattr(fault_spec, 'inject_symbol', None)
+            result.inject_offset = getattr(fault_spec, 'inject_offset', None)
         if exact_stop:
             result.stop_path = self._EXACT_STOP_PATH
         elif getattr(self, '_pc_hit_count', None) is not None:

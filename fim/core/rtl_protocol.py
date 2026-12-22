@@ -42,6 +42,14 @@ each from reset on a new model (Batch). The record is the one the
 one-attempt form prints for that fault. In the docker form the program
 reaches the container on stdin there too, before the fault lines.
 
+A design of several cores (hfim-sim-rtl 0.9.0, rocket4) also takes
+--exit-addr and --crash-addr on every run (the retirement of fim_exit by
+any core ends it, that of the program's fatal handler is a crash) and, on
+the golden, --arrival-addr (every retirement of the point of
+injection_mode: breakpoint, the record's `arrivals`) and --dcache-check (the
+proof of its `observed` reading). The record names the cores (`cores`,
+`fim_init_core`, `exit_core`) and the fault its core (`fault.core`).
+
 A package whose manifest says `checkpoints: true` (hfim-sim-rtl 0.4.0)
 records the golden's checkpoints (--checkpoints-out -: framed on stdout
 before the result line, split off by run()) and starts a fault run from the
@@ -179,7 +187,9 @@ def argv(image: Optional[str], binary: str, program: str, *, max_cycles: int,
          name: Optional[str] = None, read_trace: bool = False,
          checkpoints_out: bool = False, checkpoints: Optional[str] = None,
          early_stop: int = 0, sp_min: bool = False, ram_trace: bool = False,
-         cache_trace: bool = False, mhcr_trace: bool = False) -> Command:
+         cache_trace: bool = False, mhcr_trace: bool = False,
+         exit_addr: Optional[int] = None, crash_addr: Optional[int] = None,
+         arrival_addr: Optional[int] = None, dcache_check: bool = False) -> Command:
     """The command line of one attempt; `fault` is (target, bit, cycle,
     testbench model). With an image (the docker form) the program reaches
     the container on its stdin, written to a file there before the
@@ -192,7 +202,9 @@ def argv(image: Optional[str], binary: str, program: str, *, max_cycles: int,
     them where its `checkpoints_to` says). `checkpoints`: the golden's
     checkpoint file this fault run starts from, with `early_stop` the
     checkpoints it compares after the fault; in the docker form the program
-    and the file both come on stdin (--program - --checkpoints -)."""
+    and the file both come on stdin (--program - --checkpoints -).
+    `exit_addr`, `crash_addr` (rocket4): the retirements that end a run;
+    `arrival_addr`, `dcache_check`: a golden's arrivals and observed proof."""
     if image is None:
         cmd = Command([binary, "--program", os.path.abspath(program),
                        "--max-cycles", str(int(max_cycles))])
@@ -208,7 +220,7 @@ def argv(image: Optional[str], binary: str, program: str, *, max_cycles: int,
                                               "--program", _IN, "--max-cycles", str(int(max_cycles))])
         cmd.program = os.path.abspath(program)
         cmd.name = cmd[cmd.index("--name") + 1]
-    cmd += _options(init_addr, observe)
+    cmd += _options(init_addr, observe, exit_addr, crash_addr)
     if fault is not None:
         cmd += ["--fault", fault_spec(fault)]
     if read_trace:
@@ -225,6 +237,10 @@ def argv(image: Optional[str], binary: str, program: str, *, max_cycles: int,
         cmd += ["--cache-trace"] if cache_trace else []
         # The MHCR the core runs with (archs.<arch>.mhcr_trace: true, 0.8.0).
         cmd += ["--mhcr-trace"] if mhcr_trace else []
+        # rocket4 (0.9.0): every retirement of the breakpoint's point, and
+        # the proof of the observed reading.
+        cmd += ["--arrival-addr", hex(arrival_addr)] if arrival_addr is not None else []
+        cmd += ["--dcache-check"] if dcache_check else []
     if checkpoints_out:
         cmd += ["--checkpoints-out", "-"]
         cmd.checkpoints_out = True
@@ -234,7 +250,8 @@ def argv(image: Optional[str], binary: str, program: str, *, max_cycles: int,
 def batch_argv(image: Optional[str], binary: str, program: str, *, max_cycles: int,
                init_addr: Optional[int] = None, observe: Sequence[Tuple[int, int]] = (),
                name: Optional[str] = None, checkpoints: Optional[str] = None,
-               early_stop: int = 0) -> Command:
+               early_stop: int = 0, exit_addr: Optional[int] = None,
+               crash_addr: Optional[int] = None) -> Command:
     """The command line of a batch (--batch): the faults come on stdin. In
     the docker form the program comes first on stdin too (--program -, its
     size on a line and then its bytes), so nothing is mounted; and so does
@@ -250,7 +267,8 @@ def batch_argv(image: Optional[str], binary: str, program: str, *, max_cycles: i
             cmd += ["--checkpoints", "-"]
             cmd.framed += (os.path.abspath(checkpoints),)
         cmd.name = cmd[cmd.index("--name") + 1]
-    cmd += ["--max-cycles", str(int(max_cycles))] + _options(init_addr, observe)
+    cmd += ["--max-cycles", str(int(max_cycles))] + _options(init_addr, observe, exit_addr,
+                                                              crash_addr)
     if checkpoints and early_stop:
         cmd += ["--early-stop", str(int(early_stop))]
     return cmd
@@ -261,8 +279,11 @@ def _docker(image: str, name: Optional[str]) -> List[str]:
             name or container_name(), "--label", f"{RUN_LABEL}={RUN_TOKEN}", image]
 
 
-def _options(init_addr: Optional[int], observe: Sequence[Tuple[int, int]]) -> List[str]:
+def _options(init_addr: Optional[int], observe: Sequence[Tuple[int, int]],
+             exit_addr: Optional[int] = None, crash_addr: Optional[int] = None) -> List[str]:
     opts = ["--init-addr", hex(init_addr)] if init_addr is not None else []
+    opts += ["--exit-addr", hex(exit_addr)] if exit_addr is not None else []
+    opts += ["--crash-addr", hex(crash_addr)] if crash_addr is not None else []
     for addr, size in observe:
         opts += ["--observe", f"{hex(addr)}:{int(size)}"]
     return opts
@@ -399,10 +420,11 @@ class Batch:
 
     def __init__(self, image: Optional[str], binary: str, program: str, *, max_cycles: int,
                  init_addr: Optional[int] = None, observe: Sequence[Tuple[int, int]] = (),
-                 checkpoints: Optional[str] = None, early_stop: int = 0):
+                 checkpoints: Optional[str] = None, early_stop: int = 0,
+                 exit_addr: Optional[int] = None, crash_addr: Optional[int] = None):
         self._argv = dict(image=image, binary=binary, program=program, max_cycles=max_cycles,
                           init_addr=init_addr, observe=tuple(observe), checkpoints=checkpoints,
-                          early_stop=early_stop)
+                          early_stop=early_stop, exit_addr=exit_addr, crash_addr=crash_addr)
         self._proc: Optional[subprocess.Popen] = None
         self._name: Optional[str] = None
         self._key = ""

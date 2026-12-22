@@ -1204,6 +1204,11 @@ class CampaignRunner:
                 multicore = self.campaign_spec.num_cores > 1
                 if multicore:
                     header_fields += ['target_core', 'target_cluster', 'target_pc']
+                # Breakpoint mode on several harts: the hart whose arrival
+                # was the stop and the harts at the point, after those.
+                arrivals = multicore and self.fault_plan.injection_mode == "breakpoint"
+                if arrivals:
+                    header_fields += ['arrival_core', 'harts_at_pc']
                 f.write('\t'.join(header_fields) + '\n')
 
                 # Write one line per injection
@@ -1247,6 +1252,10 @@ class CampaignRunner:
                             '' if getattr(result, 'target_cluster', None) is None else str(result.target_cluster),
                             f"0x{pc:x}" if isinstance(pc, int) else (pc or ''),
                         ]
+                    if arrivals:
+                        core = getattr(result, 'arrival_core', None)
+                        fields += ['' if core is None else str(core),
+                                   getattr(result, 'harts_at_pc', None) or '']
 
                     f.write('\t'.join(fields) + '\n')
 

@@ -137,6 +137,15 @@ class PackageSimulator:
         if lc.campaign.backend == "rtl":
             from fim.core.artifacts.records import RTL_MEASUREMENT_VERSION
             parts["rtl_measurement"] = RTL_MEASUREMENT_VERSION
+            # injection_mode: breakpoint: the golden records the arrivals at
+            # its point (--arrival-addr), so the point is in the key and a
+            # golden of another point, or of none, is never reused for it.
+            # Any other RTL campaign: unchanged.
+            from fim.core.rtl_view import rtl_view
+            r = rtl_view(cfg)
+            if r.injection_mode == "breakpoint":
+                parts["rtl_arrivals"] = [r.inject_at_symbol, r.inject_at_addr,
+                                         r.inject_at_offset]
         return InputFingerprint("simulator", name, prefix + sha256_bytes(canonical_json(parts)))
 
 

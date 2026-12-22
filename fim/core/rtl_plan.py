@@ -28,11 +28,20 @@ and injects one fault per run, in one of five families (FAMILIES):
 
 Every other fault target is refused at load with its reason and the family
 that reaches the same state (UNSUPPORTED). The instant is a clock cycle
-counted from the release of reset; HFIM's `instruction_count` column holds it.
+counted from the release of reset; HFIM's `instruction_count` column holds it
+(injection_mode: icount, the default). With injection_mode: breakpoint and
+inject_at_symbol (a design whose golden records arrivals, hfim-sim-rtl 0.9.0
+rocket4) the instant is an arrival of a core at the symbol in the golden, drawn
+as the other backends draw a breakpoint's hit (FaultlistBuilder); the row
+holds the symbol's address and the hit, and the cycle is the arrival's.
 
-One package may verilate one design per architecture: the campaign's `arch`
-picks the manifest's archs.<arch> entry (design, board, binary, targets);
-a campaign that states none gets riscv32 (arch_of).
+One package may verilate several designs: the campaign's board picks the
+manifest's machines.<board> entry when it has one (hfim-sim-rtl 0.9.0,
+rocket4), else its `arch` picks the archs.<arch> entry (design, board,
+binary, targets); a campaign that states none gets riscv32 (arch_of). A
+design with `cores` above 1 runs num_cores equal to them; target_core
+chooses the core of each fault (a number, a list or random), drawn after the
+target, the bit and the cycle, so a single-core campaign keeps its draw.
 
 check_config() runs from validate_config, on the campaign alone.
 check_replay() runs on the loaded faultlist rows, before the first injection.
@@ -56,6 +65,9 @@ from dataclasses import dataclass, replace
 from typing import Any, Collection, Dict, FrozenSet, Iterable, List, Optional, Sequence, Tuple
 
 BACKEND = "rtl"
+# injection_mode: breakpoint (with inject_at_symbol): the instant is an
+# arrival of a core at the symbol in the golden (hfim-sim-rtl 0.9.0).
+BREAKPOINT = "breakpoint"
 # The architecture a campaign that states no `arch` runs: the only one the
 # packages before hfim-sim-rtl 0.4.0 had (PicoRV32).
 ARCH = "riscv32"
@@ -103,7 +115,7 @@ UNSUPPORTED = {
     "cache_tag": ("the cache tags are memories of the design, with no family of their own",
                   "fault: flop with target_elements naming the tag array (a path glob such "
                   "as '*icache_tag_array*', hfim-sim-rtl 0.7.0)"),
-    "coherence": ("one core and no coherence protocol", _RAM),
+    "coherence": ("the coherence state of a design's caches is not a family on RTL yet", _RAM),
     "tlb": ("the TLB (openC906's JTLB) is state of the design with no family of its own",
             _STATE),
     "ecc_parity_l1d": ("neither design has check bits on its caches", _STATE),
@@ -172,6 +184,7 @@ class Target:
     arch_reg: Optional[str] = None         # the ISA register it holds (x10), if any
     depth: int = 1                         # a memory's words
     family: Optional[str] = None           # a memory's family (memories.txt)
+    core: Optional[int] = None             # the core it belongs to (hfim-sim-rtl 0.9.0)
 
     @property
     def base(self) -> str:
@@ -248,7 +261,8 @@ def register_problem(name: str) -> Optional[str]:
         return "target_registers: x0 is hardwired to zero and holds no state."
     if name == "pc" or _FREG.match(name):
         return (f"target_registers: {name} is not a register campaign on RTL yet (x1..x31 "
-                f"only); the state element that holds it is reachable with {flop}.")
+                f"only); on PicoRV32 and openC906 the state element that holds it is "
+                f"reachable with {flop} (rocket4 takes x1..x31 only).")
     if _NAME.match(name) or _GLOB.match(name):
         return (f"target_registers: {name!r} is a state element of the design, not a "
                 f"register of the ISA (x1..x31 or ABI names); name it with {flop}.")
@@ -341,16 +355,26 @@ def check_config(config: Dict[str, Any]) -> None:
         problems.append("prune_unread_memory: only a memory campaign draws memory words.")
     if not (v.prune_unread_memory is None or isinstance(v.prune_unread_memory, bool)):
         problems.append(f"prune_unread_memory: {v.prune_unread_memory!r} must be true or false.")
-    if v.injection_mode not in (None, "icount"):
+    if v.injection_mode not in (None, "icount", BREAKPOINT):
         problems.append(
             f"injection_mode: {v.injection_mode} is not an RTL clock; the instant is a clock "
-            f"cycle (injection_mode: icount, or leave it unstated).")
+            f"cycle (injection_mode: icount, or leave it unstated), or an arrival at a symbol "
+            f"(injection_mode: breakpoint with inject_at_symbol).")
+    if v.injection_mode == BREAKPOINT:
+        if not (_given(v.inject_at_symbol) or v.inject_at_addr not in (None, "")):
+            problems.append(
+                "injection_mode: breakpoint on RTL injects at the arrivals of the cores at one "
+                "point, which the golden records: name it with inject_at_symbol (and "
+                "inject_at_offset); RTL draws no address from the golden.")
+        if fam != REGISTER:
+            problems.append(
+                f"injection_mode: breakpoint on RTL injects register faults (x1..x31); a {fam} "
+                f"campaign draws a clock cycle (injection_mode: icount).")
     if _given(v.injection_icounts):
         problems.append("injection_icounts: list the faults in a faultlist_csv instead "
                         "(instruction_count holds the cycle).")
-    cores = v.num_cores if isinstance(v.num_cores, int) else 1
-    if cores > 1:
-        problems.append(f"num_cores: {cores}; the RTL design has one core.")
+    # num_cores is checked against the design's cores at setup, where the
+    # package's manifest says how many it has (RTLSimulatorController).
     if _given(v.checkpoint) or _given(v.checkpoint_locations):
         problems.append("checkpoint: not on RTL; the RTL backend takes its own checkpoints of "
                         "the golden (rtl_checkpoints).")
@@ -385,7 +409,8 @@ def parse_targets(text: str) -> Tuple[List[Target], str]:
     targets = [Target(str(t["name"]), int(t["width"]), str(t.get("kind", "flop")), _dead(t),
                       arch_reg=str(t["arch_reg"]) if t.get("arch_reg") else None,
                       depth=int(t.get("depth") or 1) if t.get("kind") == MEMORY_KIND else 1,
-                      family=str(t["family"]) if t.get("family") else None)
+                      family=str(t["family"]) if t.get("family") else None,
+                      core=int(t["core"]) if t.get("core") is not None else None)
                for t in raw]
     if not targets or any(t.width < 1 or t.depth < 1 for t in targets):
         raise PlanRefused("the package's target list is empty or names a target without width")
@@ -447,10 +472,23 @@ def select(targets: Sequence[Target], wanted: Sequence[str]) -> List[Target]:
     return sorted(chosen.values(), key=_order)
 
 
-def select_registers(targets: Sequence[Target], wanted: Sequence[str]) -> List[Target]:
+def cores_of(targets: Sequence[Target]) -> List[int]:
+    """The cores the target list names (targets.json "core", hfim-sim-rtl
+    0.9.0), in order; [] for a single-core design's list, which names none."""
+    return sorted({t.core for t in targets if t.core is not None})
+
+
+def select_registers(targets: Sequence[Target], wanted: Sequence[str],
+                     core: Optional[int] = None) -> List[Target]:
     """The state elements that hold the ISA registers a register campaign
     names (x1..x31 or ABI names; the package's arch_reg tags), in the
-    order of the target list."""
+    order of the target list. On a design with several cores (its targets
+    tagged with a core) those of `core`, the lowest one when None: the
+    draw picks the register and its bit there and the core after them."""
+    cores = cores_of(targets)
+    if cores:
+        core = cores[0] if core is None else int(core)
+        targets = [t for t in targets if t.core == core]
     regs = {t.arch_reg: t for t in targets if t.arch_reg}
     if not regs:
         raise PlanRefused(
@@ -530,12 +568,16 @@ def prune(targets: Sequence[Target], never_read: Optional[Collection[str]],
 
 def draw(prng, n: int, targets: Sequence[Target], window: Tuple[int, int],
          with_replacement: bool = True, max_rejections: int = 1000,
-         permanent: bool = False) -> List[Tuple[str, int, int]]:
+         permanent: bool = False, cores: Sequence[int] = ()) -> List[Tuple[Any, ...]]:
     """n faults (target name, bit, cycle): the bit uniform over every bit of
     `targets` (a 32-bit register is drawn 32 times as often as a 1-bit
     flag; a target with `live` bits, over those only), the cycle uniform in
     `window` (inclusive). Draw order: bit, then cycle, from the campaign's
-    seeded PRNG."""
+    seeded PRNG. With `cores` (a campaign on a design of several cores, its
+    target_core candidates) each fault is (name, bit, cycle, core): the core
+    is drawn last, uniform over `cores`, and only when there are two or
+    more, as FaultlistBuilder draws a hart, so the draw of the other parts
+    is the one a single core gets."""
     lo, hi = int(window[0]), int(window[1])
     if hi < lo:
         raise PlanRefused(f"the injection window [{lo}, {hi}] is empty")
@@ -562,6 +604,8 @@ def draw(prng, n: int, targets: Sequence[Target], window: Tuple[int, int],
             name, k = f"{t.name}[{k // per}]", k % per
         bit = k if t.live is None else t.live[k]
         fault = (name, bit, lo if permanent else prng.randint(lo, hi))
+        if cores:
+            fault += (cores[prng.randint(0, len(cores) - 1)] if len(cores) > 1 else cores[0],)
         if not with_replacement:
             if fault in seen:
                 rejected += 1
@@ -753,6 +797,15 @@ def pending_problem(record: Any) -> Optional[str]:
     if not isinstance(pending, dict):
         return None
     unready, unordered = int(pending.get("unready") or 0), int(pending.get("unordered") or 0)
+    # rocket4 (hfim-sim-rtl 0.9.0): a line holding an observed byte that a
+    # core was releasing at the end (a write-back or a probe answer on its
+    # way to the DRAM) is not read from that core.
+    releases = int(pending.get("releases") or 0)
+    if releases and not unready and not unordered:
+        return (f"{releases} line{'s' if releases != 1 else ''} holding observed bytes "
+                f"{'were' if releases != 1 else 'was'} on {'their' if releases != 1 else 'its'} "
+                f"way to the DRAM at the end (observed_pending releases), so the bytes may be "
+                f"stale")
     if not unready and not unordered:
         return None
     return (f"the observed bytes miss {unready + unordered} store"
@@ -967,45 +1020,103 @@ def unread_accesses(ram_trace: Optional[Dict[str, Any]], span: Tuple[int, int],
     return frozenset(out)
 
 
-def write_csv(path: str, faults: Iterable[Tuple[Any, ...]], target_type: str = FLOP) -> None:
+def write_csv(path: str, faults: Iterable[Tuple[Any, ...]], target_type: str = FLOP,
+              cores: Optional[Sequence[int]] = None) -> None:
     """A faultlist CSV the HFIM replay reads (faultlist_csv): one row per
     fault, instruction_count holding the cycle; `faults` are (name, bit,
-    cycle), or (address, bits, cycle) for memory. Written whole and renamed:
-    the workers of a fleet campaign each write the same list into one
-    campaign directory."""
+    cycle), or (address, bits, cycle) for memory. `cores` (a design of
+    several cores) is each row's target_core, in one more column. Written
+    whole and renamed: the workers of a fleet campaign each write the same
+    list into one campaign directory."""
     faults = [f[:3] for f in faults]
     multi = target_type == MEMORY and any(len(f[1]) > 1 for f in faults)
     tmp = f"{path}.{os.getpid()}.tmp"
     with open(tmp, "w", newline="") as fh:
         w = csv.writer(fh, lineterminator="\n")
-        w.writerow(CSV_COLUMNS + (("bit_positions",) if multi else ()))
+        w.writerow(CSV_COLUMNS + (("bit_positions",) if multi else ())
+                   + (("target_core",) if cores is not None else ()))
         for i, (name, bit, cycle) in enumerate(faults, 1):
+            core = (cores[i - 1],) if cores is not None else ()
             if target_type == MEMORY:
                 row = (i, cycle, MEMORY, f"0x{int(name):x}", bit[0])
                 positions = ";".join(str(b) for b in bit) if len(bit) > 1 else ""
-                w.writerow(row + ((positions,) if multi else ()))
+                w.writerow(row + ((positions,) if multi else ()) + core)
             else:
-                w.writerow((i, cycle, target_type, name, bit))
+                w.writerow((i, cycle, target_type, name, bit) + core)
     os.replace(tmp, path)
+
+
+@dataclass(frozen=True)
+class Arrivals:
+    """The golden's arrivals at the point of injection_mode: breakpoint
+    (its record's `arrivals`, hfim-sim-rtl 0.9.0), those in the injection
+    window: `window[k]` is (cycle, core) of the k-th, in cycle order and
+    core order within a cycle. A row's hit_instance k is the k-th."""
+    address: int
+    window: Tuple[Tuple[int, int], ...]
+    symbol: Optional[str] = None
+
+    def at(self, k: int) -> Tuple[int, int, Tuple[int, ...]]:
+        """The k-th arrival: its cycle, its core and every core that arrives
+        on that cycle (harts_at_pc)."""
+        cycle, core = self.window[int(k)]
+        return cycle, core, tuple(c for cy, c in self.window if cy == cycle)
+
+
+def arrivals_of(record: Any) -> Optional[Arrivals]:
+    """The Arrivals the golden's trace.json rtl.arrivals holds, or None."""
+    if not isinstance(record, dict) or not isinstance(record.get("window"), list):
+        return None
+    return Arrivals(int(str(record["address"]), 0),
+                    tuple((int(c), int(k)) for c, k in record["window"]),
+                    record.get("symbol"))
+
+
+def core_problem(core: Optional[int], design_cores: int,
+                 candidates: Optional[Sequence[int]] = None) -> Optional[str]:
+    """Why a row's target_core cannot run on this design and campaign, or
+    None: a core of the design (0 to design_cores - 1; a single-core design
+    takes 0 or a blank) and one the campaign's target_core allows."""
+    if core is None:
+        return None
+    if not 0 <= int(core) < max(1, design_cores):
+        return (f"target_core {core} is not a core of the design (it has "
+                f"{'one core, 0' if design_cores <= 1 else f'{design_cores} cores, 0 to {design_cores - 1}'})")
+    if candidates and int(core) not in candidates:
+        return (f"target_core {core} is not one the campaign's target_core allows "
+                f"({list(candidates)})")
+    return None
 
 
 def check_replay(faults, targets: Sequence[Target], golden_cycles: Optional[int],
                  fam: str = FLOP, ram: Optional[Tuple[int, int]] = None,
-                 size: int = 1) -> List[str]:
+                 size: int = 1, design_cores: int = 1,
+                 candidates: Optional[Sequence[int]] = None,
+                 arrivals: Optional[Arrivals] = None) -> List[str]:
     """The problems of a faultlist on this design, one per row (empty: it
     runs). Each row is of the campaign's family `fam` and names a state
     element of the design (flop), an ISA register x1..x31 the package tags
     (register) or an access of `size` bytes inside the RAM `ram` (base,
     size) (memory); its bits lie inside it and its cycle is one the golden
-    reaches."""
+    reaches. Its target_core is a core of the design and one of the
+    campaign's `candidates` (core_problem). With `arrivals`
+    (injection_mode: breakpoint) a row holds the point's address and an
+    arrival of the golden's window (hit_instance below their count), never
+    redrawn."""
     by_name = {t.name: t for t in targets}
-    by_reg = {t.arch_reg: t for t in targets if t.arch_reg}
+    first = cores_of(targets)[:1]
+    by_reg = {t.arch_reg: t for t in targets if t.arch_reg
+              and (not first or t.core == first[0])}
     problems = []
     memories = {t.name: t for t in targets if t.memory}
     for f in faults:
         where = f"injection {f.index + 1}"
         name = str(f.target_name)
         bits = f.bit_positions or [f.bit_position]
+        why = core_problem(getattr(f, "target_core", None), design_cores, candidates)
+        if why:
+            problems.append(f"{where}: {why}")
+            continue
         if f.target_type != fam:
             hint = (" (a row of a state element is a flop row: target_type flop)"
                     if f.target_type == REGISTER and name in by_name else "")
@@ -1048,6 +1159,20 @@ def check_replay(faults, targets: Sequence[Target], golden_cycles: Optional[int]
                                 f"per fault")
             elif not 0 <= int(bits[0]) < t.width:
                 problems.append(f"{where}: bit {bits[0]} outside {t.name} (width {t.width})")
+        if arrivals is not None:
+            # A breakpoint row: the point's address and the hit, pinned.
+            pc, k = int(f.instruction_count), int(getattr(f, "hit_instance", 0) or 0)
+            what = f" ({arrivals.symbol})" if arrivals.symbol else ""
+            if pc != arrivals.address:
+                problems.append(f"{where}: address 0x{pc:x} is not the campaign's point "
+                                f"0x{arrivals.address:x}{what}, the one the golden records "
+                                f"arrivals at")
+            elif not 0 <= k < len(arrivals.window):
+                problems.append(f"{where}: hit_instance {k} is not an arrival of the golden at "
+                                f"0x{pc:x}{what}: it has {len(arrivals.window)} in the "
+                                f"injection window (0 to {len(arrivals.window) - 1}); a row "
+                                f"is never redrawn")
+            continue
         # The golden ends on the cycle of its exit write: a fault lands at
         # the latest on the cycle before.
         cycle = int(f.instruction_count)

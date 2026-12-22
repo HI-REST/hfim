@@ -154,9 +154,13 @@ def test_config_refusals_name_every_problem():
         rtl_plan.check_config(cfg)
     text = str(e.value)
     for needle in ("simulator:", "fault: tlb is not on the RTL backend",
-                   "fault_persistence: permanent", "num_cores",
-                   "injection_mode", "observable_outputs"):
+                   "fault_persistence: permanent",
+                   "injection_mode: breakpoint on RTL injects at the arrivals",
+                   "observable_outputs"):
         assert needle in text
+    # num_cores is the design's to judge: setup refuses it with the count
+    # of cores the design has (tests/test_rtl_multicore.py).
+    assert "num_cores" not in text
 
 
 def test_a_campaign_without_observables_is_refused():

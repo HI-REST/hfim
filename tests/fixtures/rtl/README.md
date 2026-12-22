@@ -28,3 +28,8 @@
   (`--max-cycles 300000 --init-addr 0x8000003c`, `--observe` the 8 bytes at `0x80001000 + 4096 k`,
   k 0 to 7, `--mhcr-trace`): its last store is still in the store buffer at the end and applied
   to `observed` (`observed_pending`: 1 store, 0 unready, 0 unordered).
+- `rocket4_stub_riscv64.elf`: the symbols an RTL campaign on rocket4 (hfim-sim-rtl 0.9.0)
+  resolves (`fim_init`, `fim_exit`, `test_thread`, `z_fatal_error`, `result`, `fim_cpu_hart`),
+  linked at 0x81200000 with its entry there as zephyr_pi is (`src/rocket4_stub.S`,
+  `src/link_rocket4.ld`); not meant to run: the unit tests (`tests/test_rtl_multicore.py`)
+  answer for the testbench with records that follow PROTOCOL.md. `./build.sh` rebuilds it.

@@ -103,6 +103,8 @@ NOT_CONFIGURATION = {
     ("fim/campaigns/base_campaign.py", "_qsim.raw"), ("fim/campaigns/base_campaign.py", "arch"),
     ("fim/campaigns/register_campaign.py", "profile"), ("fim/cli.py", "data"),
     ("fim/core/simulator_manifest.py", "data"),
+    # ... and an RTL package's machines.<board> entry (hfim-sim-rtl 0.9.0)
+    ("fim/core/rtl_simulator.py", "entry"),
     # ... and the manifest of a package being installed, or of the
     # release a Server installs, read for the compilers it declares
     ("fim/install/simulators.py", "data"), ("fim/install/simulators.py", "manifest_data(path)"),

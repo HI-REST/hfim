@@ -388,7 +388,11 @@ class FaultlistBuilder:
             if target_type == 'cache' and select_cell is not None:
                 cache_cell = select_cell(target_name, self._prng.randint)
 
-            # Create fault specification
+            # Create fault specification. A breakpoint at a symbol keeps its
+            # name, so the row replays on an ELF that places it elsewhere
+            # (the same program on another backend, load_from_csv).
+            symbol = self._plan.inject_at_symbol if injection_mode == 'breakpoint' else None
+            offset = self._symbol_offset() if symbol else None
             fault_spec = FaultSpec(
                 index=i,
                 instruction_count=instruction_count,
@@ -399,6 +403,8 @@ class FaultlistBuilder:
                 hit_instance=hit_instance,
                 target_core=target_core,
                 **(cache_cell or {}),
+                inject_symbol=symbol or None,
+                inject_offset=offset,
             )
             if not self._plan.sampling_with_replacement:
                 identity = fault_identity(fault_spec, self._plan.arch)
@@ -638,6 +644,7 @@ class FaultlistBuilder:
             )
 
         self._place_by_instret(faultlist, csv_path)
+        self._place_by_symbol(faultlist, csv_path)
         # Authoritative order is injection_id; the file may be unsorted.
         faultlist.sort(key=lambda fs: fs.index)
         # Each row is one injection: injection_id names its worker result,
@@ -674,6 +681,8 @@ class FaultlistBuilder:
                         "requires unique faults. The CSV was not modified.")
                 seen[identity] = fault.index
 
+        self._check_hits(faultlist, csv_path)
+
         configured = self._plan.num_injections
         if isinstance(configured, int) and configured != len(faultlist):
             self._logger.warning(
@@ -694,7 +703,7 @@ class FaultlistBuilder:
         first one of fim_init: at the golden's fim_init_icount + instret,
         the same point of the same program on any backend that counts
         instructions. RTL counts cycles, so it refuses such a row."""
-        placed = [f for f in faultlist if f.instruction_count is None]
+        placed = [f for f in faultlist if f.instruction_count is None and f.instret is not None]
         if not placed:
             return
         if self._plan.simulator_backend == "rtl":
@@ -711,6 +720,79 @@ class FaultlistBuilder:
             f.instruction_count = base + int(f.instret)
         self._logger.info("faultlist_csv: %d row(s) placed by instret from fim_init "
                           "(fim_init_icount %d)", len(placed), base)
+
+    def _symbol_offset(self) -> int:
+        """The campaign's inject_at_offset as a number (0 when unstated)."""
+        offset = self._plan.inject_at_offset
+        if offset in (None, ''):
+            return 0
+        return offset if isinstance(offset, int) else int(str(offset), 0)
+
+    def _place_by_symbol(self, faultlist: List[FaultSpec], csv_path: str) -> None:
+        """A row with `inject_symbol` (and `inject_offset`) names its point
+        by symbol: its instruction_count is the symbol's address in this
+        campaign's ELF plus the offset, so one list runs the same point on
+        two ELFs that link the program at other addresses (a QEMU template
+        and an RTL one). A row whose symbol the ELF lacks, or whose
+        instruction_count is given and is another address, is refused: the
+        row would run somewhere else than it names."""
+        named = [f for f in faultlist if getattr(f, 'inject_symbol', None)]
+        if not named:
+            return
+        parser = getattr(self._campaign, 'elf_parser', None)
+        if parser is None:
+            raise CampaignSetupError(
+                f"faultlist_csv {csv_path}: injection_id {named[0].index + 1} names its point by "
+                f"inject_symbol {named[0].inject_symbol!r}, and the campaign has no ELF to "
+                "resolve it in")
+        problems = []
+        for f in named:
+            try:
+                address = parser.get_symbol_address(f.inject_symbol)
+            except Exception:
+                problems.append(f"injection_id {f.index + 1}: inject_symbol "
+                                f"{f.inject_symbol!r} is not in the ELF")
+                continue
+            address += int(f.inject_offset or 0)
+            if f.instruction_count is not None and int(f.instruction_count) != address:
+                problems.append(
+                    f"injection_id {f.index + 1}: instruction_count 0x{int(f.instruction_count):x} "
+                    f"is not {f.inject_symbol}"
+                    f"{'+' + hex(f.inject_offset) if f.inject_offset else ''} (0x{address:x}) in "
+                    "this ELF; leave instruction_count blank to place the row by its symbol")
+                continue
+            f.instruction_count = address
+        if problems:
+            raise CampaignSetupError(
+                f"faultlist_csv {csv_path}: " + "; ".join(problems[:5])
+                + (f"; and {len(problems) - 5} more" if len(problems) > 5 else ""))
+        self._logger.info("faultlist_csv: %d row(s) placed by inject_symbol in %s",
+                          len(named), getattr(self._campaign, 'elf_path', 'the ELF'))
+
+    def _check_hits(self, faultlist: List[FaultSpec], csv_path: str) -> None:
+        """In breakpoint mode a replayed row is pinned: its hit_instance K
+        must be one of the golden's hits of its point (window_hits), since
+        a K the run does not reach is never redrawn (an infrastructure
+        failure on every backend). A golden that counted no hits (no
+        histogram) is not checked."""
+        if self._plan.injection_mode != 'breakpoint':
+            return
+        hits = getattr(self._campaign, 'window_hits', None) or {}
+        if not hits:
+            return
+        problems = []
+        for f in faultlist:
+            pc = f.instruction_count
+            n = hits.get(int(pc), 0) if pc is not None else 0
+            if not 0 <= int(f.hit_instance or 0) < n:
+                problems.append(f"injection_id {f.index + 1}: hit_instance {f.hit_instance} of "
+                                f"0x{int(pc or 0):x}, which the golden reaches {n} time"
+                                f"{'s' if n != 1 else ''} in the window")
+        if problems:
+            raise CampaignSetupError(
+                f"faultlist_csv {csv_path}: " + "; ".join(problems[:5])
+                + (f"; and {len(problems) - 5} more" if len(problems) > 5 else "")
+                + ". A replayed row is never redrawn.")
 
     def save(self, faultlist: List[FaultSpec], campaign_id: Optional[str] = None) -> None:
         """
