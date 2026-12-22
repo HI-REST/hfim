@@ -144,7 +144,11 @@ class PlanRefused(ValueError):
 class Target:
     name: str
     width: int
-    element: str = "flop"     # targets.json kind (memory_word: a register-file word, before 0.6.0)
+    # targets.json kind, recorded as given: flop (every target from
+    # hfim-sim-rtl 0.6.0), or memory_word for a word of a design memory
+    # (PicoRV32's cpuregs before 0.6.0, openC906's opt-in memories build).
+    # The draw treats both alike: a name, a width and its bits.
+    element: str = "flop"
     dead: Tuple[int, ...] = ()            # the bits dead by parameter
     live: Optional[Tuple[int, ...]] = None  # the bits the draw picks from; None: all
     arch_reg: Optional[str] = None         # the ISA register it holds (x10), if any

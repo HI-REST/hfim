@@ -19,7 +19,7 @@ from tests.rtl_support import (SUM_ELF, golden_dir_from, install_native, native_
                                new_controller, package_checkout, rtl_config)
 
 T = rtl_plan.Target
-TARGETS = [T("cpuregs[2]", 32, "memory_word"), T("cpuregs[3]", 32, "memory_word"),
+TARGETS = [T("cpuregs[2]", 32), T("cpuregs[3]", 32),
            T("flag", 1), T("irq_mask", 32, dead=tuple(range(32))), T("reg_pc", 32)]
 PLAIN = [T(t.name, t.width, t.element) for t in TARGETS]
 EVERY = frozenset(rtl_plan.PRUNE_REASONS)
