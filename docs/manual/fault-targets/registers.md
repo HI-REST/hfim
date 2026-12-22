@@ -1,6 +1,6 @@
 # Registers
 
-QEMU, gem5, OVP and hardware. Fault models: single-bit flip, multi-bit, stuck-at. `fault: register`.
+QEMU, gem5, OVP, hardware and RTL (x1 to x31). Fault models: single-bit flip, multi-bit, stuck-at. `fault: register`.
 
 A register fault changes bits in one of the processor's architectural registers: an integer register such as `a0` (`x10`), a floating-point register such as `fa0` (`f10`), or, on some backends, the program counter. This is the classic single event upset: a particle strike flips one cell of the register file while the program runs. An HFIM campaign applies one such fault per run and compares the run with a fault-free golden run of the same program, so each fault gets its own verdict.
 
@@ -79,6 +79,17 @@ injection_id,timestamp,instruction_count,target_type,target_name,original_value,
 Row 2 is the figure above. `instruction_count` is the retired-instruction count at which the fault landed (282). `target_name` is the register in architectural form (`x12`, which is `a2`). `original_value` and `faulty_value` are the register before and after the write, and `bit_position` is the bit that changed. On gem5 and OVP, the two values come from the backend's own report of the injection. `outcome` is the verdict, and `state_match` says whether the program's observable state (here `result[]`) equals the golden run's.
 
 All three rows are `masked`: the program finished with the same result as the golden run. A register the program does not read again before it overwrites it cannot change the result; `x22` and `x7` both held `0x0` here, a sign that the program was not using them at that point. A register that holds a live value gives `sdc` (silent data corruption: the program ends normally but `result[]` differs) when the value reaches the output. Flipping a pointer such as `sp` or `ra` can give `crash` (the program fails), and flipping a loop counter can give `timeout` (the run exceeds its time limit). How each outcome is decided: [Fault classification](../fault-classification.md). Every column: [Output files](../../reference/output-files.md#injectionscsv).
+
+## On RTL
+
+The [RTL backend](../../backends/rtl.md) runs the CPU design, whose registers are flip-flops of it. `fault: register` there names the integer registers by their ISA names, `x1` to `x31` or their ABI names, as on QEMU; the package tags the state element that holds each one (`"arch_reg": "x10"` in `targets.json`: openC906 from hfim-sim-rtl 0.4.0, PicoRV32's `cpuregs[N]` from 0.6.0). The draw is uniform over the bits of the chosen registers and the clock cycles of the window; a register the golden never reads is left out (`include_pruned_targets`). A row has `target_type` `register` and `target_name` `xN`, so it reads as a QEMU row; the element it was written to is in the row's evidence (`rtl_evidence/*.json`, `requested.target`), and a `faultlist_csv` row replays by `xN`.
+
+```yaml
+fault: register
+target_registers: [x1, x2, x3, a0, s11]
+```
+
+`all`, `pc` and the floating-point registers (`f0` to `f31`, `fa0`) are refused at load on RTL with a message that points to [`fault: flop`](flops.md), which reaches every state element of the design by name or path glob (`target_elements: [all]`); so is a state element's own name (`cpuregs[10]`). `x0` holds no state. Up to hfim 1.22, `target_registers` on RTL named state elements; such a campaign is `fault: flop` with `target_elements` now.
 
 ## Keys
 

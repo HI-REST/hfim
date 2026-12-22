@@ -1,6 +1,6 @@
 # RTL backend
 
-On the RTL backend HFIM runs your program on the CPU design itself: the Verilog of the core, compiled to a cycle-accurate model by [Verilator](https://www.veripool.org/verilator/). A fault is one bit of one state element of the design (a flip-flop, or a word of the register file) at one clock cycle. As on every backend, each run applies one fault and HFIM compares the run with a fault-free golden run of the same program, so every fault gets its own verdict.
+On the RTL backend HFIM runs your program on the CPU design itself: the Verilog of the core, compiled to a cycle-accurate model by [Verilator](https://www.veripool.org/verilator/). A fault is one bit of one state element of the design (a flip-flop, or a word of the register file), or bits of a word of the RAM the testbench gives the core, at one clock cycle. As on every backend, each run applies one fault and HFIM compares the run with a fault-free golden run of the same program, so every fault gets its own verdict.
 
 The simulator package `hfim-sim-rtl` has two designs: [PicoRV32](https://github.com/YosysHQ/picorv32), a small RV32I core, and from 0.4.0 [openC906](https://github.com/T-Head-Semi/openc906), T-Head's RV64GC C906 ([openC906](#openc906)). A campaign's `arch` picks the design: `riscv32` (also when the campaign states no `arch`) is PicoRV32, `riscv64` is openC906; its board must be the one the package names for that arch. The package has two forms with the same testbenches and the same target lists: a Docker image with the verilated core and HFIM's testbench, and a native install that builds Verilator and the testbench on the host, without root. A Server account runs the native form.
 
@@ -8,7 +8,7 @@ The simulator package `hfim-sim-rtl` has two designs: [PicoRV32](https://github.
 
 Each injection is one run of the testbench, `hfim-rtl-picorv32` (`hfim-rtl-c906` for openC906), from reset, or from hfim-sim-rtl 0.4.0 from the golden's last checkpoint before the fault ([Checkpoints and early stop](#checkpoints-and-early-stop)). From hfim-sim-rtl 0.3.0 (its manifest says `batch: true`) HFIM keeps one testbench per worker for the whole campaign and sends it one fault after another on its standard input; for each fault the testbench builds the design's model anew, loads the ELF again and answers with the line a testbench of its own would print, so every row is the one a separate run gives. With 0.2.0 every injection is a testbench of its own. In the docker form a testbench runs in a container (`docker run --rm`, named `hfim_rtl_<run>_<n>`, where `<run>` is random per HFIM process and is also the container's `org.hfim.rtl.run` label; in a Server Job `hfim_rtl_<run>_<job>_<n>`, with the Job's id). The container runs the image by the id its tag had when the campaign started, recorded as `image_id` in the golden's `trace.json` and in `rtl_targets.json`, so a tag moved to another image during a campaign changes nothing that runs; a later setup of the same campaign that finds the tag moved refuses to go on. The ELF reaches the container on its standard input, so no file of the machine that runs HFIM is mounted, and a worker that itself runs in a container with the host's Docker socket works the same. In the native form it is a process of the native install that reads the ELF where it is. The testbench loads the ELF into the design's RAM, releases reset and clocks the core. Cycle 0 is the first rising edge with reset released.
 
-HFIM passes the fault as a target, a bit, a cycle and a model. Right after the rising edge of that cycle the testbench reads the target through VPI (Verilog Procedural Interface), writes it with the bit changed, and reads it back. When the program writes the exit device, the testbench reads the observable variables from RAM and prints one JSON line: how the run ended, the cycle, the bytes it read and the fault's value before and after the write.
+HFIM passes the fault as a target, a bit, a cycle and a model (a memory fault as an address, its size, its bits, a cycle and a model, [Memory](#memory)). Right after the rising edge of that cycle the testbench reads the target through VPI (Verilog Procedural Interface), writes it with the bit changed, and reads it back. When the program writes the exit device, the testbench reads the observable variables from RAM and prints one JSON line: how the run ended, the cycle, the bytes it read and the fault's value before and after the write.
 
 HFIM checks the readback against its own fault arithmetic (`fim/core/fault_models.py`): a bit flip must XOR the bit, a stuck-at must clear or set it. A target that did not take the value, or a fault whose cycle the run never reached, is an `infrastructure_failure`, never `masked`: the run did not measure the fault it was asked for.
 
@@ -24,7 +24,7 @@ hfim sim install rtl --path hfim-sim-rtl
 hfim sim list
 ```
 
-The install builds the image `hfim-sim-rtl:<version>` (about two minutes on 8 cores; about three from 0.4.0, which adds openC906) and registers the package. `rtl` is the short name of `hfim-sim-rtl`. With `HFIM_RUNTIME=native` the same command builds the native form instead: Verilator 5.030 from source, the release in the image, and the testbench with it, into `$HFIM_HOME/sim/hfim-sim-rtl/<version>` (about one minute on many cores, and from 0.4.0 about 1.5 minutes more for openC906). Both forms give the same rows. hfim 1.21.0 runs hfim-sim-rtl 0.4.0 from the golden's checkpoints (below), and runs 0.3.0 and 0.2.0 as hfim 1.20.0 does. hfim 1.20.0 runs hfim-sim-rtl 0.3.0 with one testbench per worker and pruned targets, and still runs 0.2.0, one testbench per injection; hfim 1.19.3 runs 0.3.0 one testbench per injection, without pruning. hfim 1.20.0 and 1.19.3 run 0.4.0's PicoRV32 as they run 0.3.0, every row from reset; openC906 needs hfim 1.21.0. hfim 1.22.0 runs the same packages and adds the `cycle`, `instret` and `masked_state` columns, `faultlist_qemu.csv`, the intervals of `results.txt` and the stuck-at draw from the window's start (below).
+The install builds the image `hfim-sim-rtl:<version>` (about two minutes on 8 cores; about three from 0.4.0, which adds openC906) and registers the package. `rtl` is the short name of `hfim-sim-rtl`. With `HFIM_RUNTIME=native` the same command builds the native form instead: Verilator 5.030 from source, the release in the image, and the testbench with it, into `$HFIM_HOME/sim/hfim-sim-rtl/<version>` (about one minute on many cores, and from 0.4.0 about 1.5 minutes more for openC906). Both forms give the same rows. hfim 1.21.0 runs hfim-sim-rtl 0.4.0 from the golden's checkpoints (below), and runs 0.3.0 and 0.2.0 as hfim 1.20.0 does. hfim 1.20.0 runs hfim-sim-rtl 0.3.0 with one testbench per worker and pruned targets, and still runs 0.2.0, one testbench per injection; hfim 1.19.3 runs 0.3.0 one testbench per injection, without pruning. hfim 1.20.0 and 1.19.3 run 0.4.0's PicoRV32 as they run 0.3.0, every row from reset; openC906 needs hfim 1.21.0. hfim 1.22.0 runs the same packages and adds the `cycle`, `instret` and `masked_state` columns, `faultlist_qemu.csv`, the intervals of `results.txt` and the stuck-at draw from the window's start (below). hfim 1.23.0 has three fault families (`flop`, `register`, `memory`; [Fault families](#fault-families)); `fault: memory` needs hfim-sim-rtl 0.6.0, and `fault: register` on PicoRV32 too (its `cpuregs[N]` tagged `xN`).
 
 ## A campaign
 
@@ -46,15 +46,15 @@ seed: 42
 num_injections: 200
 num_workers: 1
 
-target_types: [register]
-target_registers: [all]           # every state element of the design
+fault: flop
+target_elements: [all]            # every state element of the design
 fault_model: single_bit_flip
 injection_mode: icount            # the instant is a clock cycle
 timeout: auto
 output_dir: results
 ```
 
-The template's `hfim.yaml` (0.4.0) pins `simulator: hfim-sim-rtl@0.4.0`. The repository's `board.yaml` must name the board the package simulates, or no board at all:
+The template's `hfim.yaml` (0.5.0) pins `simulator: hfim-sim-rtl@0.6.0` and `core: ">=1.23.0,<2"`. The repository's `board.yaml` must name the board the package simulates, or no board at all:
 
 ```yaml
 board:
@@ -66,13 +66,29 @@ cpu:
 
 The `hfim-rtl-picorv32` board has 128 KiB of RAM at `0x0`, where PicoRV32 resets, and the exit device that `fim_exit()` writes at `0x100000`. Every loaded segment of the ELF must lie in that RAM and the entry point must be `0x0`.
 
+## Fault families
+
+A campaign's `fault` (or `target_types`) is one of three families, each with the meaning it has on every backend that has it:
+
+| `fault` | What it corrupts | Selected by | Row (`target_type`, `target_name`) |
+|---|---|---|---|
+| `flop` (RTL only) | one bit of a state element of the design | `target_elements`: `all`, names, register files, path globs ([Flip-flops](../manual/fault-targets/flops.md)) | `flop`, the element's name |
+| `register` | one bit of an integer register x1 to x31, the state element the package tags with it | `target_registers`: `x1` to `x31` or ABI names ([Registers](../manual/fault-targets/registers.md#on-rtl)) | `register`, `xN` |
+| `memory` | bits of an access of the testbench's RAM | the memory window of QEMU ([Memory](../manual/fault-targets/memory.md#on-rtl)) | `memory`, the address |
+
+Every other fault target is refused at load with why and what reaches the same state, for example `fault: tlb is not on the RTL backend: the TLB (openC906's JTLB) is state of the design with no family of its own. Instead, the core's state is flip-flops: fault: flop with target_elements naming them (a name, a register file or a path glob such as '*x_lsu*').` On `register`, `all`, `pc`, `f0` to `f31` and a state element's name are refused with a message that points to `flop`. On QEMU, gem5, OVP and hardware `fault: flop` is refused: `fault: flop exists only on simulator_backend: rtl`.
+
+Up to hfim 1.22, an RTL campaign was `target_types: [register]` with `target_registers` naming state elements, and its rows had `target_type` `register`. Such a campaign is `fault: flop` with the same list in `target_elements`; its draw is the same fault for fault (the reference campaigns of `sum` and `mmult` give the same rows but the `target_type` column, [Results](#results)), and a faultlist of such rows replays with `target_type` `flop`.
+
 ## Fault targets
 
 | Target | Selected by | Bits |
 |---|---|---|
-| every state element | `target_registers: [all]` | every bit of each |
-| a register file | `target_registers: [cpuregs]` | the 32 bits of each of its words |
-| one element | `target_registers: [reg_pc, cpuregs[10], cpu_state]` | its width |
+| every state element | `target_elements: [all]` | every bit of each |
+| a register file | `target_elements: [cpuregs]` | the 32 bits of each of its words |
+| one element | `target_elements: [reg_pc, cpuregs[10], cpu_state]` | its width |
+| elements by path | `target_elements: ["*x_aq_lsu_top*"]` | every bit of each |
+| integer registers | `fault: register`, `target_registers: [x1, a0]` | the width of the element that holds each |
 
 The package lists the targets in `targets.json` in its image: every variable of the design assigned with a non-blocking assignment (a flip-flop, or a register-file word), minus registers that only exist for simulation (the disassembly strings, the `dbg_*` copies, the trace port) and `cpuregs[0]`, which the core reads as 0 and never writes. Combinational nets are not targets. On PicoRV32 there are 155 targets, `cpuregs[1]` to `cpuregs[31]` among them. The list is identified by its SHA-256 in each campaign's `rtl_targets.json`.
 
@@ -117,7 +133,7 @@ hfim run campaigns/mmult/gpr.yaml         # 200 flips in x1..x31
 ```
 
 - The board has the memory map of QEMU virt (64 MiB of RAM at `0x80000000`, the exit device at `0x100000`, a UART at `0x10000000`), so the ELF of the nezha-c906-qemu template runs unchanged and a fault list can be replayed on QEMU's `c906fdv`. The template's startup turns the I-cache on; the D-cache stays off.
-- The targets are the 4,317 flip-flops of the core (30,128 bits), named by their instance path below the wrapper. They are 30,128 of the core's 615,694 state bits: the other 585,566 are the arrays of the I-cache and D-cache (data and tags), the BHT and the JTLB, which are no targets. `target_registers` also takes the integer registers by their ISA name, `x1` to `x31`: the package tags each one's flip-flops (`"arch_reg"` in `targets.json`). 317 targets (2,127 bits: the debug module, the vector unit's fields, the PLIC's bus) are dead by parameter, from Yosys, and pruned by default. The cache, BHT and JTLB arrays are no targets (a package built with `HFIM_RTL_C906_MEMORIES=1` adds them, one target per word).
+- The targets are the 4,317 flip-flops of the core (30,128 bits), named by their instance path below the wrapper. They are 30,128 of the core's 615,694 state bits: the other 585,566 are the arrays of the I-cache and D-cache (data and tags), the BHT and the JTLB, which are no targets. `fault: register` takes the integer registers by their ISA name, `x1` to `x31`: the package tags each one's flip-flops (`"arch_reg"` in `targets.json`). 317 targets (2,127 bits: the debug module, the vector unit's fields, the PLIC's bus) are dead by parameter, from Yosys, and pruned by default. The cache, BHT and JTLB arrays are no targets (a package built with `HFIM_RTL_C906_MEMORIES=1` adds them, one target per word).
 - **The D-cache is off.** The template's startup turns on the I-cache, the return stack, the branch predictor and the BTB (MHCR), not the D-cache, so every load and store goes to the testbench's RAM and the observables it reads at the end are what the core wrote. The D-cache's flip-flops (its control and its refill and write-back state) stay targets and are drawn like any other. Neither the testbench nor HFIM checks MHCR: a program that turns the D-cache on can leave its result in a dirty line, which the testbench does not read, so keep it off (or write the result back with a cache flush before `fim_exit`).
 - **The UART is the output.** What the program writes to the UART (`0x10000000`) is the run's output, as QEMU's console is: it is in each row's evidence (`uart`) and decides `detected` with a `detection_string`; `sdc` is decided by the observables, as on QEMU with `observable_outputs`.
 - A run ends as `crash` at the first exception the core takes; the message names the cause (`trap: load access fault (mcause 5), first bus error at 0x1f0`). An address outside the map is answered with a bus error, which the core turns into an access fault. This is a policy, not what the program would do next: the template's program has no trap handler (`mtvec` is 0). On QEMU (the nezha-c906-qemu template, the same program) an unhandled trap jumps to `mtvec` and loops until the campaign's timeout, so the same fault is `crash` here and `timeout` there; a comparison of the two backends counts them as one class only where QEMU is seen to take the exception.
@@ -128,14 +144,30 @@ On `mmult` (108,325 cycles, 59,199 instructions), 200 flips over every flip-flop
 
 On openC906 most masked faults never return to the golden's state: of 146 masked rows of the 200 that did not stop early, 133 differed at every later checkpoint in the flipped flip-flop alone (a vector-unit or debug-trigger register, a CSR, an FP or integer register the program never writes again). hfim-sim-rtl 0.4.0 also stops a bit flip whose state differs only in integer or floating-point registers the golden never reads again (their index on no read port of the register file until its end; such a register reaches nothing else, [PROTOCOL.md](https://github.com/HI-REST/hfim-sim-rtl/blob/main/PROTOCOL.md#openc906)); any other difference runs to the end. On `mmult`, 1000 flips over every flip-flop (seed 42, four workers, native form) give the same 1000 rows with and without checkpoints (every column but the timestamp and the wall time), 286 stop early (43 by unread registers); the testbench's time is 3,427 s against 14,988 s (4.4x) and the campaign 1,380 s against 4,597 s (3.3x). On `gpr.yaml` (200 flips in x1..x31) 149 rows stop early (112 by unread registers), the same 200 rows, 1,512 s of testbench time against 2,679 s and 814 s against 1,000 s of campaign: its 23 timeouts run to the cycle budget either way and take 90% of the time.
 
+## Memory
+
+From hfim 1.23.0 with hfim-sim-rtl 0.6.0 (its manifest says `memory_faults: true`), `fault: memory` corrupts the testbench's RAM, the memory chip outside the design, with the keys and rules of `fault: memory` on QEMU ([Memory](../manual/fault-targets/memory.md#on-rtl)): the window from the ELF, an access of `memory_access_size` bytes aligned to it, its bits, and a clock cycle of the golden's window. The testbench writes the access after the rising edge of the cycle and after that edge's RAM writes, and reads it back; HFIM checks the readback against its fault arithmetic, as for a state element. A stuck-at is forced again after every later bus write to a byte of the access. With such a package every golden also records the lowest `sp` from `fim_init` (`stack_sp_min`, the bottom of `.stack-live`) and the RAM words it reads (`rtl.ram_trace`, used by `prune_unread_memory`, off by default). The checkpoints hold the RAM, so a memory bit flip the program overwrites stops early.
+
+Measured (hfim-sim-rtl 0.6.0, native form, seed 42, `memory_access_size: 4` but 8 on the C906 stack):
+
+| Campaign | Window | Rows | Early stops |
+|---|---|---|---|
+| `sum`, `memory_bss.yaml` | `.bss`: `result`, 4 bytes | 187 masked, 13 SDC | 61, the 200 rows equal to `rtl_checkpoints: false` |
+| `sum`, `.rodata` | the 32 integers, 128 bytes | 103 masked, 97 SDC | none (a flipped integer stays in RAM); rows equal |
+| `sum`, `memory_stack.yaml` | `.stack-live`, 32 bytes | 200 masked | |
+| `mmult`, `memory_bss.yaml` | `.bss`: A, B, result, 3,072 bytes | 59 masked, 141 SDC | 17, the 200 rows equal to `rtl_checkpoints: false` (267 s against 415 s) |
+| `mmult`, `memory_stack.yaml` | `.stack-live`, 32 bytes | 200 masked | |
+
+The 200 rows of `mmult` `memory_bss.yaml`, replayed on QEMU `c906fdv` from its `faultlist_qemu.csv` (each at the golden's `fim_init_icount` + `instret`, same ELF, same window and access size), read the same value before the flip on 199 rows, and all 199 end in the same class (58 masked, 141 SDC). The other row flips a word of `result` while the store that writes it is in flight: the core has retired the store, so QEMU has written the word (0x22f) and the flip stays (`sdc`), but the bus write lands on the RTL RAM after the cycle of the fault, reads 0x0 before it and overwrites the flip (`masked`). On PicoRV32 there is no QEMU model to compare with.
+
 ## Fault models
 
 | Model | Keys | What happens |
 |---|---|---|
 | bit flip | `fault_model: single_bit_flip` | the bit is XORed once, after the rising edge of the cycle |
-| stuck-at | `fault_model: stuck_at_0` or `stuck_at_1` with `fault_persistence: permanent` | the bit is forced after every rising edge from the start of the window (the first fetch of `fim_init`) to the end of the run |
+| stuck-at | `fault_model: stuck_at_0` or `stuck_at_1` with `fault_persistence: permanent` | the bit is forced after every rising edge from the start of the window (the first fetch of `fim_init`) to the end of the run; in memory, after every bus write to a byte of the access |
 
-A transient stuck-at, a permanent bit flip and `multi_bit_count` above 1 are refused. A stuck-at is a defect there from the start: from hfim 1.22.0 its seeded draw picks only the bit, and every fault starts at the window's first cycle (`RTL_MEASUREMENT_VERSION` 3; hfim 1.21 drew its cycle as a flip's). A `faultlist_csv` row keeps its own cycle. A bit flip's draw is unchanged.
+A transient stuck-at and a permanent bit flip are refused, and so is `multi_bit_count` above 1 except on `memory`. A stuck-at is a defect there from the start: from hfim 1.22.0 its seeded draw picks only the bit, and every fault starts at the window's first cycle (`RTL_MEASUREMENT_VERSION` 3; hfim 1.21 drew its cycle as a flip's). A `faultlist_csv` row keeps its own cycle. A bit flip's draw is unchanged.
 
 ## When the fault lands
 
@@ -150,8 +182,11 @@ The instant is a clock cycle counted from the release of reset. HFIM's instructi
 | `simulator` | `hfim-sim-rtl@0.4.0`, or the short `rtl@0.4.0` | required |
 | `arch` | `riscv32` (PicoRV32), `riscv64` (openC906, hfim-sim-rtl 0.4.0) | `riscv32` |
 | `simulator_backend` | `rtl` | `qemu` |
-| `target_types` | `[register]` | required |
-| `target_registers` | `all`, register files, state elements, `x1` to `x31` (openC906) | required |
+| `fault` (or `target_types`) | `flop`, `register`, `memory` | required |
+| `target_elements` | `flop`: `all`, register files, state elements, path globs | required |
+| `target_registers` | `register`: `x1` to `x31` or ABI names | required; `auto_registers` is QEMU and gem5 only |
+| `section`, `target_symbol`, `memory_start`, `memory_end`, `memory_access_size`, `bit_width`, `multi_bit_count` | `memory`: as on QEMU | |
+| `prune_unread_memory` | `memory`: `true` leaves out the accesses the golden never reads | `false` |
 | `fault_model` | `single_bit_flip`, `stuck_at_0`, `stuck_at_1` | required |
 | `fault_persistence` | `transient` (bit flip), `permanent` (stuck-at) | `transient` |
 | `hang_icount_factor` | number above 1.0, a multiple of the golden's cycles | `10` |
@@ -173,7 +208,7 @@ results/<campaign_id>/
 ├── injections.csv          one row per injection
 ├── faultlist.json          what each injection was asked to do
 ├── faultlist.csv           the seeded draw, replayable with faultlist_csv
-├── faultlist_qemu.csv      the rows on x1..x31 (openC906), for a backend that counts instructions
+├── faultlist_qemu.csv      the rows on x1..x31 and in memory (openC906), for a backend that counts instructions
 ├── rtl_targets.json        the target list, its SHA-256, the chosen targets and their bits, what was pruned and why, the bits drawn from, and the window
 ├── metadata.json
 ├── provenance.json
@@ -187,7 +222,9 @@ In `injections.csv`, `original_value` and `faulty_value` are the target's value 
 
 `results.txt` has a STATISTICAL SAMPLING block. The draw is seeded and uniform over every bit and every cycle, so a campaign of fixed `num_injections` is a simple random sample: each outcome (and `failure`, every outcome but masked) gets its Wilson interval at 95%, and an outcome with no event the rule of three (3/n). When the draw pruned targets, the block prints the bits chosen and the bits drawn from, and each rate over every chosen bit: the pruned faults are all masked, so a failure rate times bits drawn from / bits chosen is the rate of the whole chosen population, and its interval rescales the same way. On `sum` (seed 42) the default draw picks from 985 of 1,802 bits: its 11 SDC in 200, 5.5% [3.1%, 9.6%], are 3.0% [1.7%, 5.2%] over every bit, inside the 2.0% [0.8%, 5.0%] the campaign with `include_pruned_targets: true` measures; failures (every outcome but masked) 7.1% [4.9%, 10.0%] against 6.5% [3.8%, 10.8%]. A `sampling:` block (the adaptive stop) is refused on RTL; set `num_injections` instead.
 
-`faultlist_qemu.csv` (openC906) lists each row on an integer register (`target_registers` x1..x31, or a flip-flop tagged with one in `targets.json`) as a fault on `xN` at `instret` instructions from `fim_init`, with `instruction_count` empty and the RTL cycle and flip-flop beside it. A QEMU or gem5 campaign replays it with `faultlist_csv`: such a row lands at the golden's `fim_init_icount` + `instret`, the same instruction of the same ELF. The RTL backend refuses a row by `instret`. The registers are equal at that point only when no write of the register is in flight around the cycle (a load lands some cycles after it retires), so compare the rows where `original_value` agrees. On `mmult`, 20 rows of `gpr.yaml` (seed 7, hfim-sim-rtl 0.5.0) away from any write or read of their register, replayed this way on QEMU `c906fdv` (the nezha-c906-qemu template's QEMU, same ELF), read the same value before the flip on all 20 rows, and 18 end in the same class; the other two flip bit 40 or 44 of a pointer, which the C906 ignores (it has 40 physical address bits) and QEMU does not (`masked` here, `timeout` there). With 0.4.1 the same check gives 20 of 20 values as well (on those rows the instruction it misses writes no register in question), 18 of 20 classes.
+`faultlist_qemu.csv` (openC906) lists each row on an integer register (a `register` row, or a `flop` row on a flip-flop tagged with one in `targets.json`) as a fault on `xN`, and each `memory` row as a fault at its address (with `bit_positions` when it has several bits), at `instret` instructions from `fim_init`, with `instruction_count` empty and the RTL cycle and flip-flop beside it. A QEMU or gem5 campaign replays it with `faultlist_csv`: such a row lands at the golden's `fim_init_icount` + `instret`, the same instruction of the same ELF. The RTL backend refuses a row by `instret`. The registers are equal at that point only when no write of the register is in flight around the cycle (a load lands some cycles after it retires), so compare the rows where `original_value` agrees. On `mmult`, 20 rows of `gpr.yaml` (seed 7, hfim-sim-rtl 0.5.0) away from any write or read of their register, replayed this way on QEMU `c906fdv` (the nezha-c906-qemu template's QEMU, same ELF), read the same value before the flip on all 20 rows, and 18 end in the same class; the other two flip bit 40 or 44 of a pointer, which the C906 ignores (it has 40 physical address bits) and QEMU does not (`masked` here, `timeout` there). With 0.4.1 the same check gives 20 of 20 values as well (on those rows the instruction it misses writes no register in question), 18 of 20 classes.
+
+The families of hfim 1.23.0 change no fault of an existing campaign (hfim-sim-rtl 0.5.0, native form): `sum` with `fault: flop`, `target_elements: [all]` gives the rows of hfim 1.22.0 on 200 (seed 42, default draw and `include_pruned_targets: true`) and 1000 rows, and `mmult` (`register.yaml`) on 200 rows, every column equal but `target_type`, `flop` where it was `register`. `mmult` with `fault: register` on x1..x31 (`gpr.yaml`, seed 7) gives the 200 rows of hfim 1.22.0 with `target_name` `xN` in place of the flip-flop that holds it, every other column equal, and the same `faultlist_qemu.csv`.
 
 | How the run ended | Outcome |
 |---|---|
@@ -212,8 +249,8 @@ A Server runs an RTL campaign as it runs a QEMU one: one Injection Job per row, 
 
 - **Two designs, one per arch.** PicoRV32 with its default parameters (RV32I, no compressed ISA, no multiply or divide, no interrupts), and openC906 in its default configuration, flip-flops only (no cache arrays). Flip-flops of features the parameters or the board's ties turn off stay targets, pruned from the draw by default.
 - **Pruning is coarse in time.** A target the golden reads only before the window, or a word last read long before the fault, is still drawn; its faults count as masked.
-- **State elements only.** No transient faults on combinational nets, no memory faults outside the core, no caches.
-- **One bit per fault.**
+- **State elements and the RAM.** No transient faults on combinational nets, no cache arrays (openC906's caches, BHT and JTLB are memories of the design, not targets).
+- **One bit per fault** of a state element; a memory fault takes several (`multi_bit_count`).
 - **The observables decide.** A run is judged by the observables the testbench reads from its RAM; openC906's UART is the run's output as on QEMU, PicoRV32's testbench has none.
 - **No adaptive stop.** `sampling:` is refused; a fixed-n campaign gets its intervals in `results.txt`.
 - **Checkpoints are of the golden only.** A fault run starts from the golden's state and compares with it; a fault whose state never returns to the golden's (a flipped register-file word the program never writes again, a stuck-at) runs to the end.

@@ -14,6 +14,12 @@ its stdout:
      "fault": null | {"target", "bit", "cycle", "model", "width", "applied",
                       "before": "0x..", "after": "0x..", "reapplied"}}
 
+A package whose manifest says `memory_faults: true` (hfim-sim-rtl 0.6.0)
+takes a memory fault too, `memory:ADDR:SIZE:BITS:CYCLE:MODEL` (bits of the
+SIZE bytes at ADDR of its RAM), whose record names the address, size and
+bits (PROTOCOL.md, Memory faults), and on a golden --sp-min (record sp_min)
+and --ram-trace (record ram_trace).
+
 The fault is written by the testbench from the mask it is given (bitflip XORs
 it once after the rising edge of the cycle; stuck0/stuck1 force it after every
 edge from that cycle on). This module does no fault arithmetic of its own: the
@@ -75,6 +81,8 @@ CHECKPOINT_FIELD = "checkpoint"
 # HFIM's fault model names, as the testbench spells them.
 TB_MODELS = {"single_bit_flip": "bitflip", "bit_flip": "bitflip",
              "stuck_at_0": "stuck0", "stuck_at_1": "stuck1"}
+# The target of a memory fault, in the fault line and the record.
+MEMORY = "memory"
 # Where the program is written inside the container.
 _IN = "/tmp/hfim-program"
 
@@ -170,7 +178,7 @@ def argv(image: Optional[str], binary: str, program: str, *, max_cycles: int,
          fault: Optional[Tuple[str, int, int, str]] = None,
          name: Optional[str] = None, read_trace: bool = False,
          checkpoints_out: bool = False, checkpoints: Optional[str] = None,
-         early_stop: int = 0) -> Command:
+         early_stop: int = 0, sp_min: bool = False, ram_trace: bool = False) -> Command:
     """The command line of one attempt; `fault` is (target, bit, cycle,
     testbench model). With an image (the docker form) the program reaches
     the container on its stdin, written to a file there before the
@@ -207,6 +215,11 @@ def argv(image: Optional[str], binary: str, program: str, *, max_cycles: int,
         cmd += ["--read-trace"]
     if checkpoints and early_stop:
         cmd += ["--early-stop", str(int(early_stop))]
+    if fault is None and not checkpoints:
+        # A golden's lowest sp from fim_init and the RAM words it reads
+        # (memory_faults: true).
+        cmd += ["--sp-min"] if sp_min else []
+        cmd += ["--ram-trace"] if ram_trace else []
     if checkpoints_out:
         cmd += ["--checkpoints-out", "-"]
         cmd.checkpoints_out = True
@@ -250,8 +263,15 @@ def _options(init_addr: Optional[int], observe: Sequence[Tuple[int, int]]) -> Li
     return opts
 
 
-def fault_spec(fault: Tuple[str, int, int, str]) -> str:
-    """TARGET:BIT:CYCLE:MODEL, the value of --fault and a line of a batch."""
+def fault_spec(fault: Tuple) -> str:
+    """TARGET:BIT:CYCLE:MODEL (a state element: (target, bit, cycle,
+    model)) or memory:ADDR:SIZE:BITS:CYCLE:MODEL (a memory fault: (MEMORY,
+    address, size, bits, cycle, model)), the value of --fault and a line of
+    a batch."""
+    if fault[0] == MEMORY:
+        _, address, size, bits, cycle, model = fault
+        return (f"{MEMORY}:{hex(int(address))}:{int(size)}:{','.join(str(int(b)) for b in bits)}"
+                f":{int(cycle)}:{model}")
     target, bit, cycle, model = fault
     return f"{target}:{int(bit)}:{int(cycle)}:{model}"
 
@@ -529,16 +549,27 @@ def kill_live() -> List[str]:
 
 
 def fault_problem(run: TestbenchRun, fault_model: str, mask: int, target: str,
-                  cycle: int) -> Optional[str]:
+                  cycle: int, address: Optional[int] = None) -> Optional[str]:
     """Why the run did not measure the fault asked for (an infrastructure
     failure), or None. The readback must be the value fault_models gives for
-    the value read before the write; a bit flip must change it."""
+    the value read before the write; a bit flip must change it. A memory
+    fault (target MEMORY) names its address and the bits of `mask`."""
     f = run.fault
     if not f:
         return "the testbench reports no fault"
     if f.get("target") != target or int(f.get("cycle", -1)) != int(cycle):
         return (f"the testbench injected {f.get('target')} at cycle {f.get('cycle')}, "
                 f"not {target} at cycle {cycle}")
+    if target == MEMORY:
+        try:
+            got = int(str(f.get("address")), 0)
+        except ValueError:
+            got = None
+        named = sum(1 << int(b) for b in f.get("bits") or [])
+        if got != address or named != mask:
+            return (f"the testbench injected memory at {f.get('address')} bits {f.get('bits')}, "
+                    f"not at {hex(address or 0)} the bits of mask {hex(mask)}")
+        target = f"memory 0x{address:x}"
     if not f.get("applied"):
         return (f"the fault never landed: the run ended at cycle {run.cycles} "
                 f"({run.status}) before cycle {cycle}")

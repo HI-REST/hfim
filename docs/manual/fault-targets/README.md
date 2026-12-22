@@ -16,9 +16,10 @@ Each page covers one target, or a group of values that share one mechanism. The 
 
 | Page | What it corrupts | `fault` values | Backends |
 |---|---|---|---|
-| [Registers](registers.md) | one integer or floating-point register, or the program counter | `register` | QEMU, gem5, OVP, hardware |
+| [Registers](registers.md) | one integer or floating-point register, or the program counter | `register` | QEMU, gem5, OVP, hardware; RTL (x1 to x31) |
+| [Flip-flops](flops.md) | one bit of a state element of the CPU design (a flip-flop or a register-file word) | `flop` | RTL |
 | [Control and status registers](csr.md) | one bit of a named CSR (control and status register), from a replayed fault list | `csr` | OVP |
-| [Memory](memory.md) | bits of a byte or word of program memory: a variable, a section, an address range or the stack | `memory` | QEMU, gem5, OVP, hardware |
+| [Memory](memory.md) | bits of a byte or word of program memory: a variable, a section, an address range or the stack | `memory` | QEMU, gem5, OVP, hardware, RTL |
 | [Cache data](cache-data.md) | one byte of a valid line in the L1 data, L1 instruction or L2 cache | `cache_l1d`, `cache_l1i`, `cache_l2` | gem5 |
 | [Cache tags](cache-tags.md) | the tag of a valid L1D line, so the line answers for the wrong address, or a shadow copy of that tag that logs false hits and misses | `cache_tag`, `cache_tag_parity` | gem5 |
 | [Cache ECC check bits](cache-ecc.md) | the check bits that guard one byte of a cache line, so the error-correcting code (ECC) decoder miscorrects or flags the next read | `ecc_parity_l1d`, `ecc_parity_l1i`, `ecc_parity_l2` | gem5 |
@@ -33,7 +34,7 @@ Each page covers one target, or a group of values that share one mechanism. The 
 | [Coherence state](coherence.md) | one of the three coherence state bits of a line in a classic cache | `coherence` | gem5, classic caches |
 | [Ruby controllers](ruby-controllers.md) | the data of one line as a Ruby cache controller, the directory or a message buffer holds it | `ruby_tbe`, `ruby_mshr`, `ruby_directory`, `ruby_message_buffer` | gem5 on Ruby |
 
-Every target except registers, memory and CSRs exists only in gem5: set `simulator_backend: gem5`, or `gem5-ruby` for `nvm_tags` and the `ruby_*` targets. On QEMU, a cache data target stops at setup with `Set simulator_backend: gem5 to use cache injection.` Backend setup and every gem5 parameter: [gem5 backend](../../backends/gem5.md).
+`flop` exists only on the [RTL backend](../../backends/rtl.md), which refuses every target but `register`, `flop` and `memory` at load, naming why and the family that reaches the same state (a CSR or the load-store unit of the design is `flop` there). Every other target except registers, memory and CSRs exists only in gem5: set `simulator_backend: gem5`, or `gem5-ruby` for `nvm_tags` and the `ruby_*` targets. On QEMU, a cache data target stops at setup with `Set simulator_backend: gem5 to use cache injection.` Backend setup and every gem5 parameter: [gem5 backend](../../backends/gem5.md).
 
 ## One campaign, one target family
 
@@ -46,7 +47,8 @@ fault: memory does not use these keys: target_registers. One campaign = one faul
 | Family | `fault` values | Keys of the family |
 |---|---|---|
 | register | `register` | `target_registers` |
-| memory | `memory` | `memory_start`, `memory_end`, `section` |
+| flop | `flop` | `target_elements` |
+| memory | `memory` | `memory_start`, `memory_end`, `section`, `prune_unread_memory` |
 | cache | `cache_*`, `ecc_parity_*` | `cache_set`, `cache_way`, `cache_level_sweep`, `cache_ecc_enabled`, `cache_ecc_scope` |
 
 Every other target accepts none of these keys. To turn a register campaign into a memory campaign, add the memory window and delete `target_registers`. A sweep over several targets is a [batch](../running-campaigns.md#batches) with one entry per target.
@@ -58,6 +60,7 @@ The campaign seed draws the bit positions for most targets. A few gem5 targets c
 | Target | Bit positions | Picked by |
 |---|---|---|
 | `register` | 0 to 63 on a 64-bit hart; 0 to 31 with `xlen: 32` on QEMU and hardware; float registers always 0 to 63 | campaign seed |
+| `flop` | 0 to the element's width - 1 (RTL) | campaign seed |
 | `csr` | 0 to 63 | the fault list row |
 | `memory` | 0 to `8 * memory_access_size - 1` on every backend; a wider `bit_width` is refused at load | campaign seed |
 | `cache_l1d`, `cache_l1i`, `cache_l2` | 0 to 7 of one byte; the campaign seed also picks the byte, gem5 picks the line | campaign seed |

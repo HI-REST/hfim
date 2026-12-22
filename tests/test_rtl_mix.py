@@ -34,7 +34,7 @@ def test_an_rtl_campaign_refuses_a_qemu_package(home, tmp_path):
                      "runtime": {"docker": {"image": "hfim-sim-qemu:9.2.3",
                                             "binary": {"riscv64": "/opt/qemu/bin/qemu"}}}})
     cfg = {"benchmark": "sum", "simulator": "hfim-sim-qemu@9.2.3", "simulator_backend": "rtl",
-           "target_types": ["register"], "target_registers": ["all"],
+           "target_types": ["flop"], "target_elements": ["all"],
            "fault_model": "single_bit_flip", "elf_path": str(SUM_ELF),
            "observable_outputs": {"variables": [{"name": "result"}]},
            "output_dir": str(tmp_path / "out")}

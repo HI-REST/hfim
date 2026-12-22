@@ -135,7 +135,7 @@ def test_targets_name_the_gprs_and_the_dead():
     regs = {t.arch_reg: t for t in targets if t.arch_reg}
     assert sorted(regs, key=lambda r: int(r[1:])) == [f"x{i}" for i in range(1, 32)]
     assert all(t.width == 64 and t.element == "flop" for t in regs.values())
-    assert rtl_plan.select(targets, ["x13"]) == [regs["x13"]]
+    assert rtl_plan.select_registers(targets, ["x13"]) == [regs["x13"]]
     assert all(not t.dead for t in regs.values())
     assert any(t.dead for t in targets) and all(t.element == "flop" for t in targets)
 
@@ -166,16 +166,18 @@ def installed(tmp_path, monkeypatch, request):
     ("x27", 9, Outcome.MASKED),
 ])
 def test_controller_classes(installed, tmp_path, reg, bit, want):
-    # target_registers names the ISA register; the rows name its flip-flops.
+    # target_registers names the ISA register, and so does the row; the
+    # testbench is asked for the flip-flops that hold it.
     real = GPR.format(reg[1:])
-    c = new_controller(_c906_config(tmp_path, rows=((1, 1300, real, bit),),
+    c = new_controller(_c906_config(tmp_path, rows=((1, 1300, reg, bit),),
+                                    target_types=["register"], target_elements=None,
                                     target_registers=[reg]))
     assert [t.name for t in c._chosen] == [real]
     golden, res = golden_dir_from(c, tmp_path, elf=ELF64)
     assert (res.total_instructions, res.fim_init_icount) == (1702, 1142)
     c.set_instruction_budget(10 * res.total_instructions)
-    c.prepare_injection(FaultSpec(0, 1300, "register", real, bit))
-    c.inject_register_fault(real, 1 << bit, instruction_count=1300)
+    c.prepare_injection(FaultSpec(0, 1300, "register", reg, bit))
+    c.inject_register_fault(reg, 1 << bit, instruction_count=1300)
     run = c.continue_and_wait(timeout=120)
     clf = OutcomeClassifier(state_comparator=StateComparator(str(golden)))
     outcome = clf.classify(run.timed_out, run.crashed, run.output, run.error_message,
@@ -187,6 +189,8 @@ def test_controller_classes(installed, tmp_path, reg, bit, want):
     report = run.stats["injection_report"]
     assert report["cycle"] == 1300 and 0 <= report["instret"] < 72
     assert run.output == "" and res.output == ""
+    with open(os.path.join(c.last_output_dir(), "injection_0001.json")) as fh:
+        assert json.load(fh)["requested"]["target"] == real
     # hfim-sim-rtl 0.5.0: a run that did not end as the golden did is not
     # in the golden's state at its end; 0.4.x does not say.
     if want != Outcome.MASKED and "state_equal_at_end" in report:

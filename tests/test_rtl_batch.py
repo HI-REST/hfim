@@ -207,7 +207,7 @@ def _install(form, tmp_path, monkeypatch, data=None):
 def _replay(c, rows, timeout=60, budget=8510):
     """The campaign's replay loop (_start_replay, _replay_row): the rows'
     evidence, in order."""
-    faults = [FaultSpec(i - 1, cycle, "register", target, bit) for i, cycle, target, bit in rows]
+    faults = [FaultSpec(i - 1, cycle, "flop", target, bit) for i, cycle, target, bit in rows]
     c.set_golden_top(851)
     c.check_replay(faults)
     c.set_instruction_budget(budget)
@@ -287,7 +287,7 @@ cfg = json.loads(sys.argv[1])
 c = new_controller(cfg)
 c.run_golden(cfg["elf_path"], timeout=60)
 c.set_golden_top(851)
-faults = [FaultSpec(0, 300, "register", "cpuregs[14]", 4), FaultSpec(1, 492, "register", "cpu_state", 2)]
+faults = [FaultSpec(0, 300, "flop", "cpuregs[14]", 4), FaultSpec(1, 492, "flop", "cpu_state", 2)]
 c.check_replay(faults)
 c.set_instruction_budget(10**10)
 for f in faults:

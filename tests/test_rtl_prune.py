@@ -19,7 +19,7 @@ from tests.rtl_support import (SUM_ELF, golden_dir_from, install_native, native_
                                new_controller, package_checkout, rtl_config)
 
 T = rtl_plan.Target
-TARGETS = [T("cpuregs[2]", 32, "memory_word"), T("cpuregs[3]", 32, "memory_word"),
+TARGETS = [T("cpuregs[2]", 32), T("cpuregs[3]", 32),
            T("flag", 1), T("irq_mask", 32, dead=tuple(range(32))), T("reg_pc", 32)]
 PLAIN = [T(t.name, t.width, t.element) for t in TARGETS]
 EVERY = frozenset(rtl_plan.PRUNE_REASONS)
@@ -91,7 +91,7 @@ def test_a_draw_with_every_target_pruned_is_refused():
                                       (["dead"], False), (3, False)])
 def test_include_pruned_targets_is_checked(value, ok):
     cfg = {"simulator": "hfim-sim-rtl@0.3.0", "simulator_backend": "rtl",
-           "target_types": ["register"], "fault_model": "single_bit_flip",
+           "target_types": ["register"], "target_registers": ["x5"], "fault_model": "single_bit_flip",
            "observable_outputs": {"variables": [{"name": "result"}]},
            "include_pruned_targets": value}
     if ok:
@@ -171,7 +171,7 @@ def test_the_controller_draws_without_the_pruned_targets(tmp_path, monkeypatch):
     out = {}
     for include in (False, True):
         (tmp_path / str(include)).mkdir()
-        cfg = rtl_config(tmp_path / str(include), rows=None, target_registers=["all"],
+        cfg = rtl_config(tmp_path / str(include), rows=None, target_elements=["all"],
                          include_pruned_targets=include)
         c = new_controller(cfg)
         _, res = golden_dir_from(c, tmp_path / str(include))

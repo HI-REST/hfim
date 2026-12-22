@@ -20,9 +20,12 @@ it travels with the Golden wherever the Golden goes). With rtl_checkpoints
 bit flip whose whole state is the golden's again at one of the next
 EARLY_STOP checkpoints ends there with the golden's end: the record a run
 from reset to the end gives.
-The fault is a bit of a state element of the design at a clock cycle; the
-testbench writes it and reports the value before and after, which this
-controller checks against fim/core/fault_models.apply_fault_mask. The
+The fault is a bit of a state element of the design at a clock cycle
+(fault: flop, or fault: register on the element that holds xN), or bits
+of an access of the testbench's RAM (fault: memory, a package with
+`memory_faults: true`, hfim-sim-rtl 0.6.0); the testbench writes it and
+reports the value before and after, which this controller checks against
+fim/core/fault_models.apply_fault_mask. The
 verdict is the common classifier's, from the observed bytes, the program's
 exit code and the cycle budget.
 
@@ -58,6 +61,9 @@ INFRA = "infrastructure failure: "
 GOLDEN_MAX_CYCLES = 50_000_000
 # The golden's checkpoints (hfim-sim-rtl 0.4.0, PROTOCOL.md), in its directory.
 CHECKPOINTS_FILE = "rtl_checkpoints.bin"
+# trace.json stack_sp_method of an RTL golden: sp (x2) read through the
+# register file at the end of every cycle from fim_init (--sp-min), exact.
+STACK_SP_METHOD = "rtl-x2-every-cycle"
 # The checkpoints after a bit flip at which its state is compared with the
 # golden's; past them a fault that still differs runs to the end (latent).
 EARLY_STOP = 16
@@ -121,6 +127,16 @@ class RTLSimulatorController(SimulatorController):
         self._targets: List[rtl_plan.Target] = []
         self._targets_digest = ""
         self._chosen: List[rtl_plan.Target] = []
+        # The campaign's fault family (rtl_plan.FAMILIES), and for register
+        # the state element that holds each xN (targets.json arch_reg).
+        self._family = rtl_plan.FLOP
+        self._by_reg: Dict[str, str] = {}
+        # fault: memory: the package writes memory faults (manifest
+        # memory_faults: true), and the window, access and bits the
+        # campaign draws (set_memory_target).
+        self._memory_faults = False
+        self._memory: Optional[Tuple[int, int, int, int]] = None
+        self._stack_top: Optional[int] = None
         self._ram: Tuple[int, int] = (0, 0x20000)
         # The manifest's archs entry the campaign runs (rtl_plan.arch_of).
         self._arch = rtl_plan.ARCH
@@ -131,6 +147,7 @@ class RTLSimulatorController(SimulatorController):
         # true), and what the golden reported (trace.json rtl.read_trace).
         self._read_trace = False
         self._golden_reads: Optional[Dict[str, Any]] = None
+        self._golden_rtl: Optional[Dict[str, Any]] = None
         # The package's testbench takes checkpoints (manifest checkpoints:
         # true); the golden's checkpoint file the rows start from, if any.
         self._checkpoints = False
@@ -188,6 +205,12 @@ class RTLSimulatorController(SimulatorController):
         self._batch = rtl_protocol.batch_capable(sim.raw)
         self._read_trace = (sim.raw or {}).get("read_trace") is True
         self._checkpoints = rtl_protocol.checkpoints_capable(sim.raw)
+        self._memory_faults = (sim.raw or {}).get("memory_faults") is True
+        self._family = rtl_plan.family(self._view)
+        if self._family == rtl_plan.MEMORY and not self._memory_faults:
+            raise RTLSetupError(
+                f"fault: memory: {sim.name}@{sim.version} writes no memory faults (its manifest "
+                f"has no memory_faults: true); hfim-sim-rtl 0.6.0 and newer do.")
         self._ck_path = None
         self._arch = rtl_plan.arch_of(self._view.arch, sim.archs)
         if self._arch not in sim.archs:
@@ -209,8 +232,15 @@ class RTLSimulatorController(SimulatorController):
         # image while the campaign runs changes nothing that runs.
         self._image = build if self._image_ref else None
         self._load_targets(self._targets_path(str(arch.get("targets") or "")))
+        self._by_reg = {t.arch_reg: t.name for t in self._targets if t.arch_reg}
         try:
-            self._chosen = rtl_plan.select(self._targets, self._view.target_registers)
+            if self._family == rtl_plan.REGISTER:
+                self._chosen = rtl_plan.select_registers(self._targets,
+                                                         self._view.target_registers)
+            elif self._family == rtl_plan.FLOP:
+                self._chosen = rtl_plan.select(self._targets, self._view.target_elements)
+            else:
+                self._chosen = []
         except rtl_plan.PlanRefused as e:
             raise RTLSetupError(str(e)) from None
         self._workers = self._testbench_limit(max(1, int(self._view.num_workers or 1)))
@@ -369,6 +399,16 @@ class RTLSimulatorController(SimulatorController):
             raise RTLSetupError(
                 f"observable_outputs names no variable found in {elf}; the RTL backend "
                 f"classifies from the declared observables only.")
+        # __stack_top, the top of the live stack window (.stack-live): the
+        # sp_min of the golden is its bottom.
+        try:
+            low, size = parser.get_stack_region()
+            self._stack_top = low + size
+        except Exception:
+            try:
+                self._stack_top = parser.get_symbol_address("__stack_top")
+            except Exception:
+                self._stack_top = None
         self._elf = elf
 
     def _check_load_segments(self, elf: str) -> None:
@@ -399,12 +439,13 @@ class RTLSimulatorController(SimulatorController):
     # -- runs --------------------------------------------------------------
 
     def _argv(self, max_cycles: int, fault=None, read_trace: bool = False,
-              checkpoints_out: bool = False) -> List[str]:
+              checkpoints_out: bool = False, memory_golden: bool = False) -> List[str]:
         return rtl_protocol.argv(self._image, self._binary, self._elf, max_cycles=max_cycles,
                                  init_addr=self._init_addr, observe=self._observe, fault=fault,
                                  read_trace=read_trace, checkpoints_out=checkpoints_out,
                                  checkpoints=self._ck_path if fault is not None else None,
-                                 early_stop=EARLY_STOP)
+                                 early_stop=EARLY_STOP, sp_min=memory_golden,
+                                 ram_trace=memory_golden)
 
     def _capture_state(self, observed: Dict[int, bytes]):
         outputs = self._view.observable_outputs
@@ -437,8 +478,13 @@ class RTLSimulatorController(SimulatorController):
         if ck_file:
             Path(ck_file).parent.mkdir(parents=True, exist_ok=True)
         try:
+            # A package that writes memory faults also gives, on every
+            # golden, the lowest sp from fim_init (.stack-live) and the RAM
+            # words it reads (prune_unread_memory): one Golden serves every
+            # family.
             run = rtl_protocol.run(self._argv(cap, read_trace=self._read_trace,
-                                              checkpoints_out=bool(ck_file)),
+                                              checkpoints_out=bool(ck_file),
+                                              memory_golden=self._memory_faults),
                                    float(timeout), checkpoints_to=ck_file)
         except rtl_protocol.TestbenchError as e:
             raise RTLSetupError(f"RTL golden: {e}") from None
@@ -471,14 +517,33 @@ class RTLSimulatorController(SimulatorController):
                                  "fim_init_icount the cycle of the first fetch of fim_init",
             # The targets the golden never reads (a fault there is masked):
             # the draw leaves them out (RTL_MEASUREMENT_VERSION 2).
-            "rtl": dict(self.identity, read_trace=reads, checkpoints=self._checkpoint_record(ck_file)),
+            "rtl": dict(self.identity, read_trace=reads, checkpoints=self._checkpoint_record(ck_file),
+                        **({"ram_trace": run.record.get("ram_trace")}
+                           if self._memory_faults else {})),
         }
+        trace.update(self._stack_envelope(run.record))
         # The bytes the program wrote to the UART (openC906; PicoRV32 has
         # none): the golden's output, as QEMU's console is.
         return GoldenResult(output=_uart(run), total_instructions=run.cycles,
                             fim_init_icount=run.fim_init_cycle, checkpoint_dir="", trace=trace,
                             observable_state=state.to_dict() if state is not None else None,
                             fim_exit_icount=run.cycles, execution_time=run.wall_seconds)
+
+    def _stack_envelope(self, record: Dict[str, Any]) -> Dict[str, Any]:
+        """trace.json's stack envelope, the window of section: .stack-live
+        (MemoryCampaign._load_golden_sp_envelope): the lowest sp the
+        testbench read at the end of any cycle from fim_init to the end
+        (record sp_min, hfim-sim-rtl 0.6.0) and __stack_top. Exact, as
+        QEMU's sp probes are, so it carries their own method name's
+        meaning under STACK_SP_METHOD. Empty without both."""
+        raw = record.get("sp_min") if self._memory_faults else None
+        if not isinstance(raw, str) or self._stack_top is None:
+            return {}
+        sp_min = int(raw, 0)
+        if not sp_min <= self._stack_top:
+            return {}
+        return {"stack_sp_min": sp_min, "stack_sp_initial": self._stack_top,
+                "stack_sp_method": STACK_SP_METHOD}
 
     @staticmethod
     def _checkpoint_record(path: Optional[str]) -> Optional[Dict[str, Any]]:
@@ -534,36 +599,52 @@ class RTLSimulatorController(SimulatorController):
         """The golden's trace.json `rtl` record, before the draw."""
         reads = (rtl or {}).get("read_trace")
         self._golden_reads = reads if isinstance(reads, dict) else None
+        self._golden_rtl = rtl if isinstance(rtl, dict) else None
+
+    def set_memory_target(self, start: int, end: int, size: int, bits: int) -> None:
+        """A memory campaign's window [start, end), as MemoryCampaign
+        resolved it from the ELF, its access in bytes and the bits a fault
+        is drawn from (FaultlistBuilder.generate, before the draw)."""
+        self._memory = (int(start), int(end), int(size), int(bits))
 
     def draw_faultlist(self, prng, num: int, window: Tuple[int, int],
                        with_replacement: bool = True) -> List[Any]:
         """The campaign's seeded draw (FaultlistBuilder.generate): uniform over
         every bit of the chosen targets, but the pruned ones
         (rtl_plan.prune, include_pruned_targets), and every cycle of the
-        window. Also written as faultlist.csv, the form faultlist_csv
-        replays, beside the target list it was drawn from and what was
-        pruned."""
+        window; for memory, over every access of the window and its bits
+        (rtl_plan.draw_memory). Also written as faultlist.csv, the form
+        faultlist_csv replays, beside the target list it was drawn from and
+        what was pruned."""
         from fim.campaigns.base_campaign import FaultSpec
         # The golden's total is the cycle its exit write is on the bus: the
         # run ends there, so the last cycle a fault can land is the one before.
         window = (int(window[0]), int(window[1]) - 1)
+        # A stuck-at is a permanent fault: it holds from the window's start,
+        # and only its bit is drawn (RTL_MEASUREMENT_VERSION 3).
+        permanent = self._view.fault_model.lower() not in rtl_plan.FLIP_MODELS
+        Path(self._output_dir).mkdir(parents=True, exist_ok=True)
+        if self._family == rtl_plan.MEMORY:
+            return self._draw_memory(prng, int(num), window, with_replacement, permanent)
         include = rtl_plan.include_pruned(self._view.include_pruned_targets)
         reads = self._golden_reads
         kept, pruned = rtl_plan.prune(self._chosen, reads.get("never_read") if reads else None,
                                       include)
-        # A stuck-at is a permanent fault: it holds from the window's start,
-        # and only its bit is drawn (RTL_MEASUREMENT_VERSION 3).
-        permanent = self._view.fault_model.lower() not in rtl_plan.FLIP_MODELS
         try:
             drawn = rtl_plan.draw(prng, int(num), kept, window, with_replacement,
                                   permanent=permanent)
         except rtl_plan.PlanRefused as e:
             raise RTLSetupError(str(e)) from None
-        Path(self._output_dir).mkdir(parents=True, exist_ok=True)
-        rtl_plan.write_csv(os.path.join(self._output_dir, "faultlist.csv"), drawn)
+        # A register row names the ISA register (xN), as QEMU's does; the
+        # state element that holds it goes to the evidence.
+        if self._family == rtl_plan.REGISTER:
+            names = {t.name: t.arch_reg for t in self._chosen}
+            drawn = [(names[name], bit, cycle) for name, bit, cycle in drawn]
+        rtl_plan.write_csv(os.path.join(self._output_dir, "faultlist.csv"), drawn, self._family)
         self._write_json(os.path.join(self._output_dir, "rtl_targets.json"), {
             "sha256": self._targets_digest, "form": self._sim.form, "image": self._image_ref,
             "image_id": self._image,
+            "family": self._family,
             "chosen": [t.name for t in self._chosen],
             # Every bit of the chosen targets; `bits` is what the draw
             # picked from. The pruned difference is masked by construction,
@@ -580,9 +661,55 @@ class RTLSimulatorController(SimulatorController):
             "targets": [dict({"name": t.name, "width": t.width, "kind": t.element},
                              **({"arch_reg": t.arch_reg} if t.arch_reg else {}))
                         for t in self._targets]})
-        return [FaultSpec(index=i, instruction_count=cycle, target_type="register",
+        return [FaultSpec(index=i, instruction_count=cycle, target_type=self._family,
                           target_name=name, bit_position=bit)
                 for i, (name, bit, cycle) in enumerate(drawn)]
+
+    def _draw_memory(self, prng, num: int, window: Tuple[int, int], with_replacement: bool,
+                     permanent: bool) -> List[Any]:
+        """The memory draw: the window, access and bits of the campaign
+        (set_memory_target), every access in it unless prune_unread_memory
+        leaves out those the golden never reads (its ram_trace)."""
+        from fim.campaigns.base_campaign import FaultSpec
+        if self._memory is None:
+            raise RTLSetupError("fault: memory: the campaign resolved no memory window")
+        start, end, size, bits = self._memory
+        count = max(0, (end // size * size - (start + size - 1) // size * size) // size)
+        unread = None
+        if self._view.prune_unread_memory:
+            trace = (self._golden_rtl or {}).get("ram_trace")
+            unread = rtl_plan.unread_accesses(trace, (start, end), size)
+            if unread is None:
+                raise RTLSetupError(
+                    "prune_unread_memory: the golden has no RAM read trace (ram_trace, "
+                    "hfim-sim-rtl 0.6.0); run the golden again on such a package.")
+        try:
+            drawn = rtl_plan.draw_memory(prng, num, (start, end), size, bits, window,
+                                         with_replacement, permanent=permanent,
+                                         multi_bit_count=int(self._view.multi_bit_count or 1),
+                                         unread=unread)
+        except rtl_plan.PlanRefused as e:
+            raise RTLSetupError(str(e)) from None
+        rtl_plan.write_csv(os.path.join(self._output_dir, "faultlist.csv"), drawn, rtl_plan.MEMORY)
+        kept = count - len(unread or ())
+        self._write_json(os.path.join(self._output_dir, "rtl_targets.json"), {
+            "sha256": self._targets_digest, "form": self._sim.form, "image": self._image_ref,
+            "image_id": self._image, "family": rtl_plan.MEMORY,
+            "memory": {"start": hex(start), "end": hex(end), "access": size,
+                       "accesses": count, "bits_per_access": bits},
+            # The population as a flop campaign's: every bit of every access
+            # of the window, and the bits drawn from (the same unless
+            # prune_unread_memory left out the accesses never read).
+            "chosen_bits": count * bits,
+            "prune_unread_memory": bool(self._view.prune_unread_memory),
+            "pruned": [{"address": hex(a), "why": "never_read", "bits": "all"}
+                       for a in sorted(unread or ())],
+            "bits": kept * bits,
+            "window": list(window)})
+        return [FaultSpec(index=i, instruction_count=cycle, target_type=rtl_plan.MEMORY,
+                          target_name=f"0x{address:x}", bit_position=picked[0],
+                          bit_positions=list(picked) if len(picked) > 1 else None)
+                for i, (address, picked, cycle) in enumerate(drawn)]
 
     def set_golden_top(self, top: Optional[int]) -> None:
         self._golden_top = int(top) if top else None
@@ -590,7 +717,8 @@ class RTLSimulatorController(SimulatorController):
     def check_replay(self, faults) -> List[str]:
         """Refuse a faultlist with any row the design cannot run, naming
         every one, before the first injection."""
-        problems = rtl_plan.check_replay(faults, self._targets, self._golden_top)
+        problems = rtl_plan.check_replay(faults, self._targets, self._golden_top, self._family,
+                                         self._ram, self._access_size())
         if problems:
             raise rtl_plan.PlanRefused(
                 "the RTL backend cannot replay this faultlist:\n  - " + "\n  - ".join(problems))
@@ -607,39 +735,88 @@ class RTLSimulatorController(SimulatorController):
     def prepare_injection(self, fault_spec) -> None:
         self._spec = fault_spec
 
+    def _access_size(self) -> int:
+        from fim.utils.config import memory_word_bytes
+        return int(memory_word_bytes(self._config))
+
     def inject_register_fault(self, reg_name: str, faulty_value: int,
                               instruction_count: int = 0) -> Tuple[int, int]:
-        """Stage one fault. `faulty_value` is the faultlist's mask, as on the
-        other replay backends; the testbench writes it at the cycle."""
+        """Stage one fault on a state element (flop) or on the one that
+        holds an ISA register (register: xN). `faulty_value` is the
+        faultlist's mask, as on the other replay backends; the testbench
+        writes it at the cycle."""
         mask = int(faulty_value)
         if mask <= 0 or mask & (mask - 1):
             raise RTLSetupError(f"the RTL testbench writes one bit per fault; mask {mask:#x}")
         index = getattr(self._spec, "index", None)
+        name = str(reg_name)
+        target = self._element(name)
         self._pending = {"id": (index + 1) if index is not None else 0,
-                         "index": index, "target": str(reg_name), "bit": mask.bit_length() - 1,
-                         "cycle": int(instruction_count), "mask": mask}
+                         "index": index, "name": name, "target": target,
+                         "cycle": int(instruction_count), "mask": mask,
+                         "tb": self._tb_fault(target, mask.bit_length() - 1,
+                                              int(instruction_count))}
         return 0, mask
 
     def inject_memory_fault(self, address: int, faulty_value: int, size: int,
                             instruction_count: int = 0) -> Tuple[int, int]:
-        raise RTLSetupError("the RTL backend injects into the design's state elements, not memory")
+        """Stage one memory fault: the bits of `faulty_value` (the mask) in
+        the `size` bytes at `address` of the testbench's RAM."""
+        if self._family != rtl_plan.MEMORY:
+            raise RTLSetupError(f"a memory fault in a fault: {self._family} campaign")
+        mask = int(faulty_value)
+        if mask <= 0 or mask >> (8 * int(size)):
+            raise RTLSetupError(f"memory fault mask {mask:#x} is not inside {size} bytes")
+        index = getattr(self._spec, "index", None)
+        bits = tuple(b for b in range(8 * int(size)) if mask >> b & 1)
+        name = f"0x{int(address):x}"
+        self._pending = {"id": (index + 1) if index is not None else 0,
+                         "index": index, "name": name, "target": rtl_protocol.MEMORY,
+                         "address": int(address), "size": int(size), "bits": list(bits),
+                         "cycle": int(instruction_count), "mask": mask,
+                         "tb": self._tb_memory(int(address), int(size), bits,
+                                               int(instruction_count))}
+        return 0, mask
+
+    def _element(self, name: str) -> str:
+        """The state element a row names: its path (flop), or the one
+        that holds xN (register)."""
+        if self._family == rtl_plan.REGISTER:
+            path = self._by_reg.get(name)
+            if path is None:
+                raise RTLSetupError(f"register {name}: no state element of the design is "
+                                    f"tagged with it (targets.json arch_reg)")
+            return path
+        return name
 
     def _tb_fault(self, target: str, bit: int, cycle: int):
         return (target, bit, cycle, rtl_protocol.TB_MODELS[self._view.fault_model.lower()])
 
-    def _attempt(self, target: str, bit: int, cycle: int, timeout: float):
-        """One run, or the TestbenchError it raised, and its wall time: on a
-        worker's batch testbench when the package has one, else a process
-        of its own."""
+    def _tb_memory(self, address: int, size: int, bits, cycle: int):
+        return (rtl_protocol.MEMORY, address, size, tuple(bits), cycle,
+                rtl_protocol.TB_MODELS[self._view.fault_model.lower()])
+
+    def _row_fault(self, f):
+        """The testbench's fault for a faultlist row (FaultSpec)."""
+        if f.target_type == rtl_plan.MEMORY:
+            bits = tuple(f.bit_positions or [f.bit_position])
+            return self._tb_memory(int(str(f.target_name), 0), self._access_size(), bits,
+                                   int(f.instruction_count))
+        return self._tb_fault(self._element(str(f.target_name)), int(f.bit_position),
+                              int(f.instruction_count))
+
+    def _attempt(self, fault, timeout: float):
+        """One run of the testbench fault `fault`, or the TestbenchError it
+        raised, and its wall time: on a worker's batch testbench when the
+        package has one, else a process of its own."""
         start = time.monotonic()
         try:
             if not self._batch:
-                return rtl_protocol.run(self._argv(self._budget, self._tb_fault(target, bit, cycle)),
+                return rtl_protocol.run(self._argv(self._budget, fault),
                                         timeout), time.monotonic() - start
             batch, free = self._take_batch()
             try:
-                return batch.run(self._tb_fault(target, bit, cycle), timeout), \
-                    time.monotonic() - start
+                return batch.run(fault, timeout), time.monotonic() - start
             finally:
                 free.put(batch)
         except rtl_protocol.TestbenchError as e:
@@ -690,8 +867,7 @@ class RTLSimulatorController(SimulatorController):
         for f in self._faults[pos:pos + LOOKAHEAD * self._workers]:
             if f.index not in self._futures and f.index not in self._done:
                 self._futures[f.index] = self._pool.submit(
-                    self._attempt, str(f.target_name), int(f.bit_position),
-                    int(f.instruction_count), timeout)
+                    self._attempt, self._row_fault(f), timeout)
         self._done.add(index)
         fut = self._futures.pop(index)
         try:
@@ -720,13 +896,11 @@ class RTLSimulatorController(SimulatorController):
         self._last_state = None
         index = pending["index"]
         same_row = (index is not None and any(
-            f.index == index and str(f.target_name) == pending["target"]
-            and int(f.instruction_count) == pending["cycle"] for f in self._faults))
+            f.index == index and self._row_fault(f) == pending["tb"] for f in self._faults))
         if self._workers > 1 and same_row and index not in self._done:
             result, elapsed = self._ahead(index, timeout)
         else:
-            result, elapsed = self._attempt(pending["target"], pending["bit"], pending["cycle"],
-                                            timeout)
+            result, elapsed = self._attempt(pending["tb"], timeout)
         run = self._verdict_evidence(result, pending, elapsed)
         if run.completed and not isinstance(result, Exception):
             self._last_state = self._capture_state(result.observed)
@@ -750,10 +924,12 @@ class RTLSimulatorController(SimulatorController):
         stats = self._stats(result, pending["cycle"])
         if not (result.fault or {}).get("applied"):
             return infra(rtl_protocol.fault_problem(result, self._view.fault_model, pending["mask"],
-                                                    pending["target"], pending["cycle"])
+                                                    pending["target"], pending["cycle"],
+                                                    pending.get("address"))
                          or "the fault never landed", stats)
         why = rtl_protocol.fault_problem(result, self._view.fault_model, pending["mask"],
-                                         pending["target"], pending["cycle"])
+                                         pending["target"], pending["cycle"],
+                                         pending.get("address"))
         if why:
             run = infra(f"injection rejected: {why}", stats)
             run.rejected = f"{REJECTION_PREFIX}: {why}"
@@ -806,7 +982,15 @@ class RTLSimulatorController(SimulatorController):
         """Per-fault evidence keyed by HFIM injection ID: what was asked for,
         and what the testbench reported."""
         d = Path(self._output_dir) / EVIDENCE_DIR
-        requested = {k: pending[k] for k in ("target", "bit", "cycle")}
+        # The row's name (xN, a path, an address) and what the testbench
+        # was asked to write: the state element, or the RAM access.
+        requested = {k: pending[k] for k in ("name", "target", "cycle")}
+        if pending["target"] == rtl_protocol.MEMORY:
+            requested.update(address=hex(pending["address"]), size=pending["size"],
+                             bits=pending["bits"])
+        else:
+            requested["bit"] = pending["mask"].bit_length() - 1
+        requested["family"] = self._family
         requested["model"] = self._view.fault_model
         requested["mask"] = hex(pending["mask"])
         requested["budget_cycles"] = self._budget

@@ -30,7 +30,7 @@ def _verdict(tmp_path, monkeypatch, target, bit, cycle, elf=SUM_ELF, model="sing
                                   fault_model=model, fault_persistence=persistence, **over))
     golden, res = golden_dir_from(c, tmp_path, elf=elf)
     c.set_instruction_budget(10 * res.total_instructions)
-    c.prepare_injection(FaultSpec(0, cycle, "register", target, bit))
+    c.prepare_injection(FaultSpec(0, cycle, "flop", target, bit))
     c.inject_register_fault(target, 1 << bit, instruction_count=cycle)
     run = c.continue_and_wait(timeout=60)
     clf = OutcomeClassifier(state_comparator=StateComparator(str(golden)))
@@ -105,7 +105,8 @@ def test_a_fault_after_the_end_never_landed(tmp_path, monkeypatch):
 def test_evidence_sidecar(tmp_path, monkeypatch):
     _, run, c = _verdict(tmp_path, monkeypatch, "cpuregs[14]", 4, 300)
     ev = json.loads((tmp_path / "out" / "rtl_evidence" / "injection_0001.json").read_text())
-    assert ev["requested"] == {"target": "cpuregs[14]", "bit": 4, "cycle": 300,
+    assert ev["requested"] == {"name": "cpuregs[14]", "target": "cpuregs[14]", "bit": 4,
+                               "cycle": 300, "family": "flop",
                                "model": "single_bit_flip", "mask": "0x10", "budget_cycles": 8510}
     assert ev["observed"]["fault"]["applied"] is True
     report = run.stats["injection_report"]
@@ -127,7 +128,7 @@ def test_a_container_that_dies_is_infrastructure(tmp_path, monkeypatch):
     golden_dir_from(c, tmp_path)
     c.set_instruction_budget(8510)
     c._binary = "/bin/false"          # the testbench exits without a record
-    c.prepare_injection(FaultSpec(0, 300, "register", "cpuregs[14]", 4))
+    c.prepare_injection(FaultSpec(0, 300, "flop", "cpuregs[14]", 4))
     c.inject_register_fault("cpuregs[14]", 1 << 4, instruction_count=300)
     run = c.continue_and_wait(timeout=60)
     outcome = OutcomeClassifier(golden_output="").classify(run.timed_out, run.crashed, run.output,
@@ -141,16 +142,19 @@ def test_check_replay_refuses_unknown_targets_before_any_run(tmp_path, monkeypat
     c = new_controller(rtl_config(tmp_path))
     c.set_golden_top(851)
     with pytest.raises(rtl_plan.PlanRefused, match="'x10' is not a state element"):
+        c.check_replay([FaultSpec(0, 10, "flop", "x10", 0)])
+    with pytest.raises(rtl_plan.PlanRefused, match="a register row in a fault: flop campaign"):
         c.check_replay([FaultSpec(0, 10, "register", "x10", 0)])
 
 
 def test_config_refusals_name_every_problem():
-    cfg = {"simulator_backend": "rtl", "target_types": ["memory"], "fault_model": "stuck_at_0",
+    cfg = {"simulator_backend": "rtl", "target_types": ["cache_l1d"], "fault_model": "stuck_at_0",
            "num_cores": 2, "injection_mode": "breakpoint"}
     with pytest.raises(rtl_plan.PlanRefused) as e:
         rtl_plan.check_config(cfg)
     text = str(e.value)
-    for needle in ("simulator:", "target_types", "fault_persistence: permanent", "num_cores",
+    for needle in ("simulator:", "fault: cache_l1d is not on the RTL backend",
+                   "fault_persistence: permanent", "num_cores",
                    "injection_mode", "observable_outputs"):
         assert needle in text
 
@@ -158,6 +162,7 @@ def test_config_refusals_name_every_problem():
 def test_a_campaign_without_observables_is_refused():
     # Without observables a wrong sum would be counted masked.
     base = {"simulator": "rtl@0.1.0", "simulator_backend": "rtl", "target_types": ["register"],
+            "target_registers": ["x5"],
             "fault_model": "single_bit_flip"}
     for outputs in (None, {}, {"comparison": "exact", "variables": []}):
         cfg = dict(base, **({} if outputs is None else {"observable_outputs": outputs}))
@@ -179,7 +184,7 @@ def test_a_container_killed_mid_run_is_infrastructure(tmp_path, monkeypatch):
     # The core's state machine knocked off its path: still running at 20
     # million cycles, so the budget here is hours of simulation.
     c.set_instruction_budget(10**10)
-    c.prepare_injection(FaultSpec(0, 492, "register", "cpu_state", 2))
+    c.prepare_injection(FaultSpec(0, 492, "flop", "cpu_state", 2))
     c.inject_register_fault("cpu_state", 1 << 2, instruction_count=492)
 
     def kill():
@@ -215,7 +220,7 @@ def test_the_native_form_gives_the_known_faults_their_class(tmp_path, monkeypatc
     got = []
     for i, (target, bit) in enumerate([("cpuregs[27]", 5), ("cpuregs[14]", 4),
                                        ("cpuregs[12]", 1), ("reg_next_pc", 31)]):
-        c.prepare_injection(FaultSpec(i, 300, "register", target, bit))
+        c.prepare_injection(FaultSpec(i, 300, "flop", target, bit))
         c.inject_register_fault(target, 1 << bit, instruction_count=300)
         run = c.continue_and_wait(timeout=60)
         got.append(clf.classify(run.timed_out, run.crashed, run.output, run.error_message,
@@ -238,3 +243,59 @@ def test_a_missing_native_install_is_refused_at_setup(tmp_path, monkeypatch):
     unset_root(monkeypatch)
     with pytest.raises(RTLSetupError, match="empty/bin/hfim-rtl-picorv32 .* not an executable"):
         new_controller(rtl_config(tmp_path))
+
+
+def _tagged_picorv32(tmp_path):
+    """The registered package's PicoRV32 target list with cpuregs[N] tagged
+    xN, as hfim-sim-rtl 0.6.0 tags it; a package that tags them already is
+    left as it is."""
+    import os
+    import yaml
+    reg = next((tmp_path / "hfim_home" / "simulators").glob("*/*/manifest.yaml"))
+    data = yaml.safe_load(reg.read_text())
+    arch = data["archs"]["riscv32"]
+    root = data["runtime"]["native"]["root"]
+    path = arch["targets"] if os.path.isabs(arch["targets"]) else os.path.join(root, arch["targets"])
+    targets = json.loads(open(path).read())
+    if not any(t.get("arch_reg") for t in targets):
+        for t in targets:
+            m = re.match(r"^cpuregs\[(\d+)\]$", t["name"])
+            if m:
+                t["arch_reg"] = f"x{m.group(1)}"
+        tagged = tmp_path / "targets_tagged.json"
+        tagged.write_text(json.dumps(targets))
+        arch["targets"] = str(tagged)
+        reg.write_text(yaml.safe_dump(data))
+
+
+def test_a_register_row_names_xn_and_writes_its_element(tmp_path, monkeypatch):
+    """fault: register on PicoRV32: target_registers by ISA or ABI name, the
+    row names xN, the testbench writes cpuregs[N], and the run is the one a
+    flop row on cpuregs[N] gives."""
+    install_native(tmp_path, monkeypatch)
+    _tagged_picorv32(tmp_path)
+    c = new_controller(rtl_config(tmp_path, rows=((1, 300, "x14", 4),), target_types=["register"],
+                                  target_elements=None, target_registers=["a4", "x27"]))
+    assert [t.name for t in c._chosen] == ["cpuregs[14]", "cpuregs[27]"]
+    golden, res = golden_dir_from(c, tmp_path)
+    c.set_instruction_budget(10 * res.total_instructions)
+    c.check_replay([FaultSpec(0, 300, "register", "x14", 4)])
+    with pytest.raises(rtl_plan.PlanRefused, match="'cpuregs\\[14\\]' is not an ISA register"):
+        c.check_replay([FaultSpec(0, 300, "register", "cpuregs[14]", 4)])
+    c.prepare_injection(FaultSpec(0, 300, "register", "x14", 4))
+    c.inject_register_fault("x14", 1 << 4, instruction_count=300)
+    run = c.continue_and_wait(timeout=60)
+    clf = OutcomeClassifier(state_comparator=StateComparator(str(golden)))
+    assert clf.classify(run.timed_out, run.crashed, run.output, run.error_message, run.exit_code,
+                        c.last_observed_state(), run.completed) == Outcome.SDC
+    ev = json.loads((tmp_path / "out" / "rtl_evidence" / "injection_0001.json").read_text())
+    assert (ev["requested"]["name"], ev["requested"]["target"]) == ("x14", "cpuregs[14]")
+    # The seeded draw names xN in its rows and faultlist.csv.
+    c.set_golden_trace(res.trace["rtl"])
+    from fim.utils.prng import SeededPRNG
+    drawn = c.draw_faultlist(SeededPRNG(seed=4), 20, (res.fim_init_icount, res.total_instructions))
+    assert {f.target_type for f in drawn} == {"register"}
+    assert {f.target_name for f in drawn} <= {"x14", "x27"}
+    rows = (tmp_path / "out" / "faultlist.csv").read_text().splitlines()
+    assert all(",register,x" in r for r in rows[1:])
+    c.cleanup()

@@ -581,8 +581,10 @@ class CampaignRunner:
 
         target_type = target_types[0]
 
-        if target_type == "register":
-            self.logger.info("Creating register fault injection campaign")
+        # fault: flop (RTL only) draws state elements of the design, as a
+        # register campaign does, from the RTL controller's own draw.
+        if target_type in ("register", "flop"):
+            self.logger.info("Creating %s fault injection campaign", target_type)
             return RegisterCampaign(self.config_path, self.options)
         elif target_type == "memory":
             self.logger.info("Creating memory fault injection campaign")

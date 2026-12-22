@@ -12,11 +12,12 @@ construction (rtl_plan.prune); a rate over the bits drawn from is then
 rescaled to every chosen bit, exactly: a non-masked rate times
 bits / chosen_bits, from the campaign's rtl_targets.json.
 
-write_qemu_faultlist() writes the rows on architectural registers that the
-testbench placed in the program (`instret`, openC906) as a faultlist for a
-backend that counts instructions: xN, the bit, and the instructions from
-fim_init (FaultlistBuilder places them at the golden's fim_init_icount +
-instret).
+write_qemu_faultlist() writes the rows the testbench placed in the program
+(`instret`, openC906) that another backend can run, as a faultlist for a
+backend that counts instructions: a register row (xN), a flop row on a
+state element tagged with xN, and a memory row (the address and its bits),
+with the instructions from fim_init (FaultlistBuilder places them at the
+golden's fim_init_icount + instret).
 """
 import csv
 import json
@@ -26,7 +27,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional
 TARGETS_FILE = "rtl_targets.json"
 QEMU_FAULTLIST = "faultlist_qemu.csv"
 QEMU_COLUMNS = ("injection_id", "instruction_count", "instret", "target_type", "target_name",
-                "bit_position", "rtl_cycle", "rtl_target")
+                "bit_position", "bit_positions", "rtl_cycle", "rtl_target")
 
 
 def _row(r: Any) -> Mapping[str, Any]:
@@ -148,16 +149,29 @@ def write_qemu_faultlist(out_dir: str, rows: Iterable[Any]) -> Optional[str]:
     xN that many instructions after the first one of fim_init. None (and
     no file) when there is no such row."""
     targets = load_targets(out_dir)
-    regs = {t.get("name"): t.get("arch_reg") for t in (targets or {}).get("targets") or []
-            if t.get("arch_reg")}
+    tagged = [t for t in (targets or {}).get("targets") or [] if t.get("arch_reg")]
+    regs = {t.get("name"): t.get("arch_reg") for t in tagged}
+    paths = {t.get("arch_reg"): t.get("name") for t in tagged}
     out = []
     for r in (_row(r) for r in rows):
-        reg, instret = regs.get(r.get("target_name")), _int(r.get("instret"))
-        if not reg or instret is None:
+        kind, name, instret = r.get("target_type"), r.get("target_name"), _int(r.get("instret"))
+        if instret is None:
             continue
-        out.append((r.get("injection_id"), "", instret, "register", reg, r.get("bit_position"),
+        if kind == "memory":
+            row = ("memory", name, "")
+        elif kind == "register":
+            row = ("register", name, paths.get(name, ""))
+        elif kind == "flop" and name in regs:
+            row = ("register", regs[name], name)
+        else:
+            continue
+        positions = r.get("bit_positions")
+        if isinstance(positions, (list, tuple)):
+            positions = ";".join(str(b) for b in positions) if len(positions) > 1 else ""
+        out.append((r.get("injection_id"), "", instret, row[0], row[1], r.get("bit_position"),
+                    positions or "",
                     r.get("cycle") if r.get("cycle") not in (None, "") else r.get("instruction_count"),
-                    r.get("target_name")))
+                    row[2]))
     if not out:
         return None
     path = os.path.join(out_dir, QEMU_FAULTLIST)

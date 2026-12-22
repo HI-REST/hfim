@@ -366,9 +366,14 @@ class RegisterCampaign(BaseCampaign):
         """
         from fim.campaigns.base_campaign import CampaignSetupError
 
-        # An RTL design names its own state elements (reg_pc, cpuregs[10]);
-        # the RTL controller checks them against the design's target list.
+        # An RTL design names its own state elements (reg_pc, cpuregs[10]),
+        # in target_elements (fault: flop), and the ISA registers it holds
+        # in target_registers; the RTL controller checks them against the
+        # design's target list.
         if self.campaign_spec.backend == "rtl":
+            if "flop" in self.campaign_spec.target_types:
+                from fim.core.rtl_view import rtl_view
+                return list(rtl_view(self.config).target_elements)
             regs = self.fault_plan.target_registers
             return [regs] if isinstance(regs, str) else list(regs or [])
 

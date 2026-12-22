@@ -42,6 +42,10 @@ class RTLView:
     include_pruned_targets: Any = None
     rtl_checkpoints: Any = None
     arch: Any = None
+    # fault: flop: the state elements drawn from (rtl_plan.select).
+    target_elements: Tuple[str, ...] = ()
+    # fault: memory: leave out of the draw the accesses the golden never reads.
+    prune_unread_memory: Any = None
 
 
 def rtl_view(config: Mapping[str, Any]) -> RTLView:
@@ -52,6 +56,9 @@ def rtl_view(config: Mapping[str, Any]) -> RTLView:
     regs = g("target_registers") or []
     if isinstance(regs, str):
         regs = [regs]
+    elements = g("target_elements") or []
+    if isinstance(elements, str):
+        elements = [elements]
     return RTLView(
         simulator=g("simulator") or None,
         backend=str(g("simulator_backend") or "qemu"),
@@ -79,4 +86,6 @@ def rtl_view(config: Mapping[str, Any]) -> RTLView:
         include_pruned_targets=g("include_pruned_targets"),
         rtl_checkpoints=g("rtl_checkpoints"),
         arch=g("arch"),
+        target_elements=tuple(str(e) for e in elements),
+        prune_unread_memory=g("prune_unread_memory"),
     )

@@ -195,7 +195,8 @@ def test_a_checkpoint_file_that_is_not_the_goldens_is_not_used(form, tmp_path, m
                                        (1, False)])
 def test_rtl_checkpoints_must_be_a_boolean(tmp_path, value, ok):
     from fim.core import rtl_plan
-    cfg = {"simulator_backend": "rtl", "target_types": ["register"], "rtl_checkpoints": value,
+    cfg = {"simulator_backend": "rtl", "target_types": ["register"], "target_registers": ["x5"],
+           "rtl_checkpoints": value,
            "fault_model": "single_bit_flip", "simulator": "hfim-sim-rtl@0.4.0",
            "observable_outputs": {"comparison": "exact", "variables": [{"name": "result"}]}}
     if ok:

@@ -220,8 +220,9 @@ def _rtl_measurement_digest():
     from fim.core import rtl_plan
     from fim.core.rtl_simulator import RTLSimulatorController as C
     src = "".join(inspect.getsource(f) for f in (
-        C.run_golden, C.draw_faultlist, rtl_plan.parse_targets, rtl_plan.select,
-        rtl_plan.prune, rtl_plan.draw))
+        C.run_golden, C.draw_faultlist, C._draw_memory, C._stack_envelope,
+        rtl_plan.parse_targets, rtl_plan.select, rtl_plan.select_registers,
+        rtl_plan.prune, rtl_plan.draw, rtl_plan.draw_memory, rtl_plan.unread_accesses))
     return "sha256:" + hashlib.sha256(src.encode()).hexdigest()
 
 

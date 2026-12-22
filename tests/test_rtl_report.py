@@ -23,7 +23,8 @@ GPR = "x_cpu_top.x_aq_top_0.x_aq_core.x_aq_idu_top.x_aq_idu_id_gpr.x_aq_idu_id_g
 def _targets(tmp_path, bits=50, chosen_bits=100):
     data = {"chosen": ["a", "b"], "chosen_bits": chosen_bits, "bits": bits, "window": [10, 99],
             "targets": [{"name": "a", "width": 50, "kind": "flop"},
-                        {"name": GPR.format(5), "width": 64, "kind": "flop", "arch_reg": "x5"}]}
+                        {"name": GPR.format(5), "width": 64, "kind": "flop", "arch_reg": "x5"},
+                        {"name": GPR.format(6), "width": 64, "kind": "flop", "arch_reg": "x6"}]}
     (tmp_path / "rtl_targets.json").write_text(json.dumps(data))
 
 
@@ -85,20 +86,34 @@ def test_the_rtl_columns_are_blank_elsewhere():
 
 
 def test_faultlist_qemu_has_the_architectural_rows_placed_by_instret(tmp_path):
+    """A flop row on a GPR's flip-flops, a register row (xN) and a memory
+    row (the address and its bits) run on QEMU; a flop row on another
+    element, or a row with no instret, does not."""
     _targets(tmp_path)
     rows = []
-    for i, (name, instret) in enumerate([(GPR.format(5), 120), ("a", 3), (GPR.format(5), None)]):
-        r = InjectionResult(i + 1, 1000 + i, "register", name, 0, 1, 7)
+    for i, (kind, name, instret, bits) in enumerate([
+            ("flop", GPR.format(5), 120, None), ("flop", "a", 3, None),
+            ("flop", GPR.format(5), None, None), ("register", "x6", 9, None),
+            ("memory", "0x80000250", 40, [3, 17])]):
+        r = InjectionResult(i + 1, 1000 + i, kind, name, 0, 1, bits[0] if bits else 7,
+                            bit_positions=bits)
         r.cycle, r.instret, r.outcome = 1000 + i, instret, "masked"
         rows.append(r)
     path = rtl_report.write_qemu_faultlist(str(tmp_path), rows)
     got = list(csv.DictReader(open(path)))
     assert got == [{"injection_id": "1", "instruction_count": "", "instret": "120",
                     "target_type": "register", "target_name": "x5", "bit_position": "7",
-                    "rtl_cycle": "1000", "rtl_target": GPR.format(5)}]
+                    "bit_positions": "", "rtl_cycle": "1000", "rtl_target": GPR.format(5)},
+                   {"injection_id": "4", "instruction_count": "", "instret": "9",
+                    "target_type": "register", "target_name": "x6", "bit_position": "7",
+                    "bit_positions": "", "rtl_cycle": "1003", "rtl_target": GPR.format(6)},
+                   {"injection_id": "5", "instruction_count": "", "instret": "40",
+                    "target_type": "memory", "target_name": "0x80000250", "bit_position": "3",
+                    "bit_positions": "3;17", "rtl_cycle": "1004", "rtl_target": ""}]
     spec = FaultSpec.from_csv_row(got[0])
     assert (spec.instruction_count, spec.instret, spec.target_name) == (None, 120, "x5")
-    assert rtl_report.write_qemu_faultlist(str(tmp_path), rows[1:]) is None
+    assert FaultSpec.from_csv_row(got[2], 32).bit_positions == [3, 17]
+    assert rtl_report.write_qemu_faultlist(str(tmp_path), rows[1:3]) is None
 
 
 def _builder(tmp_path, backend, fim_init=7391):

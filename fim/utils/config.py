@@ -735,6 +735,7 @@ _REGISTER_KEYS = set(_schema.family_keys("register"))
 # present on every config and is not a reliable signal of "memory" intent.
 _MEMORY_KEYS = set(_schema.family_keys("memory"))
 _CACHE_KEYS = set(_schema.family_keys("cache"))
+_FLOP_KEYS = set(_schema.family_keys("flop"))
 
 
 def _family_of(fault_target: str) -> str:
@@ -743,6 +744,8 @@ def _family_of(fault_target: str) -> str:
         return "register"
     if fault_target == "memory":
         return "memory"
+    if fault_target == "flop":
+        return "flop"
     if fault_target.startswith("cache_") or fault_target.startswith("ecc_parity_"):
         return "cache"
     # dram, phys_reg, rob, lsq, rename_map, branch_pred, tlb, ruby_*:
@@ -765,10 +768,11 @@ def _check_target_key_isolation(config: Dict[str, Any], target_type) -> None:
         "register": _REGISTER_KEYS,
         "memory": _MEMORY_KEYS,
         "cache": _CACHE_KEYS,
+        "flop": _FLOP_KEYS,
         "other": set(),
     }[family]
 
-    foreign = (_REGISTER_KEYS | _MEMORY_KEYS | _CACHE_KEYS) - allowed
+    foreign = (_REGISTER_KEYS | _MEMORY_KEYS | _CACHE_KEYS | _FLOP_KEYS) - allowed
     present = [k for k in foreign if config.get(k) not in (None, "")]
     if present:
         raise ConfigValidationError(
@@ -932,6 +936,20 @@ def refuse_unenforced_budget(factor, backend: str, config=None) -> None:
         f"timeout still bounds every run.")
 
 
+def refuse_flop_off_rtl(config: Dict[str, Any]) -> None:
+    """fault: flop is a state element of an RTL design: no other backend
+    has one."""
+    backend = str(config.get("simulator_backend") or "qemu")
+    types = config.get("target_types") or []
+    if isinstance(types, str):
+        types = [types]
+    if backend != "rtl" and "flop" in [config.get("fault"), config.get("fault_target"), *types]:
+        raise ConfigValidationError(
+            f"fault: flop exists only on simulator_backend: rtl (a flip-flop of a verilated "
+            f"design); this campaign runs on {backend}. For the core's registers here, use "
+            f"fault: register with target_registers.")
+
+
 def validate_config(config: Dict[str, Any]) -> None:
     """
     Validate campaign configuration.
@@ -958,6 +976,7 @@ def validate_config(config: Dict[str, Any]) -> None:
     _check_boot_mode(config)
 
     backend = str(config.get("simulator_backend") or "qemu")
+    refuse_flop_off_rtl(config)
     if config.get("injection_mode") == "icount" and backend not in _schema.ICOUNT_BACKENDS:
         raise ConfigValidationError(
             f"injection_mode: icount needs the QEMU icount plugin; the {backend} "
