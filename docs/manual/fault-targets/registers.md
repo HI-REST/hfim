@@ -21,13 +21,13 @@ An integer register is as wide as the hart: 64 bits on a 64-bit RISC-V (RV64) ha
 
 The backends differ in how they reach the register:
 
-| | QEMU | gem5 | OVP | Hardware |
-|---|---|---|---|---|
-| How the value is written | GDB (the GNU Debugger) stops the guest, reads, writes back | the injector compiled into gem5, at the drawn committed-instruction count | HFIM's OVP driver stops the hart before the drawn instruction | GDB through the board's debug probe |
-| Integer registers | `x1` to `x31` | `x1` to `x31` | `x1` to `x31` | `x1` to `x31` |
-| Float registers | `f0` to `f31` | `f0` to `f31` | `f0` to `f31` | not verified on a board |
-| `pc` | yes, named explicitly | no | yes, named explicitly | not verified |
-| `auto_registers` | yes | yes | not documented | not documented |
+| | QEMU | gem5 | OVP | RTL | Hardware |
+|---|---|---|---|---|---|
+| How the value is written | GDB (the GNU Debugger) stops the guest, reads, writes back | the injector compiled into gem5, at the drawn committed-instruction count | HFIM's OVP driver stops the hart before the drawn instruction | the testbench writes the flip-flops that hold the register after the drawn clock cycle ([On RTL](#on-rtl)) | GDB through the board's debug probe |
+| Integer registers | `x1` to `x31` | `x1` to `x31` | `x1` to `x31` | `x1` to `x31` | `x1` to `x31` |
+| Float registers | `f0` to `f31` | `f0` to `f31` | `f0` to `f31` | refused; on openC906 reach them with `fault: flop` | not verified on a board |
+| `pc` | yes, named explicitly | no | yes, named explicitly | refused; `fault: flop` | not verified |
+| `auto_registers` | yes | yes | not documented | no: `target_registers` names x1..x31 | not documented |
 | Width set by `xlen` | yes | no, always 64 | no, always 64 | yes |
 | `fault_persistence: permanent` | no | yes, re-applied after every committed instruction | stuck-at, or `ovp_permanent_model: inverted_cell` | no |
 

@@ -30,7 +30,7 @@ The bit is drawn before the campaign starts. HFIM builds the whole fault list fr
 
 Setting [`bit_width`](../../reference/configuration-keys.md#fault-model) (`8`, `16`, `32` or `64`) narrows the draw. Only the drawn bit changes: on a 64-bit register with `bit_width: 32`, the upper 32 bits keep their value.
 
-Every backend computes the faulty value with the same XOR. QEMU and hardware campaigns read the target through the GNU Debugger (GDB), apply the flip in HFIM and write the result back. gem5 applies it inside the simulator, in the injector compiled into gem5. On OVP, HFIM computes the faulty value and its OVP driver writes it into the simulated processor.
+Every backend computes the faulty value with the same XOR. QEMU and hardware campaigns read the target through the GNU Debugger (GDB), apply the flip in HFIM and write the result back. gem5 applies it inside the simulator, in the injector compiled into gem5. On OVP, HFIM computes the faulty value and its OVP driver writes it into the simulated processor. On RTL the testbench writes the bit after the rising edge of the drawn cycle and reads it back, and HFIM checks the readback against the same XOR.
 
 ## A campaign
 

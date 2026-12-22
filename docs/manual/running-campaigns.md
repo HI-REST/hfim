@@ -374,7 +374,7 @@ hfim run --explain campaigns/fibonacci/register.yaml   # prints the choice and i
 
 ### Parallel injections on a server
 
-`num_workers` and `--workers` do not apply. The server runs a QEMU campaign as one job per injection and runs as many at once as its cap allows: the smaller of the host's core count and the account's worker count, divided by the harts (hardware threads) each injection boots, rounded down, and at least 1. The log prints the cap for each campaign:
+`num_workers` and `--workers` do not apply. The server runs a QEMU or RTL campaign as one job per injection and runs as many at once as its cap allows: the smaller of the host's core count and the account's worker count, divided by the harts (hardware threads) each injection boots, rounded down, and at least 1. The log prints the cap for each campaign:
 
 ```text
 fibonacci_20261127_165328_734175: 8 injections, at most 1 at a time (1 harts per injection), Golden 9405de63bf505fbc
@@ -489,7 +489,7 @@ HFIM reads the columns in this table and ignores every other column, so the resu
 |---|---|---|
 | `injection_id` | yes | integer; sets the order of the runs and the id of the result row. The ids do not need to run from 1 to N |
 | `instruction_count` | yes | the instant: a retired-instruction count in `icount` mode, the program counter (in decimal) in `breakpoint` mode, a committed-instruction count on gem5, a clock cycle on RTL. May be empty when the row has `instret` |
-| `target_type` | yes | `register` or `memory`; `csr` on OVP; `flop`, `cache_l1i` or `cache_l1d` on RTL, where a row must be of the campaign's own family |
+| `target_type` | yes | `register` or `memory`; `cache` on gem5; `csr` on OVP; `flop`, `cache_l1i` or `cache_l1d` on RTL, where a row must be of the campaign's own family |
 | `target_name` | yes | a register name (`x14`) or a memory address, `0x`-prefixed hex (`0x80000210`) or decimal (`2147484176`). Every backend reads it the same way. Empty only for a `memory` row of a [random DRAM](fault-targets/memory.md#random-dram-word) campaign |
 | `bit_position` | yes | the bit to change |
 | `bit_positions` | no | the bits of a multi-bit fault, separated by `;` (`3;17;40`) |

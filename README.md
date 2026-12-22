@@ -64,9 +64,14 @@ hfim report                              # HTML report of the latest campaign
 | Pipeline: ROB, LSQ, rename map, physical registers, branch predictor, TLB | | ✓ | | | |
 | Coherence state, Ruby MSHR, TBE, directory and message buffers | | ✓ | | | |
 | Flip-flops of the CPU design and openC906's memories, at a clock cycle | | | | ✓ | |
-| Time per injection | about 0.7 s | about 5 to 35 s | | about 0.016 s (PicoRV32) to 1.3 s (openC906) | |
+| Time per injection | about 0.7 s | about 3.5 to 45 s | | about 0.016 s (PicoRV32) to 1.3 s (openC906) | |
 
-Time per injection, measured as noted: QEMU, `mmult` on QEMU virt rv64, native, local, one worker, 200 register injections, mean over the rows that end on their own (a hang runs to the campaign's `timeout`, 30 s there); gem5, the simulator's time per injection, median of each campaign, `mmult` and a small CNN on the Allwinner D1 full system, gem5 23.0, docker, local, one worker, campaigns of 100 injections; RTL, `sum` on PicoRV32, native, Server, 200 injections, mean, and `mmult` on openC906, native, local, four workers, 200 injections, campaign time divided by 200. OVP and boards have no recorded measurement with its benchmark.
+How each time per injection was measured:
+
+- QEMU: `mmult` on QEMU virt rv64, native, local, one worker, 200 register injections, mean of the rows that end on their own. A hang runs to the campaign's `timeout` (30 s there).
+- gem5: the simulator's time per injection (`execution_time`), median of each campaign, on the Allwinner D1 full system, hfim-sim-gem5 23.0, docker, local, one worker: about 3.5 s for `mmult` with TMR (2000 injections), 20 to 45 s for a small CNN (100 injections).
+- RTL: `sum` on PicoRV32, hfim-sim-rtl 0.6.0, native, Server, one job per injection, 200 injections, mean `execution_time`: 0.016 s. `mmult` on openC906, hfim-sim-rtl 0.7.0, native, local, four workers, 200 injections: 1.3 s, the rows' time divided by 200; one row alone takes 3.4 s on average.
+- OVP and boards: no measurement on record with its benchmark.
 
 Fault models: single-bit flip, multi-bit, stuck-at-0 and stuck-at-1, permanent faults on gem5, OVP and RTL, and exact replay of a fault list from CSV. Every injection ends as `masked`, `sdc`, `detected`, `crash` or `timeout`. See [fault targets](https://hi-rest.github.io/hfim/manual/fault-targets/index.html), [fault models](https://hi-rest.github.io/hfim/manual/fault-models/index.html) and [fault classification](https://hi-rest.github.io/hfim/manual/fault-classification.html).
 
