@@ -1,6 +1,6 @@
 # Cache data (L1D, L1I, L2)
 
-gem5 only. Fault models: single-bit flip, multi-bit, stuck-at. `fault: cache_l1d`, `cache_l1i`, `cache_l2`.
+gem5, and L1I and L1D on RTL (openC906, [On RTL](#on-rtl)). Fault models: single-bit flip, multi-bit, stuck-at. `fault: cache_l1d`, `cache_l1i`, `cache_l2`.
 
 A cache keeps copies of the memory lines the program is using close to the CPU, in a small array of static RAM cells. A particle strike on one of those cells changes a byte of a line without the program writing it. This target corrupts one byte of one line in the data array of the L1 data cache (L1D), the L1 instruction cache (L1I) or the level-2 cache (L2), at an instant drawn from the campaign seed. By default the line is one that holds data at that instant. As in every HFIM campaign, each run applies one fault and HFIM compares the result with a fault-free golden run of the same program.
 
@@ -116,9 +116,18 @@ A cache data fault often ends `masked`. Many valid lines are never read again be
 
 `cache_lines`, `cache_set`, `cache_way`, `cache_level_sweep` and the ECC keys belong to the cache family. A register or memory campaign that sets them is rejected before anything runs.
 
+## On RTL
+
+From hfim 1.24.0 with hfim-sim-rtl 0.7.0, `fault: cache_l1i` and `cache_l1d` also run on the [RTL backend](../../backends/rtl.md#caches), on openC906 only (PicoRV32 has no cache, and is refused): the fault is one bit of a word of the real cache's data array, a memory of the design (the I-cache: 16 RAMs of 2048 x 8 bits; the D-cache: 256 RAMs of 1024 x 1 bit; 32 KiB each), at a clock cycle. `cache_lines` means what it means on gem5:
+
+- `valid` (the default): the golden records every fill and invalidation of each line from the cache's valid bits and tags, and the draw takes a cycle with a valid line, one of the lines valid then, and a bit of its 64 bytes. Each row's line, set, way and address are in `rtl_targets.json`, and the testbench reports the line's state as it writes the fault.
+- `all`: any bit of the array at any cycle of the window.
+
+The row's `target_type` is the family and its `target_name` the word (`...ram0.mem[11]`); `faultlist.csv` replays it. `cache_set`, `cache_way`, `cache_level_sweep`, `bit_width` and `multi_bit_count` are refused on RTL. The C906 template keeps the D-cache off, so every `cache_l1d` fault there is masked: HFIM warns, and refuses `cache_lines: valid`, since no line is ever valid. Measured on `sum` for RV64: a flip in the I-cache's copy of the loop's `c.addw`, with the line valid, is an sdc, where the same flip in the RAM is masked (the loop runs from the cache).
+
 ## Limits
 
-- **gem5 only.** QEMU has no cache state to corrupt. A QEMU campaign stops with `fault_target: 'cache_l1d' is not supported on the QEMU backend (QEMU does not expose cache state). Set simulator_backend: gem5 to use cache injection.`
+- **gem5, and RTL for L1I and L1D.** QEMU has no cache state to corrupt. A QEMU campaign stops with `fault_target: 'cache_l1d' is not supported on the QEMU backend (QEMU does not expose cache state). Set simulator_backend: gem5 to use cache injection.`
 - **No caches on the atomic CPU.** A campaign that states `cpu_model: AtomicSimpleCPU` is refused with `cpu_model: AtomicSimpleCPU cannot reach target 'cache_l1d': gem5 builds no caches for an Atomic CPU and Atomic never touches Ruby state.` Leave `cpu_model` unset or name a timing CPU.
 - **`cache_l2` needs an L2.** On a machine without one, the campaign stops with `fault_target: 'cache_l2' rejected: the machine gem5 builds has no L2 cache (chosen by board.yaml (cache)). Use cache_l1d or cache_l1i, or select a board with L2.` Give the campaign an L2 through `cache_config` (`l2_size` and `l2_assoc` are enough), or use a board that has one.
 - **Out-of-range slots are refused.** For example `cache_set=200 out of range for l1d as gem5 builds it, from board.yaml (cache) (n_sets=128).`
