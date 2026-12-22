@@ -130,9 +130,9 @@ timeout: 60
 output_dir: "results/zephyr_pi_register"
 ```
 
-The timed trigger is not used: `zephyr_pi` is shorter than one resume of the four U54s over the FlashPro5, 0.24 s, so a timed halt lands after `fim_exit`.
+The timed trigger is not used: `zephyr_pi` is shorter than one resume of the four U54s over the FlashPro5, so a timed halt lands after `fim_exit`.
 
-One board runs one injection at a time, so run with `--workers 1`. The first run measures the golden run: three runs, the window from `fim_init` to `fim_exit`, and the arrivals at the breakpoint symbol. A masked injection takes about 13 s. A crash or a hang takes about 69 s, because the run waits for `timeout`.
+One board runs one injection at a time, so run with `--workers 1`. The first run measures the golden run: three runs, the window from `fim_init` to `fim_exit`, and the arrivals at the breakpoint symbol. A crash or a hang takes longer than a masked injection, because the run waits for `timeout`.
 
 ## Another Discovery Kit
 

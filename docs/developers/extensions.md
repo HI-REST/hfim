@@ -24,7 +24,7 @@ Each kind of package has a repository prefix: `hfim-sim-` for a simulator, `hfim
 
 The full name is an alias of the short name: `hfim-sim-ovp@0.6.9` and `ovp@0.6.9` install into the same `~/.hfim/simulators/hfim-sim-ovp/0.6.9`, read the same `HFIM_SIM_OVP` root and resolve the same pin. A name that starts with `hfim-` is always the full name. A package registered from a checkout under a name without the prefix, `acme-emu`, keeps resolving by that name while no `hfim-sim-acme-emu` is installed. Names ignore case; a version is the package's release tag `v<version>` and is matched exactly. Install hints print the full name.
 
-`hfim sim install` with no name outside a campaign repository lists the simulator packages of the [package index](#package-index) (`qemu`, `qemu-xuantie`, `gem5`, `ovp`), and `hfim probe install` lists the probe packages (`openocd`, `openocd-esp32`). A name outside the index resolves by the same prefix rule, so a new package installs by name once its repository has a release tag.
+`hfim sim install` with no name outside a campaign repository lists the simulator packages of the [package index](#package-index) (`qemu`, `qemu-xuantie`, `gem5`, `ovp`, `rtl`), and `hfim probe install` lists the probe packages (`openocd`, `openocd-esp32`). A name outside the index resolves by the same prefix rule, so a new package installs by name once its repository has a release tag.
 
 ### Package index
 

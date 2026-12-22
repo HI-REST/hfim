@@ -1,6 +1,6 @@
 # gem5 backend
 
-Injects into microarchitectural state: caches, ECC check bits, DRAM, non-volatile memory, pipeline structures and coherence, in addition to registers and memory. RISC-V, in syscall-emulation mode or, for the Allwinner D1, in full system ([below](#full-system-d1-platform)). 10 to 60 seconds per injection.
+Injects into microarchitectural state: caches, ECC check bits, DRAM, non-volatile memory, pipeline structures and coherence, in addition to registers and memory. RISC-V, in syscall-emulation mode or, for the Allwinner D1, in full system ([below](#full-system-d1-platform)). About 5 to 35 s per injection: the simulator's time, median of each campaign, for `mmult` and a small CNN on the D1 full system (gem5 23.0, docker, local, one worker, campaigns of 100 injections).
 
 The SimObject tree of each configuration (classic, DRAMsim3, NVMain, Ruby) is drawn in [gem5 diagrams](gem5-diagrams/README.md).
 
@@ -43,7 +43,7 @@ A campaign of a QEMU template cannot switch to gem5: its boot code is built for 
 
 When the release names a prebuilt image, `hfim setup` and `hfim sim install gem5` download it (`downloading prebuilt image ... done`) and check its digest, which takes minutes instead of hours. `--from-source` builds the image on this machine (`hfim setup --from-source`, `hfim sim install gem5 --from-source`); so does an install whose download fails, after a line that says why. [Prebuilt images](../developers/extensions.md#prebuilt-images) describes the download and its check.
 
-A build compiles gem5 twice, once per memory system. Measured with no Docker cache: 2 hours 25 minutes on an Apple Silicon laptop, where the image is linux/amd64 and runs emulated, and 15 minutes on a 64-core Linux server with `DOCKER_BUILD_ARGS="--build-arg JOBS=48"` (8 compile jobs without it). Keep the same `JOBS` on later installs of that machine: another value compiles gem5 again instead of reusing the cache. The image also carries the compiler of gem5 benchmarks, `riscv64-linux-gnu-gcc`, and `hfim run` builds a benchmark inside it.
+A build compiles gem5 twice, once per memory system. Measured with no Docker cache: about 13 minutes for hfim-sim-gem5 23.6.0 on a 64-core Linux machine with `DOCKER_BUILD_ARGS="--build-arg JOBS=48"` (8 compile jobs without it). On an Apple Silicon laptop the image is linux/amd64 and runs emulated, much slower. Keep the same `JOBS` on later installs of that machine: another value compiles gem5 again instead of reusing the cache. The image also carries the compiler of gem5 benchmarks, `riscv64-linux-gnu-gcc`, and `hfim run` builds a benchmark inside it.
 
 The package holds two gem5 binaries, because a gem5 binary carries one coherence protocol:
 

@@ -1,6 +1,6 @@
 # QEMU backend
 
-Injects into architectural state: registers and memory. Default backend. 1 to 3 seconds per injection. Parallel workers on one machine and on the server worker fleet.
+Injects into architectural state: registers and memory. Default backend. About 0.7 s per injection that ends on its own (`mmult` on QEMU virt rv64, native, local, one worker, 200 register injections, mean); a hang runs to the campaign's `timeout`. Parallel workers on one machine and on the server worker fleet.
 
 ## How a fault is injected
 

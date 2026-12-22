@@ -15,8 +15,8 @@ HFIM checks the readback against its own fault arithmetic (`fim/core/fault_model
 ## What you need
 
 1. Docker, or for the native form git, g++, make, autoconf, flex, bison, perl and python3.
-2. `riscv64-unknown-elf-gcc` with the `rv32i/ilp32` multilib, to build the benchmark (`riscv64-unknown-elf-gcc -print-multi-lib` lists it).
-3. hfim-sdk 1.6 or later, which builds `--arch riscv32`.
+2. `riscv64-unknown-elf-gcc`, to build the benchmark; for PicoRV32 with the `rv32i/ilp32` multilib (`riscv64-unknown-elf-gcc -print-multi-lib` lists it).
+3. hfim-sdk 1.6 or later, which builds `--arch riscv32` and `--arch riscv64`.
 4. The simulator package: `hfim sim install rtl` installs its newest release. From a checkout of HI-REST/hfim-sim-rtl, in the directory that holds it:
 
 ```sh
@@ -24,7 +24,7 @@ hfim sim install rtl --path hfim-sim-rtl
 hfim sim list
 ```
 
-The install builds the image `hfim-sim-rtl:<version>` (about two minutes on 8 cores; about three from 0.4.0, which adds openC906) and registers the package. `rtl` is the short name of `hfim-sim-rtl`. With `HFIM_RUNTIME=native` the same command builds the native form instead: Verilator 5.030 from source, the release in the image, and the testbench with it, into `$HFIM_HOME/sim/hfim-sim-rtl/<version>` (about one minute on many cores, and from 0.4.0 about 1.5 minutes more for openC906). Both forms give the same rows. hfim 1.21.0 runs hfim-sim-rtl 0.4.0 from the golden's checkpoints (below), and runs 0.3.0 and 0.2.0 as hfim 1.20.0 does. hfim 1.20.0 runs hfim-sim-rtl 0.3.0 with one testbench per worker and pruned targets, and still runs 0.2.0, one testbench per injection; hfim 1.19.3 runs 0.3.0 one testbench per injection, without pruning. hfim 1.20.0 and 1.19.3 run 0.4.0's PicoRV32 as they run 0.3.0, every row from reset; openC906 needs hfim 1.21.0. hfim 1.22.0 runs the same packages and adds the `cycle`, `instret` and `masked_state` columns, `faultlist_qemu.csv`, the intervals of `results.txt` and the stuck-at draw from the window's start (below). hfim 1.23.0 has three fault families (`flop`, `register`, `memory`; [Fault families](#fault-families)); `fault: memory` needs hfim-sim-rtl 0.6.0, and `fault: register` on PicoRV32 too (its `cpuregs[N]` tagged `xN`). hfim 1.24.0 adds `cache_l1i` and `cache_l1d` on openC906 ([Caches](#caches)), with hfim-sim-rtl 0.7.0, which lists openC906's memories as targets and traces the golden's cache lines; it runs 0.6.0 as hfim 1.23.0 does.
+The install builds the image `hfim-sim-rtl:<version>` (about three minutes: hfim-sim-rtl 0.4.1, no Docker cache, 8 jobs, local) and registers the package. `rtl` is the short name of `hfim-sim-rtl`. With `HFIM_RUNTIME=native` the same command builds the native form instead: Verilator 5.030 from source, the release in the image, and the testbench with it, into `$HFIM_HOME/sim/hfim-sim-rtl/<version>` (about one minute for Verilator and PicoRV32: 0.2.0, local; openC906 adds about 105 s: 0.7.0, 8 jobs, local). Both forms give the same rows. hfim 1.21.0 runs hfim-sim-rtl 0.4.0 from the golden's checkpoints (below), and runs 0.3.0 and 0.2.0 as hfim 1.20.0 does. hfim 1.20.0 runs hfim-sim-rtl 0.3.0 with one testbench per worker and pruned targets, and still runs 0.2.0, one testbench per injection; hfim 1.19.3 runs 0.3.0 one testbench per injection, without pruning. hfim 1.20.0 and 1.19.3 run 0.4.0's PicoRV32 as they run 0.3.0, every row from reset; openC906 needs hfim 1.21.0. hfim 1.22.0 runs the same packages and adds the `cycle`, `instret` and `masked_state` columns, `faultlist_qemu.csv`, the intervals of `results.txt` and the stuck-at draw from the window's start (below). hfim 1.23.0 has three fault families (`flop`, `register`, `memory`; [Fault families](#fault-families)); `fault: memory` needs hfim-sim-rtl 0.6.0, and `fault: register` on PicoRV32 too (its `cpuregs[N]` tagged `xN`). hfim 1.24.0 adds `cache_l1i` and `cache_l1d` on openC906 ([Caches](#caches)), with hfim-sim-rtl 0.7.0, which lists openC906's memories as targets and traces the golden's cache lines; it runs 0.6.0 as hfim 1.23.0 does.
 
 ## A campaign
 
@@ -122,7 +122,7 @@ With `rtl_checkpoints: true` (the default) every row starts from the last checkp
 
 `rtl_checkpoints: false` runs every row from reset to the end, as hfim 1.20.0. The rows are the same either way, so the key changes no Record and no measured value (`RTL_MEASUREMENT_VERSION` stays 2). A golden without checkpoints (an older package, or one measured by hfim 1.20.0), or a checkpoint file that is not the one its `trace.json` names or was taken on another testbench build, is not used: the rows run from reset and the log says why.
 
-On `sum` (seed 42, default draw, native form, one worker, the lab loaded) 1000 rows give the same 1000 records with and without checkpoints; 414 stop early. The campaign takes 9.4 and 11.5 s with checkpoints against 10.7 and 11.8 s without, and the testbench's own time (`execution_time`, summed) is 1.3 to 1.4 s against 1.5 to 1.9 s; in the docker form 11.6 s against 11.4 s. `sum` ends after 851 cycles, and a run of the testbench costs about 0.3 ms to build its model and 0.1 ms to clock it, so a short program gains little: the gain grows with the program's length and the design's size. Many masked faults do not stop early: a flipped register-file word that the program never writes again stays different to the end.
+On `sum` (hfim-sim-rtl 0.4.0, seed 42, default draw, native form, one worker, local, the machine loaded) 1000 rows give the same 1000 records with and without checkpoints; 414 stop early. The campaign takes 9.4 and 11.5 s with checkpoints against 10.7 and 11.8 s without, and the testbench's own time (`execution_time`, summed) is 1.3 to 1.4 s against 1.5 to 1.9 s; in the docker form 11.6 s against 11.4 s. `sum` ends after 851 cycles, so a short program gains little: the gain grows with the program's length and the design's size. Many masked faults do not stop early: a flipped register-file word that the program never writes again stays different to the end.
 
 ## openC906
 
@@ -140,11 +140,11 @@ hfim run campaigns/mmult/gpr.yaml         # 200 flips in x1..x31
 - **The UART is the output.** What the program writes to the UART (`0x10000000`) is the run's output, as QEMU's console is: it is in each row's evidence (`uart`) and decides `detected` with a `detection_string`; `sdc` is decided by the observables, as on QEMU with `observable_outputs`.
 - A run ends as `crash` at the first exception the core takes; the message names the cause (`trap: load access fault (mcause 5), first bus error at 0x1f0`). An address outside the map is answered with a bus error, which the core turns into an access fault. This is a policy, not what the program would do next: the template's program has no trap handler (`mtvec` is 0). On QEMU (the nezha-c906-qemu template, the same program) an unhandled trap jumps to `mtvec` and loops until the campaign's timeout, so the same fault is `crash` here and `timeout` there; a comparison of the two backends counts them as one class only where QEMU is seen to take the exception.
 - Pruned as never read: with hfim-sim-rtl 0.5.0, the integer and floating-point registers the golden never reads (on `mmult` 13 registers, 832 bits; on `gpr.yaml` 12 of x1..x31, 768 bits). With 0.4.x the read trace judges no element of this design and nothing is pruned as never read.
-- `timeout: auto` is 1.5x the golden's wall time with a 30 s floor; a hang runs to the cycle budget (10x the golden's cycles), which on `mmult` takes about 80 s, so the template states `timeout: 600`.
+- `timeout: auto` is 1.5x the golden's wall time with a 30 s floor; a hang runs to the cycle budget (10x the golden's cycles), which on `mmult` takes about 55 s (native, local, four workers, mean of 41 hangs, hfim-sim-rtl 0.7.0), so the template states `timeout: 600`.
 
 On `mmult` (108,325 cycles, 59,199 instructions), 200 flips over every flip-flop (seed 42) give 198 masked and 2 timeouts: most of the core's flip-flops are in units `mmult` does not use (the vector unit, the debug trigger unit, the MMU with translation off). 200 flips in x1..x31 (`gpr.yaml`, seed 7) give 160 masked, 14 SDC, 3 crashes and 23 timeouts. With hfim-sim-rtl 0.5.0, which prunes the registers the golden never reads, the same campaigns draw other faults: 195 masked, 1 SDC and 4 timeouts over every flip-flop (2.3% failures over all 30,128 bits, 0.97% to 5.2%), and 127 masked, 26 SDC, 6 crashes and 41 timeouts in x1..x31.
 
-On openC906 most masked faults never return to the golden's state: of 146 masked rows of the 200 that did not stop early, 133 differed at every later checkpoint in the flipped flip-flop alone (a vector-unit or debug-trigger register, a CSR, an FP or integer register the program never writes again). hfim-sim-rtl 0.4.0 also stops a bit flip whose state differs only in integer or floating-point registers the golden never reads again (their index on no read port of the register file until its end; such a register reaches nothing else, [PROTOCOL.md](https://github.com/HI-REST/hfim-sim-rtl/blob/main/PROTOCOL.md#openc906)); any other difference runs to the end. On `mmult`, 1000 flips over every flip-flop (seed 42, four workers, native form) give the same 1000 rows with and without checkpoints (every column but the timestamp and the wall time), 286 stop early (43 by unread registers); the testbench's time is 3,427 s against 14,988 s (4.4x) and the campaign 1,380 s against 4,597 s (3.3x). On `gpr.yaml` (200 flips in x1..x31) 149 rows stop early (112 by unread registers), the same 200 rows, 1,512 s of testbench time against 2,679 s and 814 s against 1,000 s of campaign: its 23 timeouts run to the cycle budget either way and take 90% of the time.
+On openC906 most masked faults never return to the golden's state: of 146 masked rows of the 200 that did not stop early, 133 differed at every later checkpoint in the flipped flip-flop alone (a vector-unit or debug-trigger register, a CSR, an FP or integer register the program never writes again). hfim-sim-rtl 0.4.0 also stops a bit flip whose state differs only in integer or floating-point registers the golden never reads again (their index on no read port of the register file until its end; such a register reaches nothing else, [PROTOCOL.md](https://github.com/HI-REST/hfim-sim-rtl/blob/main/PROTOCOL.md#openc906)); any other difference runs to the end. On `mmult`, 1000 flips over every flip-flop (hfim-sim-rtl 0.4.0, seed 42, four workers, native form, local) give the same 1000 rows with and without checkpoints (every column but the timestamp and the wall time), 286 stop early (43 by unread registers); the testbench's time is 3,427 s against 14,988 s (4.4x) and the campaign 1,380 s against 4,597 s (3.3x). On `gpr.yaml` (200 flips in x1..x31) 149 rows stop early (112 by unread registers), the same 200 rows, 1,512 s of testbench time against 2,679 s and 814 s against 1,000 s of campaign: its 23 timeouts run to the cycle budget either way and take 90% of the time.
 
 ## Caches
 
@@ -170,7 +170,7 @@ Measured (hfim-sim-rtl 0.6.0, native form, seed 42, `memory_access_size: 4` but 
 | `sum`, `memory_bss.yaml` | `.bss`: `result`, 4 bytes | 187 masked, 13 SDC | 61, the 200 rows equal to `rtl_checkpoints: false` |
 | `sum`, `.rodata` | the 32 integers, 128 bytes | 103 masked, 97 SDC | none (a flipped integer stays in RAM); rows equal |
 | `sum`, `memory_stack.yaml` | `.stack-live`, 32 bytes | 200 masked | |
-| `mmult`, `memory_bss.yaml` | `.bss`: A, B, result, 3,072 bytes | 59 masked, 141 SDC | 17, the 200 rows equal to `rtl_checkpoints: false` (267 s against 415 s) |
+| `mmult`, `memory_bss.yaml` | `.bss`: A, B, result, 3,072 bytes | 59 masked, 141 SDC | 17, the 200 rows equal to `rtl_checkpoints: false` (267 s against 415 s on four workers) |
 | `mmult`, `memory_stack.yaml` | `.stack-live`, 32 bytes | 200 masked | |
 
 The 200 rows of `mmult` `memory_bss.yaml`, replayed on QEMU `c906fdv` from its `faultlist_qemu.csv` (each at the golden's `fim_init_icount` + `instret`, same ELF, same window and access size), read the same value before the flip on 199 rows, and all 199 end in the same class (58 masked, 141 SDC). The other row flips a word of `result` while the store that writes it is in flight: the core has retired the store, so QEMU has written the word (0x22f) and the flip stays (`sdc`), but the bus write lands on the RTL RAM after the cycle of the fault, reads 0x0 before it and overwrites the flip (`masked`). On PicoRV32 there is no QEMU model to compare with.
@@ -194,11 +194,12 @@ The instant is a clock cycle counted from the release of reset. HFIM's instructi
 
 | Key | Values | Default |
 |---|---|---|
-| `simulator` | `hfim-sim-rtl@0.4.0`, or the short `rtl@0.4.0` | required |
+| `simulator` | `hfim-sim-rtl@0.7.0`, or the short `rtl@0.7.0` | required |
 | `arch` | `riscv32` (PicoRV32), `riscv64` (openC906, hfim-sim-rtl 0.4.0) | `riscv32` |
 | `simulator_backend` | `rtl` | `qemu` |
-| `fault` (or `target_types`) | `flop`, `register`, `memory` | required |
-| `target_elements` | `flop`: `all`, register files, state elements, path globs | required |
+| `fault` (or `target_types`) | `flop`, `register`, `memory`, and on openC906 `cache_l1i`, `cache_l1d` | required |
+| `target_elements` | `flop`: `all`, register files, state elements, path globs, and openC906's memories by name or glob | required |
+| `cache_lines` | `cache_l1i`, `cache_l1d`: `valid` or `all` | `valid` |
 | `target_registers` | `register`: `x1` to `x31` or ABI names | required; `auto_registers` is QEMU and gem5 only |
 | `section`, `target_symbol`, `memory_start`, `memory_end`, `memory_access_size`, `bit_width`, `multi_bit_count` | `memory`: as on QEMU | |
 | `prune_unread_memory` | `memory`: `true` leaves out the accesses the golden never reads | `false` |
@@ -254,7 +255,16 @@ On PicoRV32, `sum` with 200 single-bit flips (seed 42) over every state element 
 
 ## Cost
 
-With hfim-sim-rtl 0.3.0, `sum` with 200 injections on one worker takes about 3 s in the docker form, 0.015 s per injection, and about 2.7 s in the native form, 0.013 s per injection. The testbench's share is 2 to 3 ms per injection (a new model and the 851 cycles of `sum`); the rest is HFIM's own work on each row. The worker's container starts once, in about 0.3 s. With 0.2.0 an injection takes about 0.37 s in the docker form, where starting and removing a container for each injection takes nearly all of it, and about 0.03 s in the native form.
+Measured with hfim 1.24.0 and hfim-sim-rtl 0.7.0, local, `register.yaml` of each template, 200 injections, build and golden included, one run each:
+
+| Campaign | Form, workers | Whole campaign | Per injection (rows' time / 200) | Golden |
+|---|---|---|---|---|
+| `sum` on PicoRV32 | native, 1 | 3.0 s | 0.0072 s | 0.04 s |
+| `sum` on PicoRV32 | docker, 1 | 5.8 s | 0.014 s | 0.35 s |
+| `mmult` on openC906 | native, 4 | 278 s | 1.33 s | 8.9 s |
+| `mmult` on openC906 | docker, 4 | 291 s | 1.38 s | 10.4 s |
+
+On a Server (`sum` on PicoRV32, native, 200 injections) an injection takes 0.0156 s on average. The testbench's share of a `sum` row is 1.7 ms native and 4.4 ms docker (`execution_time`, mean); the rest is HFIM's own work on each row. The worker's container starts once, which is most of the docker golden's 0.35 s. On `mmult` four hangs (`timeout` rows) take 52 to 58 s each, a fifth of the campaign. With 0.2.0 an injection took about 0.37 s in the docker form, where starting and removing a container for each injection takes nearly all of it, and about 0.035 s in the native form (`sum`, 200 injections, one worker, local).
 
 ## On a Server
 
