@@ -3575,7 +3575,7 @@ hfim<span class="w"> </span>doctor<span class="w"> </span>--on<span class="w"> <
 </tr>
 </tbody>
 </table>
-<p><code>hfim server install</code> and <code>hfim server update</code> add one version of each package, the newest release (on a managed installation, the one its release pins). A version that an older template still pins, such as <code>hfim-sim-rtl@0.6.0</code> for hfim-template-picorv32-baremetal-rtl 0.5.0, is not installed by it: build that version by hand from a checkout of its tag (<a href="#upgrade-a-simulator-package-by-hand">Upgrade a simulator package by hand</a>). <code>hfim doctor --on &lt;server&gt;</code> tells a Member which pinned version the Server lacks.</p>
+<p><code>hfim server install</code> and <code>hfim server update</code> add one version of each package, the newest release (on a managed installation, the one its release pins). A version that an older template still pins, such as <code>hfim-sim-rtl@0.6.0</code> for hfim-template-picorv32-baremetal-rtl 0.5.1, is not installed by it: install that version by name (<a href="#upgrade-a-simulator-package-by-hand">Upgrade a simulator package by hand</a>). <code>hfim doctor --on &lt;server&gt;</code> tells a Member which pinned version the Server lacks.</p>
 <h3 id="add-hfim-sim-qemu-xuantie">Add hfim-sim-qemu-xuantie<a class="headerlink" href="#add-hfim-sim-qemu-xuantie" title="Permanent link">&para;</a></h3>
 <p>The nezha template runs on the XuanTie fork of QEMU, the only QEMU with the C906 model <code>c906fdv</code>. XuanTie publishes its compiler for x86-64 Linux only, so in the native form the package installs on an x86-64 Server only.</p>
 <ol>
@@ -3602,7 +3602,7 @@ ls<span class="w"> </span>/opt/hfim/sim/hfim-sim-qemu-xuantie/9.0.2/bin<span cla
 </code></pre></div>
 <p>Use 9.0.1 or later on a Server. 9.0.0 built its plugin against another QEMU's header when installed natively, and every golden run failed with <code>QEMU process exited immediately with code 1</code>; run by hand, QEMU says <code>plugin requires API version 4, but this QEMU supports only up to version 2</code>.</p>
 <h3 id="upgrade-a-simulator-package-by-hand">Upgrade a simulator package by hand<a class="headerlink" href="#upgrade-a-simulator-package-by-hand" title="Permanent link">&para;</a></h3>
-<p>An install or update builds one version of each package: on a managed installation the one its release pins, otherwise the newest release tag. Build another version by hand:</p>
+<p>An install or update builds one version of each package: on a managed installation the one its release pins, otherwise the newest release tag. Add another version by hand:</p>
 <table>
 <thead>
 <tr>
@@ -3615,7 +3615,7 @@ ls<span class="w"> </span>/opt/hfim/sim/hfim-sim-qemu-xuantie/9.0.2/bin<span cla
 <tr>
 <td>native form, an older version that a template pins</td>
 <td>an update adds only one version</td>
-<td>check out that version's tag in the workspace and build it, below</td>
+<td>install it by name, below</td>
 </tr>
 <tr>
 <td>native form, no access to GitHub</td>
@@ -3629,13 +3629,17 @@ ls<span class="w"> </span>/opt/hfim/sim/hfim-sim-qemu-xuantie/9.0.2/bin<span cla
 </tr>
 </tbody>
 </table>
-<p>On a native Server, from the workspace that holds the checkout:</p>
+<p>On a native Server, a release by name (the install clones its tag from GitHub and builds it):</p>
+<div class="highlight"><pre><span></span><code>sudo<span class="w"> </span>env<span class="w"> </span><span class="nv">HFIM_HOME</span><span class="o">=</span>/opt/hfim/home<span class="w"> </span><span class="nv">HFIM_NATIVE_ROOT</span><span class="o">=</span>/opt/hfim/sim<span class="w"> </span><span class="nv">HFIM_RUNTIME</span><span class="o">=</span>native<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>/opt/hfim/.venv/bin/hfim<span class="w"> </span>sim<span class="w"> </span>install<span class="w"> </span>hfim-sim-rtl@0.6.0
+<span class="o">(</span><span class="nb">cd</span><span class="w"> </span>/opt/hfim/home<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>ls<span class="w"> </span>simulators/hfim-sim-rtl<span class="o">)</span><span class="w">    </span><span class="c1"># 0.6.0 and 0.7.0</span>
+</code></pre></div>
+<p>On a Server without access to GitHub, copy a checkout of the release into the workspace and build it there instead:</p>
 <div class="highlight"><pre><span></span><code><span class="nb">cd</span><span class="w"> </span>/path/to/workspace
 sudo<span class="w"> </span>env<span class="w"> </span><span class="nv">HFIM_HOME</span><span class="o">=</span>/opt/hfim/home<span class="w"> </span><span class="nv">HFIM_NATIVE_ROOT</span><span class="o">=</span>/opt/hfim/sim<span class="w"> </span><span class="nv">HFIM_RUNTIME</span><span class="o">=</span>native<span class="w"> </span><span class="se">\</span>
 <span class="w">    </span>venv/bin/hfim<span class="w"> </span>sim<span class="w"> </span>install<span class="w"> </span>hfim-sim-qemu-xuantie<span class="w"> </span>--path<span class="w"> </span>hfim-sim-qemu-xuantie<span class="w"> </span>--no-update
-<span class="o">(</span><span class="nb">cd</span><span class="w"> </span>/opt/hfim/home<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>ls<span class="w"> </span>simulators/hfim-sim-qemu-xuantie<span class="o">)</span><span class="w">    </span><span class="c1"># 9.0.1 and 9.0.2</span>
 </code></pre></div>
-<p>The three variables point the install at the Server's Machine Registry and native builds, as the install command does. The older version stays: a campaign that pins it keeps running. Members move to the newer one with <code>hfim template update</code> and <code>hfim setup</code> on their own computer.</p>
+<p>The three variables point the install at the Server's Machine Registry and native builds, as the install command does. The install by name was checked with these three variables pointing at a scratch directory, without root: <code>hfim-sim-rtl@0.6.0</code> cloned its tag, built Verilator and both testbenches in 204 s (8 jobs, local, loaded machine) and registered it. The older version stays: a campaign that pins it keeps running. Members move to the newer one with <code>hfim template update</code> and <code>hfim setup</code> on their own computer.</p>
 <p>An offline install from a checkout and a Docker-form simulator upgrade have not been verified.</p>
 <h3 id="add-gem5">Add gem5<a class="headerlink" href="#add-gem5" title="Permanent link">&para;</a></h3>
 <p>Every step runs on the Server, in the native source workspace.</p>
