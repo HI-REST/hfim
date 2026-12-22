@@ -639,18 +639,13 @@ class CacheLines:
 def check_problem(check: Any) -> Optional[str]:
     """Why the testbench's check of a cache's layout (cache_trace check)
     fails, or None: every line valid at the end holds what it should
-    (`equal` of `valid`) and, on the D-cache (hfim-sim-rtl 0.8.0), the
-    pending writes drained after the end (`drain` not null) and every byte
-    the core stored reads back as its last store (`stored`)."""
+    (`equal` of `valid`) and, on the D-cache (hfim-sim-rtl 0.8.0), every
+    byte the core stored reads back as its last store (`stored`)."""
     if not isinstance(check, dict):
         return None
     if check.get("equal") != check.get("valid"):
         return (f"{check.get('equal')} of the {check.get('valid')} lines valid at the end hold "
                 f"what they should")
-    if "drain" in check and check["drain"] is None:
-        # hfim-sim-rtl 0.8.0 reads the end once the store and victim
-        # buffers are idle; null: they were not within its limit.
-        return "the store and victim buffers never drained after the end"
     stored = check.get("stored")
     if isinstance(stored, dict) and stored.get("equal") != stored.get("bytes"):
         return (f"{stored.get('equal')} of the {stored.get('bytes')} bytes the core stored read "

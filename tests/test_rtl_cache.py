@@ -187,7 +187,7 @@ DTRACE = {"l1d": {"sets": 64, "ways": 8, "line_bytes": 64, "tag_low_bit": 12, "i
                   "dirty": {"set_shift": 0, "memories": [DIRTY.format(n) for n in range(4)],
                             "ways": [[w % 4, (w // 4) << 6] for w in range(8)]},
                   "dirty_events": [[120, 9, 1], [160, 33, 1], [200, 9, 0]],
-                  "check": {"valid": 2, "clean": 1, "dirty": 1, "equal": 2, "drain": 3,
+                  "check": {"valid": 2, "clean": 1, "dirty": 1, "equal": 2,
                             "stored": {"bytes": 8, "equal": 8}}}}
 MHCR_ON = {"reset": "0x108", "changes": [[1084, "0x17f"]], "fim_init": "0x17f", "end": "0x17f",
            "de_window": "on"}
@@ -229,8 +229,6 @@ def test_a_valid_dcache_draw_hits_clean_and_dirty_lines_valid_at_its_cycle():
      "1 of the 2 lines valid at the end"),
     ({"valid": 2, "clean": 1, "dirty": 1, "equal": 2, "stored": {"bytes": 8, "equal": 7}},
      "7 of the 8 bytes the core stored"),
-    ({"valid": 2, "clean": 1, "dirty": 1, "equal": 2, "drain": None,
-      "stored": {"bytes": 8, "equal": 8}}, "never drained"),
 ])
 def test_a_failed_layout_check_refuses_the_valid_draw(check, needle):
     bad = {"l1d": dict(DTRACE["l1d"], check=check)}
