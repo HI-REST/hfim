@@ -10,6 +10,11 @@ the one `hfim server install --docker` makes from server.yaml beside this
 file. The client is this hfim, as a Member runs it: the `hfim` command,
 a Server Entry with the `direct` Transport and the `token` Credential, and a
 campaign repository made from repo/ (a template with its own build command).
+
+Making the stack wipes the Server of the machine (reset_server), so the
+stack fixture skips, before any command or evidence file, on a machine
+without the disposable host marker /etc/hfim-disposable-host
+(tests/disposable_host.py); the Test Host image creates it.
 """
 import json
 import os
@@ -24,8 +29,9 @@ from typing import Dict, List, Optional
 import pytest
 import yaml
 
+from tests.disposable_host import skip_unless_disposable_host
 from tests.provision.live.conftest import (   # the Test Host helpers
-    SERVER_SRC, health, install, reset_server, sh,
+    SERVER_SRC, SERVER_STATE, health, install, reset_server, sh,
 )
 
 HERE = Path(__file__).parent
@@ -114,6 +120,7 @@ def bring_up(log_name: str = "install.log") -> str:
 @pytest.fixture(scope="session")
 def stack():
     """The loopback stack, made once per run from server.yaml."""
+    skip_unless_disposable_host(SERVER_STATE + ", and " + str(CLIENTS))
     save("host.txt", sh("uname -a; nproc; free -m; docker version; docker compose version",
                         check=False).stdout)
     text = bring_up()

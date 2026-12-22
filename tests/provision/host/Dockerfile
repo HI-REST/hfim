@@ -8,6 +8,10 @@
 #
 # tests/provision/live/run-in-host.sh builds and starts it (privileged, its
 # /var/lib/docker on a named volume, the sandbox mounted at /sandbox).
+#
+# /etc/hfim-disposable-host marks it disposable: the live and loopback tests
+# wipe the Server of the machine they run on, and without this root-owned
+# file they skip (tests/disposable_host.py). Never create it on a real Server.
 FROM debian:bookworm
 
 ENV container=docker DEBIAN_FRONTEND=noninteractive
@@ -28,7 +32,10 @@ RUN systemctl mask getty@tty1.service console-getty.service systemd-udevd.servic
         systemd-udev-trigger.service sys-kernel-debug.mount sys-kernel-tracing.mount \
         systemd-logind.service \
     && systemctl enable docker.service ssh.service \
-    && git config --system --add safe.directory '*'
+    && git config --system --add safe.directory '*' \
+    && printf 'The hfim Test Host: the live provision and loopback tests may wipe it.\n' \
+        > /etc/hfim-disposable-host \
+    && chmod 0644 /etc/hfim-disposable-host
 
 STOPSIGNAL SIGRTMIN+3
 VOLUME /var/lib/docker /var/lib/containerd
