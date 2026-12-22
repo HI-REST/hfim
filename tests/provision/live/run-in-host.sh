@@ -5,6 +5,9 @@
 # disposable Debian 12 container with systemd as PID 1 and its own Docker
 # Engine. The live tests of the docker form and the native form run
 # there as root, so nothing they install touches the machine that runs them.
+# The image creates /etc/hfim-disposable-host, the marker without which
+# these tests skip (tests/disposable_host.py); this script never creates it
+# on the machine that runs it.
 #
 #   tests/provision/live/run-in-host.sh pytest tests/provision/live -k docker
 #
@@ -57,6 +60,10 @@ for _ in $(seq 1 60); do
     sleep 1
 done
 docker exec "$NAME" docker info >/dev/null 2>&1 || { echo "FAIL: the Test Host's docker engine did not start"; exit 1; }
+# A Test Host started from an image older than the marker: the tests would only skip.
+docker exec "$NAME" test -f /etc/hfim-disposable-host || {
+    echo "FAIL: $NAME has no /etc/hfim-disposable-host (started from an older image);" \
+         "run again with HFIM_TEST_RESET=1"; exit 1; }
 
 # The Admin Account's hfim: this checkout, in a venv in the sandbox.
 docker exec -e PIP_DEFAULT_TIMEOUT=120 -e PIP_RETRIES=10 "$NAME" sh -c \

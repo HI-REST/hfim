@@ -8,6 +8,12 @@ HFIM_TEST_HOST_RUN=1. Anywhere else they are deselected, so an ordinary
 
 Inside the Test Host a missing docker is a failure, never a skip.
 
+They wipe the Server of the machine they run on (see SERVER_STATE), so
+they also need the disposable host marker /etc/hfim-disposable-host, which
+only root can create and the Test Host image does (tests/disposable_host.py).
+Without it every test skips and says why, before any command runs or any
+evidence is written; reset_server() and sh() raise NotDisposableHost.
+
 Each module starts from a clean Server: the fim-* compose projects, accounts
 and files of the last module go, the Server Images stay (they are the build
 cache, and the loopback tests reuse them).
@@ -24,12 +30,19 @@ from typing import Dict, List, Optional
 import pytest
 import yaml
 
+from tests.disposable_host import require_disposable_host, skip_unless_disposable_host
+
 LIVE = Path(__file__).parent
 REPO = LIVE.parents[2]
 SANDBOX_SRC = Path(os.environ.get("HFIM_TEST_SRC", REPO.parent))
 SERVER_SRC = Path(os.environ.get("HFIM_SERVER_SRC", SANDBOX_SRC / "hfim-server"))
 EVIDENCE = Path(os.environ.get("HFIM_TEST_EVIDENCE", "/sandbox/evidence/thinkpad"))
 HFIM = shutil.which("hfim") or str(Path(os.sys.executable).parent / "hfim")
+# What reset_server() deletes, for the refusal on a machine not marked disposable.
+SERVER_STATE = ("the fim-* compose projects and containers, the fim-* accounts and the "
+                "logins ana and bob, the group fim-users, /etc/hfim, /opt/hfim, /srv/hfim, "
+                "/var/lib/hfim, /run/fim-*, /etc/ssh/sshd_config.d/50-hfim.conf, /home/ana "
+                "and /home/bob")
 
 
 def pytest_collection_modifyitems(config, items):
@@ -46,6 +59,9 @@ def pytest_collection_modifyitems(config, items):
 def sh(cmd, check: bool = True, env: Optional[Dict[str, str]] = None,
        input: Optional[str] = None, cwd: Optional[str] = None,
        timeout: float = 600) -> subprocess.CompletedProcess:
+    # Every command of these tests runs as root on a Server: none on a machine
+    # that is not marked disposable.
+    require_disposable_host(SERVER_STATE)
     argv = cmd if isinstance(cmd, list) else ["bash", "-c", cmd]
     full = dict(os.environ)
     full.update(env or {})
@@ -62,9 +78,11 @@ def save(name: str, text: str) -> None:
     (EVIDENCE / name).write_text(text)
 
 
-@pytest.fixture(scope="session", autouse=True)
-def test_host():
-    """The Test Host has root, systemd, and a working Docker Engine."""
+def check_test_host() -> None:
+    """The Test Host is marked disposable, has root, systemd, and a working
+    Docker Engine. The marker comes first: nothing runs or is written
+    before it."""
+    skip_unless_disposable_host(SERVER_STATE)
     if shutil.which("docker") is None:
         pytest.fail("docker is not installed in the Test Host: the docker form "
                     "cannot be tested (a missing docker is a failure)")
@@ -77,12 +95,19 @@ def test_host():
         pytest.fail(f"no server checkout with a manifest.yaml at {SERVER_SRC}")
     save("host.txt", sh("uname -a; nproc; free -m; docker version; docker compose version",
                         check=False).stdout)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def test_host():
+    check_test_host()
     yield
 
 
 def reset_server() -> None:
     """Remove what an install made: compose projects, containers, accounts,
-    files. Images stay."""
+    files. Images stay. Raises NotDisposableHost, before any command, on a
+    machine not marked disposable."""
+    require_disposable_host(SERVER_STATE)
     listed = sh("docker compose ls -a --format json", check=False).stdout.strip()
     for proj in json.loads(listed or "[]"):
         if proj["Name"].startswith("fim-"):
@@ -114,6 +139,7 @@ def install(*extra: str, env=None, log: Optional[str] = None) -> subprocess.Comp
 
 
 def write_plan(data: Dict) -> None:
+    require_disposable_host(SERVER_STATE)
     Path("/etc/hfim").mkdir(parents=True, exist_ok=True)
     Path("/etc/hfim/server.yaml").write_text(yaml.safe_dump(data, sort_keys=False))
 
@@ -304,6 +330,7 @@ def bumped_checkout(version: str) -> Path:
     version: a new Server Release with the same code. The hfim-sdk checkout
     goes beside it, as beside SERVER_SRC: a native install or update reads
     the SDK from there."""
+    require_disposable_host(SERVER_STATE)
     dst = Path(f"/var/tmp/hfim-server-{version}")
     if dst.exists():
         shutil.rmtree(dst)

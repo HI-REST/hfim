@@ -18,9 +18,11 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from tests.disposable_host import require_disposable_host
+
 from .conftest import (
-    EVIDENCE, HFIM, SANDBOX_SRC, SERVER_SRC, account_ids, env_file, health, hfim,
-    request, reset_server, save, sh,
+    EVIDENCE, HFIM, SANDBOX_SRC, SERVER_SRC, SERVER_STATE, account_ids, env_file, health,
+    hfim, request, reset_server, save, sh,
 )
 
 LIVE = Path(__file__).parent
@@ -37,6 +39,8 @@ def _server_version() -> Optional[str]:
 SERVER_VERSION = _server_version()
 UA_LAYOUT = LIVE / "ua_layout"
 LOGINS = ("ana", "bob", "labowner", "member1", "carl")
+NATIVE_STATE = (SERVER_STATE + ", the fim-* systemd units and slices, the logins and homes "
+                "of " + ", ".join(LOGINS) + ", and /var/tmp/hfim-server-*")
 RELEASE_PY = "/opt/hfim/.venv/bin/python3"
 
 # What `hfim sim install` with HFIM_RUNTIME=native needs to build QEMU (the
@@ -51,6 +55,7 @@ BUILD_DEPS = ("build-essential ninja-build meson pkg-config python3-venv libglib
 def prepare_host() -> None:
     """Once per Test Host: build dependencies, a pip wheel cache shared by
     every account's Feeder Venv, and a QEMU source tree outside the sandbox."""
+    require_disposable_host(NATIVE_STATE)
     if not shutil.which("ninja") or not shutil.which("gdb-multiarch") \
             or not shutil.which("redis-cli"):
         sh(f"apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q "
@@ -72,7 +77,10 @@ def prepare_host() -> None:
 
 def reset_native() -> None:
     """A clean Server: the native units go, then everything conftest's
-    reset removes (accounts, /etc/hfim, /opt/hfim, /srv/hfim, containers)."""
+    reset removes (accounts, /etc/hfim, /opt/hfim, /srv/hfim, containers).
+    Raises NotDisposableHost, before any command, on a machine not marked
+    disposable."""
+    require_disposable_host(NATIVE_STATE)
     units = sh("systemctl list-units --all --plain --no-legend 'fim-*' | awk '{print $1}'",
                check=False).stdout.split()
     for unit in units:

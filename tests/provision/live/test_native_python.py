@@ -20,9 +20,11 @@ from pathlib import Path
 
 import pytest
 
+from tests.disposable_host import require_disposable_host
+
 from .conftest import SANDBOX_SRC, SERVER_SRC, install, lock, save, sh, write_plan
 from .native_host import (
-    RELEASE_PY, evidence_json, finish, gateway, prepare_host, reset_native, unit_info,
+    NATIVE_STATE, RELEASE_PY, evidence_json, finish, gateway, prepare_host, reset_native, unit_info,
     update_proc, wait_live, worker,
 )
 
@@ -63,6 +65,10 @@ def _doctor(py: str):
 
 
 def _restore() -> None:
+    """The distribution Python as it was. Raises NotDisposableHost, before
+    any rename, on a machine not marked disposable."""
+    require_disposable_host("/usr/bin/python3.11 and /usr/bin/python3.12 (renamed and "
+                            "relinked), and " + NATIVE_STATE)
     if Path("/usr/bin/python3.11.removed").exists():
         os.replace("/usr/bin/python3.11.removed", "/usr/bin/python3.11")
     sh("ln -sfn python3.11 /usr/bin/python3")

@@ -88,7 +88,8 @@ def test_fleet_results_txt_reads_the_csv_text_fields(tmp_path):
     consolidate(str(tmp_path), config=CONFIG, campaign_id="cid")
     text = (tmp_path / "results.txt").read_text()
     assert "Total:           4 injections\n" in text
-    assert "Duration:        43.6s" in text
+    assert "Injection time:  43.6s (0.7m), every row's time added\n" in text
+    assert "Duration:" not in text  # the test tree records no times
     assert re.search(r"MASKED\s+2\s+50\.0%", text)
     assert re.search(r"x14\s+1\s+1\s+0\s+0\s+0\s+2", text)
 

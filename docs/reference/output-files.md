@@ -250,11 +250,11 @@ Binds the result to the exact inputs and tools that produced it. Two campaigns w
 | `toolchain.python` | version and interpreter |
 | `parameters` | `seed`, `num_injections`, `fault_model`, `injection_mode`, `target_types`, `target_registers`, `bit_width`, `timeout`, and when set `campaign_name`, `description`, `memory_start`, `memory_end`, `board_spec`, `board_qemu_clock` |
 | `environment` | `platform`, `arch`, `kernel`, `hostname_sha256` |
-| `execution` | `started_at`, `completed_at`, `injections_completed`, `injections_failed` |
+| `execution` | `started_at` (after the golden is bound, before it is loaded), `completed_at` (once the results are written), `injections_completed`, `injections_failed` |
 | `outputs` | path and SHA-256 of `injections.csv`, `report.tsv`, `faultlist.json` |
 | `artifacts` | the build, golden-run and campaign records the result was made from, with their keys |
 | `campaign_machine` | server campaigns: `machine`, `core_identity`, `server_release`, `submission_id`, `snapshot_identity`, `transport` |
-| `fleet` | parallel and server campaigns: `indices_with_provenance`, `reference_index`, `consistent`, `differing_indices` |
+| `fleet` | parallel and server campaigns: `indices_with_provenance`, `reference_index`, `consistent`, `differing_indices`, and when every index has its times `started_at` (the first index's start), `completed_at` (the last index's end) and `longest_idle_s` (the longest time no index ran) |
 | `integrity.manifest_hash` | SHA-256 over every field above |
 | `snapshot_time`, `benchmark`, `elf`, `restore_hint` | added with `source/`: when it was taken and how to restore it |
 
@@ -278,7 +278,7 @@ Sections, in order:
 
 | Section | Contents |
 |---|---|
-| header | benchmark, architecture, fault model, injection mode, seed, total, duration, average time per injection |
+| header | benchmark, architecture, fault model, injection mode, seed, total, duration, injection time, average time per injection. See [Duration](#duration) |
 | `OUTCOME DISTRIBUTION` | count and percentage per outcome, `VALID` and `TOTAL`; `VALID` shows `n/a` instead of a percentage when no row is valid |
 | DMR effectiveness | when the campaign has `detected` rows: `detected / (detected + sdc + crash)` |
 | `PER-REGISTER BREAKDOWN` | outcome counts per `target_name` |
@@ -287,6 +287,20 @@ Sections, in order:
 | `PROVENANCE` | campaign ID, date, benchmark, the ELF the campaign resolved (also when a Build or the benchmark directory supplied it), seed, fault model, targets; what ran: the simulator package with its form and image, the QEMU binary with its machine and CPU (on the hardware backend, the probe), and the GDB; injection mode and timeout |
 | `STATISTICAL SAMPLING (fixed n)` | RTL: each outcome's Wilson interval, the rule of three for an outcome with no event, the bits chosen and drawn from and the rates over every chosen bit when the draw pruned targets, masked rows by `masked_state`. See [RTL backend](../backends/rtl.md#results) |
 | `STATISTICAL SAMPLING` | campaigns with a `sampling:` block: the rule, the stop index and reason, the [valid rows](glossary.md) and the excluded ones, each outcome's rate and interval, the zones and their sizes, notes. See [sampling.json](#samplingjson) |
+
+### Duration
+
+`Duration` is the campaign's wall time, from `provenance.json`: `execution.started_at` to `execution.completed_at` for a local campaign on any backend and any `num_workers`, or the fleet's `started_at` to `completed_at` for a server campaign. It leaves out the ELF build and the golden run, which come before the campaign, and counts loading the golden, drawing the fault list, the injections, the classification and writing the results. It is to the second, since the provenance times are whole seconds: on one worker it can read up to a second off `Injection time` (`247s` next to `247.1s`). `Injection time` is every row's `execution_time` added: with N workers it is up to N times the wall time (2.5 to 3.9 times measured with 4). `Avg per inject` is that sum over the rows.
+
+```text
+  Duration:        121s (2.0m)
+  Injection time:  473.5s (7.9m), every row's time added over 4 workers
+  Avg per inject:  2.37s
+```
+
+A `results.txt` written by hfim before 1.25.1 labels the rows' times added `Duration`, with no `Injection time` line; so does every campaign a Server runs until its core is updated to 1.25.1.
+
+When the wall time is not known, `results.txt` has no `Duration` line and gives `Injection time` alone: a server campaign merged by an older hfim, a `provenance.json` without times, rows that are not the ones its run counted (`injections_completed` plus `injections_failed`), a server campaign some of whose indices have no `provenance.json`, or one with no index running for more than 10 minutes (a resumed campaign, such as a job reclaimed from a dead worker after the others finished).
 
 ## sampling.json
 
