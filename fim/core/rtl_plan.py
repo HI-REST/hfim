@@ -735,13 +735,29 @@ def mhcr_text(mhcr: Any) -> Optional[str]:
         return None
     init, last = mhcr.get("fim_init"), mhcr.get("end")
     value = (f"{init} at fim_init and at the end" if init == last
-             else f"MHCR {init} at fim_init, {last} at the end")
+             else f"{init} at fim_init, {last} at the end")
     window = {"on": "the D-cache on over the injection window",
               "off": "the D-cache off over the injection window",
               "mixed": "the D-cache on at some cycles of the injection window and off at others"
               }.get(mhcr.get("de_window"), "the injection window not reached")
     changes = len(mhcr.get("changes") or [])
     return f"{value}, {window} ({changes} change{'s' if changes != 1 else ''} from reset)"
+
+
+def pending_problem(record: Any) -> Optional[str]:
+    """Why a record's `observed` is incomplete (hfim-sim-rtl 0.8.0,
+    observed_pending): stores pending at the end that the testbench could
+    not apply, for want of data (`unready`) or of a known order to the exit
+    store (`unordered`); None when every pending write was applied."""
+    pending = record.get("observed_pending") if isinstance(record, dict) else None
+    if not isinstance(pending, dict):
+        return None
+    unready, unordered = int(pending.get("unready") or 0), int(pending.get("unordered") or 0)
+    if not unready and not unordered:
+        return None
+    return (f"the observed bytes miss {unready + unordered} store"
+            f"{'s' if unready + unordered != 1 else ''} pending at the end that the testbench "
+            f"could not apply ({unready} unready, {unordered} unordered, observed_pending)")
 
 
 def dcache_unread(trace: Any) -> Optional[str]:
@@ -779,9 +795,14 @@ def dcache_warning(rtl: Any) -> Optional[str]:
                     f"cycle of the injection window, measured by the golden), so the D-cache "
                     f"holds no line the program reads and every cache_l1d fault is masked")
         if window == "mixed":
+            # The golden measures DE, not what a fault at a cycle with DE 0
+            # does: the lines stay valid and the core reads them again once
+            # DE is back.
+            changes = len(mhcr.get("changes") or [])
             return (f"cache_l1d: the program turns the D-cache on and off in the injection "
-                    f"window (MHCR {value}, measured by the golden): a cache_l1d fault at a "
-                    f"cycle with DE 0 is masked")
+                    f"window (MHCR {value}, {changes} change{'s' if changes != 1 else ''} "
+                    f"from reset, measured by the golden), so DE is 0 at some of the cycles "
+                    f"the draw picks")
         return ("cache_l1d: the golden never reached fim_init, so its MHCR over the injection "
                 "window is unknown")
     fills = dcache_unread(rtl.get("cache_trace"))

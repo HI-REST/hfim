@@ -265,15 +265,17 @@ class RTLSimulatorController(SimulatorController):
                 self._chosen = []
         except rtl_plan.PlanRefused as e:
             raise RTLSetupError(str(e)) from None
-        if self._family in rtl_plan.CACHES and self._cache_lines() == "valid" \
-                and not self._cache_trace:
+        # A replay (faultlist_csv) draws nothing: only a draw, or a valid
+        # the campaign states, needs the line trace and layout.
+        draws_valid = self._cache_lines() == "valid" and (
+            not self._view.faultlist_csv or self._view.cache_lines is not None)
+        if self._family in rtl_plan.CACHES and draws_valid and not self._cache_trace:
             raise RTLSetupError(
                 f"fault: {self._family} with cache_lines: valid: the {self._arch} design of "
                 f"{sim.name}@{sim.version} traces no cache line (its manifest has no "
                 f"archs.{self._arch}.cache_trace: true; hfim-sim-rtl 0.7.0 on openC906 does). "
                 f"Use cache_lines: all, or that package.")
-        if self._family == rtl_plan.CACHE_L1D and self._cache_lines() == "valid" \
-                and not self._dcache:
+        if self._family == rtl_plan.CACHE_L1D and draws_valid and not self._dcache:
             # 0.7.0 traces the D-cache's tags but gives no layout of its
             # lines, and reads the result from the RAM.
             raise RTLSetupError(
@@ -559,6 +561,10 @@ class RTLSimulatorController(SimulatorController):
             raise RTLSetupError(f"RTL golden: {self._sim.name}@{self._sim.version} declares "
                                 f"mhcr_trace but its testbench reported no MHCR")
         self._check_dcache(run.record)
+        incomplete = rtl_plan.pending_problem(run.record)
+        if incomplete:
+            raise RTLSetupError(f"RTL golden: {incomplete}, so the golden's result is "
+                                f"incomplete and no row can be compared with it.")
         trace = {
             "total_instructions": run.cycles, "fim_init_icount": run.fim_init_cycle,
             "fim_exit_icount": run.cycles, "fim_exit_seen": True,
@@ -599,11 +605,15 @@ class RTLSimulatorController(SimulatorController):
         sim = f"{self._sim.name}@{self._sim.version}"
         why = rtl_plan.dcache_unread(record.get("cache_trace") if self._cache_trace else None)
         if why:
+            # A program that cleans the D-cache before fim_exit leaves the
+            # RAM right, but the line trace cannot tell it from one that
+            # does not: both are refused.
             raise RTLSetupError(
                 f"RTL golden: {why}, and {sim} reads the result from the RAM, not through the "
-                f"D-cache: a store still in a dirty line is not there, so the result would be "
-                f"wrong. Use hfim-sim-rtl 0.8.0 or newer (it reads the result through the "
-                f"D-cache), or keep the D-cache off (MHCR.DE 0).")
+                f"D-cache: a store still in a dirty line is not there, and the line trace cannot "
+                f"tell whether the program cleans the D-cache before fim_exit, so the result "
+                f"may be wrong. Use hfim-sim-rtl 0.8.0 or newer, which reads the result through "
+                f"the D-cache, or keep the D-cache off (MHCR.DE 0).")
         if why is None and str(self.identity.get("design")) == "c906":
             logger.warning(
                 "RTL: %s traces neither the MHCR nor openC906's D-cache lines: if the program "
@@ -1159,8 +1169,17 @@ class RTLSimulatorController(SimulatorController):
                     else {"error": str(result)})
         path = d / f"injection_{pending['id']:04d}.json"
         self._last_dir = str(d)
+        # hfim-sim-rtl 0.8.0: stores pending at the end that the testbench
+        # could not apply; the row keeps its class, results.txt lists it.
+        incomplete = (rtl_plan.pending_problem(observed)
+                      if not isinstance(result, Exception) else None)
+        if incomplete:
+            logger.warning("RTL: injection %d: %s; its class is kept, results.txt lists it.",
+                           pending["id"], incomplete)
         self._write_json(str(path), {"version": EVIDENCE_VERSION, "requested": requested,
-                                     "observed": observed, "error": run.error_message})
+                                     "observed": observed, "error": run.error_message,
+                                     **({"observed_incomplete": incomplete}
+                                        if incomplete else {})})
 
     @staticmethod
     def _write_json(path: str, data: Any) -> None:

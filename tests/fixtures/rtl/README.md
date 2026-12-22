@@ -24,3 +24,7 @@
   for it (`--max-cycles 100000 --init-addr 0x80000070 --observe 0x80000250:4 --cache-trace
   --sp-min --ram-trace`): `observed` reads `result` from the RAM, 0 where the program stored 155,
   and the D-cache line trace shows the 4 lines it fills (the first at cycle 1129).
+- `golden_evict_c906_0.8.0.json`: hfim-sim-rtl 0.8.0's golden of its `tests/c906/evict_mhcr7f.elf`
+  (`--max-cycles 300000 --init-addr 0x8000003c`, `--observe` the 8 bytes at `0x80001000 + 4096 k`,
+  k 0 to 7, `--mhcr-trace`): its last store is still in the store buffer at the end and applied
+  to `observed` (`observed_pending`: 1 store, 0 unready, 0 unordered).

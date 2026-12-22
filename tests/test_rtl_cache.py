@@ -249,6 +249,8 @@ def test_the_dcache_warning_is_what_the_golden_measured():
                           "every cycle of the injection window, measured by the golden)")
     mixed = rtl_plan.dcache_warning({"mhcr": dict(MHCR_ON, end="0x179", de_window="mixed")})
     assert "turns the D-cache on and off" in mixed and "0x17f at fim_init, 0x179 at the end" in mixed
+    # Only what the golden measured: DE, not what a fault at DE 0 does.
+    assert "masked" not in mixed and "DE is 0 at some of the cycles" in mixed
     # No MHCR trace (hfim-sim-rtl 0.7.0): only what the line trace shows,
     # no claim about the program's start.S.
     for said in (rtl_plan.dcache_warning({"cache_trace": TRACE}), rtl_plan.dcache_warning(None)):
@@ -257,7 +259,29 @@ def test_the_dcache_warning_is_what_the_golden_measured():
     assert "neither the MHCR nor the D-cache's lines" in rtl_plan.dcache_warning(None)
     assert rtl_plan.mhcr_text(MHCR_ON) == ("0x17f at fim_init and at the end, the D-cache on over "
                                            "the injection window (1 change from reset)")
+    assert rtl_plan.mhcr_text(dict(MHCR_ON, end="0x179", de_window="mixed")).startswith(
+        "0x17f at fim_init, 0x179 at the end, the D-cache on at some cycles")
     assert rtl_plan.mhcr_text(None) is None
+
+
+def test_a_result_with_stores_the_testbench_could_not_apply_is_incomplete():
+    """fixtures/rtl/golden_evict_c906_0.8.0.json: hfim-sim-rtl 0.8.0's
+    golden of its tests/c906/evict_mhcr7f.elf, whose last store is still in
+    the store buffer at the end and is applied to `observed`
+    (observed_pending stores 1): complete. No program the package has
+    leaves an unready or unordered entry, so that record is this one with
+    the count changed."""
+    record = json.loads((FIX / "golden_evict_c906_0.8.0.json").read_text())
+    assert record["observed_pending"] == {"stores": 1, "victim": False, "unready": 0,
+                                          "unordered": 0}
+    assert rtl_plan.pending_problem(record) is None
+    assert rtl_plan.pending_problem({k: v for k, v in record.items()
+                                     if k != "observed_pending"}) is None
+    for key, said in (("unready", "1 unready, 0 unordered"), ("unordered", "0 unready, 1 unordered")):
+        why = rtl_plan.pending_problem(dict(record, observed_pending=dict(
+            record["observed_pending"], **{key: 1})))
+        assert why == (f"the observed bytes miss 1 store pending at the end that the testbench "
+                       f"could not apply ({said}, observed_pending)")
 
 
 def test_a_dcache_on_golden_of_a_package_that_reads_the_ram_is_refused():
@@ -494,8 +518,21 @@ def test_a_package_that_reads_the_ram_refuses_a_dcache_on_golden(tmp_path, monke
     _dcache_package()
     with pytest.raises(RTLSetupError, match="gives no layout of the D-cache's lines"):
         _controller(tmp_path, monkeypatch, family="cache_l1d", as_070=True)
-    with pytest.raises(RTLSetupError, match="the program turns openC906's D-cache on"):
+    with pytest.raises(RTLSetupError, match="the program turns openC906's D-cache on.*cannot "
+                                            "tell whether the program cleans the D-cache"):
         _controller(tmp_path, monkeypatch, family="cache_l1i", elf=DCACHE_ELF, as_070=True)
+    # A replay draws nothing: cache_l1d runs its rows, as with hfim 1.24.0,
+    # unless the campaign states cache_lines: valid.
+    _cache_package()
+    install_native(tmp_path, monkeypatch)
+    _as_070(tmp_path)
+    row = ((1, 1300, f"{DDATA.format(0, 3)}[33]", 0),)
+    new_controller(rtl_config(tmp_path, elf=ELF64, rows=row, arch="riscv64",
+                              target_types=["cache_l1d"], target_elements=None)).cleanup()
+    with pytest.raises(RTLSetupError, match="gives no layout of the D-cache's lines"):
+        new_controller(rtl_config(tmp_path, elf=ELF64, rows=row, arch="riscv64",
+                                  target_types=["cache_l1d"], target_elements=None,
+                                  cache_lines="valid"))
     c, _, res = _controller(tmp_path, monkeypatch, family="cache_l1i", as_070=True)
     assert "mhcr" not in res.trace["rtl"]
     c.cleanup()

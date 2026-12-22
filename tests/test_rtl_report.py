@@ -78,6 +78,20 @@ def test_the_section_states_the_measured_mhcr(tmp_path):
     assert "MHCR" not in rtl_report.section(str(tmp_path), _rows(["masked"] * 3))
 
 
+def test_the_section_lists_the_rows_with_an_incomplete_result(tmp_path):
+    _targets(tmp_path)
+    ev = tmp_path / "rtl_evidence"
+    ev.mkdir()
+    for i in (1, 2, 3):
+        flag = {"observed_incomplete": "the observed bytes miss 1 store"} if i != 2 else {}
+        (ev / f"injection_{i:04d}.json").write_text(json.dumps(dict({"version": 1}, **flag)))
+    text = rtl_report.section(str(tmp_path), _rows(["masked", "sdc", "masked"]))
+    assert ("  Warning:         2 rows with an incomplete result (stores pending at the end the "
+            "testbench could not apply, observed_pending): injection 1, 3; each keeps its class")\
+        in text
+    assert rtl_report.incomplete_rows(str(tmp_path / "none")) == []
+
+
 def test_masked_split_by_state_at_end(tmp_path):
     rows = []
     for i, (outcome, equal) in enumerate([("masked", True), ("masked", False), ("masked", None),

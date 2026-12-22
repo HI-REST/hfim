@@ -225,7 +225,8 @@ def _rtl_measurement_digest():
         rtl_plan.parse_targets, rtl_plan.select, rtl_plan.select_registers,
         rtl_plan.select_cache, rtl_plan.prune, rtl_plan.draw, rtl_plan.draw_memory,
         rtl_plan.unread_accesses, rtl_plan.cache_lines, rtl_plan.draw_valid_lines,
-        rtl_plan._spans, rtl_plan.check_problem, rtl_plan.dcache_unread))
+        rtl_plan._spans, rtl_plan.check_problem, rtl_plan.dcache_unread,
+        rtl_plan.pending_problem))
     return "sha256:" + hashlib.sha256(src.encode()).hexdigest()
 
 
