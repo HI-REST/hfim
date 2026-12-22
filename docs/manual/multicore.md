@@ -34,7 +34,9 @@ Harts are numbered within their cluster, from 0. On a single-cluster machine (QE
 
 The drawn hart is part of the faultlist, like the instant and the bit. The same seed draws the same harts in the same order, and `faultlist.json` lists them. Over many injections each hart gets about the same share.
 
-`target_core` chooses whose registers take the fault. It does not choose where the machine stops. In `breakpoint` mode the injection point is an address drawn from the golden run, and the machine stops when any hart reaches it. The fault then goes into the registers of the chosen hart, whatever that hart is executing. The `target_pc` column records where the chosen hart was; `actual_pc` records where the machine stopped.
+`target_core` chooses whose registers take the fault. It does not choose where the machine stops. In `breakpoint` mode the injection point is an address drawn from the golden run (or `inject_at_symbol`), and the machine stops when any hart reaches it. The fault then goes into the registers of the chosen hart, whatever that hart is executing. The `target_pc` column records where the chosen hart was; `actual_pc` records where the machine stopped; `arrival_core` the hart whose arrival the stop was and `harts_at_pc` every hart of `target_cluster` at the point then (QEMU and RTL). With four harts and `target_core: random` the fault's hart is the arriving one in about one row of four.
+
+In `breakpoint` mode the draw is, for each fault: the point, the register, the bit, the hit `hit_instance` (uniform over the golden's hits of the point, counted over every hart of the cluster from `fim_init`), and the hart last. QEMU, the hardware backend and RTL draw it the same way, so one seed names the same faults on each when their goldens count the same hits.
 
 A memory fault does not depend on the hart: memory is shared, and a flipped bit is the same for every hart that reads it. Memory campaigns draw no hart, and their rows record the first hart of the selection. The exception is [memory per core](#memory-per-core).
 
@@ -117,8 +119,8 @@ The golden run reads the array and stores it in `trace.json` as `cpu_harts`. The
 
 | File | Multicore content |
 |---|---|
-| `injections.csv` | `target_core` and `target_cluster`: the hart that took the fault; `target_pc`: where that hart was; `actual_pc`: where the machine stopped |
-| `report.tsv` | `target_core`, `target_cluster` and `target_pc` as the last three columns |
+| `injections.csv` | `target_core` and `target_cluster`: the hart that took the fault; `target_pc`: where that hart was; `actual_pc`: where the machine stopped; in `breakpoint` mode `arrival_core` and `harts_at_pc` (QEMU, RTL) and `inject_symbol` |
+| `report.tsv` | `target_core`, `target_cluster` and `target_pc` as the last three columns; in `breakpoint` mode `arrival_core` and `harts_at_pc` after them |
 | `results.txt` | a per-hart table of outcomes, with the names from `board.yaml` |
 | `faultlist.json` | the hart drawn for each injection |
 
@@ -131,7 +133,14 @@ The golden run reads the array and stores it in `trace.json` as `cpu_harts`. The
 
 The per-hart table counts register faults, and memory faults when `memory_per_core` is set. A single-core campaign's `report.tsv` has the same columns, empty, and its `results.txt` has no per-hart table. Column definitions: [Output files](../reference/output-files.md#injectionscsv).
 
-A faultlist CSV can carry a `target_core` column, so a previous run's `injections.csv` replays on the same harts. A row with the column blank takes the first hart of the campaign's `target_core`.
+A faultlist CSV can carry a `target_core` column, so a previous run's `injections.csv` replays on the same harts. A row with the column blank takes the first hart of the campaign's `target_core`. On RTL a row's `target_core` must be a core of the design and one the campaign's `target_core` allows, or the replay is refused before it runs.
+
+A `breakpoint` row can name its point by symbol: `inject_symbol` (and `inject_offset`, bytes after it) with `instruction_count` blank. The loader resolves it in the campaign's ELF, so one list runs at the same point of two builds that link the program at other addresses (a QEMU and an RTL template). A row whose symbol the ELF lacks, or whose `instruction_count` is another address than its symbol's, is refused. A replayed `breakpoint` row is never redrawn: a `hit_instance` the golden does not reach is refused at load, and a hit the run does not reach is an `infrastructure_failure` (a drawn QEMU campaign still draws another point after a miss).
+
+```text
+injection_id,inject_symbol,instruction_count,target_type,target_name,bit_position,hit_instance,target_core
+1,test_thread,,register,x13,14,0,0
+```
 
 <details>
 <summary>One result directory per hart</summary>
@@ -152,13 +161,13 @@ campaigns:
 
 ## Backends
 
-| | QEMU | gem5 (classic) | gem5-ruby | Hardware |
-|---|---|---|---|---|
-| `num_cores` above 1 | yes | rejected at load | yes | yes, the harts of `target_cluster` |
-| `injection_mode` | `breakpoint` only | | committed-instruction count | `breakpoint` or `timer` |
-| Fault on the drawn hart | yes | | no: faults go to CPU 0; `ruby_*` targets select a line, not a hart | yes |
-| Bit-exact replay of a seed | no | | unverified | no |
-| Fault targets | `register`, `memory` | | `ruby_*`, `register`, `memory`, caches <!-- VERIFY: cache targets on the Ruby binary taken from the old gem5-builds table --> | `register`, `memory` |
+| | QEMU | gem5 (classic) | gem5-ruby | Hardware | RTL |
+|---|---|---|---|---|---|
+| `num_cores` above 1 | yes | rejected at load | yes | yes, the harts of `target_cluster` | the design's cores (rocket4: 4) |
+| `injection_mode` | `breakpoint` only | | committed-instruction count | `breakpoint` or `timer` | `icount` (a clock cycle) or `breakpoint` with `inject_at_symbol` |
+| Fault on the drawn hart | yes | | no: faults go to CPU 0; `ruby_*` targets select a line, not a hart | yes | yes |
+| Bit-exact replay of a seed | no | | unverified | no | yes |
+| Fault targets | `register`, `memory` | | `ruby_*`, `register`, `memory`, caches <!-- VERIFY: cache targets on the Ruby binary taken from the old gem5-builds table --> | `register`, `memory` | `register` (x1 to x31) |
 
 **QEMU.** QEMU runs the harts as parallel host threads (MTTCG). How their instructions interleave depends on the host, so the same seed draws the same faults but the run around them can differ. The campaign warns and runs. A board can declare `emulation.timing: icount` in `board.yaml`: QEMU then derives the guest clock from instructions, which keeps timed firmware handshakes from failing on a loaded host. It does not make an SMP run reproducible: QEMU then runs the harts one at a time and switches between them on a host timer, which also changes how an operating system spreads work across harts.
 
@@ -166,4 +175,4 @@ campaigns:
 
 **Hardware.** The harts of `target_cluster` run on the board's own cores. At the injection point every one of them halts, and the fault goes to the hart `target_core` names; harts outside the cluster keep running. A seed draws the same faults, but the board's timing around them varies from run to run. Backend setup: [Hardware backend](../backends/hardware.md).
 
-**RTL.** Each design has one core, so a campaign with `num_cores` above 1 is refused at load: `num_cores: 2; the RTL design has one core.` Backend setup: [RTL backend](../backends/rtl.md).
+**RTL.** PicoRV32 and openC906 have one core: a campaign with `num_cores` above 1 is refused at setup (`num_cores: 2; the picorv32 design of hfim-sim-rtl@0.9.0 has one core.`). rocket4 (hfim-sim-rtl 0.9.0, board `hfim-rtl-rocket4`) has four cores on one clock and takes `num_cores: 4`, `target_core` by the rules above, register faults on x1 to x31 of a core, at a clock cycle (`icount`) or at an arrival of a core at `inject_at_symbol` (`breakpoint`), drawn as on QEMU. Nothing stops at the arrival: the fault is written right after the clock edge on which the arriving core retires the symbol's first instruction, with every core's instructions in flight, where GDB stops every hart between two instructions; a run is deterministic, so a seed replays bit for bit. Backend setup: [RTL backend](../backends/rtl.md#several-cores-rocket4).

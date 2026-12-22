@@ -895,6 +895,30 @@ class GDBController:
             pass
         return out
 
+    def thread_table(self) -> List[Dict[str, Any]]:
+        """Every GDB thread as -thread-info gives it: {"id", "target_id",
+        "pc" (None while running), "state", "current"}. Read only; a failed
+        query returns an empty list (it only adds a column to a result)."""
+        out: List[Dict[str, Any]] = []
+        try:
+            for msg in self._execute_command("-thread-info", timeout=3):
+                payload = msg.get("payload")
+                if msg.get("type") != "result" or not isinstance(payload, dict):
+                    continue
+                current = str(payload.get("current-thread-id") or "")
+                for t in payload.get("threads", []):
+                    addr = (t.get("frame") or {}).get("addr")
+                    try:
+                        pc: Optional[int] = int(str(addr), 16)
+                    except (TypeError, ValueError):
+                        pc = None
+                    out.append({"id": str(t.get("id")), "target_id": str(t.get("target-id") or ""),
+                                "pc": pc, "state": t.get("state"),
+                                "current": str(t.get("id")) == current})
+        except Exception:
+            return []
+        return out
+
     def exit_code_at(self, address: int) -> Optional[int]:
         """The fim_exit(code) argument of the thread stopped at `address`.
 

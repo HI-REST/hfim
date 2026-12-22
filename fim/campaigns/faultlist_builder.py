@@ -392,7 +392,7 @@ class FaultlistBuilder:
             # name, so the row replays on an ELF that places it elsewhere
             # (the same program on another backend, load_from_csv).
             symbol = self._plan.inject_at_symbol if injection_mode == 'breakpoint' else None
-            offset = self._symbol_offset() if symbol else None
+            offset = (self._symbol_offset() or None) if symbol else None
             fault_spec = FaultSpec(
                 index=i,
                 instruction_count=instruction_count,

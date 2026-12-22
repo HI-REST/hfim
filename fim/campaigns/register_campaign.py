@@ -589,6 +589,10 @@ class RegisterCampaign(BaseCampaign):
                 raise CampaignExecutionError(
                     f"Register fault at {target} not injected (infrastructure failure): {e}")
         try:
+            # Breakpoint mode on several harts: which hart arrived, before
+            # the selection below moves GDB to target_core.
+            if self.fault_plan.num_cores > 1 and self.clock.injection_mode == "breakpoint":
+                self._record_arrival()
             # On a multicore campaign, scope the injection to
             # target_core before reading/writing (no-op single-core).
             self._select_target_hart()

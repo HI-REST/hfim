@@ -66,7 +66,7 @@ One row per injection, sorted by `injection_id`. The header is the union of ever
 |---|---|---|
 | `injection_id` | all | 1-based index; equals the faultlist `index` plus 1 |
 | `timestamp` | all | ISO 8601 time the row was recorded |
-| `instruction_count` | all | `icount` mode: the retired-instruction count at which the fault was applied. `breakpoint` mode: the drawn program counter, in decimal. gem5: committed-instruction count. RTL: the clock cycle (as `cycle`), so a replay and older readers find it here |
+| `instruction_count` | all | `icount` mode: the retired-instruction count at which the fault was applied. `breakpoint` mode: the drawn program counter, in decimal. gem5: committed-instruction count. RTL: the clock cycle (as `cycle`), so a replay and older readers find it here; in `breakpoint` mode (rocket4) the point's address, as on QEMU, and `cycle` the arrival's cycle |
 | `cycle` | RTL | the clock cycle from the release of reset at which the fault was written |
 | `instret` | RTL (openC906) | the instructions the core retired from the first one of `fim_init` to the fault: the same point of the program on a backend that counts instructions (`faultlist_qemu.csv`). Empty on PicoRV32 |
 | `target_type` | all | `register`, `memory`, a gem5 target such as `cache`, `dram`, `phys_reg`, or on RTL `flop`, `cache_l1i`, `cache_l1d` |
@@ -122,9 +122,12 @@ count.
 | Column | Filled by | Meaning |
 |---|---|---|
 | `bit_positions` | all | `;`-separated bits of a multi-bit fault (`multi_bit_count` above 1) |
-| `target_core` | QEMU, gem5 | multicore: the hart whose registers took the fault, numbered within `target_cluster` |
-| `target_cluster` | QEMU, gem5 | multicore: the cluster of that hart |
+| `target_core` | QEMU, gem5, hardware, RTL | multicore: the hart whose registers took the fault, numbered within `target_cluster` |
+| `target_cluster` | QEMU, gem5, hardware, RTL | multicore: the cluster of that hart |
 | `target_pc` | QEMU | multicore register fault: where the targeted hart was when the fault landed; can differ from `actual_pc`, the hart that reached the injection point |
+| `arrival_core` | QEMU, RTL | multicore `breakpoint` register fault: the hart whose arrival at the point was the stop (QEMU: the thread GDB stopped on when it is at the point, else the lowest hart there; RTL: the core of the golden's arrival `hit_instance`). It need not be `target_core` |
+| `harts_at_pc` | QEMU, RTL | multicore `breakpoint` register fault: every hart of `target_cluster` at the point at that stop, `;` between them (RTL: the cores that arrive on that cycle) |
+| `inject_symbol`, `inject_offset` | all | `breakpoint` mode with `inject_at_symbol`, or a `faultlist_csv` row given by symbol: the symbol (and offset) `instruction_count` was resolved from, so the row replays on another ELF with `instruction_count` blank |
 | `error_message` | all | reason for `crash`, `infrastructure_failure` or `unknown` |
 | `cache_level` | gem5 | `l1d`, `l1i` or `l2` |
 | `set` | gem5 | cache set index |
@@ -213,6 +216,7 @@ Written before the first injection. It is a pure function of the seed, the ELF a
 | `hit_instance` | which execution of the address, 0 = first |
 | `bit_positions` | multi-bit faults only |
 | `target_core` | multicore only: the drawn hart |
+| `inject_symbol`, `inject_offset` | `breakpoint` mode with `inject_at_symbol`: the symbol the address is |
 
 With a `sampling:` block the campaign draws the whole cap and, when it stops, rewrites this file with the entries that ran: `faults` holds indices 0 to k - 1 and `num_injections` is k, the stop index. The entries after them are the ones the same seed draws, so they are not stored.
 
@@ -270,7 +274,7 @@ One line per injection, tab-separated, for `grep` and `awk`.
 index	target_type	target_name	instruction_count	bit_position	original_value	faulty_value	outcome	exit_code	execution_time	timed_out	state_match	error_message
 ```
 
-Multicore campaigns append `target_core`, `target_cluster`, `target_pc`. `index` is `injection_id`. `timed_out` is lowercase `true` or `false`.
+Multicore campaigns append `target_core`, `target_cluster`, `target_pc`, and in `breakpoint` mode `arrival_core` and `harts_at_pc` after them. `index` is `injection_id`. `timed_out` is lowercase `true` or `false`.
 
 ## results.txt
 
@@ -429,7 +433,7 @@ One `injection_NNNN.json` per injection, numbered by `injection_id`.
 | Field | Contents |
 |---|---|
 | `version` | `1` |
-| `requested` | the row's `name` (`xN`, an element, an address), the `target` the testbench was asked to write, the `cycle`, the `bit` (or the memory `address`, `size` and `bits`), the `family`, the `model`, the `mask` and `budget_cycles` |
+| `requested` | the row's `name` (`xN`, an element, an address), the `target` the testbench was asked to write, the `cycle`, the `bit` (or the memory `address`, `size` and `bits`), the `family`, the `model`, the `mask` and `budget_cycles`; on a design of several cores the `core`, and in `breakpoint` mode the `arrival` (`hit_instance`, its `cycle`, its `core`, the `cores` arriving on that cycle) |
 | `observed` | the testbench's JSON line for the run, or `{"error": ...}` when it gave none |
 | `error` | the row's error message, if any |
 

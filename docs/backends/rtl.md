@@ -2,7 +2,7 @@
 
 On the RTL backend HFIM runs your program on the CPU design itself: the Verilog of the core, compiled to a cycle-accurate model by [Verilator](https://www.veripool.org/verilator/). A fault is one bit of one state element of the design (a flip-flop, or a word of the register file), or bits of a word of the RAM the testbench gives the core, at one clock cycle. As on every backend, each run applies one fault and HFIM compares the run with a fault-free golden run of the same program, so every fault gets its own verdict.
 
-The simulator package `hfim-sim-rtl` has two designs: [PicoRV32](https://github.com/YosysHQ/picorv32), a small RV32I core, and from 0.4.0 [openC906](https://github.com/T-Head-Semi/openc906), T-Head's RV64GC C906 ([openC906](#openc906)). A campaign's `arch` picks the design: `riscv32` (also when the campaign states no `arch`) is PicoRV32, `riscv64` is openC906; its board must be the one the package names for that arch. The package has two forms with the same testbenches and the same target lists: a Docker image with the verilated core and HFIM's testbench, and a native install that builds Verilator and the testbench on the host, without root. A Server account runs the native form.
+The simulator package `hfim-sim-rtl` has [PicoRV32](https://github.com/YosysHQ/picorv32), a small RV32I core, from 0.4.0 [openC906](https://github.com/T-Head-Semi/openc906), T-Head's RV64GC C906 ([openC906](#openc906)), and from 0.9.0 `rocket4`, four [Rocket](https://github.com/chipsalliance/rocket-chip) cores on one clock ([Several cores](#several-cores-rocket4)). A campaign's `arch` picks the design: `riscv32` (also when the campaign states no `arch`) is PicoRV32, `riscv64` is openC906; its board must be the one the package names for that arch. rocket4 is riscv64 too, so its board picks it (board `hfim-rtl-rocket4`). The package has two forms with the same testbenches and the same target lists: a Docker image with the verilated core and HFIM's testbench, and a native install that builds Verilator and the testbench on the host, without root. A Server account runs the native form.
 
 ## How a fault is injected
 
@@ -151,6 +151,59 @@ With the D-cache on (template 0.5.0, hfim-sim-rtl 0.8.0, native, seed 42 and 7 a
 
 On openC906 most masked faults never return to the golden's state: of 146 masked rows of the 200 that did not stop early, 133 differed at every later checkpoint in the flipped flip-flop alone (a vector-unit or debug-trigger register, a CSR, an FP or integer register the program never writes again). hfim-sim-rtl 0.4.0 also stops a bit flip whose state differs only in integer or floating-point registers the golden never reads again (their index on no read port of the register file until its end; such a register reaches nothing else, [PROTOCOL.md](https://github.com/HI-REST/hfim-sim-rtl/blob/main/PROTOCOL.md#openc906)); any other difference runs to the end. On `mmult`, 1000 flips over every flip-flop (hfim-sim-rtl 0.4.0, seed 42, four workers, native form, local) give the same 1000 rows with and without checkpoints (every column but the timestamp and the wall time), 286 stop early (43 by unread registers); the testbench's time is 3,427 s against 14,988 s (4.4x) and the campaign 1,380 s against 4,597 s (3.3x). On `gpr.yaml` (200 flips in x1..x31) 149 rows stop early (112 by unread registers), the same 200 rows, 1,512 s of testbench time against 2,679 s and 814 s against 1,000 s of campaign: its 23 timeouts run to the cycle budget either way and take 90% of the time.
 
+## Several cores (rocket4)
+
+From hfim 1.26.0 with hfim-sim-rtl 0.9.0, the board `hfim-rtl-rocket4` runs the design `rocket4`: four Rocket cores (Rocket Chip 052ab7b, RV64GC), each with a 32 KiB I-cache and D-cache, the D-caches coherent through a TileLink broadcast hub, no L2, 256 MiB of DRAM at `0x80000000`; testbench `hfim-rtl-rocket4`. The cores share one clock, so a cycle names one instant of the whole machine, and a run is deterministic: the same seed gives the same rows, the same faultlist the same results.
+
+Two designs are riscv64, so the package's manifest picks rocket4 by the board (`machines.hfim-rtl-rocket4`, PROTOCOL.md "Design selection by machine"): a campaign whose `board.yaml` names `hfim-rtl-rocket4` runs it, and its `arch`, when stated, must be `riscv64`. A campaign that runs openC906 today (board `hfim-rtl-c906`, or none, `arch: riscv64`) runs it unchanged. hfim-sim-rtl 0.9.0 requires hfim 1.26.0 or later: an older core refuses the whole package and keeps 0.8.0, whose PicoRV32 and openC906 records are 0.9.0's.
+
+```yaml
+# board.yaml
+board: {name: hfim-rtl-rocket4, architecture: riscv64}
+cpu: {cores: 4}
+```
+
+```yaml
+num_cores: 4                 # must be the design's 4
+target_core: random          # a core (2), a list ([0, 2]) or random
+fault: register
+target_registers: [x1, x2, x8, x9, x10, x11, x12, x13, x14, x15]
+fault_model: single_bit_flip
+injection_mode: breakpoint   # or icount, the default
+inject_at_symbol: test_thread
+hang_icount_factor: 2        # a hang runs to 2x the golden's cycles
+timeout: 900                 # wall seconds a row may take
+```
+
+**Cores.** Core `k` is the core whose hart id is `k` (0 to 3), `target_core` `k`. `num_cores` must be 4: `num_cores: 2; the rocket4 design of hfim-sim-rtl@0.9.0 has 4 cores, so a campaign on it states num_cores: 4 (target_core chooses the core each fault lands on).` A single-core design refuses `num_cores` above 1 with `has one core`. When the ELF has `fim_cpu_hart` (the program's CPU-to-hart map, [Multicore](../manual/multicore.md#memory-per-core)) the golden reads it into `trace.json` `cpu_harts` and warns when CPU `i` is not core `i`.
+
+**What it takes.** `fault: register` on x1 to x31 of a core, `single_bit_flip`. Refused at setup with their reason: `flop`, `memory`, `cache_l1i`, `cache_l1d` (`fault: flop: the rocket4 design of hfim-sim-rtl@0.9.0 takes register faults only (the integer registers x1..x31 of each core); its flip-flops, the memory, the caches and the float registers are not targets in this version.`), `stuck_at_0` and `stuck_at_1`, and at load `f0` to `f31` and `pc`. Rocket's register file is a memory of 31 words (`rf_31x64`) whose ports take the index inverted: `xN` is `Memory[31 - N]`, which the package proves; the row names `xN` and the evidence the target and its core.
+
+**How a run ends.** Zephyr's `fim_exit` writes no device (it is a `wfi` loop), so the retirement of `fim_exit` by any core ends the run (`--exit-addr`), with `fim_exit`'s argument as the exit code. A trap is normal under Zephyr (an `ecall`, a timer interrupt): a run is a `crash` when a core retires the program's fatal handler (`z_fatal_error`, `--crash-addr`, when the ELF has it), or traps before its `mtvec` holds a handler. A run that reaches the cycle budget is a `timeout`, whatever the cores are doing (one spinning in `wfi` is not an end). The definitions are the testbench's, not QEMU's: there a crash is Zephyr's `ZEPHYR FATAL ERROR` on the console or a stop other than `fim_exit`, and a timeout is a wall-clock limit.
+
+**The result.** The observables are what a load would read at the end: a byte from the core whose D-cache holds its line Dirty, else from the DRAM, with each core's committed stores still on their way laid on top; no cache flush is needed before `fim_exit`. Every golden proves the reading (`dcache_check`: every valid line against the DRAM or the stores of all cores, every stored byte against the last store to it) and is refused when the check fails; `trace.json` `rtl.dcache_check` keeps it. A row whose observed line was on its way to the DRAM at the end (`observed_pending.releases`) keeps its class and says so in `results.txt`, as openC906's pending stores do.
+
+### When the fault lands on several cores
+
+Two ways to choose the instant, both a clock cycle of the whole machine:
+
+| `injection_mode` | Instant | Core |
+|---|---|---|
+| `icount` (default) | a cycle uniform from the first retirement of `fim_init` by any core to the cycle before the end | drawn after the register, the bit and the cycle, uniform over `target_core`'s cores |
+| `breakpoint` with `inject_at_symbol` | an arrival of a core at the symbol in the golden, uniform over the arrivals in the window | drawn last, uniform over `target_core`'s cores, independent of the arriving core |
+
+In `icount` mode the RTL backend draws its own faults as for one core (a bit uniform over the registers' bits, a cycle uniform over the window) and the core last, so a single-core campaign keeps its stream bit for bit; `faultlist.csv` has a `target_core` column.
+
+In `breakpoint` mode the golden records every retirement of the symbol's first instruction (`inject_at_symbol` plus `inject_at_offset`) by any core: `trace.json` `rtl.arrivals` holds those from `fim_init` to the end, `[cycle, core]` in cycle order and core order within a cycle, and `window_hits` their count at the symbol. The faults are drawn as QEMU and the hardware backend draw a breakpoint campaign (`FaultlistBuilder`): the point (no draw), the register, the bit, the hit `hit_instance` K uniform over the arrivals, the core last. So a seed gives the same rows on QEMU and on rocket4 when both goldens count the same arrivals (`zephyr_pi`: 16, one per thread). Row K's fault is written at the cycle of the K-th arrival; `instruction_count` holds the symbol's address, as on QEMU, and `cycle` the cycle. The fault's core and the arriving core are drawn apart and differ in most rows (with four cores and `target_core: random`, three rows in four): `arrival_core` is the core whose arrival it is, `harts_at_pc` every core that arrived on that cycle.
+
+**How the register is written, against a GDB stop.** On QEMU and on the board GDB stops every hart at the breakpoint: each hart is between two instructions, the arriving one has executed nothing of the symbol (its pc is the symbol), and the flip is written into a register no instruction is reading; the next instruction to read it sees the flip. On rocket4 nothing stops. The testbench XORs the bit into the register file of the fault's core right after the clock edge on which the arriving core retires the symbol's first instruction, and the machine runs on with the instructions in flight on every core: Rocket's five-stage pipeline holds up to four younger instructions of each core already fetched. So the symbol's first instruction has already executed (in `test_thread`, the `addi sp, sp, -N` that opens its frame has written `sp`); an instruction that read the register before the edge, through the register file or the bypass, computes with the old value; one that writes the register at a later edge overwrites the flip; and the other cores are mid-instruction wherever they are. A row compared with QEMU's same row differs by this, besides the cores' own timing.
+
+A replayed `faultlist_csv` names the point by its address (`instruction_count`) or by `inject_symbol` (and `inject_offset`) with `instruction_count` blank, resolved in the campaign's ELF: one list then runs on two ELFs that link the program at other addresses (the QEMU and RTL templates of `zephyr_pi`, `0x800002b4` and `0x812002b4`). Every row is checked before the first runs: its point is the campaign's, its `hit_instance` below the golden's arrivals (`hit_instance 16 is not an arrival of the golden at 0x812002b4 (test_thread): it has 16 in the injection window (0 to 15); a row is never redrawn`), its `target_core` a core of the design and one the campaign's `target_core` allows. A row is never redrawn. A golden of another point, or of an `icount` campaign, has no arrivals there; the point is in the golden's key, so a breakpoint campaign measures its own. PicoRV32 and openC906 refuse `breakpoint`.
+
+**Results.** `injections.csv` has `target_core` and `target_cluster` on every row, and in `breakpoint` mode `hit_instance`, `arrival_core`, `harts_at_pc` and `inject_symbol`; `report.tsv` appends `arrival_core` and `harts_at_pc` after the hart columns. `results.txt` has a per-core table (PER-HART BREAKDOWN), named by `board.yaml`'s `cpu.harts`. `target_pc` (where the fault's core was) stays blank: the testbench does not report it. Each row's evidence names its core and, in `breakpoint` mode, the arrival (`requested.arrival`: hit, cycle, core, the cores on that cycle).
+
+**Cost.** A run of `zephyr_pi` is about 6.1 million cycles at about 48,000 cycles a second (hfim-sim-rtl 0.9.0's measure before the release, native, one process; 47,900 each with ten at once): about two minutes a row, so 200 rows on ten workers take about 0.7 h. Rows start from the golden's checkpoints and a bit flip whose whole state is the golden's again stops early (the package compares a cheap state first and the whole state, byte for byte, at most three times a row). State `hang_icount_factor` (a hang runs to that multiple of the golden's cycles; the default 10 is about 20 minutes a hang) and a `timeout` above the longest row.
+
 ## Caches
 
 From hfim 1.24.0 with hfim-sim-rtl 0.7.0 (its manifest's `archs.riscv64.cache_trace: true`), `fault: cache_l1i` and `fault: cache_l1d` flip a bit of a word of openC906's L1 instruction or data cache: the memories the package tags with that family (the I-cache's 16 RAMs of 2048 x 8 bits, the D-cache's 256 of 1024 x 1 bit, 262,144 bits each). The row names the word, `<memory>[<index>]`, and its bit; the testbench writes it after the rising edge of the cycle and reads it back, as a flip-flop. `cache_lines` is gem5's key:
@@ -199,14 +252,17 @@ A transient stuck-at and a permanent bit flip are refused, and so is `multi_bit_
 
 The instant is a clock cycle counted from the release of reset. HFIM's instruction-count fields carry it: in a fault list `instruction_count` is the cycle, and in `injections.csv` both `instruction_count` (kept, so a replay, `faultlist_csv` of an `injections.csv` and older readers find it where they did) and `cycle` hold it. On openC906 the testbench also counts the instructions the core retires, and `instret` is where the fault is in the program: the instructions retired from the first one of `fim_init` to the fault. PicoRV32 leaves it empty. hfim-sim-rtl 0.4.x counts one instruction short when one retires on the fault's own edge (87 of the 200 rows of `gpr.yaml`); 0.5.0 counts it (200 of 200 against the retire trace). The golden's `total_instructions` is the cycle of its exit write and `fim_init_icount` the cycle of the first fetch of `fim_init`. On PicoRV32 an instruction takes about four cycles, so a fault at a cycle can land in the middle of an instruction: a register flipped while an instruction already holds its old value in an operand register is overwritten when that instruction writes back.
 
-`injection_mode` is `icount` or unstated. `breakpoint`, `stepi` and `timer` are refused.
+`injection_mode` is `icount` or unstated. `breakpoint` with `inject_at_symbol` is the arrival of a core at that symbol, on rocket4 ([Several cores](#several-cores-rocket4)); PicoRV32 and openC906 record no arrivals and refuse it (`injection_mode: breakpoint: the picorv32 design of hfim-sim-rtl@0.9.0 records no arrivals at a symbol ... Use injection_mode: icount`). `stepi` and `timer` are refused.
 
 ## Parameters
 
 | Key | Values | Default |
 |---|---|---|
 | `simulator` | `hfim-sim-rtl@0.7.0`, or the short `rtl@0.7.0` | required |
-| `arch` | `riscv32` (PicoRV32), `riscv64` (openC906, hfim-sim-rtl 0.4.0) | `riscv32` |
+| `arch` | `riscv32` (PicoRV32), `riscv64` (openC906, hfim-sim-rtl 0.4.0; rocket4, chosen by its board, 0.9.0) | `riscv32` |
+| `num_cores` | the design's cores: 1, or 4 on rocket4 | `1` |
+| `target_core` | rocket4: a core (`2`), a list (`[0, 2]`) or `random` ([Multicore](../manual/multicore.md)) | `random` |
+| `injection_mode` | `icount` (a clock cycle), `breakpoint` with `inject_at_symbol` and `inject_at_offset` (rocket4: an arrival at the symbol) | `icount` |
 | `simulator_backend` | `rtl` | `qemu` |
 | `fault` (or `target_types`) | `flop`, `register`, `memory`, and on openC906 `cache_l1i`, `cache_l1d` | required |
 | `target_elements` | `flop`: `all`, register files, state elements, path globs, and openC906's memories by name or glob | required |
@@ -287,7 +343,8 @@ A Server runs an RTL campaign as it runs a QEMU one: one Injection Job per row, 
 
 ## Limitations
 
-- **Two designs, one per arch.** PicoRV32 with its default parameters (RV32I, no compressed ISA, no multiply or divide, no interrupts), and openC906 in its default configuration, its flip-flops and, from hfim-sim-rtl 0.7.0, its memories. Flip-flops of features the parameters or the board's ties turn off stay targets, pruned from the draw by default.
+- **Three designs.** PicoRV32 with its default parameters (RV32I, no compressed ISA, no multiply or divide, no interrupts), and openC906 in its default configuration, its flip-flops and, from hfim-sim-rtl 0.7.0, its memories. Flip-flops of features the parameters or the board's ties turn off stay targets, pruned from the draw by default. rocket4 (hfim-sim-rtl 0.9.0): the integer registers of its four cores only, bit flips only.
+- **rocket4 is not a PolarFire.** Rocket is a relative of the U54, not the U54; there is no L2 and no E51 monitor core, and mtime counts one tick every 100 cycles. A difference from QEMU or the board is a result of the design as it is.
 - **Pruning is coarse in time.** A target the golden reads only before the window, or a word last read long before the fault, is still drawn; its faults count as masked.
 - **State elements, memories and the RAM.** No transient faults on combinational nets. Of openC906's memories only the L1 data arrays have families of their own (`cache_l1i`, `cache_l1d`); the tags, BHT and JTLB are reached with `flop` and a glob, and `cache_lines: valid` needs the line layout the package gives (the I-cache from hfim-sim-rtl 0.7.0, the D-cache from 0.8.0).
 - **One bit per fault** of a state element; a memory fault takes several (`multi_bit_count`).

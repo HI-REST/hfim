@@ -3464,6 +3464,36 @@ class BaseCampaign(ABC):
             return None
         return self.elf_path
 
+    # A GDB thread's target-id on QEMU's multiprocess gdbstub: "Thread P.T"
+    # (P the cluster's process, cluster + 1; T the CPU, in hart order).
+    _GDB_THREAD = re.compile(r"Thread (\d+)\.(\d+)")
+
+    def _record_arrival(self) -> None:
+        """Breakpoint mode on several harts, at the stop and before
+        target_core is selected: which hart of target_cluster arrived at the
+        point (the thread GDB stopped on, when it is there; else the lowest
+        hart there) and every hart of the cluster at it (harts_at_pc), from
+        GDB's threads. It need not be target_core. Best effort: nothing is
+        recorded when GDB cannot say."""
+        self._last_arrival = None
+        pc = getattr(self, '_last_actual_pc', None)
+        table = getattr(self.gdb, 'thread_table', None)
+        if pc is None or not callable(table):
+            return
+        process = self.campaign_spec.target_cluster + 1
+        members = []
+        for t in table() or []:
+            m = self._GDB_THREAD.match(str(t.get("target_id") or ""))
+            if m and int(m.group(1)) == process:
+                members.append((int(m.group(2)), t))
+        members.sort(key=lambda m: m[0])
+        at = [i for i, (_, t) in enumerate(members) if t.get("pc") == pc]
+        if not at:
+            return
+        current = next((i for i, (_, t) in enumerate(members) if t.get("current")), None)
+        self._last_arrival = (current if current in at else at[0],
+                              ";".join(str(i) for i in at))
+
     def _stamp_target_core(self, result: "InjectionResult") -> "InjectionResult":
         """
         Record the injected hart (and cluster, for a heterogeneous SoC)
@@ -3483,6 +3513,10 @@ class BaseCampaign(ABC):
         self._last_actual_pc = None
         result.target_pc = getattr(self, '_last_target_pc', None)
         self._last_target_pc = None
+        arrival = getattr(self, '_last_arrival', None)
+        self._last_arrival = None
+        if arrival is not None:
+            result.arrival_core, result.harts_at_pc = arrival
         return result
 
 
