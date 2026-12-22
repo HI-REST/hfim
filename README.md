@@ -10,15 +10,15 @@
   <a href="https://pypi.org/project/hfim-cli/"><img src="https://img.shields.io/pypi/pyversions/hfim-cli?color=1d2340" alt="Python versions"></a>
   <a href="https://github.com/HI-REST/hfim/blob/main/LICENSE"><img src="https://img.shields.io/badge/licence-MIT-127c8c" alt="MIT licence"></a>
   <a href="https://hi-rest.github.io/hfim/"><img src="https://img.shields.io/badge/docs-manual-1d2340" alt="Manual"></a>
-  <a href="https://hi-rest.github.io/hfim/backends/index.html"><img src="https://img.shields.io/badge/backends-QEMU%20%C2%B7%20gem5%20%C2%B7%20OVP%20%C2%B7%20boards-e0a21b" alt="Backends: QEMU, gem5, OVP, boards"></a>
+  <a href="https://hi-rest.github.io/hfim/backends/index.html"><img src="https://img.shields.io/badge/backends-QEMU%20%C2%B7%20gem5%20%C2%B7%20OVP%20%C2%B7%20RTL%20%C2%B7%20boards-e0a21b" alt="Backends: QEMU, gem5, OVP, RTL, boards"></a>
 </p>
 
-HFIM (Fault-Injection Manager) is an automated framework for early reliability assessment of embedded microprocessors, both single-core and multicore. It runs a program, flips bits in registers, memory, caches or deeper hardware structures at chosen instants, and classifies what each fault did to the result. Campaigns run on QEMU, gem5 and OVP, or on a real board, and are reproducible from a seed.
+HFIM (Fault-Injection Manager) is an automated framework for early reliability assessment of embedded microprocessors, both single-core and multicore. It runs a program, flips bits in registers, memory, caches or deeper hardware structures at chosen instants, and classifies what each fault did to the result. Campaigns run on QEMU, gem5 and OVP, on the RTL of a CPU design compiled by Verilator (PicoRV32, openC906), or on a real board, and are reproducible from a seed.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/HI-REST/hfim/main/docs/assets/hfim-architecture-dark.svg">
-    <img src="https://raw.githubusercontent.com/HI-REST/hfim/main/docs/assets/hfim-architecture-light.svg" alt="A campaign file goes to the HFIM controller, which records a golden run, draws a seeded fault list and injects each fault into QEMU, gem5, OVP or a hardware board. Each run is classified as masked, sdc, detected, crash or timeout." width="100%">
+    <img src="https://raw.githubusercontent.com/HI-REST/hfim/main/docs/assets/hfim-architecture-light.svg" alt="A campaign file goes to the HFIM controller, which records a golden run, draws a seeded fault list and injects each fault into QEMU, gem5, OVP, an RTL design under Verilator or a hardware board. Each run is classified as masked, sdc, detected, crash or timeout." width="100%">
   </picture>
 </p>
 
@@ -55,17 +55,25 @@ hfim report                              # HTML report of the latest campaign
 
 ## What it can do
 
-| | QEMU | gem5 | OVP | Board |
-|---|:---:|:---:|:---:|:---:|
-| Registers, integer and float | ✓ | ✓ | ✓ | ✓ |
-| Memory: variable, section, address range, stack | ✓ | ✓ | ✓ | ✓ |
-| Caches: L1D, L1I, L2 data and tags, ECC check bits | | ✓ | | |
-| DRAM error models, DRAM ECC, NVM tag store | | ✓ | | |
-| Pipeline: ROB, LSQ, rename map, physical registers, branch predictor, TLB | | ✓ | | |
-| Coherence state, Ruby MSHR, TBE, directory and message buffers | | ✓ | | |
-| Time per injection | 1 to 3 s | 10 to 60 s | about 3 s | about 13 s |
+| | QEMU | gem5 | OVP | RTL | Board |
+|---|:---:|:---:|:---:|:---:|:---:|
+| Registers, integer and float | ✓ | ✓ | ✓ | integer | ✓ |
+| Memory: variable, section, address range, stack | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Caches: L1D, L1I, L2 data and tags, ECC check bits | | ✓ | | L1D and L1I data (openC906) | |
+| DRAM error models, DRAM ECC, NVM tag store | | ✓ | | | |
+| Pipeline: ROB, LSQ, rename map, physical registers, branch predictor, TLB | | ✓ | | | |
+| Coherence state, Ruby MSHR, TBE, directory and message buffers | | ✓ | | | |
+| Flip-flops of the CPU design and openC906's memories, at a clock cycle | | | | ✓ | |
+| Time per injection | about 0.7 s | about 3.5 to 60 s | | about 0.016 s (PicoRV32); about 1.3 s (openC906, four workers) | |
 
-Fault models: single-bit flip, multi-bit, stuck-at-0 and stuck-at-1, permanent faults on gem5, and exact replay of a fault list from CSV. Every injection ends as `masked`, `sdc`, `detected`, `crash` or `timeout`. See [fault targets](https://hi-rest.github.io/hfim/manual/fault-targets/index.html), [fault models](https://hi-rest.github.io/hfim/manual/fault-models/index.html) and [fault classification](https://hi-rest.github.io/hfim/manual/fault-classification.html).
+How each time per injection was measured:
+
+- QEMU: `mmult` on QEMU virt rv64, native, local, one worker, 200 register injections, mean of the rows that end on their own. A hang runs to the campaign's `timeout` (30 s there).
+- gem5: the simulator's time per injection (`execution_time`), median of each campaign, on the Allwinner D1 full system, hfim-sim-gem5 23.0, docker, local, one worker: about 3.5 s for `mmult` with TMR (2000 injections), 20 to 60 s for a small CNN (100 injections).
+- RTL: `sum` on PicoRV32, hfim-sim-rtl 0.6.0, native, Server, one job per injection, 200 injections, mean `execution_time`: 0.016 s. `mmult` on openC906, hfim-sim-rtl 0.7.0, native, local, four workers, 200 injections: 1.3 s, the rows' time divided by 200; one row alone takes 2.3 s on average, leaving out the four hangs (52 to 58 s each).
+- OVP and boards: no measurement on record with its benchmark.
+
+Fault models: single-bit flip, multi-bit, stuck-at-0 and stuck-at-1, permanent faults on gem5, OVP and RTL, and exact replay of a fault list from CSV. Every injection ends as `masked`, `sdc`, `detected`, `crash` or `timeout`. See [fault targets](https://hi-rest.github.io/hfim/manual/fault-targets/index.html), [fault models](https://hi-rest.github.io/hfim/manual/fault-models/index.html) and [fault classification](https://hi-rest.github.io/hfim/manual/fault-classification.html).
 
 ## Examples
 

@@ -1,6 +1,6 @@
 # Hardware backend
 
-Injects into a real board through its debug port. HFIM starts the board's GDB server, a probe, and drives it with GDB: reset, load, halt at the injection point, write the fault, resume, read the result. About 13 s per injection on the PolarFire SoC Discovery Kit. One board runs one injection at a time.
+Injects into a real board through its debug port. HFIM starts the board's GDB server, a probe, and drives it with GDB: reset, load, halt at the injection point, write the fault, resume, read the result. One board runs one injection at a time.
 
 ```mermaid
 flowchart LR

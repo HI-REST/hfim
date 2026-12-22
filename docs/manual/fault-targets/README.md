@@ -20,7 +20,7 @@ Each page covers one target, or a group of values that share one mechanism. The 
 | [Flip-flops](flops.md) | one bit of a state element of the CPU design (a flip-flop or a register-file word) | `flop` | RTL |
 | [Control and status registers](csr.md) | one bit of a named CSR (control and status register), from a replayed fault list | `csr` | OVP |
 | [Memory](memory.md) | bits of a byte or word of program memory: a variable, a section, an address range or the stack | `memory` | QEMU, gem5, OVP, hardware, RTL |
-| [Cache data](cache-data.md) | one byte of a valid line in the L1 data, L1 instruction or L2 cache | `cache_l1d`, `cache_l1i`, `cache_l2` | gem5; RTL (L1I and L1D, openC906) |
+| [Cache data](cache-data.md) | one byte of a valid line in the L1 data, L1 instruction or L2 cache; on RTL one bit of a word of the L1 data array | `cache_l1d`, `cache_l1i`, `cache_l2` | gem5; RTL (L1I and L1D, openC906) |
 | [Cache tags](cache-tags.md) | the tag of a valid L1D line, so the line answers for the wrong address, or a shadow copy of that tag that logs false hits and misses | `cache_tag`, `cache_tag_parity` | gem5 |
 | [Cache ECC check bits](cache-ecc.md) | the check bits that guard one byte of a cache line, so the error-correcting code (ECC) decoder miscorrects or flags the next read | `ecc_parity_l1d`, `ecc_parity_l1i`, `ecc_parity_l2` | gem5 |
 | [DRAM](dram.md) | one byte, or a row, of main memory below the caches, under a DRAM error model | `dram` | gem5 |
@@ -49,7 +49,7 @@ fault: memory does not use these keys: target_registers. One campaign = one faul
 | register | `register` | `target_registers` |
 | flop | `flop` | `target_elements` |
 | memory | `memory` | `memory_start`, `memory_end`, `section`, `prune_unread_memory` |
-| cache | `cache_*`, `ecc_parity_*` | `cache_set`, `cache_way`, `cache_level_sweep`, `cache_ecc_enabled`, `cache_ecc_scope` |
+| cache | `cache_*`, `ecc_parity_*` | `cache_lines`, `cache_set`, `cache_way`, `cache_level_sweep`, `cache_ecc_enabled`, `cache_ecc_scope` |
 
 Every other target accepts none of these keys. To turn a register campaign into a memory campaign, add the memory window and delete `target_registers`. A sweep over several targets is a [batch](../running-campaigns.md#batches) with one entry per target.
 
@@ -59,11 +59,12 @@ The campaign seed draws the bit positions for most targets. A few gem5 targets c
 
 | Target | Bit positions | Picked by |
 |---|---|---|
-| `register` | 0 to 63 on a 64-bit hart; 0 to 31 with `xlen: 32` on QEMU and hardware; float registers always 0 to 63 | campaign seed |
+| `register` | 0 to 63 on a 64-bit hart; 0 to 31 with `xlen: 32` on QEMU and hardware; float registers always 0 to 63; on RTL the width of the element that holds the register | campaign seed |
 | `flop` | 0 to the element's width - 1 (RTL) | campaign seed |
 | `csr` | 0 to 63 | the fault list row |
 | `memory` | 0 to `8 * memory_access_size - 1` on every backend; a wider `bit_width` is refused at load | campaign seed |
 | `cache_l1d`, `cache_l1i`, `cache_l2` | 0 to 7 of one byte; the campaign seed also picks the byte, gem5 picks the line | campaign seed |
+| `cache_l1d`, `cache_l1i` on RTL | one bit of a word of the data array: of a line valid at the drawn cycle (`cache_lines: valid`), or of the whole array (`all`) | campaign seed |
 | `cache_tag`, `cache_tag_parity` | tag bits 0 to 7; gem5 picks the line | campaign seed |
 | `ecc_parity_*` | 0 to 7 of the check-bit mask of one byte; the campaign seed also picks the byte, gem5 picks the line | campaign seed |
 | `dram` | set by `dram_error_model`, inside one byte, or one bit in each of several bytes of a row | gem5, seeded per injection from the campaign seed |

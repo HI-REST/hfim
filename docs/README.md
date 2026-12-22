@@ -1,6 +1,6 @@
 # HFIM
 
-HFIM (Fault-Injection Manager) is an automated framework for early reliability assessment of embedded microprocessors, both single-core and multicore. It supports three simulators, QEMU, gem5 and OVP (Open Virtual Platforms), real hardware boards, and a range of architectures. HFIM is designed for ease of use and includes scripts to:
+HFIM (Fault-Injection Manager) is an automated framework for early reliability assessment of embedded microprocessors, both single-core and multicore. It supports four simulators, QEMU, gem5, OVP (Open Virtual Platforms) and the RTL of a CPU design compiled by Verilator (PicoRV32 and openC906), real hardware boards, and a range of architectures. HFIM is designed for ease of use and includes scripts to:
 
 - start a campaign directory from a board's template and install the simulator and SDK (software development kit) it pins (`hfim init`)
 - diagnose incomplete installations (`hfim doctor`)
@@ -20,8 +20,9 @@ HFIM can inject faults into the following targets:
 - Memory sections, selected by section name (`.stack`, `.bss`, `.data`, `.text`, etc.)
 - Memory regions, selected by address range
 - Global and static variables exposed in the symbol table
-- Cache memories (gem5 only)
+- Cache memories (gem5; on RTL the L1 instruction and data caches of openC906)
 - Internal functional blocks exposed by the gem5 model
+- Flip-flops and memories of a CPU design, at a clock cycle (RTL only)
 
 Details and configuration: [Fault targets](manual/fault-targets/README.md).
 
@@ -29,7 +30,7 @@ Details and configuration: [Fault targets](manual/fault-targets/README.md).
 HFIM implements the following fault models:
 - **Single-bit:** flips one bit of the target data
 - **Multi-bit:** flips two or more bits of the target data (`multi_bit_count`)
-- **Stuck-at:** forces a bit to 0 or 1. On gem5 and OVP the fault can be permanent (`fault_persistence: permanent`): it holds for the rest of the run; on QEMU it is applied once, at the injection instant
+- **Stuck-at:** forces a bit to 0 or 1. On gem5 and OVP the fault can be permanent (`fault_persistence: permanent`): it holds for the rest of the run; on RTL it is always permanent, from the start of the injection window; on QEMU it is applied once, at the injection instant
 - **Inverted cell (OVP only):** a permanent bit flip in which every value the program writes to the target is stored with the faulty bits inverted (`ovp_permanent_model: inverted_cell`)
 - **Combined:** combinations of the above (e.g., multi-bit + stuck-at-1)
 
@@ -55,7 +56,7 @@ Full method: [Fault classification](manual/fault-classification.md).
 
 **Campaign acceleration by parallel workers**
 
-`num_workers: N` (or `--workers N`) runs N injections at once on one machine, with QEMU and with gem5. The fault list is drawn from the seed before any injection starts, so the results do not depend on the number of workers. OVP runs its injections one after another and refuses a `num_workers` above 1. `hfim run --on <server>` sends a QEMU campaign to a shared server's worker fleet. Full description: [Running campaigns](manual/running-campaigns.md#parallel-workers).
+`num_workers: N` (or `--workers N`) runs N injections at once on one machine, with QEMU, gem5 and RTL (N testbenches at a time). The fault list is drawn from the seed before any injection starts, so the results do not depend on the number of workers. OVP runs its injections one after another and refuses a `num_workers` above 1. `hfim run --on <server>` sends a QEMU or RTL campaign to a shared server's worker fleet, one job per injection. Full description: [Running campaigns](manual/running-campaigns.md#parallel-workers).
 
 ## Requirements
 
@@ -122,7 +123,7 @@ hfim init
 
 `hfim init` lists the templates, one per board and simulator. Move with the Up and Down arrow keys and press Enter; Esc cancels. It then asks for the folder, with the template's name as the default. It copies the template into that folder and installs what the template's `hfim.yaml` pins:
 
-- the simulator package, as a Docker image built from its release tag (several minutes, once), registered in `~/.hfim/simulators/`
+- the simulator package, as a Docker image built from its release tag (minutes, once: about 2.5 for the hfim-sim-qemu 9.2.4 image and about 13 for hfim-sim-gem5 23.6.0, on a 64-core machine, measured once each), registered in `~/.hfim/simulators/`
 - the SDK, the build script and the `fim_init()` / `fim_exit()` calls a benchmark links against, as the highest release inside the pinned range in `~/.hfim/sdk/<version>/`
 - for a physical board, the probe package, the GDB server in front of the board
 
@@ -239,20 +240,27 @@ Each campaign writes `results/<campaign_id>/`. The main file is `injections.csv`
 
 ## Support per simulator
 
-| Capability | [QEMU](backends/qemu.md) | [gem5](backends/gem5.md) | [OVP](backends/ovp.md) | [Hardware](backends/hardware.md) |
-|---|:---:|:---:|:---:|:---:|
-| Integer and float registers | yes | yes | yes | integer registers tested on PolarFire; floating-point registers unverified |
-| Memory: section, address range, variable | yes | yes | yes | yes |
-| Control and status registers (CSRs), from a fault list | | | yes | |
-| Caches (L1D, L1I, L2), tags, ECC (error-correcting code) bits | | yes | | |
-| DRAM (dynamic RAM) and NVM (non-volatile memory), through DRAMsim3 and NVMain | | yes | | |
-| Microarchitecture (TLB, ROB, rename, branch predictor) | | yes | | |
-| Coherence (Ruby directory, MSHR) | | yes | | |
-| Bit-flip, multi-bit, stuck-at | yes | yes | yes | yes |
-| Multicore, fault on one hart | yes | yes | up to 4 harts | yes |
-| Parallel workers on one machine | yes | yes | | |
-| Server worker fleet | yes | | | |
-| Time per injection | 1 to 3 s | 10 to 60 s | about 3 s | about 13 s on the Discovery Kit, one board at a time |
+| Capability | [QEMU](backends/qemu.md) | [gem5](backends/gem5.md) | [OVP](backends/ovp.md) | [RTL](backends/rtl.md) | [Hardware](backends/hardware.md) |
+|---|:---:|:---:|:---:|:---:|:---:|
+| Integer and float registers | yes | yes | yes | integer registers x1 to x31; float registers of openC906 as flip-flops | integer registers tested on PolarFire; floating-point registers unverified |
+| Memory: section, address range, variable | yes | yes | yes | yes | yes |
+| Control and status registers (CSRs), from a fault list | | | yes | as flip-flops | |
+| Caches (L1D, L1I, L2), tags, ECC (error-correcting code) bits | | yes | | L1D and L1I data on openC906; tags as memories | |
+| DRAM (dynamic RAM) and NVM (non-volatile memory), through DRAMsim3 and NVMain | | yes | | | |
+| Microarchitecture (TLB, ROB, rename, branch predictor) | | yes | | every flip-flop and memory of the design | |
+| Coherence (Ruby directory, MSHR) | | yes | | | |
+| Bit-flip, multi-bit, stuck-at | yes | yes | yes | bit flip, permanent stuck-at; multi-bit in memory only | yes |
+| Multicore, fault on one hart | yes | yes | up to 4 harts | one core | yes |
+| Parallel workers on one machine | yes | yes | | yes | |
+| Server worker fleet | yes | | | yes | |
+| Time per injection | about 0.7 s | about 3.5 to 60 s | | about 0.016 s (PicoRV32); about 1.3 s (openC906, four workers) | one board at a time |
+
+How each time per injection was measured:
+
+- QEMU: `mmult` on QEMU virt rv64, native, local, one worker, 200 register injections, mean of the rows that end on their own. A hang runs to the campaign's `timeout` (30 s there).
+- gem5: the simulator's time per injection (`execution_time`), median of each campaign, on the Allwinner D1 full system, hfim-sim-gem5 23.0, docker, local, one worker: about 3.5 s for `mmult` with TMR (2000 injections), 20 to 60 s for a small CNN (100 injections).
+- RTL: `sum` on PicoRV32, hfim-sim-rtl 0.6.0, native, Server, one job per injection, 200 injections, mean `execution_time`: 0.016 s. `mmult` on openC906, hfim-sim-rtl 0.7.0, native, local, four workers, 200 injections: 1.3 s, the rows' time divided by 200; one row alone takes 2.3 s on average, leaving out the four hangs (52 to 58 s each).
+- OVP and boards: no measurement on record with its benchmark.
 
 The microarchitecture abbreviations are the translation lookaside buffer (TLB), the reorder buffer (ROB) and the miss status holding register (MSHR). A hart is one hardware thread of a RISC-V processor.
 
@@ -267,6 +275,7 @@ OVP runs its 64-bit RISC-V model (variant RV64GC) with HFIM's own driver. You pr
 | Choose how the bits change: bit flip, multi-bit, stuck-at | [Fault models](manual/fault-models/README.md) |
 | Test your own program | [Writing a benchmark](manual/writing-a-benchmark.md) |
 | Inject into caches, DRAM or the pipeline | [gem5 backend](backends/gem5.md) |
+| Inject into the flip-flops of a CPU design | [RTL backend](backends/rtl.md) |
 | Run long campaigns on a shared server | [Running campaigns](manual/running-campaigns.md#on-a-server) |
 | Look up a command, key or file | [Reference](reference/README.md) |
 
@@ -291,6 +300,9 @@ HFIM's original software and this manual use the [MIT License](https://github.co
 | [hfim-template-nezha-c906-gem5](https://github.com/HI-REST/hfim-template-nezha-c906-gem5) | the same board on gem5: caches, coherence, non-volatile memory |
 | [hfim-template-polarfire-zephyr-qemu](https://github.com/HI-REST/hfim-template-polarfire-zephyr-qemu) | PolarFire SoC running Zephyr SMP on four U54 cores, on QEMU |
 | [hfim-template-polarfire-zephyr-hardware](https://github.com/HI-REST/hfim-template-polarfire-zephyr-hardware) | the same software on a PolarFire SoC Discovery Kit board |
+| [hfim-sim-rtl](https://github.com/HI-REST/hfim-sim-rtl) | PicoRV32 and openC906 compiled by Verilator, with HFIM's testbenches, as a Docker image or a native install |
+| [hfim-template-picorv32-baremetal-rtl](https://github.com/HI-REST/hfim-template-picorv32-baremetal-rtl) | bare-metal benchmarks on the PicoRV32 design, on RTL |
+| [hfim-template-c906-baremetal-rtl](https://github.com/HI-REST/hfim-template-c906-baremetal-rtl) | the nezha-c906-qemu program on the openC906 design, on RTL |
 | [hfim-sim-ovp](https://github.com/HI-REST/hfim-sim-ovp) | HFIM's driver for the OVP RISC-V model, built against your own OVP/Imperas SDK |
 | [hfim-probe-openocd](https://github.com/HI-REST/hfim-probe-openocd) | OpenOCD, packaged as the debug probe for real boards |
 | [hfim-probe-openocd-esp32](https://github.com/HI-REST/hfim-probe-openocd-esp32) | Espressif's OpenOCD for ESP32 boards |

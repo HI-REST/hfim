@@ -194,7 +194,7 @@ hfim build benchmarks/zephyr_pi     # into build/zephyr_pi/
 
 For each benchmark the build writes into `build/<benchmark>/`: Zephyr forced to 4 CPUs, the patched HSS linked at L2LIM `0x08000000`, the HSS boot image of the Zephyr ELF, and the GPT SD image.
 
-`tools/build_all.sh` runs inside a Docker image it builds the first time from `tools/Dockerfile.build`: Zephyr `d1978d9a35e` without west modules, Zephyr SDK 0.16.8 riscv64 toolchain, xPack `riscv-none-elf-gcc` 12.1.0-2. The first build takes several minutes. The image is `linux/amd64` on every host; on an arm64 host Docker emulates it, which is slower and gives the same compilers.
+`tools/build_all.sh` runs inside a Docker image it builds the first time from `tools/Dockerfile.build`: Zephyr `d1978d9a35e` without west modules, Zephyr SDK 0.16.8 riscv64 toolchain, xPack `riscv-none-elf-gcc` 12.1.0-2. The first build also builds that image. The image is `linux/amd64` on every host; on an arm64 host Docker emulates it, which is slower and gives the same compilers.
 
 <details>
 <summary>Build with a local toolchain instead of Docker</summary>
