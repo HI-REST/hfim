@@ -148,12 +148,12 @@ def test_check_replay_refuses_unknown_targets_before_any_run(tmp_path, monkeypat
 
 
 def test_config_refusals_name_every_problem():
-    cfg = {"simulator_backend": "rtl", "target_types": ["cache_l1d"], "fault_model": "stuck_at_0",
+    cfg = {"simulator_backend": "rtl", "target_types": ["tlb"], "fault_model": "stuck_at_0",
            "num_cores": 2, "injection_mode": "breakpoint"}
     with pytest.raises(rtl_plan.PlanRefused) as e:
         rtl_plan.check_config(cfg)
     text = str(e.value)
-    for needle in ("simulator:", "fault: cache_l1d is not on the RTL backend",
+    for needle in ("simulator:", "fault: tlb is not on the RTL backend",
                    "fault_persistence: permanent", "num_cores",
                    "injection_mode", "observable_outputs"):
         assert needle in text
