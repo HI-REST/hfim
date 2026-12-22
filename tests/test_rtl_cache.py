@@ -26,6 +26,8 @@ from tests.rtl_support import (FIX, golden_dir_from, install_native, manifest, n
 from tests.rtl_support import testbenches_stopped  # noqa: F401  (fixture)
 
 ELF64 = FIX / "sum_riscv64.elf"
+# The same sum with the D-cache on (MHCR 0x7F): result stays in a dirty line.
+DCACHE_ELF = FIX / "sum_dcache_riscv64.elf"
 DATA = ("x_cpu_top.x_aq_top_0.x_aq_core.x_aq_ifu_top.x_aq_ifu_icache.x_aq_ifu_icache_data_array."
         "x_aq_spsram_2048x32_{}.x_aq_f_spsram_2048x32.ram{}.mem")
 BASE = {"simulator": "hfim-sim-rtl@0.7.0", "simulator_backend": "rtl",
@@ -140,7 +142,7 @@ def test_a_valid_draw_of_the_dcache_says_why_no_line_is_valid():
     with pytest.raises(rtl_plan.PlanRefused) as e:
         rtl_plan.draw_valid_lines(SeededPRNG(seed=1), 2, lines, (0, 999), note=note)
     assert "no line of the l1d cache is valid" in str(e.value)
-    assert "the program keeps the D-cache off (MHCR 0x171" in str(e.value)
+    assert "the program keeps the D-cache off (MHCR 0x179" in str(e.value)
     assert "start.S" not in str(e.value) and "cache_lines: all" in str(e.value)
     with pytest.raises(rtl_plan.PlanRefused, match="the golden has no line trace"):
         rtl_plan.cache_lines(None, "cache_l1i", [], 9)
@@ -187,9 +189,9 @@ DTRACE = {"l1d": {"sets": 64, "ways": 8, "line_bytes": 64, "tag_low_bit": 12, "i
                   "dirty_events": [[120, 9, 1], [160, 33, 1], [200, 9, 0]],
                   "check": {"valid": 2, "clean": 1, "dirty": 1, "equal": 2,
                             "stored": {"bytes": 8, "equal": 8}}}}
-MHCR_ON = {"reset": "0x108", "changes": [[1043, "0x17f"]], "fim_init": "0x17f", "end": "0x17f",
+MHCR_ON = {"reset": "0x108", "changes": [[1084, "0x17f"]], "fim_init": "0x17f", "end": "0x17f",
            "de_window": "on"}
-MHCR_OFF = {"reset": "0x108", "changes": [[1043, "0x171"]], "fim_init": "0x171", "end": "0x171",
+MHCR_OFF = {"reset": "0x108", "changes": [[1084, "0x179"]], "fim_init": "0x179", "end": "0x179",
             "de_window": "off"}
 
 
@@ -243,10 +245,10 @@ def test_the_dcache_warning_is_what_the_golden_measured():
     # The D-cache on over the whole window: no warning.
     assert rtl_plan.dcache_warning({"mhcr": MHCR_ON}) is None
     off = rtl_plan.dcache_warning({"mhcr": MHCR_OFF})
-    assert off.startswith("cache_l1d: the program keeps the D-cache off (MHCR 0x171, DE 0 at "
+    assert off.startswith("cache_l1d: the program keeps the D-cache off (MHCR 0x179, DE 0 at "
                           "every cycle of the injection window, measured by the golden)")
-    mixed = rtl_plan.dcache_warning({"mhcr": dict(MHCR_ON, end="0x171", de_window="mixed")})
-    assert "turns the D-cache on and off" in mixed and "0x17f at fim_init, 0x171 at the end" in mixed
+    mixed = rtl_plan.dcache_warning({"mhcr": dict(MHCR_ON, end="0x179", de_window="mixed")})
+    assert "turns the D-cache on and off" in mixed and "0x17f at fim_init, 0x179 at the end" in mixed
     # No MHCR trace (hfim-sim-rtl 0.7.0): only what the line trace shows,
     # no claim about the program's start.S.
     for said in (rtl_plan.dcache_warning({"cache_trace": TRACE}), rtl_plan.dcache_warning(None)):
@@ -328,13 +330,32 @@ def _cache_package():
         pytest.skip("needs a package that traces openC906's caches (hfim-sim-rtl 0.7.0)")
 
 
-def _controller(tmp_path, monkeypatch, family="cache_l1i", **over):
+def _dcache_package():
+    arch = (manifest().get("archs") or {}).get("riscv64") or {}
+    if arch.get("dcache") is not True or arch.get("mhcr_trace") is not True:
+        pytest.skip("needs a package that reads through openC906's D-cache and traces MHCR "
+                    "(hfim-sim-rtl 0.8.0)")
+
+
+def _as_070(tmp_path):
+    """The registered manifest without 0.8.0's D-cache keys: a core reads
+    it as hfim-sim-rtl 0.7.0's (the result from the RAM, no MHCR trace)."""
+    path = next((tmp_path / "hfim_home" / "simulators").glob("*/*/manifest.yaml"))
+    data = yaml.safe_load(path.read_text())
+    for key in ("dcache", "mhcr_trace"):
+        data["archs"]["riscv64"].pop(key, None)
+    path.write_text(yaml.safe_dump(data))
+
+
+def _controller(tmp_path, monkeypatch, family="cache_l1i", elf=ELF64, as_070=False, **over):
     _cache_package()
     install_native(tmp_path, monkeypatch)
-    cfg = rtl_config(tmp_path, elf=ELF64, rows=None, arch="riscv64", target_types=[family],
+    if as_070:
+        _as_070(tmp_path)
+    cfg = rtl_config(tmp_path, elf=elf, rows=None, arch="riscv64", target_types=[family],
                      target_elements=None, **over)
     c = new_controller(cfg)
-    golden, res = golden_dir_from(c, tmp_path, elf=ELF64)
+    golden, res = golden_dir_from(c, tmp_path, elf=elf)
     c.set_golden_trace(res.trace["rtl"])
     c.set_instruction_budget(10 * res.total_instructions)
     return c, golden, res
@@ -355,11 +376,11 @@ def test_the_golden_traces_the_lines_it_fills(tmp_path, monkeypatch):
     c, _, res = _controller(tmp_path, monkeypatch)
     trace = res.trace["rtl"]["cache_trace"]
     # Three I-cache lines filled (the loop's at 1135), each holding the
-    # RAM's bytes at the end (the layout's check); the D-cache is off.
+    # bytes of its fill (the layout's check); the D-cache is off: no line.
     assert trace["l1i"]["events"] == [[1097, 0, 1, "0x80000"], [1135, 2, 1, "0x80000"],
                                       [1675, 4, 1, "0x80000"]]
     assert trace["l1i"]["check"] == {"valid": 3, "equal": 3}
-    assert trace["l1d"]["events"] == [] and trace["l1d"]["layout"] is None
+    assert trace["l1d"]["events"] == []
     targets = {t.name for t in c._chosen}
     assert len(targets) == 16 and set(trace["l1i"]["layout"]["memories"]) == targets
     c.cleanup()
@@ -397,16 +418,86 @@ def test_the_valid_draw_lands_on_lines_the_testbench_finds_valid(tmp_path, monke
     c.cleanup()
 
 
-def test_the_dcache_is_off_in_the_template(tmp_path, monkeypatch):
+def test_the_dcache_is_off_in_the_template(tmp_path, monkeypatch, caplog):
+    """The template's start.S writes MHCR 0x71 (the D-cache off): the
+    golden measures it, and the warning and the refusal of the valid draw
+    say the value it measured."""
+    _dcache_package()
     c, golden, res = _controller(tmp_path, monkeypatch, family="cache_l1d", cache_lines="valid")
-    with pytest.raises(RTLSetupError, match="no line of the l1d cache is valid"):
+    assert res.trace["rtl"]["mhcr"] == {"reset": "0x108", "changes": [[1084, "0x179"]],
+                                        "fim_init": "0x179", "end": "0x179", "de_window": "off"}
+    assert "the program keeps the D-cache off (MHCR 0x179, DE 0" in caplog.text
+    with pytest.raises(RTLSetupError, match=r"no line of the l1d cache is valid.*keeps the "
+                                            r"D-cache off \(MHCR 0x179"):
         c.draw_faultlist(SeededPRNG(seed=1), 2, (res.fim_init_icount, res.total_instructions))
     c.cleanup()
     c, golden, res = _controller(tmp_path, monkeypatch, family="cache_l1d", cache_lines="all")
     drawn = c.draw_faultlist(SeededPRNG(seed=1), 2, (res.fim_init_icount, res.total_instructions))
+    with open(tmp_path / "out" / "rtl_targets.json") as fh:
+        record = json.load(fh)
+    assert record["mhcr"]["de_window"] == "off" and "MHCR 0x179" in record["warning"]
     for f in drawn:
         got, _ = _run(c, golden, f.target_name, f.bit_position, f.instruction_count, "cache_l1d")
         assert got == Outcome.MASKED
+    c.cleanup()
+
+
+def test_the_result_is_read_through_the_dcache(tmp_path, monkeypatch, caplog):
+    """sum with the D-cache on (MHCR 0x7F): `result` (155) is still in a
+    dirty line at the end, where hfim-sim-rtl 0.7.0 read 0 from the RAM
+    (fixtures/rtl/golden_sum_dcache_c906_0.7.0.json). The golden reads it
+    through the D-cache, measures the MHCR and checks the D-cache's layout:
+    no warning."""
+    _dcache_package()
+    c, golden, res = _controller(tmp_path, monkeypatch, family="cache_l1d", elf=DCACHE_ELF)
+    rtl = res.trace["rtl"]
+    assert res.observable_state["variables"]["result"]["value"] == 155
+    assert rtl["mhcr"]["de_window"] == "on" and rtl["mhcr"]["fim_init"] == "0x17f"
+    l1d = rtl["cache_trace"]["l1d"]
+    assert l1d["check"]["valid"] == l1d["check"]["equal"] > 0 and l1d["check"]["dirty"] > 0
+    assert l1d["check"]["stored"]["bytes"] == l1d["check"]["stored"]["equal"]
+    assert l1d["layout"]["word_bits"] == 1 and len(l1d["layout"]["ways"]) == 8
+    assert set(l1d["layout"]["memories"]) == {t.name for t in c._chosen}
+    assert rtl_plan.dcache_warning(rtl) is None and "cache_l1d:" not in caplog.text
+    c.cleanup()
+
+
+def test_the_valid_dcache_draw_lands_on_lines_the_testbench_finds_valid(tmp_path, monkeypatch):
+    """Each drawn row's line, byte, bit and dirty bit as the draw says
+    (rtl_targets.json) are the testbench's own view when it writes the
+    fault (cache_line)."""
+    _dcache_package()
+    c, golden, res = _controller(tmp_path, monkeypatch, family="cache_l1d", elf=DCACHE_ELF)
+    drawn = c.draw_faultlist(SeededPRNG(seed=42), 8, (res.fim_init_icount, res.total_instructions))
+    with open(tmp_path / "out" / "rtl_targets.json") as fh:
+        record = json.load(fh)
+    assert "warning" not in record and record["lines"]["check"]["equal"] > 0
+    dirty = set()
+    for f, row in zip(drawn, record["rows"]):
+        _, run = _run(c, golden, f.target_name, f.bit_position, f.instruction_count, "cache_l1d")
+        with open(f"{c.last_output_dir()}/injection_0001.json") as fh:
+            line = json.load(fh)["observed"]["fault"]["cache_line"]
+        assert line["cache"] == "l1d" and line["valid"] is True
+        assert {k: line[k] for k in ("set", "way", "line", "byte", "bit", "dirty")} == \
+            {k: row[k] for k in ("set", "way", "line", "byte", "bit", "dirty")}
+        assert line["tag"] == row["tag"]
+        dirty.add(row["dirty"])
+    assert dirty == {True, False}
+    c.cleanup()
+
+
+def test_a_package_that_reads_the_ram_refuses_a_dcache_on_golden(tmp_path, monkeypatch):
+    """The manifest without 0.8.0's keys, as 0.7.0's: cache_l1d valid has no
+    layout and is refused at setup, and the golden of a program that turns
+    the D-cache on is refused (its line trace shows the fills); with the
+    D-cache off it runs as with hfim 1.24.0."""
+    _dcache_package()
+    with pytest.raises(RTLSetupError, match="gives no layout of the D-cache's lines"):
+        _controller(tmp_path, monkeypatch, family="cache_l1d", as_070=True)
+    with pytest.raises(RTLSetupError, match="the program turns openC906's D-cache on"):
+        _controller(tmp_path, monkeypatch, family="cache_l1i", elf=DCACHE_ELF, as_070=True)
+    c, _, res = _controller(tmp_path, monkeypatch, family="cache_l1i", as_070=True)
+    assert "mhcr" not in res.trace["rtl"]
     c.cleanup()
 
 
