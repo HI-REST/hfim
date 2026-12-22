@@ -119,9 +119,10 @@ class InjectionResult:
         injection_id: Unique identifier for this injection.
         timestamp: ISO-format timestamp of injection.
         instruction_count: Instruction count at injection point.
-        target_type: Type of target ("register", "memory"; "flop" on RTL).
+        target_type: Type of target ("register", "memory"; "flop",
+            "cache_l1i", "cache_l1d" on RTL).
         target_name: Name of target (e.g., "x10", "0x80001000", an RTL
-            state element's path).
+            state element's path, or a word of a design memory, `path[index]`).
         original_value: Original value before injection.
         faulty_value: Value after fault injection.
         bit_position: Bit position that was flipped.
@@ -448,9 +449,10 @@ class FaultSpec:
     Attributes:
         index: 0-based index in the faultlist (injection_id = index + 1).
         instruction_count: Instruction count or address for injection point.
-        target_type: Type of target ("register", "memory"; "flop" on RTL).
+        target_type: Type of target ("register", "memory"; "flop",
+            "cache_l1i", "cache_l1d" on RTL).
         target_name: Name of target (e.g., "x10", "0x80001000", an RTL
-            state element's path).
+            state element's path, or a word of a design memory, `path[index]`).
         bit_position: Bit position to flip (for bit-flip fault models).
         hit_instance: For breakpoint mode, the 0-based hit of the injection
             PC to fire on (GDB ignore-count = this value). 0 = first hit
@@ -614,10 +616,12 @@ class FaultSpec:
             )
 
         target_type = str(row['target_type']).strip()
-        if target_type not in ('register', 'memory', 'cache', 'csr', 'flop'):
+        if target_type not in ('register', 'memory', 'cache', 'csr', 'flop',
+                               'cache_l1i', 'cache_l1d'):
             raise ValueError(
                 f"faultlist row target_type must be 'register', 'memory', "
-                f"'cache', 'csr' (OVP only) or 'flop' (RTL only), got {target_type!r}"
+                f"'cache', 'csr' (OVP only), 'flop', 'cache_l1i' or 'cache_l1d' "
+                f"(RTL only), got {target_type!r}"
             )
         target_name = str(row.get('target_name') or '').strip()
         if target_type == 'memory' and target_name:

@@ -88,11 +88,25 @@ def section(out_dir: str, rows: Iterable[Any], confidence: float = 0.95) -> str:
     if pop:
         pruned = pop["chosen_bits"] - pop["bits"]
         lines.append(f"  Bits chosen:     {pop['chosen_bits']}")
-        lines.append(f"  Bits drawn from: {pop['bits']}"
-                     + (f" ({pruned} pruned, masked by construction)" if pruned else ""))
+        valid_lines = targets.get("lines") if targets.get("cache_lines") == "valid" else None
+        if isinstance(valid_lines, dict):
+            lines.append(f"  Bits drawn from: the {valid_lines.get('line_bits')} bits of a line "
+                         f"valid at the fault's cycle ({valid_lines.get('valid_lines_in_golden')} "
+                         f"lines valid at some cycle of the golden)")
+        else:
+            lines.append(f"  Bits drawn from: {pop['bits']}"
+                         + (f" ({pruned} pruned, masked by construction)" if pruned else ""))
         if targets.get("window"):
             lo, hi = targets["window"]
             lines.append(f"  Cycles:          {lo} to {hi}, uniform")
+        if targets.get("cache_lines") == "valid":
+            # As gem5's cache_lines: valid: the rates are over the faults
+            # that hit a line holding data at their cycle, not the array.
+            lines.append("  Population:      cache_lines: valid, faults in the lines valid at "
+                         "their cycle in the golden (a conditioned population, not the whole "
+                         "array)")
+        if targets.get("warning"):
+            lines.append(f"  Warning:         {targets['warning']}")
     elif replay:
         lines.append("  Population:      a replayed faultlist; the rows are a sample only if "
                      "the list was drawn at random")

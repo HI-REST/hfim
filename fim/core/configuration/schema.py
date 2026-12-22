@@ -368,7 +368,7 @@ SETTINGS: Tuple[Setting, ...] = (
     _s("cache_level_sweep", IP, "fault_plan", family="cache", backends=GEM5),
     _s("cache_set", IP, "gem5_launch fault_plan", family="cache", backends=GEM5),
     _s("cache_way", IP, "gem5_launch fault_plan", family="cache", backends=GEM5),
-    _s("cache_lines", IP, "fault_plan", family="cache", backends=GEM5,
+    _s("cache_lines", IP, "fault_plan rtl_view", family="cache", backends=GEM5 | RTL,
        choices=frozenset({"valid", "all"}),
        doc="valid (the default) picks the line among those holding data at "
            "the injection; all draws set, way and byte over the whole array"),

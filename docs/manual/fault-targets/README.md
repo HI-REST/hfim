@@ -20,7 +20,7 @@ Each page covers one target, or a group of values that share one mechanism. The 
 | [Flip-flops](flops.md) | one bit of a state element of the CPU design (a flip-flop or a register-file word) | `flop` | RTL |
 | [Control and status registers](csr.md) | one bit of a named CSR (control and status register), from a replayed fault list | `csr` | OVP |
 | [Memory](memory.md) | bits of a byte or word of program memory: a variable, a section, an address range or the stack | `memory` | QEMU, gem5, OVP, hardware, RTL |
-| [Cache data](cache-data.md) | one byte of a valid line in the L1 data, L1 instruction or L2 cache | `cache_l1d`, `cache_l1i`, `cache_l2` | gem5 |
+| [Cache data](cache-data.md) | one byte of a valid line in the L1 data, L1 instruction or L2 cache | `cache_l1d`, `cache_l1i`, `cache_l2` | gem5; RTL (L1I and L1D, openC906) |
 | [Cache tags](cache-tags.md) | the tag of a valid L1D line, so the line answers for the wrong address, or a shadow copy of that tag that logs false hits and misses | `cache_tag`, `cache_tag_parity` | gem5 |
 | [Cache ECC check bits](cache-ecc.md) | the check bits that guard one byte of a cache line, so the error-correcting code (ECC) decoder miscorrects or flags the next read | `ecc_parity_l1d`, `ecc_parity_l1i`, `ecc_parity_l2` | gem5 |
 | [DRAM](dram.md) | one byte, or a row, of main memory below the caches, under a DRAM error model | `dram` | gem5 |
@@ -34,7 +34,7 @@ Each page covers one target, or a group of values that share one mechanism. The 
 | [Coherence state](coherence.md) | one of the three coherence state bits of a line in a classic cache | `coherence` | gem5, classic caches |
 | [Ruby controllers](ruby-controllers.md) | the data of one line as a Ruby cache controller, the directory or a message buffer holds it | `ruby_tbe`, `ruby_mshr`, `ruby_directory`, `ruby_message_buffer` | gem5 on Ruby |
 
-`flop` exists only on the [RTL backend](../../backends/rtl.md), which refuses every target but `register`, `flop` and `memory` at load, naming why and the family that reaches the same state (a CSR or the load-store unit of the design is `flop` there). Every other target except registers, memory and CSRs exists only in gem5: set `simulator_backend: gem5`, or `gem5-ruby` for `nvm_tags` and the `ruby_*` targets. On QEMU, a cache data target stops at setup with `Set simulator_backend: gem5 to use cache injection.` Backend setup and every gem5 parameter: [gem5 backend](../../backends/gem5.md).
+`flop` exists only on the [RTL backend](../../backends/rtl.md), which refuses every target but `register`, `flop`, `memory`, `cache_l1i` and `cache_l1d` at load, naming why and the family that reaches the same state (a CSR or the load-store unit of the design is `flop` there). Every other target except registers, memory, CSRs and the L1 caches exists only in gem5: set `simulator_backend: gem5`, or `gem5-ruby` for `nvm_tags` and the `ruby_*` targets. On QEMU, a cache data target stops at setup with `Set simulator_backend: gem5 to use cache injection.` Backend setup and every gem5 parameter: [gem5 backend](../../backends/gem5.md).
 
 ## One campaign, one target family
 

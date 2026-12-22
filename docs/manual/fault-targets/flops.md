@@ -29,12 +29,14 @@ output_dir: results
 
 | Entry | Elements |
 |---|---|
-| `all` | every state element of the design |
-| a name | that element: `reg_pc`, `cpuregs[10]`, an instance path |
+| `all` | every flip-flop and register-file word of the design (not its memories) |
+| a name | that element: `reg_pc`, `cpuregs[10]`, an instance path, or a memory of the design |
 | a register file | every word of it: `cpuregs` |
 | a path glob | every element whose name matches: `*` any run of characters (dots too), `?` one; brackets are literal, so `cpuregs[*]` is every word and `*x_aq_lsu_top*` openC906's load-store unit |
 
 An entry that names no element stops the campaign at setup with a sample of the names the design has.
+
+From hfim-sim-rtl 0.7.0 openC906's memories are targets too, one per memory (`"kind": "memory"` with its `depth` and `family` in `targets.json`): the caches' tag arrays, the BHT, the JTLB and a few register arrays, which have no fault family of their own, are reached with a name or a glob (`"*icache_tag_array*"`), and a fault there is a bit of one word, drawn over every bit of every word; the row names the word, `<memory>[<index>]`. `all` stays the flip-flops, so an `all` campaign draws the faults it drew before. The L1 data arrays are [`fault: cache_l1i` and `cache_l1d`](cache-data.md#on-rtl).
 
 ## What you see in the results
 
@@ -52,7 +54,7 @@ A flop campaign takes no `target_registers`, `bit_width` or `multi_bit_count`: t
 
 ## Limits
 
-- One bit per fault, of an element of `targets.json`. The cache, BHT and JTLB arrays of openC906 are not targets.
+- One bit per fault, of an element of `targets.json`. Before hfim-sim-rtl 0.7.0 the cache, BHT and JTLB arrays of openC906 were not targets.
 - A flip-flop is not an architectural register: a campaign on `all` measures the design, not the program's registers. For x1 to x31 by their ISA names, as on QEMU, use [`fault: register`](registers.md).
 
 See also: [RTL backend](../../backends/rtl.md) · [Registers](registers.md) · [Memory](memory.md)

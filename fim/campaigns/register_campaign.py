@@ -374,6 +374,11 @@ class RegisterCampaign(BaseCampaign):
             if "flop" in self.campaign_spec.target_types:
                 from fim.core.rtl_view import rtl_view
                 return list(rtl_view(self.config).target_elements)
+            # A cache campaign names its family; the controller picks the
+            # memories the package tags with it.
+            caches = [t for t in self.campaign_spec.target_types if t.startswith("cache_")]
+            if caches:
+                return caches
             regs = self.fault_plan.target_registers
             return [regs] if isinstance(regs, str) else list(regs or [])
 

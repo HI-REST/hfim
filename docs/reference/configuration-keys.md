@@ -32,6 +32,7 @@ Backends column: **all** = QEMU, gem5 and hardware; **QEMU**, **gem5** = that ba
 |---|---|---|---|---|---|
 | `fault` | `register`, `memory` | required | all | target family | [Fault targets](../manual/fault-targets/README.md) |
 | `fault` | `flop` | | RTL | a state element of the RTL design (flip-flop or register-file word); refused on every other backend | [Flip-flops](../manual/fault-targets/flops.md) |
+| `fault` | `cache_l1i`, `cache_l1d` | | RTL | a bit of a word of the L1 cache's data array, a memory of the design (openC906) | [Cache data, on RTL](../manual/fault-targets/cache-data.md#on-rtl) |
 | `fault` | `cache_l1d`, `cache_l1i`, `cache_l2`, `cache_tag`, `cache_tag_parity`, `ecc_parity_l1d`, `ecc_parity_l1i`, `ecc_parity_l2`, `dram`, `nvm_tags`, `branch_pred`, `tlb`, `phys_reg`, `rename_map`, `rob`, `lsq`, `coherence`, `ruby_directory`, `ruby_mshr`, `ruby_tbe`, `ruby_message_buffer` | | gem5 | target family | [gem5 backend](../backends/gem5.md#fault-targets) |
 | `target_types` | list with one `fault` value | required | all | list form of `fault`; `fault` wins if both are set | [Required keys](../manual/campaign-configuration.md#required-keys) |
 | `fault_target` | a `fault` value | | all | internal name of `fault`; setting both to different values is rejected | |
@@ -71,7 +72,7 @@ Backends column: **all** = QEMU, gem5 and hardware; **QEMU**, **gem5** = that ba
 |---|---|---|---|---|---|
 | `cache_set` | integer >= 0 | random | gem5 | restrict a cache fault to one set | [gem5 backend](../backends/gem5.md#parameters) |
 | `cache_way` | integer >= 0 | random | gem5 | restrict a cache fault to one way | [gem5 backend](../backends/gem5.md#parameters) |
-| `cache_lines` | `valid`, `all` | `valid` | gem5 | pick the line among those holding data at the injection, or draw set and way over the whole array | [Cache data](../manual/fault-targets/cache-data.md) |
+| `cache_lines` | `valid`, `all` | `valid` | gem5, rtl | pick the line among those holding data at the injection, or draw set and way over the whole array | [Cache data](../manual/fault-targets/cache-data.md) |
 | `cache_level_sweep` | list of `l1d`, `l1i`, `l2` | none | gem5 | inject across these cache levels | [gem5 backend](../backends/gem5.md#parameters) |
 | `cache_ecc_enabled` | boolean | `false` | gem5 | model ECC on the caches; single-core only | [gem5 backend](../backends/gem5.md#parameters) |
 | `cache_ecc_scope` | `data`, `tag`, `both` | `data` | gem5 | what the cache ECC covers; only data is modeled, so `tag` and `both` act as `data` | [gem5 backend](../backends/gem5.md#parameters) |

@@ -132,7 +132,13 @@ OVP_MEASUREMENT_VERSION = 6
 #    testbench's RAM. With a package that writes memory faults
 #    (hfim-sim-rtl 0.6.0) the Golden records the lowest sp from fim_init
 #    (stack_sp_min, .stack-live) and the RAM words it reads (rtl.ram_trace).
-RTL_MEASUREMENT_VERSION = 4
+# 5: the cache families cache_l1i and cache_l1d (openC906): with
+#    hfim-sim-rtl 0.7.0 the Golden records each cache line's fills and
+#    invalidations (rtl.cache_trace) and targets.json lists the design's
+#    memories (kind memory), which the flop draw leaves out. A version 4
+#    Golden has no line trace, so cache_lines: valid could not draw from it.
+#    The rows of the flop, register and memory families are unchanged.
+RTL_MEASUREMENT_VERSION = 5
 
 ABSENT = "absent"
 KEY_LENGTH = 16
