@@ -96,7 +96,7 @@ In the native form a benchmark builds with the compiler its package declares (`s
 | `hfim-sim-gem5` | no | DRAMsim3 and the two gem5 binaries (classic caches and Ruby MESI; the docker image of 23.6.0 builds in about 13 minutes with 48 jobs on 64 cores, the native build is not timed), with the packages of [Add gem5](#add-gem5) | one Campaign Job: the whole campaign runs on one worker |
 | `hfim-sim-rtl` | no | Verilator 5.030 from source and the testbenches of PicoRV32 and, from 0.4.0, openC906 (Verilator and PicoRV32 about one minute: hfim-sim-rtl 0.2.0, native, local; openC906 about 105 s more: 0.7.0, 8 jobs, local), with git, g++, make, autoconf, flex, bison, perl, patch and python3; 0.2.0 is the first release with a native form; a Server Job runs one testbench whatever num_workers says | its injections spread over the worker fleet, one Injection Job per row |
 
-`hfim server install` and `hfim server update` add one version of each package, the newest release (on a managed installation, the one its release pins). A version that an older template still pins, such as `hfim-sim-rtl@0.6.0` for hfim-template-picorv32-baremetal-rtl 0.5.0, is not installed by it: build that version by hand from a checkout of its tag ([Upgrade a simulator package by hand](#upgrade-a-simulator-package-by-hand)). `hfim doctor --on <server>` tells a Member which pinned version the Server lacks.
+`hfim server install` and `hfim server update` add one version of each package, the newest release (on a managed installation, the one its release pins). A version that an older template still pins, such as `hfim-sim-rtl@0.6.0` for hfim-template-picorv32-baremetal-rtl 0.5.1, is not installed by it: install that version by name ([Upgrade a simulator package by hand](#upgrade-a-simulator-package-by-hand)). `hfim doctor --on <server>` tells a Member which pinned version the Server lacks.
 
 ### Add hfim-sim-qemu-xuantie
 
@@ -133,24 +133,31 @@ Use 9.0.1 or later on a Server. 9.0.0 built its plugin against another QEMU's he
 
 ### Upgrade a simulator package by hand
 
-An install or update builds one version of each package: on a managed installation the one its release pins, otherwise the newest release tag. Build another version by hand:
+An install or update builds one version of each package: on a managed installation the one its release pins, otherwise the newest release tag. Add another version by hand:
 
 | Server | What happens | What to do |
 |---|---|---|
-| native form, an older version that a template pins | an update adds only one version | check out that version's tag in the workspace and build it, below |
+| native form, an older version that a template pins | an update adds only one version | install it by name, below |
 | native form, no access to GitHub | the install prints `<package>: its newest release is not known (...); the versions installed stay, and one is installed by name if none is` | copy a checkout of the release into the workspace and build it, below |
 | docker form | the Server Image holds the packages, built from the checkouts next to `hfim-server` when an update stages a new Server Release | check out the release tag in that checkout before `hfim server update` |
 
-On a native Server, from the workspace that holds the checkout:
+On a native Server, a release by name (the install clones its tag from GitHub and builds it):
+
+```sh
+sudo env HFIM_HOME=/opt/hfim/home HFIM_NATIVE_ROOT=/opt/hfim/sim HFIM_RUNTIME=native \
+    /opt/hfim/.venv/bin/hfim sim install hfim-sim-rtl@0.6.0
+(cd /opt/hfim/home && ls simulators/hfim-sim-rtl)    # 0.6.0 and 0.7.0
+```
+
+On a Server without access to GitHub, copy a checkout of the release into the workspace and build it there instead:
 
 ```sh
 cd /path/to/workspace
 sudo env HFIM_HOME=/opt/hfim/home HFIM_NATIVE_ROOT=/opt/hfim/sim HFIM_RUNTIME=native \
     venv/bin/hfim sim install hfim-sim-qemu-xuantie --path hfim-sim-qemu-xuantie --no-update
-(cd /opt/hfim/home && ls simulators/hfim-sim-qemu-xuantie)    # 9.0.1 and 9.0.2
 ```
 
-The three variables point the install at the Server's Machine Registry and native builds, as the install command does. The older version stays: a campaign that pins it keeps running. Members move to the newer one with `hfim template update` and `hfim setup` on their own computer.
+The three variables point the install at the Server's Machine Registry and native builds, as the install command does. The install by name was checked with these three variables pointing at a scratch directory, without root: `hfim-sim-rtl@0.6.0` cloned its tag, built Verilator and both testbenches in 204 s (8 jobs, local, loaded machine) and registered it. The older version stays: a campaign that pins it keeps running. Members move to the newer one with `hfim template update` and `hfim setup` on their own computer.
 
 An offline install from a checkout and a Docker-form simulator upgrade have not been verified.
 
