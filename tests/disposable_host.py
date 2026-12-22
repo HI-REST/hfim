@@ -12,8 +12,8 @@ a regular file owned by root that nobody else can write. The Test Host
 image (tests/provision/host/Dockerfile) creates it.
 
 An environment variable is not enough: it is copied from one shell to the
-next without a thought, and HFIM_TEST_HOST_RUN=1 alone took a lab Server
-down. The marker has no override, not even for tests: the unit tests of
+next without a thought, and HFIM_TEST_EVIDENCE set to a writable directory
+was all it took to bring a real Server down. The marker has no override, not even for tests: the unit tests of
 the guard (tests/test_disposable_host.py) replace MARKER or ROOT_UID.
 
 Every site that deletes Server state calls disposable_host_refusal() before
