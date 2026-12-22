@@ -59,7 +59,7 @@ Backends column: **all** = QEMU, gem5 and hardware; **QEMU**, **gem5** = that ba
 | `stack_live_shared_reservation` | `{bottom: <symbol>, top: <symbol>, harts: [0, ..]}` | none | ovp | declares the one stack reservation every hart shares, required by a generated `.stack-live` campaign with several harts; checked against the ELF and each stop's sp | |
 | `bit_width` | `8`, `16`, `32`, `64` | registers 64, memory `memory_access_size * 8` | all | bits the draw may pick from; narrows a memory fault, and a value wider than the access is refused | [Bits that can flip](../manual/fault-targets/README.md#bits-that-can-flip) |
 | `fault_mask` | integer | none | gem5 | explicit bit mask, used by `nvm_tags` <!-- VERIFY: fault_mask semantics; source reads it only for nvm_tags and the gem5 fault params --> | [gem5 backend](../backends/gem5.md) |
-| `faultlist_csv` | path | none | all | inject the rows of this faultlist or `injections.csv` instead of drawing | [Replaying](../manual/running-campaigns.md#replaying-exact-faults) |
+| `faultlist_csv` | path | none | all | inject the rows of this faultlist or `injections.csv` instead of drawing; a row with `instret` and no `instruction_count` (an RTL campaign's `faultlist_qemu.csv`) lands at the golden's `fim_init_icount` + `instret` (not on RTL) | [Replaying](../manual/running-campaigns.md#replaying-exact-faults) |
 | `verify_injection` | boolean | `false` | QEMU, hardware | read the target back after the write; a mismatch is an infrastructure failure | |
 
 ## gem5 targets
@@ -155,7 +155,7 @@ With `sampling:`, `num_injections` is the cap: the campaign runs its faults in i
 | Key | Type / values | Default | Backends | Meaning | Manual |
 |---|---|---|---|---|---|
 | `simulator` | `name@version` | from the toolchain configuration | all | installed simulator package | [Which simulator](../manual/campaign-configuration.md#which-simulator) |
-| `simulator_backend` | `qemu`, `gem5`, `gem5-ruby`, `hardware` | `qemu` | all | backend; `hardware` is in development | [Which simulator](../manual/campaign-configuration.md#which-simulator) |
+| `simulator_backend` | `qemu`, `gem5`, `gem5-ruby`, `ovp`, `rtl`, `hardware` | `qemu` | all | backend; `hardware` is in development | [Which simulator](../manual/campaign-configuration.md#which-simulator) |
 | `simulator_manifest` | path | none | all | manifest file to use instead of the installed one <!-- VERIFY: simulator_manifest meaning from simulator_manifest.py find_manifest --> | |
 | `runtime` | `native`, `docker` | from the manifest | QEMU, gem5 | how the simulator package is run <!-- VERIFY: runtime as a campaign key; source reads config runtime in simulator_manifest.py --> | |
 | `qemu_path` | path | none | QEMU | QEMU binary, instead of a package; not with `simulator`. Without either, the toolchain profile for the ELF's architecture, then the machine default | [Which simulator](../manual/campaign-configuration.md#which-simulator) |

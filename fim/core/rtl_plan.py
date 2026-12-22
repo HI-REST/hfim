@@ -46,6 +46,16 @@ DEFAULT_HANG_FACTOR = 10.0
 # The faultlist columns a replay needs (FaultSpec.CSV_REQUIRED_COLUMNS).
 CSV_COLUMNS = ("injection_id", "instruction_count", "target_type", "target_name", "bit_position")
 
+# sampling: is the adaptive stop; an RTL draw is seeded and uniform, so a
+# fixed-n campaign already gets its intervals (results.txt).
+SAMPLING_REFUSED = (
+    "sampling: the adaptive stop (stopping once an outcome's interval is narrow enough) is "
+    "not on the RTL backend yet. The RTL draw is seeded and uniform over bits and cycles, so "
+    "a campaign of fixed num_injections already gets its Wilson intervals per outcome (rule "
+    "of three for an outcome with no event) in results.txt, STATISTICAL SAMPLING. Remove "
+    "sampling: and set num_injections (sampling.margin's Leveugle size: about 385 for "
+    "+/-0.05 at 95%).")
+
 # target_registers: [all] is every state element of the design.
 ALL = "all"
 # Why a target is out of the default draw, as include_pruned_targets names it:
@@ -122,14 +132,16 @@ def check_config(config: Dict[str, Any]) -> None:
             problems.append(
                 f"target_registers: {name!r} is not a state element name (reg_pc, cpuregs, "
                 f"cpuregs[10], an instance path a.b.c, or an architectural register x10).")
-    # The testbench has no console: a run's only output is its observables.
+    # PicoRV32's testbench has no console, and a program on openC906 need
+    # not write its UART: the observables are what a run is judged by.
     # Without them every run that exits with 0 would compare equal to the
     # golden, and a wrong result would be counted masked.
     outputs = v.observable_outputs if isinstance(v.observable_outputs, dict) else {}
     if not (outputs.get("variables") or outputs.get("memory_regions")):
         problems.append(
             "observable_outputs: an RTL campaign compares what the program leaves in memory, "
-            "since the testbench has no console; without it a wrong result is counted masked. "
+            "since a design's testbench may have no console (PicoRV32) and a program need not "
+            "print; without it a wrong result is counted masked. "
             "Name the variables that hold the result, e.g. observable_outputs: {comparison: "
             "exact, variables: [{name: result}]}, usually in the benchmark's shared file.")
     model = v.fault_model.lower()
@@ -143,8 +155,9 @@ def check_config(config: Dict[str, Any]) -> None:
             "a bit flip is transient (XORed once) and a permanent fault is a stuck-at.")
     elif model not in FLIP_MODELS and v.fault_persistence != "permanent":
         problems.append(
-            f"fault_model: {model} on RTL holds the bit from the cycle to the end of the run; "
-            f"state fault_persistence: permanent.")
+            f"fault_model: {model} on RTL holds the bit from the start of the window (the "
+            f"first fetch of fim_init) to the end of the run; state fault_persistence: "
+            f"permanent.")
     if _given(v.multi_bit_count) and int(v.multi_bit_count) != 1:
         problems.append("multi_bit_count: the RTL testbench writes one bit per fault.")
     if _given(v.bit_width):
@@ -164,7 +177,7 @@ def check_config(config: Dict[str, Any]) -> None:
         problems.append("checkpoint: not on RTL; the RTL backend takes its own checkpoints of "
                         "the golden (rtl_checkpoints).")
     if _given(v.sampling):
-        problems.append("sampling: not on the RTL backend; its replay loop runs a fixed faultlist.")
+        problems.append(SAMPLING_REFUSED)
     if not (v.rtl_checkpoints is None or isinstance(v.rtl_checkpoints, bool)):
         problems.append(f"rtl_checkpoints: {v.rtl_checkpoints!r} must be true or false.")
     if include_pruned(v.include_pruned_targets) is None:
@@ -289,7 +302,8 @@ def prune(targets: Sequence[Target], never_read: Optional[Collection[str]],
 
 
 def draw(prng, n: int, targets: Sequence[Target], window: Tuple[int, int],
-         with_replacement: bool = True, max_rejections: int = 1000) -> List[Tuple[str, int, int]]:
+         with_replacement: bool = True, max_rejections: int = 1000,
+         permanent: bool = False) -> List[Tuple[str, int, int]]:
     """n faults (target name, bit, cycle): the bit uniform over every bit of
     `targets` (a 32-bit register is drawn 32 times as often as a 1-bit
     flag; a target with `live` bits, over those only), the cycle uniform in
@@ -315,7 +329,7 @@ def draw(prng, n: int, targets: Sequence[Target], window: Tuple[int, int],
         i = bisect.bisect_right(starts, k) - 1
         t = targets[i]
         bit = k - starts[i] if t.live is None else t.live[k - starts[i]]
-        fault = (t.name, bit, prng.randint(lo, hi))
+        fault = (t.name, bit, lo if permanent else prng.randint(lo, hi))
         if not with_replacement:
             if fault in seen:
                 rejected += 1

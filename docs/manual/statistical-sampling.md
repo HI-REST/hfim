@@ -217,6 +217,7 @@ Every option that can meet `sampling:` has one of three decisions:
 | M26 | cache target on `gem5-ruby` | refused | Ruby caches are reached through the Ruby targets |
 | M27 | CSR target | refused | CSR faults come only from `faultlist_csv` |
 | M28 | OVP backend | refused | its replay loop runs a fixed list |
+| M28b | RTL backend | refused | the adaptive stop is not on RTL yet. Its draw is seeded and uniform over bits and cycles, so a campaign of fixed `num_injections` is a simple random sample: `results.txt` prints, under STATISTICAL SAMPLING, each outcome's Wilson interval at 95% (rule of three for an outcome with no event), and when the draw pruned targets, the bits chosen, the bits drawn from and each rate rescaled to every chosen bit ([RTL backend](../backends/rtl.md#results)) |
 | M29 | single-bit flip, stuck-at-0, stuck-at-1 | supported | |
 | M30 | `multi_bit_count` | supported | a site holds C(bits, k) faults |
 | M31 | `bit_width` | supported | bits per site |

@@ -473,7 +473,9 @@ class RTLSimulatorController(SimulatorController):
             # the draw leaves them out (RTL_MEASUREMENT_VERSION 2).
             "rtl": dict(self.identity, read_trace=reads, checkpoints=self._checkpoint_record(ck_file)),
         }
-        return GoldenResult(output="", total_instructions=run.cycles,
+        # The bytes the program wrote to the UART (openC906; PicoRV32 has
+        # none): the golden's output, as QEMU's console is.
+        return GoldenResult(output=_uart(run), total_instructions=run.cycles,
                             fim_init_icount=run.fim_init_cycle, checkpoint_dir="", trace=trace,
                             observable_state=state.to_dict() if state is not None else None,
                             fim_exit_icount=run.cycles, execution_time=run.wall_seconds)
@@ -549,8 +551,12 @@ class RTLSimulatorController(SimulatorController):
         reads = self._golden_reads
         kept, pruned = rtl_plan.prune(self._chosen, reads.get("never_read") if reads else None,
                                       include)
+        # A stuck-at is a permanent fault: it holds from the window's start,
+        # and only its bit is drawn (RTL_MEASUREMENT_VERSION 3).
+        permanent = self._view.fault_model.lower() not in rtl_plan.FLIP_MODELS
         try:
-            drawn = rtl_plan.draw(prng, int(num), kept, window, with_replacement)
+            drawn = rtl_plan.draw(prng, int(num), kept, window, with_replacement,
+                                  permanent=permanent)
         except rtl_plan.PlanRefused as e:
             raise RTLSetupError(str(e)) from None
         Path(self._output_dir).mkdir(parents=True, exist_ok=True)
@@ -559,6 +565,10 @@ class RTLSimulatorController(SimulatorController):
             "sha256": self._targets_digest, "form": self._sim.form, "image": self._image_ref,
             "image_id": self._image,
             "chosen": [t.name for t in self._chosen],
+            # Every bit of the chosen targets; `bits` is what the draw
+            # picked from. The pruned difference is masked by construction,
+            # so results.txt rescales the rates by bits / chosen_bits.
+            "chosen_bits": sum(t.width for t in self._chosen),
             "include_pruned_targets": sorted(include),
             # The golden's read trace, or null: the package's testbench has
             # none (before hfim-sim-rtl 0.3.0) and nothing is pruned as never read.
@@ -567,7 +577,9 @@ class RTLSimulatorController(SimulatorController):
             "drawn_from": [t.name for t in kept],
             "bits": sum(t.width if t.live is None else len(t.live) for t in kept),
             "window": list(window),
-            "targets": [{"name": t.name, "width": t.width, "kind": t.element} for t in self._targets]})
+            "targets": [dict({"name": t.name, "width": t.width, "kind": t.element},
+                             **({"arch_reg": t.arch_reg} if t.arch_reg else {}))
+                        for t in self._targets]})
         return [FaultSpec(index=i, instruction_count=cycle, target_type="register",
                           target_name=name, bit_position=bit)
                 for i, (name, bit, cycle) in enumerate(drawn)]
@@ -733,8 +745,9 @@ class RTLSimulatorController(SimulatorController):
                                 stats=stats or {}, completed=False)
 
         if isinstance(result, rtl_protocol.TestbenchError):
-            return infra(f"RTL testbench: {result}")
-        stats = self._stats(result)
+            return infra(f"RTL testbench: {result}",
+                         {"injection_report": {"cycle": pending["cycle"]}})
+        stats = self._stats(result, pending["cycle"])
         if not (result.fault or {}).get("applied"):
             return infra(rtl_protocol.fault_problem(result, self._view.fault_model, pending["mask"],
                                                     pending["target"], pending["cycle"])
@@ -746,22 +759,40 @@ class RTLSimulatorController(SimulatorController):
             run.rejected = f"{REJECTION_PREFIX}: {why}"
             return run
         if result.status == "timeout":
-            return InjectionRun(output="", exit_code=None, timed_out=True, crashed=False,
+            return InjectionRun(output=_uart(result), exit_code=None, timed_out=True, crashed=False,
                                 execution_time=elapsed, stats=stats, completed=False,
                                 hang_cutoff=True)
         if result.status == "crash":
-            return InjectionRun(output="", exit_code=None, timed_out=False, crashed=True,
+            return InjectionRun(output=_uart(result), exit_code=None, timed_out=False, crashed=True,
                                 execution_time=elapsed, stats=stats, completed=False,
                                 error_message=f"guest crash: {result.crash_reason}")
-        return InjectionRun(output="", exit_code=int(result.exit_code or 0), timed_out=False,
+        return InjectionRun(output=_uart(result), exit_code=int(result.exit_code or 0),
+                            timed_out=False,
                             crashed=False, execution_time=elapsed, stats=stats, completed=True)
 
     @staticmethod
-    def _stats(result) -> Dict[str, Any]:
+    def _stats(result, cycle: int) -> Dict[str, Any]:
+        """The row's values (injection_report: before and after, the cycle,
+        the instructions retired since fim_init when the testbench counts
+        them, and whether the run's state at its end is the golden's) and
+        the testbench's evidence."""
         f = result.fault or {}
-        report = {}
+        report: Dict[str, Any] = {"cycle": int(cycle)}
         if f.get("applied"):
-            report = {"original_value": f.get("before"), "faulty_value": f.get("after")}
+            report.update(original_value=f.get("before"), faulty_value=f.get("after"))
+            # openC906 counts the instructions it retires (PROTOCOL.md):
+            # fault.instret before the fault, fim_init_instret with the
+            # first instruction of fim_init. Their difference places the
+            # fault in the program, the same on any backend that counts
+            # instructions (faultlist_qemu.csv).
+            init = result.record.get("fim_init_instret")
+            if isinstance(f.get("instret"), int) and isinstance(init, int) and init >= 0:
+                report["instret"] = f["instret"] - init
+        # hfim-sim-rtl 0.5.0 (fault.state_equal_at_end): the run ended as the
+        # golden did and the model's whole state then is the golden's (true
+        # on an early stop). Absent: unknown.
+        if isinstance(f.get("state_equal_at_end"), bool):
+            report["state_equal_at_end"] = f["state_equal_at_end"]
         return {"injection_report": report,
                 "rtl": {"status": result.status, "cycles": result.cycles,
                         "crash_reason": result.crash_reason, "exit_code": result.exit_code,
@@ -817,3 +848,11 @@ class RTLSimulatorController(SimulatorController):
             return subprocess.run(["docker", "version"], capture_output=True).returncode == 0
         except FileNotFoundError:
             return False
+
+
+def _uart(run) -> str:
+    """What the program wrote to the testbench's UART (record `uart`):
+    the run's output, compared as QEMU compares its console; empty on a
+    design without one."""
+    uart = (run.record or {}).get("uart")
+    return uart if isinstance(uart, str) else ""

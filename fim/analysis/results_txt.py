@@ -214,6 +214,16 @@ def write_results_txt(out_dir: str, campaign_id: str, config: Optional[Mapping],
                 f.write(f"  Recommendation:  {recommended}+ injections for +/-1% at 95%\n")
             f.write("\n")
 
+        if spec.backend == 'rtl':
+            # A seeded uniform draw: each outcome's interval, rescaled to
+            # every chosen bit when the draw pruned some (rtl_report).
+            from fim.analysis.rtl_report import section, write_qemu_faultlist
+            try:
+                f.write(section(out_dir, rows))
+                write_qemu_faultlist(out_dir, rows)
+            except (OSError, ValueError, TypeError, KeyError) as e:
+                f.write(f"  RTL sampling summary not written: {e}\n\n")
+
         # Provenance
         f.write("-" * 72 + "\n")
         f.write("  PROVENANCE\n")
