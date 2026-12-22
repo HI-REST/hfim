@@ -277,7 +277,7 @@ Measured with hfim 1.24.0 and hfim-sim-rtl 0.7.0, local, `register.yaml` of each
 | `mmult` on openC906, D-cache on (hfim 1.25.0, hfim-sim-rtl 0.8.0 at b593c5d, template 0.5.0, load 17 to 19) | native, 4 | 209 s | 1.00 s (200 s) | 2.74 s (2.46 s) | 7.3 s |
 | `mmult` on openC906, D-cache off (hfim 1.25.0, hfim-sim-rtl 0.8.0 at 3e6c9db, MHCR `0x71`, load 6 to 7) | native, 4 | 289 s | 1.40 s (279 s) | 3.50 s (2.06 s) | 8.9 s |
 
-The whole campaign is the command's wall time, build and golden included. `Duration` is the campaign's own wall time from its `provenance.json`, to the second ([results.txt](../reference/output-files.md#duration)); with four workers the rows' times added are about three times it.
+The whole campaign is the command's wall time, build and golden included. `Duration` is the campaign's own wall time from its `provenance.json`, to the second ([results.txt](../reference/output-files.md#duration)); with four workers the rows' times added are 2.5 to 2.7 times it in this table.
 
 On a Server (`sum` on PicoRV32, hfim-sim-rtl 0.6.0, native, one job per injection, 200 injections) an injection's `execution_time` is 0.0156 s on average. The testbench's share of a `sum` row is 1.7 ms native and 4.4 ms docker (`execution_time`, mean); the rest is HFIM's own work on each row. The worker's container starts once, which is most of the docker golden's 0.35 s. On `mmult` four hangs (`timeout` rows) take 52 to 58 s each, a fifth of the campaign. With 0.2.0 an injection took about 0.37 s in the docker form, where starting and removing a container for each injection takes nearly all of it, and about 0.035 s in the native form (`sum`, 200 injections, one worker, local).
 

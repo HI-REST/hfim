@@ -290,7 +290,7 @@ Sections, in order:
 
 ### Duration
 
-`Duration` is the campaign's wall time, from `provenance.json`: `execution.started_at` to `execution.completed_at` for a local campaign on any backend and any `num_workers`, or the fleet's `started_at` to `completed_at` for a server campaign. It leaves out the ELF build and the golden run, which come before the campaign, and counts loading the golden, drawing the fault list, the injections, the classification and writing the results. It is to the second, since the provenance times are whole seconds: on one worker it can read up to a second off `Injection time` (`247s` next to `247.1s`). `Injection time` is every row's `execution_time` added: with N workers it is about N times the wall time. `Avg per inject` is that sum over the rows.
+`Duration` is the campaign's wall time, from `provenance.json`: `execution.started_at` to `execution.completed_at` for a local campaign on any backend and any `num_workers`, or the fleet's `started_at` to `completed_at` for a server campaign. It leaves out the ELF build and the golden run, which come before the campaign, and counts loading the golden, drawing the fault list, the injections, the classification and writing the results. It is to the second, since the provenance times are whole seconds: on one worker it can read up to a second off `Injection time` (`247s` next to `247.1s`). `Injection time` is every row's `execution_time` added: with N workers it is up to N times the wall time (2.5 to 3.9 times measured with 4). `Avg per inject` is that sum over the rows.
 
 ```text
   Duration:        121s (2.0m)
