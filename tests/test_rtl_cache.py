@@ -248,9 +248,9 @@ def test_the_dcache_warning_is_what_the_golden_measured():
     assert off.startswith("cache_l1d: the program keeps the D-cache off (MHCR 0x179, DE 0 at "
                           "every cycle of the injection window, measured by the golden)")
     mixed = rtl_plan.dcache_warning({"mhcr": dict(MHCR_ON, end="0x179", de_window="mixed")})
-    assert "turns the D-cache on and off" in mixed and "0x17f at fim_init, 0x179 at the end" in mixed
+    assert "changes the D-cache's enable (DE)" in mixed and "0x17f at fim_init, 0x179 at the end" in mixed
     # Only what the golden measured: DE, not what a fault at DE 0 does.
-    assert "masked" not in mixed and "DE is 0 at some of the cycles" in mixed
+    assert "masked" not in mixed and "DE is 0 at some cycles of the injection window" in mixed and "the draw picks" not in mixed
     # No MHCR trace (hfim-sim-rtl 0.7.0): only what the line trace shows,
     # no claim about the program's start.S.
     for said in (rtl_plan.dcache_warning({"cache_trace": TRACE}), rtl_plan.dcache_warning(None)):

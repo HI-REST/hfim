@@ -147,7 +147,7 @@ def section(out_dir: str, rows: Iterable[Any], confidence: float = 0.95) -> str:
         lines += ["", f"  Warning:         {len(incomplete)} row{'s' if len(incomplete) != 1 else ''}"
                       f" with an incomplete result (stores pending at the end the testbench "
                       f"could not apply, observed_pending): injection {shown}; each keeps its "
-                      f"class, rtl_evidence/ says which stores"]
+                      f"class, rtl_evidence/ says how many stores"]
     split = _masked_split(rows)
     if split:
         lines += ["", f"  Masked by state at the end: {split['state_equal']} state equal to the "

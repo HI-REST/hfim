@@ -799,10 +799,10 @@ def dcache_warning(rtl: Any) -> Optional[str]:
             # does: the lines stay valid and the core reads them again once
             # DE is back.
             changes = len(mhcr.get("changes") or [])
-            return (f"cache_l1d: the program turns the D-cache on and off in the injection "
+            return (f"cache_l1d: the program changes the D-cache's enable (DE) in the injection "
                     f"window (MHCR {value}, {changes} change{'s' if changes != 1 else ''} "
-                    f"from reset, measured by the golden), so DE is 0 at some of the cycles "
-                    f"the draw picks")
+                    f"from reset, measured by the golden), so DE is 0 at some cycles of the "
+                    f"injection window")
         return ("cache_l1d: the golden never reached fim_init, so its MHCR over the injection "
                 "window is unknown")
     fills = dcache_unread(rtl.get("cache_trace"))
