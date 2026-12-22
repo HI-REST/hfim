@@ -189,19 +189,19 @@ checkpoint_locations:
 #   1. "breakpoint" (RECOMMENDED for fast benchmarks):
 #      - Sets GDB breakpoint at random .text address within injection window
 #      - CPU stops instantly when it hits the breakpoint instruction
-#      - Reliable and fast for benchmarks that complete in <1ms
+#      - Reliable and fast for short benchmarks
 #      - Requires fim_init() instrumentation in benchmark source
 #      - PC and hit instance drawn from the golden's [fim_init, fim_exit) histogram
 #
 #   2. "timer" (fast but unreliable for very fast benchmarks):
 #      - Maps instruction count to time duration, continues, then interrupts
-#      - Fast (~0.001s per injection) but UNRELIABLE for fast QEMU TCG benchmarks
+#      - Fast but UNRELIABLE for fast QEMU TCG benchmarks
 #      - Can fail if entire benchmark executes in single translation block
 #      - Requires timer_scale_factor calibration per benchmark
 #
 #   3. "stepi" (slow but deterministic):
 #      - Steps instructions one-by-one via GDB until instruction count reached
-#      - Very slow (~0.2s per step, ~16 minutes for 5000 steps)
+#      - Slow (about 0.01 s per step, so about 50 s for 5000 steps: mmult on QEMU virt rv64, native)
 #      - Deterministic and works for all benchmarks
 #      - Uses min_instructions/max_instructions for window
 #

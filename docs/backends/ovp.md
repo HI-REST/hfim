@@ -228,7 +228,7 @@ The last row matters on OVP. A run the wall-clock `timeout` kills is an `infrast
 ## Limitations
 
 - **Your SDK and license.** HFIM ships only its driver source. The driver runs only where the OVP/Imperas SDK and a license are installed, on 64-bit Linux.
-- **One injection at a time.** `num_workers` above 1 is refused: each fault is one driver process and the campaign runs them in order. A Fibonacci campaign of 30 register or memory injections on a single host takes about 3 s per injection.
+- **One injection at a time.** `num_workers` above 1 is refused: each fault is one driver process and the campaign runs them in order.
 - **`auto_registers` needs a Linux objdump.** It reads the ELF with `riscv64-unknown-linux-gnu-objdump`. With only a bare-metal toolchain, set `objdump_path` in the toolchain profile or list the registers in `target_registers`.
 - **No checkpoints.** Every injection runs from reset. `checkpoint` and `checkpoint_locations` are refused.
 - **Architectural state only.** No caches, pipeline, TLB or memory controller.

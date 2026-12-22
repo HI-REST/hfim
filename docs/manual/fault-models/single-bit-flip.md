@@ -1,6 +1,6 @@
 # Single-bit flip
 
-QEMU, gem5, OVP (Open Virtual Platforms) and hardware. Targets: registers and memory on every backend, the gem5 cache targets, and control and status registers (CSRs) on OVP. `fault_model: single_bit_flip`.
+QEMU, gem5, OVP (Open Virtual Platforms), RTL and hardware. Targets: registers and memory on every backend, the gem5 cache targets, control and status registers (CSRs) on OVP, and on RTL the state elements of the design (`flop`) and the L1 caches of openC906. `fault_model: single_bit_flip`.
 
 A single-bit flip inverts one bit of the target: a 0 becomes a 1, or a 1 becomes a 0. In a real chip this is a single event upset (SEU): a particle strike deposits enough charge in one storage cell to change the bit it holds, and the cell keeps working normally afterwards. It is the fault model most soft-error studies start with, and the one every HFIM template campaign uses.
 
@@ -30,7 +30,7 @@ The bit is drawn before the campaign starts. HFIM builds the whole fault list fr
 
 Setting [`bit_width`](../../reference/configuration-keys.md#fault-model) (`8`, `16`, `32` or `64`) narrows the draw. Only the drawn bit changes: on a 64-bit register with `bit_width: 32`, the upper 32 bits keep their value.
 
-Every backend computes the faulty value with the same XOR. QEMU and hardware campaigns read the target through the GNU Debugger (GDB), apply the flip in HFIM and write the result back. gem5 applies it inside the simulator, in the injector compiled into gem5. On OVP, HFIM computes the faulty value and its OVP driver writes it into the simulated processor.
+Every backend computes the faulty value with the same XOR. QEMU and hardware campaigns read the target through the GNU Debugger (GDB), apply the flip in HFIM and write the result back. gem5 applies it inside the simulator, in the injector compiled into gem5. On OVP, HFIM computes the faulty value and its OVP driver writes it into the simulated processor. On RTL the testbench writes the bit after the rising edge of the drawn cycle and reads it back, and HFIM checks the readback against the same XOR.
 
 ## A campaign
 
@@ -91,7 +91,7 @@ That run is `masked`: `result[]` matched the golden run (`state_match` is `True`
 - **Applied once.** HFIM writes the flipped value at one instant. If the program writes the target again before reading it, the fault is gone and the run is `masked`. That is the expected behavior of an upset, not a failed injection.
 - **One bit, unless you ask for more.** `multi_bit_count` above 1 keeps the XOR but flips several distinct bits, drawn independently, in one write. See [Multi-bit faults](multi-bit.md).
 - **Only these three names are accepted.** `fault_model` takes `single_bit_flip`, `stuck_at_0` or `stuck_at_1`. Another spelling is rejected at load, for example `Invalid fault_model 'bit_flip'. Valid values: single_bit_flip, stuck_at_0, stuck_at_1`.
-- **`fault_persistence: permanent` changes the meaning.** QEMU and hardware reject it. OVP rejects it for a flip unless you also set `ovp_permanent_model: inverted_cell`, where every value the program writes is stored with the bit inverted. On gem5, the injector re-applies the XOR after every committed instruction, so the bit inverts again at each instruction instead of staying inverted, and only for register targets. For a bit that stays at one level, use [stuck-at](stuck-at.md) with `fault_persistence: permanent` on gem5 or OVP.
+- **`fault_persistence: permanent` changes the meaning.** QEMU, hardware and RTL reject it. OVP rejects it for a flip unless you also set `ovp_permanent_model: inverted_cell`, where every value the program writes is stored with the bit inverted. On gem5, the injector re-applies the XOR after every committed instruction, so the bit inverts again at each instruction instead of staying inverted, and only for register targets. For a bit that stays at one level, use [stuck-at](stuck-at.md) with `fault_persistence: permanent` on gem5, OVP or RTL.
 - **A 32-bit hart on QEMU.** With `xlen: 32`, an integer register of the hart (hardware thread) has 32 bits, but the fault list still draws from 0 to 63 unless you also set `bit_width: 32`. An injection that drew a bit above 31 fails instead of running. See [Registers](../fault-targets/registers.md).
 - **CSRs are not drawn.** On OVP, a CSR campaign replays an explicit `faultlist_csv`, and each row names its register and bit.
 

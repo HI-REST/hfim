@@ -21,15 +21,15 @@ An integer register is as wide as the hart: 64 bits on a 64-bit RISC-V (RV64) ha
 
 The backends differ in how they reach the register:
 
-| | QEMU | gem5 | OVP | Hardware |
-|---|---|---|---|---|
-| How the value is written | GDB (the GNU Debugger) stops the guest, reads, writes back | the injector compiled into gem5, at the drawn committed-instruction count | HFIM's OVP driver stops the hart before the drawn instruction | GDB through the board's debug probe |
-| Integer registers | `x1` to `x31` | `x1` to `x31` | `x1` to `x31` | `x1` to `x31` |
-| Float registers | `f0` to `f31` | `f0` to `f31` | `f0` to `f31` | not verified on a board |
-| `pc` | yes, named explicitly | no | yes, named explicitly | not verified |
-| `auto_registers` | yes | yes | not documented | not documented |
-| Width set by `xlen` | yes | no, always 64 | no, always 64 | yes |
-| `fault_persistence: permanent` | no | yes, re-applied after every committed instruction | stuck-at, or `ovp_permanent_model: inverted_cell` | no |
+| | QEMU | gem5 | OVP | RTL | Hardware |
+|---|---|---|---|---|---|
+| How the value is written | GDB (the GNU Debugger) stops the guest, reads, writes back | the injector compiled into gem5, at the drawn committed-instruction count | HFIM's OVP driver stops the hart before the drawn instruction | the testbench writes the flip-flops that hold the register after the drawn clock cycle ([On RTL](#on-rtl)) | GDB through the board's debug probe |
+| Integer registers | `x1` to `x31` | `x1` to `x31` | `x1` to `x31` | `x1` to `x31` | `x1` to `x31` |
+| Float registers | `f0` to `f31` | `f0` to `f31` | `f0` to `f31` | refused; on openC906 reach them with `fault: flop` | not verified on a board |
+| `pc` | yes, named explicitly | no | yes, named explicitly | refused; `fault: flop` | not verified |
+| `auto_registers` | yes | yes | not documented | no: `target_registers` names x1..x31 | not documented |
+| Width set by `xlen` | yes | no, always 64 | no, always 64 | no, the width of the flip-flops that hold the register (32 on PicoRV32, 64 on openC906) | yes |
+| `fault_persistence: permanent` | no | yes, re-applied after every committed instruction | stuck-at, or `ovp_permanent_model: inverted_cell` | stuck-at only, held from the window's first cycle; a bit flip is refused | no |
 
 OVP (Open Virtual Platforms) runs one RV64 model with HFIM's driver and needs a few extra keys of its own; see the [OVP backend](../../backends/ovp.md).
 
@@ -89,14 +89,14 @@ fault: register
 target_registers: [x1, x2, x3, a0, s11]
 ```
 
-`all`, `pc` and the floating-point registers (`f0` to `f31`, `fa0`) are refused at load on RTL with a message that points to [`fault: flop`](flops.md), which reaches every state element of the design by name or path glob (`target_elements: [all]`); so is a state element's own name (`cpuregs[10]`). `x0` holds no state. Up to hfim 1.22, `target_registers` on RTL named state elements; such a campaign is `fault: flop` with `target_elements` now.
+`all`, `pc` and the floating-point registers (`f0` to `f31`, `fa0`) are refused at load on RTL with a message that points to [`fault: flop`](flops.md), which reaches every state element of the design by name or path glob (`target_elements: [all]`); so is a state element's own name (`cpuregs[10]`). `x0` holds no state. A register campaign on RTL names its registers: `auto_registers` picks none there, and a campaign without `target_registers` is refused. Each fault is one bit, drawn over the width of the element that holds the register, so `multi_bit_count` above 1 and `bit_width` are refused; a stuck-at needs `fault_persistence: permanent`. Up to hfim 1.22, `target_registers` on RTL named state elements; such a campaign is `fault: flop` with `target_elements` now.
 
 ## Keys
 
 | Key | Values | Default |
 |---|---|---|
 | `target_registers` | list of ABI names (`a0`, `s1`, `t0`, `fa0`) or architectural names (`x10`, `f10`), plus `pc` on QEMU and OVP | required, unless `auto_registers: true` |
-| `auto_registers` | `true`: the pool is the registers the ELF uses; a `target_registers` list is added to it | `false` |
+| `auto_registers` | `true`: the pool is the registers the ELF uses; a `target_registers` list is added to it (QEMU, gem5) | `false` |
 | `include_int` | with `auto_registers`: include integer registers | `true` |
 | `include_floats` | with `auto_registers`: include float registers | `false` |
 | `allow_zero_register` | `true`: accept `x0` (`zero`) in the pool | `false` |

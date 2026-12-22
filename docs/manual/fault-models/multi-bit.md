@@ -1,6 +1,6 @@
 # Multi-bit
 
-QEMU, gem5, OVP (Open Virtual Platforms) and hardware. Targets: registers, memory, and on gem5 the cache targets. `multi_bit_count: N`, combined with any `fault_model`.
+QEMU, gem5, OVP (Open Virtual Platforms), hardware, and RTL for memory only. Targets: registers, memory, and on gem5 the cache targets. `multi_bit_count: N`, combined with any `fault_model`.
 
 A multi-bit fault changes several bits of one value at the same instant. In a real chip this is a multiple-cell upset: one particle strike deposits enough charge to upset more than one storage cell. HFIM models it by drawing N different bit positions and changing all of them in a single write. As with every HFIM campaign, each run receives one such fault and is compared with a fault-free golden run of the same program.
 
@@ -32,6 +32,7 @@ The bits that can be drawn are the same as for a single-bit fault. They depend o
 | register | 0 to 63, or 0 to `bit_width - 1` when you set it | 64 |
 | register on hardware | 0 to the register width of the hart (hardware thread) minus 1 | 32 on a 32-bit (RV32) hart |
 | gem5 cache targets (`cache_l1d`, `cache_l1i`, `cache_l2`, `cache_tag`, `cache_tag_parity`) | 0 to 7: HFIM caps the draw at 8 bits | 8 |
+| RTL `register`, `flop`, `cache_l1i`, `cache_l1d` | one bit of the element or word | 1: a count above 1 is refused at load |
 
 With the default memory access size, all N bits land in the same byte on every backend.
 

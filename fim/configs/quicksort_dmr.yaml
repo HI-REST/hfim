@@ -92,7 +92,7 @@ checkpoint_locations:
 #
 # Alternative modes:
 # - "breakpoint": GDB breakpoint at random .text address (fast but can miss dead code)
-# - "stepi": Step one instruction at a time via GDB (~16 minutes for 5000 steps, SLOW)
+# - "stepi": Step one instruction at a time via GDB (about 50 s for 5000 steps: mmult on QEMU virt rv64, native; SLOW)
 # - "timer": Maps instruction count to time and interrupts (UNRELIABLE for fast benchmarks)
 #
 injection_mode: "icount"

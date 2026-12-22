@@ -20,8 +20,8 @@ A memory fault is an address, a width of `memory_access_size` bytes (default `1`
 - The drawn address is aligned to `memory_access_size`.
 - The bits are drawn from 0 to `8 * memory_access_size - 1`. A [`bit_width`](../../reference/configuration-keys.md#fault-model) below that narrows the draw. A wider `bit_width`, or one that is not 8, 16, 32 or 64, stops the campaign at load: it is never clamped. To fault a wider word, raise `memory_access_size`.
 - Each bit is named once. A [faultlist replay](../running-campaigns.md#replaying-exact-faults) refuses a row with a bit outside the access or a bit named twice.
-- QEMU, hardware, OVP and gem5 read and write exactly those bytes. `original_value` and `faulty_value` hold that word.
-- When the value written is not the fault, for example a flip that changed no bit or a change outside the access, the run is `infrastructure_failure`, never `masked`. QEMU and hardware compute the value themselves and check the write before it is made. gem5 writes it in the simulator, and HFIM checks the values gem5 reports. A stuck-at fault whose bit already holds the stuck value changes nothing, and that is the fault.
+- QEMU, hardware, OVP, gem5 and RTL read and write exactly those bytes. `original_value` and `faulty_value` hold that word.
+- When the value written is not the fault, for example a flip that changed no bit or a change outside the access, the run is `infrastructure_failure`, never `masked`. QEMU and hardware compute the value themselves and check the write before it is made. RTL reads the access back and HFIM checks it ([On RTL](#on-rtl)). gem5 writes it in the simulator, and HFIM checks the values gem5 reports. A stuck-at fault whose bit already holds the stuck value changes nothing, and that is the fault.
 
 The word is little-endian, as on RISC-V: bit 0 is the low bit of the byte at the drawn address. Keep `memory_access_size` the same across campaigns you compare, because it changes the draw.
 

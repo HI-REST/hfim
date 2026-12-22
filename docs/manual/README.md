@@ -7,7 +7,7 @@ If you are new to HFIM, read it in this order: [Campaign configuration](campaign
 | Page | Covers |
 |---|---|
 | [Campaign configuration](campaign-configuration.md) | the campaign file, seed, number of injections, injection time |
-| [Fault targets](fault-targets/README.md) | one page per target: registers, CSRs, memory, caches, DRAM, NVM, pipeline structures, coherence |
+| [Fault targets](fault-targets/README.md) | one page per target: registers, flip-flops (RTL), CSRs, memory, caches, DRAM, NVM, pipeline structures, coherence |
 | [Fault models](fault-models/README.md) | one page per model: single-bit flip, multi-bit, stuck-at, combinations, DRAM error models |
 | [Fault classification](fault-classification.md) | outcomes and the method that decides each |
 | [Statistical sampling](statistical-sampling.md) | stopping a campaign at a margin, zone weights, combining campaigns |

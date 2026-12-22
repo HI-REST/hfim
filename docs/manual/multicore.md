@@ -165,3 +165,5 @@ campaigns:
 **gem5.** The classic backend rejects `num_cores` above 1: it has no multicore coherence model. `simulator_backend: gem5-ruby` runs `num_cores` CPUs under the MESI_Two_Level protocol and models coherence explicitly. Cache ECC (`cache_ecc_enabled`) is single-core only. Coherence targets: [Ruby controllers](fault-targets/ruby-controllers.md) and, for classic caches on one core, [Coherence state](fault-targets/coherence.md). Backend setup: [gem5 backend](../backends/gem5.md#ruby).
 
 **Hardware.** The harts of `target_cluster` run on the board's own cores. At the injection point every one of them halts, and the fault goes to the hart `target_core` names; harts outside the cluster keep running. A seed draws the same faults, but the board's timing around them varies from run to run. Backend setup: [Hardware backend](../backends/hardware.md).
+
+**RTL.** Each design has one core, so a campaign with `num_cores` above 1 is refused at load: `num_cores: 2; the RTL design has one core.` Backend setup: [RTL backend](../backends/rtl.md).
