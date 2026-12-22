@@ -1,6 +1,6 @@
 # Stuck-at
 
-QEMU, gem5, OVP (Open Virtual Platforms), hardware and RTL. Targets: registers and memory on every backend but RTL, control and status registers (CSRs) on OVP, the gem5 targets whose page lists stuck-at, such as cache data, and the state elements of the design on RTL. `fault_model: stuck_at_0`, `stuck_at_1`, with `fault_persistence: transient` or `permanent` (RTL: `permanent` only).
+QEMU, gem5, OVP (Open Virtual Platforms), hardware and RTL. Targets: registers and memory on every backend, control and status registers (CSRs) on OVP, the gem5 targets whose page lists stuck-at, such as cache data, and on RTL the state elements of the design and the L1 caches of openC906. `fault_model: stuck_at_0`, `stuck_at_1`, with `fault_persistence: transient` or `permanent` (RTL: `permanent` only).
 
 A stuck-at fault forces one bit to a fixed value: `stuck_at_0` makes it 0 and `stuck_at_1` makes it 1. It models a cell that ignores what is written to it, such as a manufacturing defect or a worn-out cell, where a single-bit flip models a one-off upset. An HFIM campaign applies one fault per run and compares the run with a fault-free golden run of the same program, so each fault gets its own verdict.
 
@@ -72,7 +72,7 @@ output_dir: results
 hfim run campaigns/fibonacci/memory.yaml
 ```
 
-To hold the bit for the whole run, move the campaign to gem5 (register targets) or OVP (register or memory targets) and add `fault_persistence: permanent`. These are the fault keys of the OVP runs below, on a small test program that loads `t0` with 1 and then writes 2, 4 and 7 to it, storing each value it reads in `res[]`. The runs replay a two-row faultlist (`faultlist_csv`) so that both faults hit `t0` at chosen instants:
+To hold the bit for the whole run, move the campaign to gem5 (register targets), OVP (register or memory targets) or RTL and add `fault_persistence: permanent`. These are the fault keys of the OVP runs below, on a small test program that loads `t0` with 1 and then writes 2, 4 and 7 to it, storing each value it reads in `res[]`. The runs replay a two-row faultlist (`faultlist_csv`) so that both faults hit `t0` at chosen instants:
 
 ```yaml
 simulator_backend: ovp

@@ -4,7 +4,7 @@
 
 Every key a campaign file accepts. Explanations and examples are in [Campaign configuration](../manual/campaign-configuration.md).
 
-Backends column: **all** = QEMU, gem5 and hardware; **QEMU**, **gem5** = that backend only. Any key below may also be set in a file the campaign includes (`include:`); the campaign's own value wins. A key the list does not name is refused at load, a near-miss spelling with the key it was probably meant to be; a key that starts with `x_` is a note and is kept as written. Boolean keys must be YAML `true` / `false`; a quoted `'false'` is rejected.
+Backends column: **all** = the key is tied to no backend: QEMU, gem5, OVP, RTL and hardware accept it, and the Meaning, or the backend's page, names a value one of them refuses; **QEMU**, **gem5**, **RTL** = that backend only. Any key below may also be set in a file the campaign includes (`include:`); the campaign's own value wins. A key the list does not name is refused at load, a near-miss spelling with the key it was probably meant to be; a key that starts with `x_` is a note and is kept as written. Boolean keys must be YAML `true` / `false`; a quoted `'false'` is rejected.
 
 ## Required
 
@@ -37,31 +37,31 @@ Backends column: **all** = QEMU, gem5 and hardware; **QEMU**, **gem5** = that ba
 | `target_types` | list with one `fault` value | required | all | list form of `fault`; `fault` wins if both are set | [Required keys](../manual/campaign-configuration.md#required-keys) |
 | `fault_target` | a `fault` value | | all | internal name of `fault`; setting both to different values is rejected | |
 | `target_registers` | list of ABI or `xN` names; on RTL `x1` to `x31` (or ABI names) only | required for `register` without `auto_registers` | all | register pool | [Registers](../manual/fault-targets/registers.md) |
-| `target_elements` | list of `all`, state element names, register files, path globs (`*`, `?`) | required for `flop` | rtl | the state elements a `flop` campaign draws from | [Flip-flops](../manual/fault-targets/flops.md) |
-| `include_pruned_targets` | `true`, `false`, or a list of `dead_by_parameter`, `never_read` | `false` | rtl | draw the targets whose faults are masked by construction: dead with the build's parameters, or never read by the golden | [RTL backend](../backends/rtl.md#pruned-targets) |
-| `auto_registers` | boolean | `false` | QEMU, gem5 | pool = registers the ELF uses (objdump); a `target_registers` list is added to it | [Registers](../manual/fault-targets/registers.md) |
+| `target_elements` | list of `all`, state element names, register files, path globs (`*`, `?`) | required for `flop` | RTL | the state elements a `flop` campaign draws from | [Flip-flops](../manual/fault-targets/flops.md) |
+| `include_pruned_targets` | `true`, `false`, or a list of `dead_by_parameter`, `never_read` | `false` | RTL | draw the targets whose faults are masked by construction: dead with the build's parameters, or never read by the golden | [RTL backend](../backends/rtl.md#pruned-targets) |
+| `auto_registers` | boolean | `false` | QEMU, gem5 | pool = registers the ELF uses (objdump); a `target_registers` list is added to it; on RTL a `register` campaign without `target_registers` is refused | [Registers](../manual/fault-targets/registers.md) |
 | `include_int` | boolean | `true` | QEMU, gem5 | with `auto_registers`: include integer registers | [Registers](../manual/fault-targets/registers.md) |
 | `include_floats` | boolean | `false` | QEMU, gem5 | with `auto_registers`: include float registers | [Registers](../manual/fault-targets/registers.md) |
-| `allow_zero_register` | boolean | `false` | all | allow `x0` in the pool | [Registers](../manual/fault-targets/registers.md) |
+| `allow_zero_register` | boolean | `false` | all | allow `x0` in the pool; RTL refuses `x0` whatever it says | [Registers](../manual/fault-targets/registers.md) |
 | `xlen` | `32`, `64` | from the ELF | hardware, QEMU | register width; limits the bit draw | [Bits that can flip](../manual/fault-targets/README.md#bits-that-can-flip) |
 | `target_variable` (alias `target_symbol`) | symbol name | none | all | memory window = the variable's storage | [Memory, one variable](../manual/fault-targets/memory.md#one-variable) |
 | `section` | section name, `.stack`, `.stack-live` | none | all | memory window = a whole section; fills `memory_start` and `memory_end` | [Memory, one section](../manual/fault-targets/memory.md#one-section) |
 | `memory_start` | address or section name | required for `memory` without `target_symbol` / `section` | all | start of the memory window | [Memory, address range](../manual/fault-targets/memory.md#address-range) |
 | `memory_end` | address or section name | required with `memory_start` | all | end of the memory window; a section name means its end | [Memory, address range](../manual/fault-targets/memory.md#address-range) |
-| `memory_access_size` | `1`, `2`, `4`, `8` | `1` | all | bytes one memory fault writes; the address is aligned to it | [Memory](../manual/fault-targets/memory.md#how-hfim-applies-the-fault) |
-| `prune_unread_memory` | boolean | `false` | rtl | leave out of a `memory` draw the accesses the golden never reads (masked by construction) | [Memory, on RTL](../manual/fault-targets/memory.md#on-rtl) |
+| `memory_access_size` | `1`, `2`, `4`, `8` | `1` | all | bytes one memory fault writes; the address is aligned to it; on RTL an access of the testbench's RAM | [Memory](../manual/fault-targets/memory.md#how-hfim-applies-the-fault) |
+| `prune_unread_memory` | boolean | `false` | RTL | leave out of a `memory` draw the accesses the golden never reads (masked by construction) | [Memory, on RTL](../manual/fault-targets/memory.md#on-rtl) |
 | `memory_random_fallback` | boolean | `false` | gem5 | draw a random word of the whole DRAM instead of a window | [Memory, random DRAM word](../manual/fault-targets/memory.md#random-dram-word) |
 
 ## Fault model
 
 | Key | Type / values | Default | Backends | Meaning | Manual |
 |---|---|---|---|---|---|
-| `multi_bit_count` | integer >= 1, at most the bit width | `1` | all | distinct bits per injection | [Multi-bit](../manual/fault-models/multi-bit.md) |
-| `fault_persistence` | `transient`, `permanent` | `transient` | gem5, ovp, rtl | apply once, or after every committed instruction | [Stuck-at, applied once or held](../manual/fault-models/stuck-at.md#applied-once-or-held) |
-| `ovp_permanent_model` | `inverted_cell` | none | ovp | a permanent bit flip stored as V ^ mask on every program write (native, opt-in) | [The OVP inverted cell](../manual/fault-models/stuck-at.md#the-ovp-inverted-cell) |
-| `stepi_reset_steps` | integer >= 0 | none | ovp | `stepi`: the steps of the reference reset before the ELF entry a count includes (0: from the entry); a count below it is refused | |
-| `stack_live_shared_reservation` | `{bottom: <symbol>, top: <symbol>, harts: [0, ..]}` | none | ovp | declares the one stack reservation every hart shares, required by a generated `.stack-live` campaign with several harts; checked against the ELF and each stop's sp | |
-| `bit_width` | `8`, `16`, `32`, `64` | registers 64, memory `memory_access_size * 8` | all | bits the draw may pick from; narrows a memory fault, and a value wider than the access is refused | [Bits that can flip](../manual/fault-targets/README.md#bits-that-can-flip) |
+| `multi_bit_count` | integer >= 1, at most the bit width | `1` | all | distinct bits per injection; on RTL above 1 only for `memory` | [Multi-bit](../manual/fault-models/multi-bit.md) |
+| `fault_persistence` | `transient`, `permanent` | `transient` | gem5, OVP, RTL | apply once, or hold the fault: gem5 after every committed instruction, OVP after every program write, RTL after every rising edge of the clock; RTL takes `permanent` with a stuck-at and `transient` with a flip, nothing else | [Stuck-at, applied once or held](../manual/fault-models/stuck-at.md#applied-once-or-held) |
+| `ovp_permanent_model` | `inverted_cell` | none | OVP | a permanent bit flip stored as V ^ mask on every program write (native, opt-in) | [The OVP inverted cell](../manual/fault-models/stuck-at.md#the-ovp-inverted-cell) |
+| `stepi_reset_steps` | integer >= 0 | none | OVP | `stepi`: the steps of the reference reset before the ELF entry a count includes (0: from the entry); a count below it is refused | |
+| `stack_live_shared_reservation` | `{bottom: <symbol>, top: <symbol>, harts: [0, ..]}` | none | OVP | declares the one stack reservation every hart shares, required by a generated `.stack-live` campaign with several harts; checked against the ELF and each stop's sp | |
+| `bit_width` | `8`, `16`, `32`, `64` | registers 64, memory `memory_access_size * 8` | all | bits the draw may pick from; narrows a memory fault, and a value wider than the access is refused; on RTL `memory` only (the other families draw over the element's own width) | [Bits that can flip](../manual/fault-targets/README.md#bits-that-can-flip) |
 | `fault_mask` | integer | none | gem5 | explicit bit mask, used by `nvm_tags` <!-- VERIFY: fault_mask semantics; source reads it only for nvm_tags and the gem5 fault params --> | [gem5 backend](../backends/gem5.md) |
 | `faultlist_csv` | path | none | all | inject the rows of this faultlist or `injections.csv` instead of drawing; a row with `instret` and no `instruction_count` (an RTL campaign's `faultlist_qemu.csv`) lands at the golden's `fim_init_icount` + `instret` (not on RTL) | [Replaying](../manual/running-campaigns.md#replaying-exact-faults) |
 | `verify_injection` | boolean | `false` | QEMU, hardware | read the target back after the write; a mismatch is an infrastructure failure | |
@@ -72,7 +72,7 @@ Backends column: **all** = QEMU, gem5 and hardware; **QEMU**, **gem5** = that ba
 |---|---|---|---|---|---|
 | `cache_set` | integer >= 0 | random | gem5 | restrict a cache fault to one set | [gem5 backend](../backends/gem5.md#parameters) |
 | `cache_way` | integer >= 0 | random | gem5 | restrict a cache fault to one way | [gem5 backend](../backends/gem5.md#parameters) |
-| `cache_lines` | `valid`, `all` | `valid` | gem5, rtl | pick the line among those holding data at the injection, or draw set and way over the whole array | [Cache data](../manual/fault-targets/cache-data.md) |
+| `cache_lines` | `valid`, `all` | `valid` | gem5, RTL | pick the line among those holding data at the injection, or draw set and way over the whole array; RTL: `fault: cache_l1i`, `cache_l1d` on openC906, `all` draws over every bit of the data array | [Cache data](../manual/fault-targets/cache-data.md) |
 | `cache_level_sweep` | list of `l1d`, `l1i`, `l2` | none | gem5 | inject across these cache levels | [gem5 backend](../backends/gem5.md#parameters) |
 | `cache_ecc_enabled` | boolean | `false` | gem5 | model ECC on the caches; single-core only | [gem5 backend](../backends/gem5.md#parameters) |
 | `cache_ecc_scope` | `data`, `tag`, `both` | `data` | gem5 | what the cache ECC covers; only data is modeled, so `tag` and `both` act as `data` | [gem5 backend](../backends/gem5.md#parameters) |
@@ -88,7 +88,7 @@ Backends column: **all** = QEMU, gem5 and hardware; **QEMU**, **gem5** = that ba
 
 | Key | Type / values | Default | Backends | Meaning | Manual |
 |---|---|---|---|---|---|
-| `injection_mode` | `icount`, `breakpoint`, `timer`, `stepi` | `icount` | QEMU, hardware (`breakpoint`) | how the injection instant is named | [When to inject](../manual/campaign-configuration.md#when-to-inject) |
+| `injection_mode` | `icount`, `breakpoint`, `timer`, `stepi` | `icount` | QEMU, hardware (`breakpoint`), RTL (`icount` or unstated: a clock cycle) | how the injection instant is named | [When to inject](../manual/campaign-configuration.md#when-to-inject) |
 | `inject_at_symbol` | symbol name | none | QEMU, hardware | `breakpoint`: stop at this symbol on every injection | [breakpoint](../manual/campaign-configuration.md#breakpoint) |
 | `inject_at_addr` | address | none | QEMU, hardware | `breakpoint`: stop at this address on every injection | [breakpoint](../manual/campaign-configuration.md#breakpoint) |
 | `inject_at_offset` | integer, bytes | `0` | QEMU, hardware | offset added to `inject_at_symbol` / `inject_at_addr` | [breakpoint](../manual/campaign-configuration.md#breakpoint) |
@@ -99,7 +99,7 @@ Backends column: **all** = QEMU, gem5 and hardware; **QEMU**, **gem5** = that ba
 | `precise_stop_margin_i_know_it_is_broken` | boolean | `false` | QEMU | apply `precise_stop_margin` anyway (it is ignored with a warning otherwise) | |
 | `timer_scale_factor` | number > 0 | `0.00001` | QEMU | `timer`: seconds per instruction | [timer](../manual/campaign-configuration.md#timer) |
 | `min_instructions` | integer >= 0 | `0` | QEMU | `timer`, `stepi`: lower bound of the window | [timer](../manual/campaign-configuration.md#timer) |
-| `max_instructions` | integer > `min_instructions` | none | QEMU | `timer`, `stepi`: upper bound of the window | [timer](../manual/campaign-configuration.md#timer) |
+| `max_instructions` | integer > `min_instructions` | none; `50000000` on RTL | QEMU, RTL | `timer`, `stepi`: upper bound of the window; RTL: the golden's cycle limit | [timer](../manual/campaign-configuration.md#timer) |
 | `inject_at_instruction` | integer | `0` | gem5 | committed-instruction count to inject at when the faultlist gives none <!-- VERIFY: inject_at_instruction is read only in gem5_simulator.py as a fallback --> | [gem5 backend](../backends/gem5.md) |
 | `warmup_instructions` | integer >= 0 | `0` | gem5 | instructions simulated before the injection point is counted <!-- VERIFY: warmup_instructions meaning; source only passes it to the gem5 controller --> | [gem5 backend](../backends/gem5.md) |
 
@@ -135,14 +135,14 @@ Backends column: **all** = QEMU, gem5 and hardware; **QEMU**, **gem5** = that ba
 
 | Key | Type / values | Default | Backends | Meaning | Manual |
 |---|---|---|---|---|---|
-| `num_workers` | integer >= 1 | `1` | QEMU, gem5 | injections run at once; `hfim run --workers N` | [Workers](../manual/campaign-configuration.md#workers) |
+| `num_workers` | integer >= 1 | `1` | QEMU, gem5, RTL | injections run at once; `hfim run --workers N`; RTL: testbenches at a time, at most `HFIM_RTL_MAX_TESTBENCHES` | [Workers](../manual/campaign-configuration.md#workers) |
 | `continue_on_error` | boolean | `true` | all | continue the campaign after an injection that fails to run <!-- VERIFY: continue_on_error meaning inferred from run_campaign.py --> | |
 | `log_level` | `DEBUG`, `INFO`, `WARNING`, `ERROR` | `INFO` | all | campaign log verbosity | |
-| `rtl_checkpoints` | boolean | `true` | rtl | start each fault from the golden's last checkpoint before its cycle, and end a bit flip early when the whole state is the golden's again; the records are the ones of a run from reset to the end | [RTL backend](../backends/rtl.md#checkpoints-and-early-stop) |
+| `rtl_checkpoints` | boolean | `true` | RTL | start each fault from the golden's last checkpoint before its cycle, and end a bit flip early when the whole state is the golden's again; the records are the ones of a run from reset to the end | [RTL backend](../backends/rtl.md#checkpoints-and-early-stop) |
 
 ## Statistical sampling
 
-With `sampling:`, `num_injections` is the cap: the campaign runs its faults in index order and stops at the first checkpoint where the interval of the monitored outcome is within the margin. Which other keys it combines with is in the decision matrix of [Statistical sampling](../manual/statistical-sampling.md).
+With `sampling:`, `num_injections` is the cap: the campaign runs its faults in index order and stops at the first checkpoint where the interval of the monitored outcome is within the margin. RTL refuses `sampling:`: a campaign of fixed `num_injections` gets each outcome's interval in `results.txt` ([RTL backend](../backends/rtl.md#results)). Which other keys it combines with is in the decision matrix of [Statistical sampling](../manual/statistical-sampling.md).
 
 | Key | Type / values | Default | Backends | Meaning | Manual |
 |---|---|---|---|---|---|
@@ -161,13 +161,13 @@ With `sampling:`, `num_injections` is the cap: the campaign runs its faults in i
 | `simulator` | `name@version` | from the toolchain configuration | all | installed simulator package | [Which simulator](../manual/campaign-configuration.md#which-simulator) |
 | `simulator_backend` | `qemu`, `gem5`, `gem5-ruby`, `ovp`, `rtl`, `hardware` | `qemu` | all | backend; `hardware` is in development | [Which simulator](../manual/campaign-configuration.md#which-simulator) |
 | `simulator_manifest` | path | none | all | manifest file to use instead of the installed one <!-- VERIFY: simulator_manifest meaning from simulator_manifest.py find_manifest --> | |
-| `runtime` | `native`, `docker` | from the manifest | QEMU, gem5 | how the simulator package is run <!-- VERIFY: runtime as a campaign key; source reads config runtime in simulator_manifest.py --> | |
+| `runtime` | `native`, `docker` | from the manifest | QEMU, gem5, RTL | how the simulator package is run <!-- VERIFY: runtime as a campaign key; source reads config runtime in simulator_manifest.py --> | |
 | `qemu_path` | path | none | QEMU | QEMU binary, instead of a package; not with `simulator`. Without either, the toolchain profile for the ELF's architecture, then the machine default | [Which simulator](../manual/campaign-configuration.md#which-simulator) |
 | `gdb_path` | path | none | QEMU, hardware | GDB binary, instead of a package | [Which simulator](../manual/campaign-configuration.md#which-simulator) |
 | `gdb_port` | 1 to 65535 | `1234` | QEMU | GDB stub port of a campaign with one worker; differs from `qmp_port`. Workers (`num_workers` above 1, Server workers) take free ports from the system for every QEMU launch instead | |
 | `qmp_port` | 1 to 65535 | `4444` | QEMU | QMP port of a campaign with one worker; workers take free ports from the system for every QEMU launch instead | |
 | `qemu_args` | list of strings | `[]` | QEMU | appended last to every QEMU command line, golden run included | [Firmware](../manual/campaign-configuration.md#a-board-that-boots-firmware) |
-| `arch` | `riscv64`, `riscv32`, ... | `riscv64` | all | architecture of the benchmark ELF | |
+| `arch` | `riscv64`, `riscv32`, ... | `riscv64` | all | architecture of the benchmark ELF; on RTL it picks the design: `riscv32` (PicoRV32, also when unstated) or `riscv64` (openC906) | [RTL backend](../backends/rtl.md) |
 | `elf_path` | path | `benchmarks/<benchmark>/build/<benchmark>_<arch>.elf` | all | benchmark ELF; with firmware, read for symbols only | [Firmware](../manual/campaign-configuration.md#a-board-that-boots-firmware) |
 | `cpu_model` | `AtomicSimpleCPU`, `TimingSimpleCPU`, `MinorCPU`, `DerivO3CPU` | the board's `cpu.model`, else `AtomicSimpleCPU`; `TimingSimpleCPU` for a cache, coherence or Ruby target | gem5 | CPU model; `AtomicSimpleCPU` is refused for a cache, coherence or Ruby target, pipeline targets need `DerivO3CPU` | [gem5 backend](../backends/gem5.md#parameters) |
 | `cpu_clock` | frequency, for example `1GHz` | the board's `cpu.clock`, else `1GHz` | gem5 | CPU clock | [gem5 backend](../backends/gem5.md#parameters) |

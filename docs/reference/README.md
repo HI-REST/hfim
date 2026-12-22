@@ -11,6 +11,6 @@ See the [user manual](../manual/README.md) for worked examples.
 
 Three entries in the generated 1.15.4 configuration table need clarification:
 
-- [Parallel workers](../manual/running-campaigns.md#parallel-workers): `num_workers` applies to local QEMU and gem5 campaigns.
+- [Parallel workers](../manual/running-campaigns.md#parallel-workers): `num_workers` applies to local QEMU, gem5 and RTL campaigns.
 - [Checkpoints](../manual/running-campaigns.md#checkpoints): `checkpoint.recycle_every` restarts the campaign coprocess after N completed injections. Zero disables the restart.
 - [Hardware parameters](../backends/hardware.md#parameters): `hardware_trigger` accepts `pc` and `time`. It defaults to `pc` in breakpoint mode and `time` otherwise.

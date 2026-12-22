@@ -1,6 +1,6 @@
 # Combined fault models
 
-QEMU, gem5, OVP (Open Virtual Platforms) and hardware. Targets: registers, memory, gem5 caches. Keys: `fault_model`, `multi_bit_count`, `fault_persistence`.
+QEMU, gem5, OVP (Open Virtual Platforms), RTL and hardware. Targets: registers, memory, gem5 caches, and on RTL the state elements of the design and the L1 caches of openC906. Keys: `fault_model`, `multi_bit_count`, `fault_persistence`.
 
 A fault model in HFIM is set by three keys. `fault_model` says what happens to each chosen bit, `multi_bit_count` says how many bits are chosen, and `fault_persistence` says whether the change is written once or held. Each campaign runs the benchmark many times, one fault per run, and compares every run with a fault-free golden run.
 
@@ -28,6 +28,7 @@ The seed picks the bits. With `multi_bit_count: N`, HFIM draws N distinct bit po
 |---|---|
 | gem5 | after every committed instruction, on register targets |
 | OVP | after every program write to the faulted register or memory word |
+| RTL | after every rising edge of the clock, from the start of the window to the end of the run; stuck-at only |
 | QEMU, hardware | not supported: rejected when the campaign loads |
 
 ## Combinations and what each one models
@@ -37,9 +38,9 @@ Each row is a combination HFIM accepts, the physical event it stands for, and wh
 | Goal | `fault_model` | `multi_bit_count` | `fault_persistence` | Backends |
 |---|---|---|---|---|
 | single event upset (SEU), one bit flipped once | `single_bit_flip` | `1` | `transient` | all |
-| multiple-cell upset (MCU), several bits of one word flipped once | `single_bit_flip` | `2` or more | `transient` | all |
-| one or more bits forced once | `stuck_at_0` or `stuck_at_1` | `1` or more | `transient` | all |
-| one or more bits held for the rest of the run | `stuck_at_0` or `stuck_at_1` | `1` or more | `permanent` | gem5 (registers), OVP |
+| multiple-cell upset (MCU), several bits of one word flipped once | `single_bit_flip` | `2` or more | `transient` | all; RTL on `memory` only |
+| one or more bits forced once | `stuck_at_0` or `stuck_at_1` | `1` or more | `transient` | all but RTL |
+| one or more bits held for the rest of the run | `stuck_at_0` or `stuck_at_1` | `1` or more | `permanent` | gem5 (registers), OVP, RTL (more than 1 bit on `memory` only) |
 | a cell that inverts every value written to it | `single_bit_flip` | `1` or more | `permanent`, plus `ovp_permanent_model: inverted_cell` | OVP |
 
 A one-shot stuck-at (`transient`) differs from a flip only on bits that already hold the stuck value: there it does nothing. Choose it when you want to compare against a flip campaign with the same seed and see how many faults land on a bit that is already 0 or 1.
@@ -135,6 +136,8 @@ Two outcomes are common for these combinations. A run whose output matches the g
 On gem5, a `permanent` fault is applied again only on integer and float register targets. A memory or cache target with `fault_persistence: permanent` is accepted but written once, exactly as `transient`.
 
 On gem5, `single_bit_flip` with `fault_persistence: permanent` is accepted, but it does not hold a flipped bit. gem5 applies the XOR again after every committed instruction, so the faulted bits invert at every instruction and the register alternates between two values. To hold a bit, use `stuck_at_0` or `stuck_at_1`. For a permanent flip with a defined meaning, use OVP's inverted cell.
+
+On RTL, a stuck-at needs `fault_persistence: permanent` and a flip needs `transient`; each other pairing is refused at load. `multi_bit_count` above 1 is refused on every RTL family but `memory`: the testbench writes one bit of a state element per fault. See [RTL backend](../../backends/rtl.md#fault-models).
 
 On OVP, `fault_persistence: permanent` needs a stuck-at model or `ovp_permanent_model: inverted_cell`; `single_bit_flip` alone is refused. A permanent fault is refused on a CSR (control and status register) target and on a campaign with more than one hart (hardware thread, `num_cores` above 1). An inverted memory cell must keep all drawn bits in one byte of the word.
 

@@ -106,7 +106,7 @@ The outcome of each row comes from the same rules as any other target. The run i
 
 ## Limits
 
-- **OVP only.** QEMU and gem5 have no CSR target. A campaign with `fault: csr` on another backend stops with: `target_types: csr (a control and status register) is injected only by the OVP backend (simulator_backend: ovp); QEMU and gem5 have no CSR fault target`.
+- **OVP only.** QEMU and gem5 have no CSR target. A campaign with `fault: csr` on another backend stops with: `target_types: csr (a control and status register) is injected only by the OVP backend (simulator_backend: ovp); QEMU and gem5 have no CSR fault target`. On RTL the refusal names the state elements instead: `fault: csr is not on the RTL backend: a CSR is a group of flip-flops of the design, not a family of its own on RTL yet.`, followed by a pointer to [`fault: flop`](flops.md) with `target_elements`.
 - **Faultlist only.** Without `faultlist_csv`, HFIM refuses the campaign with `target_types: csr is replayed from an explicit faultlist (faultlist_csv); there is no draw over CSRs.`
 - **Transient only.** `fault_persistence: permanent` is refused on a CSR. The fault is written once, and the program or the hart may overwrite it later.
 - **One hart.** `num_cores` above 1 is refused with `target_types: csr with num_cores > 1 is not supported on OVP.`

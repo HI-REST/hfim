@@ -163,6 +163,7 @@ The fault list is generated once, from the seed, before any injection starts. Th
 |---|---|
 | QEMU | a thread with its own QEMU and GDB (GNU Debugger) process, own ports and a private copy of the disk image |
 | gem5 | a process in a pool; it starts one gem5 subprocess per injection |
+| RTL | one testbench at a time: a process of the native install, or a container in the docker form. A package whose manifest says `batch: true` keeps one testbench per worker and sends it row after row; each row runs on a new model. See [RTL backend](../backends/rtl.md#parameters) |
 
 Rules:
 
@@ -211,7 +212,7 @@ One campaign injects one kind of fault. A sweep over fault types is one entry pe
 
 ## Checkpoints
 
-A checkpoint is a snapshot of the machine taken once, at an anchor symbol, and restored before every injection. Boot and initialization then run once per campaign instead of once per injection. Checkpoints work on QEMU only, through its `savevm` and `loadvm` commands over QMP (the QEMU Machine Protocol).
+A checkpoint is a snapshot of the machine taken once, at an anchor symbol, and restored before every injection. Boot and initialization then run once per campaign instead of once per injection. Checkpoints work on QEMU only, through its `savevm` and `loadvm` commands over QMP (the QEMU Machine Protocol). The RTL backend refuses `checkpoint:` and takes its own checkpoints of the golden run (`rtl_checkpoints`, [RTL backend](../backends/rtl.md#checkpoints-and-early-stop)).
 
 ```yaml
 injection_mode: breakpoint     # required with checkpoint
@@ -487,11 +488,12 @@ HFIM reads the columns in this table and ignores every other column, so the resu
 | Column | Required | Meaning |
 |---|---|---|
 | `injection_id` | yes | integer; sets the order of the runs and the id of the result row. The ids do not need to run from 1 to N |
-| `instruction_count` | yes | the instant: a retired-instruction count in `icount` mode, the program counter (in decimal) in `breakpoint` mode, a committed-instruction count on gem5 |
-| `target_type` | yes | `register` or `memory` |
+| `instruction_count` | yes | the instant: a retired-instruction count in `icount` mode, the program counter (in decimal) in `breakpoint` mode, a committed-instruction count on gem5, a clock cycle on RTL. May be empty when the row has `instret` |
+| `target_type` | yes | `register` or `memory`; `csr` on OVP; `flop`, `cache_l1i` or `cache_l1d` on RTL, where a row must be of the campaign's own family |
 | `target_name` | yes | a register name (`x14`) or a memory address, `0x`-prefixed hex (`0x80000210`) or decimal (`2147484176`). Every backend reads it the same way. Empty only for a `memory` row of a [random DRAM](fault-targets/memory.md#random-dram-word) campaign |
 | `bit_position` | yes | the bit to change |
 | `bit_positions` | no | the bits of a multi-bit fault, separated by `;` (`3;17;40`) |
+| `instret` | no | with an empty `instruction_count`: the fault lands at the golden's `fim_init_icount` + `instret`, as an RTL campaign's `faultlist_qemu.csv` writes it. The RTL backend refuses such a row: it places a fault by its clock cycle |
 | `hit_instance` | no | `breakpoint` mode: which execution of the address the fault fires on, `0` for the first. Empty means `0` |
 | `target_core` | no | multicore: the hart that takes the fault. Empty means the campaign's `target_core` decides |
 
@@ -526,6 +528,6 @@ The contents of the CSV belong to the injection plan. Editing the fault list cha
 
 ### Limits
 
-- Only `register` and `memory` rows replay. A row from a gem5 cache, DRAM or pipeline campaign has another `target_type` and is refused: `faultlist row target_type must be 'register' or 'memory', got '<type>'`.
+- Only the `target_type` values above replay. A row from a gem5 DRAM or pipeline campaign has another `target_type` and is refused: `faultlist row target_type must be 'register', 'memory', 'cache', 'csr' (OVP only), 'flop', 'cache_l1i' or 'cache_l1d' (RTL only), got '<type>'`. On RTL each row must also name a target of the design, a bit inside it and a cycle the golden reaches, or the campaign stops before the first injection.
 - A replay repeats the instant and the target of each fault, not the state of the machine around it. A replay on a different simulator or build can give a different outcome for the same row, which is usually the point of the comparison.
 - `--allow-stale` lets you replay a list drawn from another build, but its addresses and instruction counts still name places in the old program. Use it only when you know the two builds place the code and data at the same addresses.

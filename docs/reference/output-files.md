@@ -39,6 +39,10 @@ results/fibonacci_20260916_124622_491942/
 | `infra_diagnostics/injection_NNNN.txt` | when a run timed out waiting for its injection point | whether it reached `fim_init`, the PC and registers of every hart, the end of the consoles |
 | `source/` | parallel and server campaigns <!-- VERIFY: whether a local single-process hfim run also writes source/ --> | the benchmark's `.c`, `.h`, `.S`, `.rs`, `.py`, `Makefile`, `Cargo.toml`, and the ELF under `source/build/` |
 | `injections/NNNN/` | with `results.save_per_injection: true` (default) | per-injection files, see [Per-injection files](#per-injection-files) |
+| `faultlist.csv` | RTL, a seeded draw | the drawn faults as a fault list that `faultlist_csv` replays |
+| `rtl_targets.json` | RTL, a seeded draw | the package's target list and its SHA-256, the chosen targets and their bits, what was pruned and why, the bits drawn from and the window of cycles; with `cache_lines: valid` each row's line. See [RTL backend](../backends/rtl.md#results) |
+| `faultlist_qemu.csv` | RTL, when a row has `instret` (openC906) | the rows on x1 to x31 and in memory, placed by `instret`, for a backend that counts instructions. See [RTL backend](../backends/rtl.md#results) |
+| `rtl_evidence/injection_NNNN.json` | RTL, every injection | what was requested and what the testbench reported. See [RTL: rtl_evidence/](#rtl-rtl_evidence) |
 
 The `results:` block of the campaign controls the per-injection files:
 
@@ -65,8 +69,8 @@ One row per injection, sorted by `injection_id`. The header is the union of ever
 | `instruction_count` | all | `icount` mode: the retired-instruction count at which the fault was applied. `breakpoint` mode: the drawn program counter, in decimal. gem5: committed-instruction count. RTL: the clock cycle (as `cycle`), so a replay and older readers find it here |
 | `cycle` | RTL | the clock cycle from the release of reset at which the fault was written |
 | `instret` | RTL (openC906) | the instructions the core retired from the first one of `fim_init` to the fault: the same point of the program on a backend that counts instructions (`faultlist_qemu.csv`). Empty on PicoRV32 |
-| `target_type` | all | `register`, `memory`, or a gem5 target such as `cache`, `dram`, `phys_reg` |
-| `target_name` | all | register name (`x14`, `fa0`), byte address (`0x80000210`), or gem5 structure (`cache_l1d`) |
+| `target_type` | all | `register`, `memory`, a gem5 target such as `cache`, `dram`, `phys_reg`, or on RTL `flop`, `cache_l1i`, `cache_l1d` |
+| `target_name` | all | register name (`x14`, `fa0`), byte address (`0x80000210`), gem5 structure (`cache_l1d`), or on RTL a state element (`reg_pc`) or a word of a cache memory (`<memory>[<index>]`) |
 | `original_value` | all | value read before the fault, hex |
 | `faulty_value` | all | value written after the fault, hex |
 | `bit_position` | all | the bit that was flipped or forced; the first one for a multi-bit fault |
@@ -76,7 +80,7 @@ One row per injection, sorted by `injection_id`. The header is the union of ever
 | `execution_time` | all | wall-clock seconds of the run |
 | `exit_code` | all | reported exit status. On gem5 a verified guest exit supplies its return value. A gem5 process failure records the simulator's process status. Some backends leave this column empty on a timeout or crash pattern |
 | `timed_out` | all | `True` when the run was stopped by a time or instruction limit |
-| `hang_cutoff` | QEMU, gem5, OVP | `True` when the backend confirms the instruction limit (`hang_icount_factor`) stopped the run, `False` otherwise |
+| `hang_cutoff` | QEMU, gem5, OVP, RTL | `True` when the backend confirms the instruction limit (`hang_icount_factor`) stopped the run, `False` otherwise. On RTL the limit is the cycle budget |
 | `stop_path` | QEMU | `pc_hit_counted` when the plugin counted the hits to a few before the drawn one, gdb the rest, and the plugin's record certified the stop (K hits inside the window, none past it, PC on the target); `pc_hit_at_k` when that stop was refused or missed and the same fault ran again with the plugin firing on K itself; `gdb_ignore_count` when the plugin refused the PC-hit stop and the same fault reached its hit on gdb's count of the hits; empty (and the column pruned) otherwise |
 | `sdc_details` | classifier | for `sdc`: which observable differed, for example `result[6]: expected 8, got 24` |
 | `state_match` | classifier | `True` when the observables equal the golden run, `False` when not, empty when no state was compared |
@@ -281,6 +285,7 @@ Sections, in order:
 | `PER-HART BREAKDOWN (target_core)` | multicore: outcome counts per hart, named as in `board.yaml` |
 | `STATISTICAL CONFIDENCE` | sample size, error margin at 95 % and 99 %, injections needed for ±1 % |
 | `PROVENANCE` | campaign ID, date, benchmark, the ELF the campaign resolved (also when a Build or the benchmark directory supplied it), seed, fault model, targets; what ran: the simulator package with its form and image, the QEMU binary with its machine and CPU (on the hardware backend, the probe), and the GDB; injection mode and timeout |
+| `STATISTICAL SAMPLING (fixed n)` | RTL: each outcome's Wilson interval, the rule of three for an outcome with no event, the bits chosen and drawn from and the rates over every chosen bit when the draw pruned targets, masked rows by `masked_state`. See [RTL backend](../backends/rtl.md#results) |
 | `STATISTICAL SAMPLING` | campaigns with a `sampling:` block: the rule, the stop index and reason, the [valid rows](glossary.md) and the excluded ones, each outcome's rate and interval, the zones and their sizes, notes. See [sampling.json](#samplingjson) |
 
 ## sampling.json
@@ -403,6 +408,17 @@ In this `state.json`, entry 12 should be `144`. A `masked` run writes no `state.
 | `gem5_stdout.log`, `gem5_stderr.log` | simulator output |
 | `stats.txt` | gem5 statistics (`simInsts`, `simTicks`) |
 
+### RTL: `rtl_evidence/`
+
+One `injection_NNNN.json` per injection, numbered by `injection_id`.
+
+| Field | Contents |
+|---|---|
+| `version` | `1` |
+| `requested` | the row's `name` (`xN`, an element, an address), the `target` the testbench was asked to write, the `cycle`, the `bit` (or the memory `address`, `size` and `bits`), the `family`, the `model`, the `mask` and `budget_cycles` |
+| `observed` | the testbench's JSON line for the run, or `{"error": ...}` when it gave none |
+| `error` | the row's error message, if any |
+
 ## Golden run files
 
 A [golden run](../manual/running-campaigns.md#the-golden-run) is stored under `golden/<benchmark>/<record key>/`. The key identifies the inputs that produced the run.
@@ -415,6 +431,7 @@ A [golden run](../manual/running-campaigns.md#the-golden-run) is stored under `g
 | `initial_registers.json`, `final_registers.json` | registers at the start and end |
 | `icount.json` | instruction counts from the icount plugin |
 | `checkpoints/<key>/snapshot.qcow2` | the QEMU checkpoint image, for campaigns with `checkpoint:` |
+| `rtl_checkpoints.bin` | RTL, a package whose manifest says `checkpoints: true`: the golden's checkpoints, named with their SHA-256 in `trace.json` (`rtl.checkpoints`). See [RTL backend](../backends/rtl.md#checkpoints-and-early-stop) |
 | `envelopes/<key>/envelope.json` | the stack envelope (`stack_sp_min`, `stack_sp_initial`, `stack_sp_method`, probe counts), for a `.stack-live` campaign in `icount` or `timer` mode on QEMU |
 
 ## Files kept in git

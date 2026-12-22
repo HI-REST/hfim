@@ -89,14 +89,14 @@ fault: register
 target_registers: [x1, x2, x3, a0, s11]
 ```
 
-`all`, `pc` and the floating-point registers (`f0` to `f31`, `fa0`) are refused at load on RTL with a message that points to [`fault: flop`](flops.md), which reaches every state element of the design by name or path glob (`target_elements: [all]`); so is a state element's own name (`cpuregs[10]`). `x0` holds no state. Up to hfim 1.22, `target_registers` on RTL named state elements; such a campaign is `fault: flop` with `target_elements` now.
+`all`, `pc` and the floating-point registers (`f0` to `f31`, `fa0`) are refused at load on RTL with a message that points to [`fault: flop`](flops.md), which reaches every state element of the design by name or path glob (`target_elements: [all]`); so is a state element's own name (`cpuregs[10]`). `x0` holds no state. A register campaign on RTL names its registers: `auto_registers` picks none there, and a campaign without `target_registers` is refused. Each fault is one bit, drawn over the width of the element that holds the register, so `multi_bit_count` above 1 and `bit_width` are refused; a stuck-at needs `fault_persistence: permanent`. Up to hfim 1.22, `target_registers` on RTL named state elements; such a campaign is `fault: flop` with `target_elements` now.
 
 ## Keys
 
 | Key | Values | Default |
 |---|---|---|
 | `target_registers` | list of ABI names (`a0`, `s1`, `t0`, `fa0`) or architectural names (`x10`, `f10`), plus `pc` on QEMU and OVP | required, unless `auto_registers: true` |
-| `auto_registers` | `true`: the pool is the registers the ELF uses; a `target_registers` list is added to it | `false` |
+| `auto_registers` | `true`: the pool is the registers the ELF uses; a `target_registers` list is added to it (QEMU, gem5) | `false` |
 | `include_int` | with `auto_registers`: include integer registers | `true` |
 | `include_floats` | with `auto_registers`: include float registers | `false` |
 | `allow_zero_register` | `true`: accept `x0` (`zero`) in the pool | `false` |
