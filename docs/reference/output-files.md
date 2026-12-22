@@ -290,13 +290,15 @@ Sections, in order:
 
 ### Duration
 
-`Duration` is the campaign's wall time, from `provenance.json`: `execution.started_at` to `execution.completed_at` for a local campaign on any backend and any `num_workers`, or the fleet's `started_at` to `completed_at` for a server campaign. It leaves out the ELF build and the golden run, which come before the campaign, and counts loading the golden, drawing the fault list, the injections, the classification and writing the results. It is whole seconds. `Injection time` is every row's `execution_time` added: with N workers it is about N times the wall time. `Avg per inject` is that sum over the rows.
+`Duration` is the campaign's wall time, from `provenance.json`: `execution.started_at` to `execution.completed_at` for a local campaign on any backend and any `num_workers`, or the fleet's `started_at` to `completed_at` for a server campaign. It leaves out the ELF build and the golden run, which come before the campaign, and counts loading the golden, drawing the fault list, the injections, the classification and writing the results. It is to the second, since the provenance times are whole seconds: on one worker it can read up to a second off `Injection time` (`247s` next to `247.1s`). `Injection time` is every row's `execution_time` added: with N workers it is about N times the wall time. `Avg per inject` is that sum over the rows.
 
 ```text
   Duration:        121s (2.0m)
   Injection time:  473.5s (7.9m), every row's time added over 4 workers
   Avg per inject:  2.37s
 ```
+
+A `results.txt` written by hfim before 1.25.1 labels the rows' times added `Duration`, with no `Injection time` line; so does every campaign a Server runs until its core is updated to 1.25.1.
 
 When the wall time is not known, `results.txt` has no `Duration` line and gives `Injection time` alone: a server campaign merged by an older hfim, a `provenance.json` without times, rows that are not the ones its run counted (`injections_completed` plus `injections_failed`), a server campaign some of whose indices have no `provenance.json`, or one with no index running for more than 10 minutes (a resumed campaign, such as a job reclaimed from a dead worker after the others finished).
 

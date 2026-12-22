@@ -284,9 +284,9 @@ class CampaignRunner:
             execution_time = time.time() - start_time
 
             self.logger.info(f"Campaign execution complete: {len(results)} injections")
-            self.logger.info(f"Total execution time: {execution_time:.2f}s")
+            self.logger.info(f"Injection phase wall time: {execution_time:.2f}s")
             if results:
-                self.logger.info(f"Average time per injection: {execution_time/len(results):.3f}s")
+                self.logger.info(f"Wall time per injection: {execution_time/len(results):.3f}s")
 
             # Classify outcomes. A pre-classified infrastructure_failure
             # (hook failed, coprocess dead, not-run remainder) is kept by
