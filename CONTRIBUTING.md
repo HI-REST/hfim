@@ -34,6 +34,15 @@ python -m pip install -e server
 
 Some tests need a simulator or a board and skip without one. Tests that compile a RISC-V benchmark need `riscv64-unknown-elf-gcc` on `PATH`. Tests that read a simulator package's own source look for a checkout of that package: `HFIM_SIM_GEM5_SRC` names the hfim-sim-gem5 checkout and `HFIM_SIM_OVP_SRC` the hfim-sim-ovp checkout. Without the variable, they look next to this repository, for example `../hfim-sim-ovp`. The OVP tests skip when they find no checkout.
 
+The live provision tests (`tests/provision/live`) and the loopback tests (`tests/remote/loopback`) install a Server as root and wipe the one already on the machine: the `fim-*` containers, compose projects and accounts, and `/etc/hfim`, `/opt/hfim`, `/srv/hfim` and `/var/lib/hfim`. Never run them on a real Server. Run them in the Test Host, a disposable container that `tests/provision/live/run-in-host.sh` builds and starts:
+
+```sh
+tests/provision/live/run-in-host.sh pytest tests/provision/live
+tests/provision/live/run-in-host.sh pytest tests/remote/loopback
+```
+
+They also need the file `/etc/hfim-disposable-host`, owned by root and writable by nobody else, which the Test Host image creates. Without it they skip and say what they would delete, and `reset_server()` raises before its first command; an environment variable does not replace it. A Test Host started from an older image has no marker: run again with `HFIM_TEST_RESET=1`. To use another machine you are willing to wipe, mark it as root with `install -m 0644 -o root -g root /dev/null /etc/hfim-disposable-host`.
+
 Every new source file starts with the project's license header, in the comment syntax of the file:
 
 ```python
