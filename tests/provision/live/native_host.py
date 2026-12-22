@@ -55,6 +55,7 @@ BUILD_DEPS = ("build-essential ninja-build meson pkg-config python3-venv libglib
 def prepare_host() -> None:
     """Once per Test Host: build dependencies, a pip wheel cache shared by
     every account's Feeder Venv, and a QEMU source tree outside the sandbox."""
+    require_disposable_host(NATIVE_STATE)
     if not shutil.which("ninja") or not shutil.which("gdb-multiarch") \
             or not shutil.which("redis-cli"):
         sh(f"apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q "
