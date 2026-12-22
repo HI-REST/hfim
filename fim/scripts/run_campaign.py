@@ -322,10 +322,6 @@ class CampaignRunner:
             # Cleanup per-injection directories if configured (task-070)
             self._cleanup_injection_directories()
 
-            # Generate results.txt summary
-            self.logger.info("Generating results summary...")
-            self._save_results_txt(results)
-
             # Finalize and save provenance manifest
             self.logger.info("Finalizing provenance manifest...")
             num_failed = sum(1 for r in results if r.outcome == 'error' or r.error_message)
@@ -346,6 +342,11 @@ class CampaignRunner:
             self._results_finalized = len(results)
             self.logger.info(f"Provenance saved to: {provenance_path}")
             self.logger.info(f"Content hash (reproducibility key): {content_hash}")
+
+            # results.txt after provenance.json, whose start and end times
+            # are its Duration. provenance.json does not hash it.
+            self.logger.info("Generating results summary...")
+            self._save_results_txt(results)
 
             # Print summary statistics
             self._print_summary(results)

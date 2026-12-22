@@ -27,7 +27,7 @@ import time
 from fim.analysis.classifier import (CORE_OUTCOME_ORDER, NON_SILICON_OUTCOMES,
                                      outcome_statistics)
 from fim.analysis.csv_io import ensure_injections_field_limit
-from fim.analysis.results_txt import write_results_txt
+from fim.analysis.results_txt import fleet_span, write_results_txt
 from typing import Optional, Tuple
 
 logger = logging.getLogger(__name__)
@@ -283,6 +283,11 @@ def _write_fleet_provenance(out_dir: str) -> None:
             "reference_index": first,
             "consistent": not differing,
             "differing_indices": differing,
+            # When the indices ran: results.txt's Duration. Absent when an
+            # index has no times.
+            **(fleet_span([((m.get("execution") or {}).get("started_at"),
+                            (m.get("execution") or {}).get("completed_at"))
+                           for m in manifests.values()]) or {}),
         },
     }
     try:
