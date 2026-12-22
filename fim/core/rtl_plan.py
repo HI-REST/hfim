@@ -243,6 +243,11 @@ def check_config(config: Dict[str, Any]) -> None:
         problems.append(f"fault: {fam!r} is not a fault family of the RTL backend "
                         f"({', '.join(FAMILIES)}).")
     if fam == REGISTER:
+        if not v.target_registers:
+            problems.append("target_registers: an RTL register campaign names the ISA registers "
+                            "it draws from (x1..x31); auto_registers picks them from the ELF on "
+                            "QEMU and gem5 only. Use target_registers: [x1, ..., x31], or "
+                            "fault: flop with target_elements.")
         for name in v.target_registers:
             why = register_problem(name)
             if why:
@@ -405,6 +410,8 @@ def select_registers(targets: Sequence[Target], wanted: Sequence[str]) -> List[T
             "fault: register: the package's target list tags no state element with an "
             "architectural register (targets.json arch_reg; hfim-sim-rtl 0.6.0 tags both "
             "designs). Use fault: flop, or install a package that tags them.")
+    if not wanted:
+        raise PlanRefused("target_registers: a register campaign names x1..x31; it names none.")
     names = {register_name(w) or w for w in wanted}
     missing = sorted(n for n in names if n not in regs)
     if missing:

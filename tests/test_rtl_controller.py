@@ -162,6 +162,7 @@ def test_config_refusals_name_every_problem():
 def test_a_campaign_without_observables_is_refused():
     # Without observables a wrong sum would be counted masked.
     base = {"simulator": "rtl@0.1.0", "simulator_backend": "rtl", "target_types": ["register"],
+            "target_registers": ["x5"],
             "fault_model": "single_bit_flip"}
     for outputs in (None, {}, {"comparison": "exact", "variables": []}):
         cfg = dict(base, **({} if outputs is None else {"observable_outputs": outputs}))

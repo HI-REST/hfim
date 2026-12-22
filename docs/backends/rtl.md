@@ -184,7 +184,7 @@ The instant is a clock cycle counted from the release of reset. HFIM's instructi
 | `simulator_backend` | `rtl` | `qemu` |
 | `fault` (or `target_types`) | `flop`, `register`, `memory` | required |
 | `target_elements` | `flop`: `all`, register files, state elements, path globs | required |
-| `target_registers` | `register`: `x1` to `x31` or ABI names | required |
+| `target_registers` | `register`: `x1` to `x31` or ABI names | required; `auto_registers` is QEMU and gem5 only |
 | `section`, `target_symbol`, `memory_start`, `memory_end`, `memory_access_size`, `bit_width`, `multi_bit_count` | `memory`: as on QEMU | |
 | `prune_unread_memory` | `memory`: `true` leaves out the accesses the golden never reads | `false` |
 | `fault_model` | `single_bit_flip`, `stuck_at_0`, `stuck_at_1` | required |

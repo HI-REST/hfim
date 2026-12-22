@@ -104,6 +104,16 @@ def test_registers_by_number_and_abi_name():
         ["x1", "x8", "x8", "x17", "x18", "x28", "x9"]
 
 
+def test_a_register_campaign_without_target_registers_is_refused_at_load(tmp_path):
+    # auto_registers picks registers from the ELF on QEMU and gem5; on RTL
+    # it left target_registers empty and the setup blamed pruning.
+    with pytest.raises(ConfigValidationError,
+                       match="auto_registers picks them from the ELF on QEMU and gem5 only"):
+        _load(tmp_path, **dict(BASE, fault="register", auto_registers=True))
+    with pytest.raises(rtl_plan.PlanRefused, match="it names none"):
+        rtl_plan.select_registers([rtl_plan.Target("cpuregs[2]", 32, arch_reg="x2")], [])
+
+
 def test_a_flop_campaign_names_its_elements(tmp_path):
     rtl_plan.check_config(dict(BASE, target_types=["flop"],
                                target_elements=["all", "cpuregs", "reg_pc", "*x_aq_lsu*"]))

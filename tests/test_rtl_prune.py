@@ -91,7 +91,7 @@ def test_a_draw_with_every_target_pruned_is_refused():
                                       (["dead"], False), (3, False)])
 def test_include_pruned_targets_is_checked(value, ok):
     cfg = {"simulator": "hfim-sim-rtl@0.3.0", "simulator_backend": "rtl",
-           "target_types": ["register"], "fault_model": "single_bit_flip",
+           "target_types": ["register"], "target_registers": ["x5"], "fault_model": "single_bit_flip",
            "observable_outputs": {"variables": [{"name": "result"}]},
            "include_pruned_targets": value}
     if ok:
