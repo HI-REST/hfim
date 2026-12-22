@@ -8,10 +8,12 @@ its InjectionResult objects; the fleet's consolidate() hands it the rows of
 the merged injections.csv, where every field is text. A row is read through
 _field(), so both end in the same file.
 """
+import calendar
+import json
 import math
 import os
 import time
-from typing import Any, Dict, Iterable, List, Mapping, Optional
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from fim.analysis.classifier import CORE_OUTCOME_ORDER
 
@@ -30,6 +32,84 @@ def _seconds(row: Any) -> float:
         return float(_field(row, 'execution_time') or 0)
     except (TypeError, ValueError):
         return 0.0
+
+
+# A fleet campaign with no index running for longer than this was stopped
+# and taken up again (a worker that died and a job reclaimed half an hour
+# later, a server restarted): the span from its first index to its last is
+# not the time it ran.
+RESUMED_GAP_S = 600
+
+
+def utc_seconds(stamp: Any) -> Optional[float]:
+    """A provenance time stamp (2026-12-22T13:45:40Z) as epoch seconds."""
+    try:
+        return float(calendar.timegm(time.strptime(stamp, '%Y-%m-%dT%H:%M:%SZ')))
+    except (TypeError, ValueError):
+        return None
+
+
+def fleet_span(intervals: Sequence[Tuple[Any, Any]]) -> Optional[Dict[str, Any]]:
+    """The span of a fleet campaign's indices, from their provenance
+    (started_at, completed_at): the first start, the last end and the
+    longest time with no index running. None when an index has no times."""
+    spans = [(utc_seconds(a), utc_seconds(b)) for a, b in intervals]
+    if not spans or any(a is None or b is None or b < a for a, b in spans):
+        return None
+    spans.sort()
+    end, idle = spans[0][1], 0.0
+    for a, b in spans[1:]:
+        idle = max(idle, a - end)
+        end = max(end, b)
+    first = min(a for a, _ in spans)
+    return {"started_at": time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(first)),
+            "completed_at": time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(end)),
+            "longest_idle_s": idle}
+
+
+def _manifest(out_dir: str) -> Dict[str, Any]:
+    try:
+        with open(os.path.join(out_dir, "provenance.json")) as fh:
+            manifest = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    return manifest if isinstance(manifest, dict) else {}
+
+
+def campaign_wall_seconds(out_dir: str, rows: int) -> Optional[float]:
+    """The campaign's wall time, from its provenance.json, or None when it
+    is not known.
+
+    A sequential run (any backend, any num_workers) records the runner's
+    execution.started_at, taken after the golden is bound and before it is
+    loaded, and completed_at, taken once the results are written; the ELF
+    build and the golden run come before it and are not counted. A fleet
+    campaign records the span of its indices (fleet_span). Not known: no
+    provenance or no times (older results), a manifest whose injection
+    count is not the rows' (the rows did not all run in that interval), a
+    fleet whose indices do not all have provenance, or one idle longer than
+    RESUMED_GAP_S (resumed)."""
+    manifest = _manifest(out_dir)
+    fleet = manifest.get("fleet")
+    if isinstance(fleet, dict):
+        if fleet.get("indices_with_provenance") != rows:
+            return None
+        idle = fleet.get("longest_idle_s")
+        if not isinstance(idle, (int, float)) or idle > RESUMED_GAP_S:
+            return None
+        start, end = fleet.get("started_at"), fleet.get("completed_at")
+    else:
+        execution = manifest.get("execution")
+        if not isinstance(execution, dict):
+            return None
+        counted = [execution.get("injections_completed"), execution.get("injections_failed")]
+        if not all(isinstance(c, int) for c in counted) or sum(counted) != rows:
+            return None
+        start, end = execution.get("started_at"), execution.get("completed_at")
+    start, end = utc_seconds(start), utc_seconds(end)
+    if start is None or end is None or end < start:
+        return None
+    return end - start
 
 
 def what_ran(spec: Any, ran: Optional[Dict[str, Any]]) -> List[str]:
@@ -110,9 +190,13 @@ def write_results_txt(out_dir: str, campaign_id: str, config: Optional[Mapping],
         if outcome in counts:
             counts[outcome] += 1
 
-    # Timing stats
+    # Timing: the campaign's wall time when its provenance knows it, and
+    # every row's time added, which with N workers is about N times that.
     times = [s for s in (_seconds(r) for r in rows) if s > 0]
     total_time = sum(times) if times else 0
+    wall = campaign_wall_seconds(out_dir, len(rows))
+    # A fleet runs one job per injection whatever num_workers says.
+    workers = 1 if "fleet" in _manifest(out_dir) else spec.num_workers
 
     with open(txt_path, 'w') as f:
         f.write("=" * 72 + "\n")
@@ -128,7 +212,10 @@ def write_results_txt(out_dir: str, campaign_id: str, config: Optional[Mapping],
         short = expected is not None and expected > stats['total']
         f.write(f"  Total:           {stats['total']} injections"
                 + (f" of {expected} submitted (partial)" if short else "") + "\n")
-        f.write(f"  Duration:        {total_time:.1f}s ({total_time/60:.1f}m)\n")
+        if wall is not None:
+            f.write(f"  Duration:        {wall:.0f}s ({wall/60:.1f}m)\n")
+        f.write(f"  Injection time:  {total_time:.1f}s ({total_time/60:.1f}m), every row's time added"
+                + (f" over {workers} workers" if workers > 1 else "") + "\n")
         if times:
             f.write(f"  Avg per inject:  {total_time/len(times):.2f}s\n")
         f.write("\n")
