@@ -37,8 +37,8 @@ flowchart LR
 | hfim-server | 1.7.14 | Gateway, workers, Redis ACL, systemd units | hfim `>=1.18.3,<1.25` |
 | hfim-template-nezha-c906-qemu | 1.1.2 | board, startup code, benchmarks, campaigns | `simulator: hfim-sim-qemu-xuantie@9.0.2`, `sdk: "hfim-sdk>=1.3,<2"` |
 | hfim-template-nezha-c906-gem5 | 1.2.0 | board, benchmarks, campaigns | `simulator: hfim-sim-gem5@23.2.0`, `sdk: "hfim-sdk>=1.5,<2"` |
-| hfim-template-picorv32-baremetal-rtl | 0.5.0 | board, startup code, benchmarks, campaigns | `simulator: hfim-sim-rtl@0.6.0`, `sdk: "hfim-sdk>=1.6,<2"` |
-| hfim-template-c906-baremetal-rtl | 0.4.0 | board, startup code, `mmult`, campaigns | `simulator: hfim-sim-rtl@0.7.0`, `sdk: "hfim-sdk>=1.6,<2"` |
+| hfim-template-picorv32-baremetal-rtl | 0.5.1 | board, startup code, benchmarks, campaigns | `simulator: hfim-sim-rtl@0.6.0`, `sdk: "hfim-sdk>=1.6,<2"` |
+| hfim-template-c906-baremetal-rtl | 0.4.1 | board, startup code, `mmult`, campaigns | `simulator: hfim-sim-rtl@0.7.0`, `sdk: "hfim-sdk>=1.6,<2"` |
 
 `hfim init nezha-c906` selects `hfim-template-nezha-c906-qemu`. To use your own template, pass its Git URL or local checkout to `hfim init`.
 
