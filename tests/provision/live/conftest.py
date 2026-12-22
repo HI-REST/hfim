@@ -139,6 +139,7 @@ def install(*extra: str, env=None, log: Optional[str] = None) -> subprocess.Comp
 
 
 def write_plan(data: Dict) -> None:
+    require_disposable_host(SERVER_STATE)
     Path("/etc/hfim").mkdir(parents=True, exist_ok=True)
     Path("/etc/hfim/server.yaml").write_text(yaml.safe_dump(data, sort_keys=False))
 
@@ -329,6 +330,7 @@ def bumped_checkout(version: str) -> Path:
     version: a new Server Release with the same code. The hfim-sdk checkout
     goes beside it, as beside SERVER_SRC: a native install or update reads
     the SDK from there."""
+    require_disposable_host(SERVER_STATE)
     dst = Path(f"/var/tmp/hfim-server-{version}")
     if dst.exists():
         shutil.rmtree(dst)

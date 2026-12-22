@@ -7,18 +7,22 @@ first command.
 No test here runs a live or loopback test, and none touches
 /etc/hfim-disposable-host: MARKER points into tmp_path, and every way a
 command could start (subprocess.run, subprocess.Popen, shutil.which) is
-replaced by a recorder, so a refusal is proven by an empty record and an
+replaced by a recorder, and so is every file delete, rename, write and
+os.exec*/os.spawn* outside tmp_path, so a refusal is proven by an empty record and an
 evidence directory with no host.txt.
 """
 
 import os
+import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 
 from tests import disposable_host as dh
 from tests.provision.live import conftest as live
 from tests.provision.live import native_host
+from tests.provision.live import test_native_python as native_python
 from tests.remote.loopback import conftest as loopback
 
 
@@ -31,8 +35,10 @@ def marker(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def launched(monkeypatch):
-    """Every command anyone tries to start, instead of starting it."""
+def launched(monkeypatch, tmp_path):
+    """Every command anyone tries to start, and every file change outside
+    tmp_path (a delete, a rename, a write, a new directory), recorded
+    instead of done. Inside tmp_path the file calls are the real ones."""
     calls = []
 
     def record(*args, **kwargs):
@@ -43,10 +49,45 @@ def launched(monkeypatch):
         calls.append(args[0] if args else kwargs.get("args"))
         raise AssertionError("a process was started")
 
+    def inside(path) -> bool:
+        return str(os.fspath(path)).startswith(str(tmp_path))
+
+    def guard_fs(owner, name, npaths=1):
+        real = getattr(owner, name)
+
+        def call(*args, **kwargs):
+            paths = list(args[:npaths])
+            if paths and all(inside(a) for a in paths):
+                return real(*args, **kwargs)
+            calls.append((name, *[str(a) for a in paths]))
+            return None
+        monkeypatch.setattr(owner, name, call)
+
+    def refuse_process(owner, name):
+        def call(*args, **kwargs):
+            calls.append((name, *[str(a) for a in args]))
+            raise AssertionError(f"{name} was called")
+        monkeypatch.setattr(owner, name, call)
+
     monkeypatch.setattr(subprocess, "run", record)
     monkeypatch.setattr(subprocess, "Popen", popen)
     monkeypatch.setattr(os, "system", lambda cmd: calls.append(cmd) or 0)
     monkeypatch.setattr(live.shutil, "which", lambda name, *a, **k: calls.append(name) or None)
+    for name in ("unlink", "remove", "rmdir", "mkdir", "makedirs"):
+        guard_fs(os, name)
+    for name in ("replace", "rename", "symlink"):
+        guard_fs(os, name, 2)
+    guard_fs(shutil, "rmtree")
+    for name in ("copytree", "copy", "copy2", "move"):
+        guard_fs(shutil, name, 2)
+    for name in ("write_text", "write_bytes", "unlink", "mkdir", "rmdir"):
+        guard_fs(Path, name)
+    for name in ("rename", "replace", "symlink_to"):
+        guard_fs(Path, name, 2)
+    for name in [n for n in dir(os) if n.startswith(("exec", "spawn", "posix_spawn"))
+                 or n in ("fork", "forkpty")]:
+        if callable(getattr(os, name)):
+            refuse_process(os, name)
     return calls
 
 
@@ -201,3 +242,53 @@ def test_loopback_bring_up_raises(launched, evidence):
         loopback.bring_up()
     assert launched == []
     assert not evidence.exists()
+
+
+def test_launched_records_deletes_and_renames(launched, tmp_path):
+    """The recorder itself: changes outside tmp_path are recorded, not done."""
+    os.replace("/usr/bin/python3.11.removed", "/usr/bin/python3.11")
+    shutil.rmtree("/var/tmp/hfim-server-x")
+    Path("/etc/pip.conf").write_text("x")
+    (tmp_path / "mine").write_text("real")
+    assert launched == [("replace", "/usr/bin/python3.11.removed", "/usr/bin/python3.11"),
+                        ("rmtree", "/var/tmp/hfim-server-x"),
+                        ("write_text", "/etc/pip.conf")]
+    assert (tmp_path / "mine").read_text() == "real"
+    with pytest.raises(AssertionError):
+        os.execv("/bin/true", ["true"])
+
+
+def test_native_python_restore_raises_before_any_rename(launched, monkeypatch):
+    monkeypatch.setattr(Path, "exists", lambda self: True)    # as on a host after the test
+    monkeypatch.setattr(os.path, "islink", lambda p: True)
+    with pytest.raises(dh.NotDisposableHost) as err:
+        native_python._restore()
+    assert "/usr/bin/python3.11" in str(err.value)
+    assert launched == []
+
+
+def test_native_python_server_fixture_raises_before_restore(launched, monkeypatch):
+    monkeypatch.setattr(Path, "exists", lambda self: True)
+    with pytest.raises(dh.NotDisposableHost):
+        next(native_python.server.__wrapped__())
+    assert launched == []
+
+
+def test_write_plan_raises_before_writing(launched):
+    with pytest.raises(dh.NotDisposableHost):
+        live.write_plan({"version": 1})
+    assert launched == []
+
+
+def test_bumped_checkout_raises_before_deleting(launched, monkeypatch):
+    monkeypatch.setattr(Path, "exists", lambda self: True)    # old copies are there
+    with pytest.raises(dh.NotDisposableHost):
+        live.bumped_checkout("9.9.9")
+    assert launched == []
+
+
+def test_prepare_host_raises_before_apt_and_pip_conf(launched):
+    with pytest.raises(dh.NotDisposableHost) as err:
+        native_host.prepare_host()
+    assert "systemd units" in str(err.value)
+    assert launched == []
