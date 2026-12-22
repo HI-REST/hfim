@@ -584,6 +584,8 @@
       
         
       
+        
+      
     
     
     
@@ -653,6 +655,34 @@
     
   
     Registers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/flops.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flip-flops
   
 
     
@@ -1573,6 +1603,8 @@
       
         
       
+        
+      
     
     
     
@@ -1698,6 +1730,34 @@
     
   
     OVP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backends/rtl.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL
   
 
     
@@ -2779,7 +2839,7 @@
 </tbody>
 </table>
 <p>The full name is an alias of the short name: <code>hfim-sim-ovp@0.6.9</code> and <code>ovp@0.6.9</code> install into the same <code>~/.hfim/simulators/hfim-sim-ovp/0.6.9</code>, read the same <code>HFIM_SIM_OVP</code> root and resolve the same pin. A name that starts with <code>hfim-</code> is always the full name. A package registered from a checkout under a name without the prefix, <code>acme-emu</code>, keeps resolving by that name while no <code>hfim-sim-acme-emu</code> is installed. Names ignore case; a version is the package's release tag <code>v&lt;version&gt;</code> and is matched exactly. Install hints print the full name.</p>
-<p><code>hfim sim install</code> with no name outside a campaign repository lists the simulator packages of the <a href="#package-index">package index</a> (<code>qemu</code>, <code>qemu-xuantie</code>, <code>gem5</code>, <code>ovp</code>), and <code>hfim probe install</code> lists the probe packages (<code>openocd</code>, <code>openocd-esp32</code>). A name outside the index resolves by the same prefix rule, so a new package installs by name once its repository has a release tag.</p>
+<p><code>hfim sim install</code> with no name outside a campaign repository lists the simulator packages of the <a href="#package-index">package index</a> (<code>qemu</code>, <code>qemu-xuantie</code>, <code>gem5</code>, <code>ovp</code>, <code>rtl</code>), and <code>hfim probe install</code> lists the probe packages (<code>openocd</code>, <code>openocd-esp32</code>). A name outside the index resolves by the same prefix rule, so a new package installs by name once its repository has a release tag.</p>
 <h3 id="package-index">Package index<a class="headerlink" href="#package-index" title="Permanent link">&para;</a></h3>
 <p>The public repository <a href="https://github.com/HI-REST/hfim-index">HI-REST/hfim-index</a> lists the packages HFIM knows by name, one YAML file per entry:</p>
 <div class="highlight"><pre><span></span><code><span class="c1"># simulators/qemu.yaml</span>

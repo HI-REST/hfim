@@ -591,6 +591,8 @@
       
         
       
+        
+      
     
     
     
@@ -663,6 +665,34 @@
     
   
     Registers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="flops.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flip-flops
   
 
     
@@ -827,10 +857,21 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#random-dram-byte" class="md-nav__link">
+  <a href="#random-dram-word" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Random DRAM byte
+        Random DRAM word
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#on-rtl" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        On RTL
       
     </span>
   </a>
@@ -1749,6 +1790,8 @@
       
         
       
+        
+      
     
     
     
@@ -1874,6 +1917,34 @@
     
   
     OVP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../backends/rtl.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL
   
 
     
@@ -2675,10 +2746,21 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#random-dram-byte" class="md-nav__link">
+  <a href="#random-dram-word" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Random DRAM byte
+        Random DRAM word
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#on-rtl" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        On RTL
       
     </span>
   </a>
@@ -2760,7 +2842,7 @@
 
 
 <h1 id="memory">Memory<a class="headerlink" href="#memory" title="Permanent link">&para;</a></h1>
-<p>QEMU, gem5, hardware and OVP (Open Virtual Platforms). Fault models: single-bit flip, multi-bit, stuck-at. <code>fault: memory</code>.</p>
+<p>QEMU, gem5, hardware, OVP (Open Virtual Platforms) and RTL. Fault models: single-bit flip, multi-bit, stuck-at. <code>fault: memory</code>.</p>
 <p>A memory fault changes bits in the program's RAM: a variable, a buffer, a stack frame. In a real chip this is a particle strike or a weak cell that flips a stored bit, and the program only notices when it reads that byte again. An HFIM campaign runs the program many times, applies one fault per run at a drawn instant, and compares each run with a fault-free golden run of the same program.</p>
 <p>The question a memory campaign answers is where the fault may land. You choose a window of addresses, and HFIM draws one address inside it for each injection. There are four ways to choose the window: one variable, one section, an address range, or the stack. A variable, a section and the stack are looked up in the program's ELF (Executable and Linkable Format) file, the linked binary, so they follow the program when you rebuild it. A range given as numbers does not.</p>
 <p><img alt="The fibonacci memory map: .text, then .bss holding result[64] from 0x800001e0, then the 16 KB stack up to __stack_top at 0x800043e0. Below it, one bar per window: target_symbol: result and section: .bss cover the same 512 bytes, memory_start and memory_end cover 0x80000200 to 0x80000300, section: .stack covers the whole reservation, and section: .stack-live only the part from sp_min up to __stack_top." src="../../assets/figures/target-memory-light.svg#only-light" />
@@ -2768,39 +2850,16 @@
 <p>The figure uses the template's Fibonacci benchmark, where <code>result[64]</code> (64 eight-byte numbers) is all of <code>.bss</code>. That is why the variable and the section give the same window there.</p>
 <h2 id="how-hfim-applies-the-fault">How HFIM applies the fault<a class="headerlink" href="#how-hfim-applies-the-fault" title="Permanent link">&para;</a></h2>
 <p>For each injection, the campaign seed draws three things: the instant, an address inside the window, and the bit or bits to change. At the instant, HFIM stops the program, reads the memory at that address, changes the drawn bits with the fault model, writes the value back and lets the program continue. Nothing else changes, so the fault matters only if the program reads that byte before it overwrites it.</p>
-<p>The drawn address is aligned to <code>memory_access_size</code> (default <code>1</code>, so any byte). How much memory one fault touches depends on the backend:</p>
-<table>
-<thead>
-<tr>
-<th>Backend</th>
-<th>Width read and written</th>
-<th>Bits that can flip</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>QEMU</td>
-<td><code>memory_access_size</code> bytes, through the debugger</td>
-<td>0 to <code>8 * memory_access_size - 1</code></td>
-</tr>
-<tr>
-<td>hardware</td>
-<td>the whole <code>memory_access_size</code> word</td>
-<td>0 to <code>8 * memory_access_size - 1</code></td>
-</tr>
-<tr>
-<td>OVP</td>
-<td>the whole <code>memory_access_size</code> word (1, 2, 4 or 8 bytes)</td>
-<td>0 to <code>8 * memory_access_size - 1</code></td>
-</tr>
-<tr>
-<td>gem5</td>
-<td>8 bytes from the drawn address; <code>original_value</code> and <code>faulty_value</code> hold that 8-byte word</td>
-<td>0 to 7 with the default <code>memory_access_size: 1</code>, so only the drawn byte changes</td>
-</tr>
-</tbody>
-</table>
-<p>The word is little-endian, as on RISC-V: bit 0 is the low bit of the byte at the drawn address. With the default size, every fault is a change inside one byte on every backend. Keep <code>memory_access_size</code> the same across campaigns you compare, because it changes the draw.</p>
+<p>A memory fault is an address, a width of <code>memory_access_size</code> bytes (default <code>1</code>, so one byte) and the bits it changes inside those bytes. The same rule holds on every backend:</p>
+<ul>
+<li>The drawn address is aligned to <code>memory_access_size</code>.</li>
+<li>The bits are drawn from 0 to <code>8 * memory_access_size - 1</code>. A <a href="../../reference/configuration-keys.html#fault-model"><code>bit_width</code></a> below that narrows the draw. A wider <code>bit_width</code>, or one that is not 8, 16, 32 or 64, stops the campaign at load: it is never clamped. To fault a wider word, raise <code>memory_access_size</code>.</li>
+<li>Each bit is named once. A <a href="../running-campaigns.html#replaying-exact-faults">faultlist replay</a> refuses a row with a bit outside the access or a bit named twice.</li>
+<li>QEMU, hardware, OVP, gem5 and RTL read and write exactly those bytes. <code>original_value</code> and <code>faulty_value</code> hold that word.</li>
+<li>When the value written is not the fault, for example a flip that changed no bit or a change outside the access, the run is <code>infrastructure_failure</code>, never <code>masked</code>. QEMU and hardware compute the value themselves and check the write before it is made. RTL reads the access back and HFIM checks it (<a href="#on-rtl">On RTL</a>). gem5 writes it in the simulator, and HFIM checks the values gem5 reports. A stuck-at fault whose bit already holds the stuck value changes nothing, and that is the fault.</li>
+</ul>
+<p>The word is little-endian, as on RISC-V: bit 0 is the low bit of the byte at the drawn address. Keep <code>memory_access_size</code> the same across campaigns you compare, because it changes the draw.</p>
+<p>On gem5 the width reaches the simulator as <code>--fault-size</code>, which hfim-sim-gem5 23.4.0 and newer take. A gem5 memory campaign on an older package stops at setup and names the version it needs. Every run is checked as well: gem5 reports the size, the address and the values it wrote, and a run whose report does not state that size (an older image), names another address or another size, or shows a write that is not the fault is <code>infrastructure_failure</code>, also when gem5 exits with its teardown signal after a finished run.</p>
 <h3 id="one-variable">One variable<a class="headerlink" href="#one-variable" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><span class="nt">fault</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">memory</span>
 <span class="nt">target_symbol</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">result</span>
@@ -2909,12 +2968,21 @@
 </tbody>
 </table>
 <p>In <code>icount</code> and <code>timer</code> mode <code>sp_min</code> is exact: a probe run of the program reads the stack pointer after every instruction that lowers it (see <a href="#limits">Limits</a>), and the result is kept beside the golden run as its envelope. In <code>breakpoint</code> mode the address is drawn over the whole reservation first and moved into the live window at the stop, so each injection still gets its own address from the seed.</p>
-<h3 id="random-dram-byte">Random DRAM byte<a class="headerlink" href="#random-dram-byte" title="Permanent link">&para;</a></h3>
+<h3 id="random-dram-word">Random DRAM word<a class="headerlink" href="#random-dram-word" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><span class="nt">simulator_backend</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">gem5</span>
 <span class="nt">fault</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">memory</span>
 <span class="nt">memory_random_fallback</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
 </code></pre></div>
-<p>gem5 only. Instead of a window, the gem5 injector picks one byte anywhere in the simulated DRAM (dynamic random-access memory, the main memory) for each injection and applies the fault model to bits 0 to 7 of that byte. The rows carry an empty <code>target_name</code>, so you cannot tell from the results which variable was hit.</p>
+<p>gem5 only: on another backend the campaign still needs its memory range and stops at load without it. Instead of a window, the gem5 injector picks one word of <code>memory_access_size</code> bytes anywhere in the simulated DRAM (dynamic random-access memory, the main memory) for each injection, aligned to its size, and applies the fault model to the drawn bits of that word. No <code>memory_start</code>, <code>memory_end</code>, <code>section</code> or <code>target_variable</code> is needed. The rows carry an empty <code>target_name</code>, so you cannot tell from the results which variable was hit. Such a row replays only in a campaign that sets <code>memory_random_fallback: true</code>; anywhere else the empty address stops the replay at load time.</p>
+<h3 id="on-rtl">On RTL<a class="headerlink" href="#on-rtl" title="Permanent link">&para;</a></h3>
+<p>On the <a href="../../backends/rtl.html">RTL backend</a> the memory is the testbench's RAM (PicoRV32: 128 KiB at <code>0x0</code>; openC906: 64 MiB at <code>0x80000000</code>), not the design's: it is the memory chip, the same memory <code>fault: memory</code> corrupts on QEMU and gem5. Every rule above holds as written: the window (<code>target_symbol</code>, <code>section</code>, <code>.stack</code>, <code>.stack-live</code>, <code>memory_start</code>/<code>memory_end</code>) comes from the ELF, the address is aligned to <code>memory_access_size</code>, the bits lie inside the access and <code>bit_width</code> and <code>multi_bit_count</code> narrow or widen the draw as on QEMU. It needs hfim-sim-rtl 0.6.0 (its manifest says <code>memory_faults: true</code>); an older package is refused at setup.</p>
+<ul>
+<li><strong>The instant is a clock cycle.</strong> The draw is uniform over the accesses of the window, their bits and the cycles of the golden's window (the first fetch of <code>fim_init</code> to the cycle before the exit write). At that cycle, after the rising edge and the RAM writes it makes, the testbench reads the access, applies the fault model, writes it back and reads it again; a read the bus answers at a later cycle sees the fault. A stuck-at starts at the window's first cycle and is forced again after every later bus write to a byte of the access, so no read returns another value of its bits.</li>
+<li><strong>The check is QEMU's.</strong> A readback that is not the fault model applied to the value before, or a fault the run never reached, is <code>infrastructure_failure</code>. <code>original_value</code> and <code>faulty_value</code> are the access before and after; <code>target_type</code> is <code>memory</code> and <code>target_name</code> the address, so a row compares with a QEMU row one to one. On openC906 <code>instret</code> places the row in the program and <code>faultlist_qemu.csv</code> lists it for a QEMU replay (<a href="../../backends/rtl.html#results">RTL results</a>).</li>
+<li><strong><code>.stack-live</code>.</strong> The window runs from <code>sp_min</code>, the lowest value of <code>x2</code> at the end of any cycle from the first fetch of <code>fim_init</code> to the end of the golden (read through the register file, <code>stack_sp_method</code> <code>rtl-x2-every-cycle</code> in its <code>trace.json</code>), to <code>__stack_top</code>. No probe run is needed. QEMU's probes measure from reset, so a program that pushes deeper before <code>fim_init</code> than after it gets a wider window there.</li>
+<li><strong><code>prune_unread_memory: true</code></strong> (RTL only, off by default) leaves out of the draw the accesses no byte of which the golden reads (its RAM read trace): a fault there is masked at any cycle. Off, the population is the one QEMU draws from; on, <code>results.txt</code> rescales the rates to every access of the window, as for <a href="../../backends/rtl.html#pruned-targets">pruned targets</a>.</li>
+<li><strong>Caches.</strong> PicoRV32 has none. openC906's template turns the I-cache on and leaves the D-cache off: a data load reads the RAM and sees the fault from the next cycle, as on QEMU; a fault in code acts only when its line is next filled from the RAM, so a fault in a loop the I-cache already holds can be masked where QEMU executes it.</li>
+</ul>
 <h2 id="a-campaign">A campaign<a class="headerlink" href="#a-campaign" title="Permanent link">&para;</a></h2>
 <p>The template's memory campaign injects 20 single-bit flips into <code>.bss</code> of the Fibonacci benchmark. The benchmark and what counts as correct (the <code>result</code> array) come from <code>fibonacci.yaml</code>, which it includes:</p>
 <div class="highlight"><pre><span></span><code><span class="c1"># campaigns/fibonacci/memory.yaml</span>
@@ -2979,17 +3047,22 @@
 </tr>
 <tr>
 <td><code>memory_access_size</code></td>
-<td><code>1</code>, <code>2</code>, <code>4</code>, <code>8</code>: alignment of the drawn address in bytes; on QEMU, hardware and OVP also the width written</td>
+<td><code>1</code>, <code>2</code>, <code>4</code>, <code>8</code>: the width of a memory fault in bytes; the address is aligned to it and every backend writes it</td>
 <td><code>1</code></td>
 </tr>
 <tr>
 <td><code>memory_random_fallback</code></td>
-<td><code>true</code>: one byte anywhere in DRAM (gem5 only)</td>
+<td><code>true</code>: one word anywhere in DRAM (gem5 only)</td>
 <td><code>false</code></td>
 </tr>
 <tr>
 <td><code>memory_per_core</code></td>
 <td><code>true</code>: one slice of the window per hart (hardware thread), see <a href="../multicore.html#memory-per-core">Multicore</a></td>
+<td><code>false</code></td>
+</tr>
+<tr>
+<td><code>prune_unread_memory</code></td>
+<td><code>true</code>: leave out the accesses the golden never reads (RTL only)</td>
 <td><code>false</code></td>
 </tr>
 </tbody>
@@ -2998,7 +3071,7 @@
 <h2 id="limits">Limits<a class="headerlink" href="#limits" title="Permanent link">&para;</a></h2>
 <ul>
 <li>A memory fault is applied once. The program can overwrite it right away, and then the run is <code>masked</code> even though the bit did flip. A fault held in place is a property of the fault model, not of the target: see <a href="../fault-models/stuck-at.html">Stuck-at</a>.</li>
-<li>On gem5, keep <code>memory_access_size: 1</code>. A gem5 faultlist replay rejects any memory row whose bit is above 7.</li>
+<li>With <code>memory_per_core</code>, the memory target must start at an address aligned to <code>memory_access_size</code>, so that each slice holds whole accesses. Otherwise the campaign stops before it runs.</li>
 <li><code>.stack-live</code> in <code>icount</code> or <code>timer</code> mode needs the stack envelope from the golden run. OVP always records it. For such a campaign, a QEMU golden run first runs the program once with a breakpoint after every instruction that lowers the stack pointer and keeps the lowest value, which is exact. That run is not timed: the golden run after it runs without probes, so <code>timeout: auto</code> is unaffected. <code>hfim run</code> does this by itself and publishes the result as the golden run's envelope, <code>golden/&lt;benchmark&gt;/&lt;golden key&gt;/envelopes/&lt;key&gt;/envelope.json</code>. The golden run itself is the same one the other campaigns of the binary use, so a <code>.stack-live</code> campaign combines with them in <code>hfim sampling combine</code>. <code>hfim golden --sp-envelope</code> measures the envelope by hand. Every call that lowers the stack pointer is one probe stop. When GDB has Python, as the simulator images do, GDB handles each stop itself; otherwise hfim does, which is much slower. The probe run stops with an error after <code>--sp-probe-budget</code> seconds (default 1800, 30 minutes) and names the ways out: <code>breakpoint</code> mode, a smaller input, or a larger budget given to <code>hfim golden &lt;benchmark&gt; --config &lt;campaign&gt; --sp-probe-budget &lt;seconds&gt;</code>, whose envelope <code>hfim run</code> then reuses. A golden run without the exact envelope is refused at setup. A golden of core 1.18.0 or older that carries the envelope in its <code>trace.json</code> is still read. The gem5 and hardware golden runs do not, and such a campaign stops at setup with a message that <code>stack_sp_min</code> and <code>stack_sp_initial</code> are missing.</li>
 <li><code>.stack-live</code> in <code>breakpoint</code> mode stops the injection when the stack pointer at the stop lies outside the reservation, which happens when the breakpoint fires before the startup code has set up the stack.</li>
 <li>An ELF with no <code>.stack</code> header and none of the symbol pairs above cannot use <code>.stack</code> or <code>.stack-live</code>; give the range with <code>memory_start</code> and <code>memory_end</code>.</li>

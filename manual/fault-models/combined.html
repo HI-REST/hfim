@@ -589,6 +589,8 @@
       
         
       
+        
+      
     
     
     
@@ -661,6 +663,34 @@
     
   
     Registers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fault-targets/flops.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flip-flops
   
 
     
@@ -1699,6 +1729,8 @@
       
         
       
+        
+      
     
     
     
@@ -1824,6 +1856,34 @@
     
   
     OVP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../backends/rtl.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL
   
 
     
@@ -2660,7 +2720,7 @@
 
 
 <h1 id="combined-fault-models">Combined fault models<a class="headerlink" href="#combined-fault-models" title="Permanent link">&para;</a></h1>
-<p>QEMU, gem5, OVP (Open Virtual Platforms) and hardware. Targets: registers, memory, gem5 caches. Keys: <code>fault_model</code>, <code>multi_bit_count</code>, <code>fault_persistence</code>.</p>
+<p>QEMU, gem5, OVP (Open Virtual Platforms), RTL and hardware. Targets: registers, memory, gem5 caches, and on RTL the state elements of the design and the L1 caches of openC906. Keys: <code>fault_model</code>, <code>multi_bit_count</code>, <code>fault_persistence</code>.</p>
 <p>A fault model in HFIM is set by three keys. <code>fault_model</code> says what happens to each chosen bit, <code>multi_bit_count</code> says how many bits are chosen, and <code>fault_persistence</code> says whether the change is written once or held. Each campaign runs the benchmark many times, one fault per run, and compares every run with a fault-free golden run.</p>
 <p>This page covers what you get when you set more than one of the three keys: several stuck bits in one word, a stuck bit that stays stuck, or a flipped cell that stays flipped. The keys combine freely, but each backend accepts only some of the combinations, and one accepted combination on gem5 does something you may not expect.</p>
 <h2 id="how-the-bits-change">How the bits change<a class="headerlink" href="#how-the-bits-change" title="Permanent link">&para;</a></h2>
@@ -2716,6 +2776,10 @@
 <td>after every program write to the faulted register or memory word</td>
 </tr>
 <tr>
+<td>RTL</td>
+<td>after every rising edge of the clock, from the start of the window to the end of the run; stuck-at only</td>
+</tr>
+<tr>
 <td>QEMU, hardware</td>
 <td>not supported: rejected when the campaign loads</td>
 </tr>
@@ -2746,21 +2810,21 @@
 <td><code>single_bit_flip</code></td>
 <td><code>2</code> or more</td>
 <td><code>transient</code></td>
-<td>all</td>
+<td>all; RTL on <code>memory</code> only</td>
 </tr>
 <tr>
 <td>one or more bits forced once</td>
 <td><code>stuck_at_0</code> or <code>stuck_at_1</code></td>
 <td><code>1</code> or more</td>
 <td><code>transient</code></td>
-<td>all</td>
+<td>all but RTL</td>
 </tr>
 <tr>
 <td>one or more bits held for the rest of the run</td>
 <td><code>stuck_at_0</code> or <code>stuck_at_1</code></td>
 <td><code>1</code> or more</td>
 <td><code>permanent</code></td>
-<td>gem5 (registers), OVP</td>
+<td>gem5 (registers), OVP, RTL (more than 1 bit on <code>memory</code> only)</td>
 </tr>
 <tr>
 <td>a cell that inverts every value written to it</td>
@@ -2863,9 +2927,10 @@
 </table>
 <h2 id="limits">Limits<a class="headerlink" href="#limits" title="Permanent link">&para;</a></h2>
 <p><code>multi_bit_count</code> cannot exceed the number of bits the target can flip. A memory target with the default <code>memory_access_size: 1</code> has 8 bits, so <code>multi_bit_count: 9</code> is rejected with <code>multi_bit_count=9 exceeds bit_width=8</code>. gem5 cache targets are also 8 bits wide, one byte of the cache line, whatever the line size.</p>
-<p><code>fault_persistence: permanent</code> loads only on gem5 and OVP. On QEMU and hardware the campaign stops at load with <code>fault_persistence: permanent is only implemented on gem5 and OVP; the QEMU backend writes the fault once (transient)</code>. Those backends write the fault once, so a permanent campaign there would measure a transient fault.</p>
+<p><code>fault_persistence: permanent</code> loads only on gem5, OVP and RTL. On QEMU and hardware the campaign stops at load with <code>fault_persistence: permanent is only implemented on gem5, OVP and RTL; the QEMU backend writes the fault once (transient)</code>. Those backends write the fault once, so a permanent campaign there would measure a transient fault.</p>
 <p>On gem5, a <code>permanent</code> fault is applied again only on integer and float register targets. A memory or cache target with <code>fault_persistence: permanent</code> is accepted but written once, exactly as <code>transient</code>.</p>
 <p>On gem5, <code>single_bit_flip</code> with <code>fault_persistence: permanent</code> is accepted, but it does not hold a flipped bit. gem5 applies the XOR again after every committed instruction, so the faulted bits invert at every instruction and the register alternates between two values. To hold a bit, use <code>stuck_at_0</code> or <code>stuck_at_1</code>. For a permanent flip with a defined meaning, use OVP's inverted cell.</p>
+<p>On RTL, a stuck-at needs <code>fault_persistence: permanent</code> and a flip needs <code>transient</code>; each other pairing is refused at load. <code>multi_bit_count</code> above 1 is refused on every RTL family but <code>memory</code>: the testbench writes one bit of a state element per fault. See <a href="../../backends/rtl.html#fault-models">RTL backend</a>.</p>
 <p>On OVP, <code>fault_persistence: permanent</code> needs a stuck-at model or <code>ovp_permanent_model: inverted_cell</code>; <code>single_bit_flip</code> alone is refused. A permanent fault is refused on a CSR (control and status register) target and on a campaign with more than one hart (hardware thread, <code>num_cores</code> above 1). An inverted memory cell must keep all drawn bits in one byte of the word.</p>
 <p>On a gem5 cache target, a stuck-at fault whose drawn bits all hold the stuck value already is not written: gem5 logs <code>injection NOT performed</code> for that run.</p>
 <p>DRAM error models (<code>dram_error_model</code>) count their bits with their own key, <code>dram_multi_bit_count</code>. See <a href="dram-error-models.html">DRAM error models</a>.</p>

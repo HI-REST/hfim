@@ -584,6 +584,8 @@
       
         
       
+        
+      
     
     
     
@@ -653,6 +655,34 @@
     
   
     Registers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/flops.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flip-flops
   
 
     
@@ -1573,6 +1603,8 @@
       
         
       
+        
+      
     
     
     
@@ -1698,6 +1730,34 @@
     
   
     OVP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backends/rtl.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL
   
 
     
@@ -2985,6 +3045,7 @@
   sdk["hfim-sdk&lt;br/&gt;build.sh, hfim.h"]
   qemu["hfim-sim-qemu&lt;br/&gt;QEMU, icount plugin"]
   gem5["hfim-sim-gem5&lt;br/&gt;gem5.opt, FIM controller"]
+  rtl["hfim-sim-rtl&lt;br/&gt;verilated cores, testbenches"]
   srv["hfim-server&lt;br/&gt;Gateway, workers"]
 
   tpl -- "hfim init copies the files" --&gt; repo
@@ -2993,6 +3054,7 @@
   sdk -- "ELF" --&gt; core
   core -- "manifest.yaml: binary, GDB, plugin paths" --&gt; qemu
   core -- "manifest.yaml: gem5.opt, config scripts" --&gt; gem5
+  core -- "manifest.yaml: testbench per arch, targets.json" --&gt; rtl
   core -- "hfim run --on: files over Server API v1" --&gt; srv
   srv -- "results/#lt;campaign_id#gt;/ fetched back" --&gt; repo
 </code></pre></div>
@@ -3008,7 +3070,7 @@
 <tbody>
 <tr>
 <td>hfim</td>
-<td>1.18.2</td>
+<td>1.24.1</td>
 <td>CLI, campaign engine, fault models, classifier, Server provisioning</td>
 <td>nothing in this list</td>
 </tr>
@@ -3031,16 +3093,22 @@
 <td>hfim <code>&gt;=1.1,&lt;2</code></td>
 </tr>
 <tr>
+<td>hfim-sim-rtl</td>
+<td>0.7.0</td>
+<td>Verilator 5.030, PicoRV32 and openC906 verilated with HFIM's testbenches, their <code>targets.json</code>; a Docker image or a native install</td>
+<td>hfim <code>&gt;=1.24.0,&lt;2</code></td>
+</tr>
+<tr>
 <td>hfim-sdk</td>
-<td>1.5.0</td>
-<td>build script and the <code>fim_init</code>/<code>fim_exit</code> contract</td>
+<td>1.6.0</td>
+<td>build script (<code>--arch riscv32</code> from 1.6.0) and the <code>fim_init</code>/<code>fim_exit</code> contract</td>
 <td>hfim <code>&gt;=1.1,&lt;2</code></td>
 </tr>
 <tr>
 <td>hfim-server</td>
-<td>1.7.7</td>
+<td>1.7.14</td>
 <td>Gateway, workers, Redis ACL, systemd units</td>
-<td>hfim <code>&gt;=1.18.2,&lt;1.19</code></td>
+<td>hfim <code>&gt;=1.18.3,&lt;1.25</code></td>
 </tr>
 <tr>
 <td>hfim-template-nezha-c906-qemu</td>
@@ -3053,6 +3121,18 @@
 <td>1.2.0</td>
 <td>board, benchmarks, campaigns</td>
 <td><code>simulator: hfim-sim-gem5@23.2.0</code>, <code>sdk: "hfim-sdk&gt;=1.5,&lt;2"</code></td>
+</tr>
+<tr>
+<td>hfim-template-picorv32-baremetal-rtl</td>
+<td>0.5.1</td>
+<td>board, startup code, benchmarks, campaigns</td>
+<td><code>simulator: hfim-sim-rtl@0.6.0</code>, <code>sdk: "hfim-sdk&gt;=1.6,&lt;2"</code></td>
+</tr>
+<tr>
+<td>hfim-template-c906-baremetal-rtl</td>
+<td>0.4.1</td>
+<td>board, startup code, <code>mmult</code>, campaigns</td>
+<td><code>simulator: hfim-sim-rtl@0.7.0</code>, <code>sdk: "hfim-sdk&gt;=1.6,&lt;2"</code></td>
 </tr>
 </tbody>
 </table>
@@ -3083,7 +3163,7 @@
 </tr>
 <tr>
 <td><code>backends</code></td>
-<td><code>qemu</code>, or <code>gem5</code> and <code>gem5-ruby</code></td>
+<td><code>qemu</code>, or <code>gem5</code> and <code>gem5-ruby</code>, or <code>rtl</code></td>
 </tr>
 <tr>
 <td><code>sdk.build_target</code></td>
@@ -3099,7 +3179,7 @@
 </tr>
 <tr>
 <td><code>runtime.native</code></td>
-<td><code>install.sh</code> and paths under <code>${HFIM_SIM_QEMU}</code> or <code>${HFIM_SIM_GEM5}</code></td>
+<td><code>install.sh</code> and paths under <code>${HFIM_SIM_QEMU}</code>, <code>${HFIM_SIM_GEM5}</code> or <code>${HFIM_SIM_RTL}</code></td>
 </tr>
 <tr>
 <td><code>plugin_features</code> (QEMU)</td>
@@ -3114,12 +3194,20 @@
 <td><code>fim_golden.py</code>, <code>fim_inject.py</code>, <code>fim_inject_ruby.py</code></td>
 </tr>
 <tr>
+<td><code>archs</code> (RTL)</td>
+<td>one design per <code>arch</code>: its board, RAM, exit device and <code>targets.json</code>; <code>cache_trace</code> on openC906</td>
+</tr>
+<tr>
+<td><code>batch</code>, <code>read_trace</code>, <code>checkpoints</code>, <code>memory_faults</code> (RTL)</td>
+<td>what the testbench takes (<a href="../backends/rtl.html">RTL backend</a>); a core that does not read a key does without it</td>
+</tr>
+<tr>
 <td><code>env</code></td>
 <td>variables set for the simulator process, for example <code>LD_LIBRARY_PATH</code> for DRAMsim3</td>
 </tr>
 </tbody>
 </table>
-<p><code>HFIM_RUNTIME</code> selects the form: <code>docker</code> on a laptop, <code>native</code> on a Server.</p>
+<p><code>HFIM_RUNTIME</code> selects the form: <code>docker</code> on a laptop, <code>native</code> on a Server. A package that ships a docker form and no native one runs in docker on a Server too: <code>HFIM_RUNTIME=native</code> then gives way to the next rule (the campaign's <code>runtime:</code> key, then the package). A campaign that asks for <code>runtime: native</code> on such a package is refused.</p>
 <h3 id="sdk-build-targets">SDK build targets<a class="headerlink" href="#sdk-build-targets" title="Permanent link">&para;</a></h3>
 <table>
 <thead>
@@ -3256,11 +3344,19 @@
 <tr>
 <td>hang cutoff</td>
 <td><code>hang_icount</code>, <code>hang_trigger</code></td>
-<td>past that count, writes the file and ends QEMU</td>
+<td>past that count, writes the file, prints <code>HANG cutoff</code> and ends QEMU</td>
 </tr>
 </tbody>
 </table>
 <p>The trigger file says what fired: <code>instruction &lt;n&gt;</code>, <code>pc_hit &lt;n&gt;</code> or <code>fim_exit &lt;n&gt;</code>. The campaign polls it, pauses the VM over QMP, removes the file and writes the fault through GDB. Unknown plugin arguments are ignored.</p>
+<p>With the <code>stop_witness</code> feature HFIM asks the plugin for a witness (<code>witness=&lt;trigger&gt;.witness</code>), a file the plugin opens when QEMU starts and keeps open, so a record cannot fail later on the directory or the name; a witness it cannot open stops QEMU from starting. The plugin records <code>fired</code> before writing the trigger, then <code>released</code> when the campaign released its 2 s hold in time or <code>expired</code> when the hold ran out, and <code>overshot &lt;n&gt;</code> when an instruction after the one that fired started before the pause took effect. For a PC-hit trigger the target-PC callback stays armed after the trigger, and <code>overshot pc_hit &lt;n&gt;</code> records the next hit of the PC after the drawn one, on any vCPU, since the hit count spans them all (a vCPU that fires and parks while another takes the later hits is caught too): the pause came after the hit, and HFIM refuses that stop with precise stops on or off. The campaign reads the witness before writing the fault and accepts the stop only on <code>fired</code> and <code>released</code> with neither of the others: a missing witness, a missing record, or a <code>WITNESS write failed</code> line on the plugin log is an unverified stop and the row an <code>infrastructure_failure</code>, never a stop taken on trust. With precise stops on (one instruction per translation block, the default) <code>expired</code> or <code>overshot</code> means the machine is not at the drawn instant: the stop is written to <code>infra_diagnostics/injection_&lt;id&gt;.txt</code> and the same fault runs again on a fresh boot, up to twice, before the row becomes <code>infrastructure_failure</code>. With precise stops off, an overshoot inside the block is the accepted trade and is only logged. A refused PC-hit stop is different: on a machine with several harts and no <code>-icount</code>, another hart can take hit K+1 while the hart that fired is held, so a plain retry meets the same race. That fault (same PC, K, hart, target and bit, same campaign clock) runs once more on gdb's ignore count instead, the path a hit instance below <code>PC_TRIGGER_MIN_HITS</code> always takes: every hit of the PC stops the whole machine, so the stop is on hit K+1 whichever hart takes it. It costs one machine stop per hit, and the arrival budget grows with K (<code>EXACT_STOP_SECONDS_PER_HIT</code>). The row records it in <code>stop_path</code> (<code>gdb_ignore_count</code>), and a stop the exact path cannot reach is an <code>infrastructure_failure</code>, never a redrawn fault. A firmware boot keeps the plain retry: there gdb counts from reset, not from <code>fim_init</code>.</p>
+<p>With the <code>pc_hit_count</code> feature as well, a PC-hit stop is counted instead (<code>stop_path</code> <code>pc_hit_counted</code>). HFIM fires the plugin <code>PC_HIT_COUNT_MARGIN</code> (16) hits before the drawn hit K and passes <code>target_pc_last=K</code>. The plugin then records <code>hit pc_hit &lt;n&gt;</code> for every later hit up to K, on any vCPU, and <code>overshot pc_hit &lt;K+1&gt;</code> for the hit past it. While it holds the vCPU that fired, a vCPU that takes a later hit waits in its callback until the hold ends, so at the pause the other harts have taken at most one hit each: measured on the two-hart loop it was exactly <code>harts - 1</code> hits past the fire in 60 of 60 runs (1, 2 and 4 harts), against 1 to 7914 with that wait removed. At the pause HFIM reads the exact count c from the witness. If c is K and the stopped PC is the target, the pause is the stop. Otherwise gdb counts the K - c hits that remain on a breakpoint, one fewer when the thread it resumes sits on the target, since gdb steps that thread over a breakpoint at its own PC without reporting the hit. At the injection stop HFIM reads the witness again and injects only on K hits, no overshoot, the window still open and the PC on the target.</p>
+<p>The hits count only inside the golden's half-open window <code>[fim_init, fim_exit)</code>. The plugin registers the <code>fim_init</code> and <code>fim_exit</code> callbacks before the target's, so a target at <code>fim_init</code>'s own first instruction counts its first visit, as the golden histogram does. <code>fim_exit</code> closes the count on every vCPU before it records anything or waits on the campaign, in the same atomic step that reads the final count: another vCPU's hit is counted before it or not at all, so <code>fired fim_exit &lt;n&gt;</code> and <code>closed pc_hit &lt;n&gt;</code> carry the final count and nothing is counted while the hart in <code>fim_exit</code> is held. When <code>fim_exit</code> comes after the trigger fired, the plugin records <code>closed pc_hit &lt;n&gt;</code> and stops counting, and HFIM refuses any stop with that record, at the pause and again at the injection stop, on a counted stop and on a trigger that fires on K itself (a firmware boot) alike. gdb's part of the count, and gdb's full count, also stops at <code>fim_exit</code> on every board except a firmware boot, so a target the program runs again while it shuts down is never taken for the drawn hit.</p>
+<p>The early fire holds the machine before hit K, so a guest that reads a clock can take another path than in the golden, and the drawn hit may not come inside the window. Such a fault is pinned once the plugin has fired on a hit for it, early or on K (read from the trigger file and from any line of the witness), or once any stop for it was refused. A refusal or a miss on it (the program ending before hit K, the window closing) runs the same fault again: first with the plugin firing on K itself (<code>stop_path</code> <code>pc_hit_at_k</code>, with no early hold), then on <code>gdb_ignore_count</code>. Past that the row is an <code>infrastructure_failure</code>, never another PC or hit. A miss before the plugin fired at all is main's miss and still draws another point. A firmware boot does not use the counted path: there a refused stop boots the same fault again (twice), and a miss after the plugin fired on K (a board without an exit device, whose arrival stops at <code>fim_exit</code>) is an <code>infrastructure_failure</code>; main redrew it.</p>
+<p>Without <code>pc_hit_count</code>, a target at <code>fim_init</code>'s own address is counted by gdb from <code>fim_init</code> (an older plugin counts it from its second visit); with it, the plugin counts it, also on a firmware boot, where it fires on K itself. On a firmware boot gdb counts from reset, and a loader that starts on the target has that first hit pending when gdb attaches: gdb would step over it unreported. It is counted as a window hit only when the loader starts on <code>fim_init</code> itself, where the window opens; a visit to the target before <code>fim_init</code> (an entry or reset vector that the program passes again later) is outside the window, as in the golden, and stays uncounted. When a witness was requested, the final stop reads it again in full: a witness that cannot be read, a missing record, a closed window or a record the plugin could not write is no evidence for the stop, which is refused as unverified and becomes <code>infrastructure_failure</code>. A pause that lands with the hart on the target itself (a loop head at the end of a block) is now the injection stop: hit K is done and K+1 is next. A breakpoint set there was stepped over uncounted and stopped a hit late (s0 12001 for hit 12000 in <code>tests/test_round7_evidence.py</code>). A package whose plugin lacks the feature is not asked for a witness and gets a warning at setup, since its stops cannot be checked.</p>
+<p>HFIM launches QEMU with <code>-d plugin</code>, so the plugin's messages reach QEMU's stderr, which the run keeps. QEMU keeps only the last <code>-d</code> it is given, so a <code>-d</code> in the campaign's <code>qemu_args</code> is extended with <code>plugin</code> rather than replacing it. HFIM reads <code>qemu_args</code> the way QEMU does (<code>fim/core/qemu_options.py</code>): an option counts with one or two leading dashes (<code>-D</code> and <code>--D</code>), the value of an option is the next argument, and the last occurrence wins. Every check HFIM makes on <code>qemu_args</code> (the log mask, the log file, the cutoff check and the campaign's own <code>-icount</code>) goes through it. A campaign that names its own log file (<code>-D &lt;file&gt;</code> or <code>--D &lt;file&gt;</code>) gets its arguments unchanged: the plugin's messages would go to that file, which can be the guest's output (<code>-D /dev/stdout</code> put them in the UART), and HFIM does not read it as evidence (workers can share it, QEMU expands a <code>%d</code> in its name, and under Docker it can be private to the container). With such a <code>-D</code> and no witness, the marker file is the only cutoff signal HFIM can read, so QEMU does not start unless the marker's directory exists and is writable; the row is an <code>infrastructure_failure</code>. A hang cutoff counts when its marker file exists, when this launch's stderr carries the <code>HANG cutoff</code> line (the plugin prints it there too), or when this launch's witness has the plugin's <code>hang &lt;n&gt;</code> record, so a marker the plugin could not write does not turn the cutoff into a clean exit and another launch's cutoff is never taken for this one's. The plugin takes only a missing trigger file as a release; any other error checking it (EACCES on its directory) leaves <code>unverified</code> in the witness and no release. In the Docker form HFIM asks for the witness only when the image's own manifest (<code>/opt/qemu/manifest.yaml</code>) lists <code>stop_witness</code>, since a prebuilt image can carry an older plugin than the package checkout. It resolves the tag to its image ID at every setup, reads the manifest of that ID, and runs QEMU and GDB from the same ID, so a tag moved to another image is read again.</p>
+<p>GDB answers a resume with a result record. HFIM sends every <code>-exec-continue</code> with an MI token and takes only the result carrying that token as the answer, so a late <code>^running</code> for an earlier fire-and-forget continue, read in the same batch, cannot hide a <code>^error</code> for this one, and a reply without the token acknowledges nothing. A <code>^error</code> with the token, also one after <code>^running</code> while the stop or the plugin trigger is awaited (a breakpoint GDB could not insert), is an <code>infrastructure_failure</code>, never a guest timeout.</p>
+<p>QEMU's stdout (the guest's console) and stderr are read by one thread each, a line at a time; a last line with no newline is kept when the reading ends. The reading does not wait for EOF: a process that inherited the pipes can hold them open long after QEMU has gone. Once QEMU is reaped, everything it wrote is already in the pipes, so the readers take what is there and stop. A run reads its final console output only after that; if a reader could not finish, the row is an <code>infrastructure_failure</code> rather than a shorter output classified as the program's.</p>
 <table>
 <thead>
 <tr>
@@ -3398,7 +3494,7 @@
 <li><code>writeReport()</code> writes <code>injection_report.json</code>. No later trigger fires.</li>
 <li>At the exit callback <code>dumpState()</code> writes <code>state_dump.json</code> with the observable variables and registers.</li>
 </ol>
-<p>Memory faults are one-byte read-modify-write. The faultlist caps <code>bit_width</code> at 8 for gem5 memory targets.</p>
+<p>A memory fault is a read-modify-write of <code>faultSize</code> bytes (<code>--fault-size</code>, the campaign's <code>memory_access_size</code>), little-endian, at the named address or, for the random fallback, at a word aligned to that size inside the memory range. The report states <code>fault_size</code>, the address written and the values before and after; <code>fim.core.injection_integrity.report_rejection</code> checks them against the pending fault, and a disagreement makes the row <code>infrastructure_failure</code>. Without <code>--fault-size</code> the injector keeps its legacy widths (8 bytes at a named address, 1 byte for the fallback) and reports none, which the core refuses. Cache-data faults are one-byte read-modify-write; the faultlist caps them at 8 bits.</p>
 <h3 id="two-binaries">Two binaries<a class="headerlink" href="#two-binaries" title="Permanent link">&para;</a></h3>
 <p>A Ruby coherence protocol is generated C++ fixed at build time, so the package builds two binaries.</p>
 <table>
@@ -3569,7 +3665,7 @@
 </tr>
 <tr>
 <td>Golden</td>
-<td>ELF and firmware content, <code>execution_setup</code> settings, board properties, simulator install, measurement version (<code>MEASUREMENT_VERSION</code> in <code>fim/core/artifacts/records.py</code>, 3 from HFIM 1.15)</td>
+<td>ELF and firmware content, <code>execution_setup</code> settings, board properties, simulator install, measurement version (<code>MEASUREMENT_VERSION</code> in <code>fim/core/artifacts/records.py</code>, 5 since gem5 golden runs record the bytes of each guest output stream)</td>
 <td>Build key</td>
 </tr>
 <tr>

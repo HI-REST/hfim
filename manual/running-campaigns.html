@@ -589,6 +589,8 @@
       
         
       
+        
+      
     
     
     
@@ -661,6 +663,34 @@
     
   
     Registers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="fault-targets/flops.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flip-flops
   
 
     
@@ -1908,6 +1938,8 @@
       
         
       
+        
+      
     
     
     
@@ -2033,6 +2065,34 @@
     
   
     OVP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backends/rtl.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL
   
 
     
@@ -3125,7 +3185,7 @@ fibonacci: reuse: golden 9405de63bf505fbc matches its Inputs
 </tr>
 <tr>
 <td><code>--inject-index I</code></td>
-<td>run only injection I, to reproduce one row of <code>injections.csv</code></td>
+<td>run only the faultlist entry at 0-based position I, in <code>injection_id</code> order, to reproduce one row of <code>injections.csv</code>: for a drawn faultlist, the row with <code>injection_id</code> I+1 (<code>--inject-index 0</code> reproduces the first row). A <code>faultlist_csv</code> replay keeps the IDs of its file, so position I is its (I+1)-th row by <code>injection_id</code>, whatever that ID is. QEMU, RTL and OVP campaigns; a gem5 campaign refuses it</td>
 </tr>
 <tr>
 <td><code>--campaign-id CID</code></td>
@@ -3307,6 +3367,10 @@ Run `hfim doctor`. It reports the tool version, whether Docker is running, which
 <td>gem5</td>
 <td>a process in a pool; it starts one gem5 subprocess per injection</td>
 </tr>
+<tr>
+<td>RTL</td>
+<td>one testbench at a time: a process of the native install, or a container in the docker form. A package whose manifest says <code>batch: true</code> keeps one testbench per worker and sends it row after row; each row runs on a new model. See <a href="../backends/rtl.html#parameters">RTL backend</a></td>
+</tr>
 </tbody>
 </table>
 <p>Rules:</p>
@@ -3381,7 +3445,7 @@ Run `hfim doctor`. It reports the tool version, whether Docker is running, which
 </table>
 <p>One campaign injects one kind of fault. A sweep over fault types is one entry per type.</p>
 <h2 id="checkpoints">Checkpoints<a class="headerlink" href="#checkpoints" title="Permanent link">&para;</a></h2>
-<p>A checkpoint is a snapshot of the machine taken once, at an anchor symbol, and restored before every injection. Boot and initialization then run once per campaign instead of once per injection. Checkpoints work on QEMU only, through its <code>savevm</code> and <code>loadvm</code> commands over QMP (the QEMU Machine Protocol).</p>
+<p>A checkpoint is a snapshot of the machine taken once, at an anchor symbol, and restored before every injection. Boot and initialization then run once per campaign instead of once per injection. Checkpoints work on QEMU only, through its <code>savevm</code> and <code>loadvm</code> commands over QMP (the QEMU Machine Protocol). The RTL backend refuses <code>checkpoint:</code> and takes its own checkpoints of the golden run (<code>rtl_checkpoints</code>, <a href="../backends/rtl.html#checkpoints-and-early-stop">RTL backend</a>).</p>
 <div class="highlight"><pre><span></span><code><span class="nt">injection_mode</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">breakpoint</span><span class="w">     </span><span class="c1"># required with checkpoint</span>
 <span class="nt">checkpoint</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">anchor</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">fim_init</span>
@@ -3608,7 +3672,7 @@ hfim<span class="w"> </span>remote<span class="w"> </span>use<span class="w"> </
 hfim<span class="w"> </span>run<span class="w"> </span>--explain<span class="w"> </span>campaigns/fibonacci/register.yaml<span class="w">   </span><span class="c1"># prints the choice and its source</span>
 </code></pre></div>
 <h3 id="parallel-injections-on-a-server">Parallel injections on a server<a class="headerlink" href="#parallel-injections-on-a-server" title="Permanent link">&para;</a></h3>
-<p><code>num_workers</code> and <code>--workers</code> do not apply. The server runs a QEMU campaign as one job per injection and runs as many at once as its cap allows: the smaller of the host's core count and the account's worker count, divided by the harts (hardware threads) each injection boots, rounded down, and at least 1. The log prints the cap for each campaign:</p>
+<p><code>num_workers</code> and <code>--workers</code> do not apply. The server runs a QEMU or RTL campaign as one job per injection and runs as many at once as its cap allows: the smaller of the host's core count and the account's worker count, divided by the harts (hardware threads) each injection boots, rounded down, and at least 1. The log prints the cap for each campaign:</p>
 <div class="highlight"><pre><span></span><code>fibonacci_20261127_165328_734175: 8 injections, at most 1 at a time (1 harts per injection), Golden 9405de63bf505fbc
 </code></pre></div>
 <p>A gem5 campaign has no per-injection entry point, so the server runs it as a single job on one worker.</p>
@@ -3702,6 +3766,9 @@ hfim<span class="w"> </span>report<span class="w"> </span>&lt;campaign_id&gt;<sp
 </tr>
 </tbody>
 </table>
+<p>A campaign ID is one name of at most 128 characters: letters, digits, <code>.</code>, <code>_</code> and <code>-</code>, starting with a letter or digit. The Server uses the same rule.</p>
+<p><code>fetch</code> writes only inside <code>&lt;dest&gt;/&lt;campaign_id&gt;</code>. It refuses an archive with a member or a link that points outside that directory, and anything other than files, directories and links. It checks every member of the archive against the run before it writes anything, so a refused archive leaves an existing <code>&lt;dest&gt;/&lt;campaign_id&gt;</code> as it was. It also refuses two names inside the run that differ only in letter case or Unicode form, a run directory that the file system holds under another letter case of <code>&lt;campaign_id&gt;</code> (on a file system that ignores case, <code>Run1</code> is not fetched as <code>run1</code>), and a member name longer than the file system allows. It does not list <code>&lt;dest&gt;</code>: <code>&lt;dest&gt;</code> needs only search permission when the run directory exists, and write permission only to create it. The one exception is a Linux file system that ignores letter case (a macOS folder shared into a container), where <code>fetch</code> lists <code>&lt;dest&gt;</code> to read how the run directory is spelled and refuses when it cannot. It writes each file under a short temporary name in the same directory before replacing the old one, so a failed write keeps the run's file. An accepted archive then replaces the files it holds and keeps the other files of the run. Directories get the default mode of the user who fetches. Files lose group and other write permission and keep owner read and write. These rules are the same on every supported Python version.</p>
+<p>An <code>ssh://</code> store is reached with <code>ssh</code> alone, and the store path and the campaign ID are quoted on the store host. The store host needs a POSIX shell for the <code>ssh</code> login.</p>
 <h2 id="replaying-exact-faults">Replaying exact faults<a class="headerlink" href="#replaying-exact-faults" title="Permanent link">&para;</a></h2>
 <p>A campaign normally draws its faults from <code>seed</code>: for each injection, the seed picks the instant, the target and the bit. With <code>faultlist_csv</code>, the campaign draws nothing. It injects the faults listed in a CSV (comma-separated values) file instead, one run per row, in the order of their <code>injection_id</code>.</p>
 <p>Replay is how you run the same faults twice. For example, you inject the faults of an earlier campaign into a hardened build of the program, or you inject a fault list that another tool produced, so that both tools see the same faults.</p>
@@ -3737,17 +3804,17 @@ hfim<span class="w"> </span>report<span class="w"> </span>&lt;campaign_id&gt;<sp
 <tr>
 <td><code>instruction_count</code></td>
 <td>yes</td>
-<td>the instant: a retired-instruction count in <code>icount</code> mode, the program counter (in decimal) in <code>breakpoint</code> mode, a committed-instruction count on gem5</td>
+<td>the instant: a retired-instruction count in <code>icount</code> mode, the program counter (in decimal) in <code>breakpoint</code> mode, a committed-instruction count on gem5, a clock cycle on RTL. May be empty when the row has <code>instret</code></td>
 </tr>
 <tr>
 <td><code>target_type</code></td>
 <td>yes</td>
-<td><code>register</code> or <code>memory</code></td>
+<td><code>register</code> or <code>memory</code>; <code>cache</code> on gem5; <code>csr</code> on OVP; <code>flop</code>, <code>cache_l1i</code> or <code>cache_l1d</code> on RTL, where a row must be of the campaign's own family</td>
 </tr>
 <tr>
 <td><code>target_name</code></td>
 <td>yes</td>
-<td>a register name (<code>x14</code>) or a memory address (<code>0x80000210</code>)</td>
+<td>a register name (<code>x14</code>) or a memory address, <code>0x</code>-prefixed hex (<code>0x80000210</code>) or decimal (<code>2147484176</code>). Every backend reads it the same way. Empty only for a <code>memory</code> row of a <a href="fault-targets/memory.html#random-dram-word">random DRAM</a> campaign</td>
 </tr>
 <tr>
 <td><code>bit_position</code></td>
@@ -3758,6 +3825,11 @@ hfim<span class="w"> </span>report<span class="w"> </span>&lt;campaign_id&gt;<sp
 <td><code>bit_positions</code></td>
 <td>no</td>
 <td>the bits of a multi-bit fault, separated by <code>;</code> (<code>3;17;40</code>)</td>
+</tr>
+<tr>
+<td><code>instret</code></td>
+<td>no</td>
+<td>with an empty <code>instruction_count</code>: the fault lands at the golden's <code>fim_init_icount</code> + <code>instret</code>, as an RTL campaign's <code>faultlist_qemu.csv</code> writes it. The RTL backend refuses such a row: it places a fault by its clock cycle</td>
 </tr>
 <tr>
 <td><code>hit_instance</code></td>
@@ -3782,7 +3854,10 @@ hfim<span class="w"> </span>report<span class="w"> </span>&lt;campaign_id&gt;<sp
 <li><strong>The build.</strong> When the CSV sits in a campaign result directory, HFIM reads the build key from the <code>provenance.json</code> beside it. If that build differs from the one this campaign runs, the campaign stops with <code>the faultlist &lt;path&gt; was drawn from Build &lt;key&gt;, this campaign runs Build &lt;key&gt;: its PCs and hit counts may not exist any more. --allow-stale replays it anyway</code> (PC: program counter). With <code>--allow-stale</code> the campaign runs and records the difference in <code>provenance.json</code>.</li>
 <li><strong>No provenance.</strong> A CSV with no <code>provenance.json</code> beside it, such as one you wrote by hand, runs unchecked, with the warning <code>faultlist &lt;path&gt; names no Build (no provenance.json beside it); replaying it unchecked</code>.</li>
 <li><strong>Every row.</strong> A missing required column, a value that is not an integer, a negative <code>hit_instance</code> or an unknown <code>target_type</code> stops the campaign with <code>Invalid row in faultlist_csv &lt;path&gt;: ...</code> and the reason.</li>
-<li><strong>Memory bits.</strong> A memory row must name a bit inside the bytes the injector writes: bits 0 to 7 on gem5, which changes one byte, and bits 0 to <code>8 * memory_access_size - 1</code> on QEMU, which writes the whole access. A bit outside that range is refused at load time.</li>
+<li><strong>Memory bits.</strong> A memory row must name bits inside the <code>memory_access_size</code> bytes every backend writes, bits 0 to <code>8 * memory_access_size - 1</code>, as the draw does. A bit outside that range is refused at load time.</li>
+<li><strong>Memory addresses.</strong> A memory row's whole access, <code>memory_access_size</code> bytes from its address, must lie inside the campaign's memory target, and with <code>memory_per_core</code> inside the slice of the row's <code>target_core</code>. A blank <code>target_core</code> means the hart the run injects on, the first one the campaign allows. A <code>target_core</code> that is not a hart of the cluster is refused. When the golden could not read the program's CPU-to-hart map, the hart's slice is not known, so the row must lie inside one whole slice. A row outside is refused at load time; HFIM never moves a replayed address. An address that is neither <code>0x</code> hex nor decimal is refused too.</li>
+<li><strong>Each bit once.</strong> A row that names a bit twice in <code>bit_positions</code>, or whose <code>bit_position</code> is not one of its <code>bit_positions</code>, is refused at load time. A flip applied twice cancels, so such a row has no single meaning.</li>
+<li><strong>One row per <code>injection_id</code>.</strong> Each <code>injection_id</code> names one run, its <code>injection_NNNN</code> directory and its row in <code>injections.csv</code>. A CSV that repeats an <code>injection_id</code> stops the campaign with <code>faultlist_csv &lt;path&gt; repeats injection_id &lt;n&gt; (&lt;k&gt; rows)</code>, whatever <code>sampling_with_replacement</code> says.</li>
 </ul>
 <h3 id="how-replay-changes-the-other-settings">How replay changes the other settings<a class="headerlink" href="#how-replay-changes-the-other-settings" title="Permanent link">&para;</a></h3>
 <p>The CSV decides how many faults run. <code>seed</code> and <code>num_injections</code> have no effect on the faults. When <code>num_injections</code> differs from the number of rows, the log warns <code>faultlist_csv has &lt;rows&gt; rows but num_injections=&lt;n&gt;; the CSV is authoritative, running &lt;rows&gt; faults</code>. On a server, the campaign is split across the workers by the number of rows in the CSV.</p>
@@ -3790,7 +3865,7 @@ hfim<span class="w"> </span>report<span class="w"> </span>&lt;campaign_id&gt;<sp
 <p>The contents of the CSV belong to the injection plan. Editing the fault list changes only the campaign result: it never repeats the build or the golden run.</p>
 <h3 id="limits">Limits<a class="headerlink" href="#limits" title="Permanent link">&para;</a></h3>
 <ul>
-<li>Only <code>register</code> and <code>memory</code> rows replay. A row from a gem5 cache, DRAM or pipeline campaign has another <code>target_type</code> and is refused: <code>faultlist row target_type must be 'register' or 'memory', got '&lt;type&gt;'</code>.</li>
+<li>Only the <code>target_type</code> values above replay. A row from a gem5 DRAM or pipeline campaign has another <code>target_type</code> and is refused: <code>faultlist row target_type must be 'register', 'memory', 'cache', 'csr' (OVP only), 'flop', 'cache_l1i' or 'cache_l1d' (RTL only), got '&lt;type&gt;'</code>. On RTL each row must also name a target of the design, a bit inside it and a cycle the golden reaches, or the campaign stops before the first injection.</li>
 <li>A replay repeats the instant and the target of each fault, not the state of the machine around it. A replay on a different simulator or build can give a different outcome for the same row, which is usually the point of the comparison.</li>
 <li><code>--allow-stale</code> lets you replay a list drawn from another build, but its addresses and instruction counts still name places in the old program. Use it only when you know the two builds place the code and data at the same addresses.</li>
 </ul>

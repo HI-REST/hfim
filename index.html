@@ -778,6 +778,8 @@
       
         
       
+        
+      
     
     
     
@@ -847,6 +849,34 @@
     
   
     Registers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="manual/fault-targets/flops.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flip-flops
   
 
     
@@ -1767,6 +1797,8 @@
       
         
       
+        
+      
     
     
     
@@ -1892,6 +1924,34 @@
     
   
     OVP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="backends/rtl.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL
   
 
     
@@ -2811,7 +2871,7 @@
 
 
 <h1 id="hfim">HFIM<a class="headerlink" href="#hfim" title="Permanent link">&para;</a></h1>
-<p>HFIM (Fault-Injection Manager) is an automated framework for early reliability assessment of embedded microprocessors, both single-core and multicore. It supports three simulators, QEMU, gem5 and OVP (Open Virtual Platforms), real hardware boards, and a range of architectures. HFIM is designed for ease of use and includes scripts to:</p>
+<p>HFIM (Fault-Injection Manager) is an automated framework for early reliability assessment of embedded microprocessors, both single-core and multicore. It supports four simulators, QEMU, gem5, OVP (Open Virtual Platforms) and the RTL of a CPU design compiled by Verilator (PicoRV32 and openC906), real hardware boards, and a range of architectures. HFIM is designed for ease of use and includes scripts to:</p>
 <ul>
 <li>start a campaign directory from a board's template and install the simulator and SDK (software development kit) it pins (<code>hfim init</code>)</li>
 <li>diagnose incomplete installations (<code>hfim doctor</code>)</li>
@@ -2840,14 +2900,15 @@
 - Memory sections, selected by section name (<code>.stack</code>, <code>.bss</code>, <code>.data</code>, <code>.text</code>, etc.)
 - Memory regions, selected by address range
 - Global and static variables exposed in the symbol table
-- Cache memories (gem5 only)
-- Internal functional blocks exposed by the gem5 model</p>
+- Cache memories (gem5; on RTL the L1 instruction and data caches of openC906)
+- Internal functional blocks exposed by the gem5 model
+- Flip-flops and memories of a CPU design, at a clock cycle (RTL only)</p>
 <p>Details and configuration: <a href="manual/fault-targets/index.html">Fault targets</a>.</p>
 <h3 id="fault-models">Fault models<a class="headerlink" href="#fault-models" title="Permanent link">&para;</a></h3>
 <p>HFIM implements the following fault models:
 - <strong>Single-bit:</strong> flips one bit of the target data
 - <strong>Multi-bit:</strong> flips two or more bits of the target data (<code>multi_bit_count</code>)
-- <strong>Stuck-at:</strong> forces a bit to 0 or 1. On gem5 and OVP the fault can be permanent (<code>fault_persistence: permanent</code>): it holds for the rest of the run; on QEMU it is applied once, at the injection instant
+- <strong>Stuck-at:</strong> forces a bit to 0 or 1. On gem5 and OVP the fault can be permanent (<code>fault_persistence: permanent</code>): it holds for the rest of the run; on RTL it is always permanent, from the start of the injection window; on QEMU it is applied once, at the injection instant
 - <strong>Inverted cell (OVP only):</strong> a permanent bit flip in which every value the program writes to the target is stored with the faulty bits inverted (<code>ovp_permanent_model: inverted_cell</code>)
 - <strong>Combined:</strong> combinations of the above (e.g., multi-bit + stuck-at-1)</p>
 <p>Details and configuration: <a href="manual/fault-models/index.html">Fault models</a>.</p>
@@ -2867,7 +2928,7 @@
 </ul>
 <p>Full method: <a href="manual/fault-classification.html">Fault classification</a>.</p>
 <p><strong>Campaign acceleration by parallel workers</strong></p>
-<p><code>num_workers: N</code> (or <code>--workers N</code>) runs N injections at once on one machine, with QEMU and with gem5. The fault list is drawn from the seed before any injection starts, so the results do not depend on the number of workers. OVP runs its injections one after another and refuses a <code>num_workers</code> above 1. <code>hfim run --on &lt;server&gt;</code> sends a QEMU campaign to a shared server's worker fleet. Full description: <a href="manual/running-campaigns.html#parallel-workers">Running campaigns</a>.</p>
+<p><code>num_workers: N</code> (or <code>--workers N</code>) runs N injections at once on one machine, with QEMU, gem5 and RTL (N testbenches at a time). The fault list is drawn from the seed before any injection starts, so the results do not depend on the number of workers. OVP runs its injections one after another and refuses a <code>num_workers</code> above 1. <code>hfim run --on &lt;server&gt;</code> sends a QEMU or RTL campaign to a shared server's worker fleet, one job per injection. Full description: <a href="manual/running-campaigns.html#parallel-workers">Running campaigns</a>.</p>
 <h2 id="requirements">Requirements<a class="headerlink" href="#requirements" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -2944,7 +3005,7 @@ pipx<span class="w"> </span>ensurepath
 </code></pre></div>
 <p><code>hfim init</code> lists the templates, one per board and simulator. Move with the Up and Down arrow keys and press Enter; Esc cancels. It then asks for the folder, with the template's name as the default. It copies the template into that folder and installs what the template's <code>hfim.yaml</code> pins:</p>
 <ul>
-<li>the simulator package, as a Docker image built from its release tag (several minutes, once), registered in <code>~/.hfim/simulators/</code></li>
+<li>the simulator package, as a Docker image built from its release tag (minutes, once: about 2.5 for the hfim-sim-qemu 9.2.4 image and about 13 for hfim-sim-gem5 23.6.0, on a 64-core machine, measured once each), registered in <code>~/.hfim/simulators/</code></li>
 <li>the SDK, the build script and the <code>fim_init()</code> / <code>fim_exit()</code> calls a benchmark links against, as the highest release inside the pinned range in <code>~/.hfim/sdk/&lt;version&gt;/</code></li>
 <li>for a physical board, the probe package, the GDB server in front of the board</li>
 </ul>
@@ -3037,6 +3098,7 @@ hfim<span class="w"> </span>report<span class="w">            </span><span class
 <th style="text-align: center;"><a href="backends/qemu.html">QEMU</a></th>
 <th style="text-align: center;"><a href="backends/gem5.html">gem5</a></th>
 <th style="text-align: center;"><a href="backends/ovp.html">OVP</a></th>
+<th style="text-align: center;"><a href="backends/rtl.html">RTL</a></th>
 <th style="text-align: center;"><a href="backends/hardware.html">Hardware</a></th>
 </tr>
 </thead>
@@ -3046,10 +3108,12 @@ hfim<span class="w"> </span>report<span class="w">            </span><span class
 <td style="text-align: center;">yes</td>
 <td style="text-align: center;">yes</td>
 <td style="text-align: center;">yes</td>
+<td style="text-align: center;">integer registers x1 to x31; float registers of openC906 as flip-flops</td>
 <td style="text-align: center;">integer registers tested on PolarFire; floating-point registers unverified</td>
 </tr>
 <tr>
 <td>Memory: section, address range, variable</td>
+<td style="text-align: center;">yes</td>
 <td style="text-align: center;">yes</td>
 <td style="text-align: center;">yes</td>
 <td style="text-align: center;">yes</td>
@@ -3060,6 +3124,7 @@ hfim<span class="w"> </span>report<span class="w">            </span><span class
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
 <td style="text-align: center;">yes</td>
+<td style="text-align: center;">as flip-flops</td>
 <td style="text-align: center;"></td>
 </tr>
 <tr>
@@ -3067,6 +3132,7 @@ hfim<span class="w"> </span>report<span class="w">            </span><span class
 <td style="text-align: center;"></td>
 <td style="text-align: center;">yes</td>
 <td style="text-align: center;"></td>
+<td style="text-align: center;">L1D and L1I data on openC906; tags as memories</td>
 <td style="text-align: center;"></td>
 </tr>
 <tr>
@@ -3075,12 +3141,14 @@ hfim<span class="w"> </span>report<span class="w">            </span><span class
 <td style="text-align: center;">yes</td>
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
 </tr>
 <tr>
 <td>Microarchitecture (TLB, ROB, rename, branch predictor)</td>
 <td style="text-align: center;"></td>
 <td style="text-align: center;">yes</td>
 <td style="text-align: center;"></td>
+<td style="text-align: center;">every flip-flop and memory of the design</td>
 <td style="text-align: center;"></td>
 </tr>
 <tr>
@@ -3089,12 +3157,14 @@ hfim<span class="w"> </span>report<span class="w">            </span><span class
 <td style="text-align: center;">yes</td>
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
 </tr>
 <tr>
 <td>Bit-flip, multi-bit, stuck-at</td>
 <td style="text-align: center;">yes</td>
 <td style="text-align: center;">yes</td>
 <td style="text-align: center;">yes</td>
+<td style="text-align: center;">bit flip, permanent stuck-at; multi-bit in memory only</td>
 <td style="text-align: center;">yes</td>
 </tr>
 <tr>
@@ -3102,6 +3172,7 @@ hfim<span class="w"> </span>report<span class="w">            </span><span class
 <td style="text-align: center;">yes</td>
 <td style="text-align: center;">yes</td>
 <td style="text-align: center;">up to 4 harts</td>
+<td style="text-align: center;">one core</td>
 <td style="text-align: center;">yes</td>
 </tr>
 <tr>
@@ -3109,6 +3180,7 @@ hfim<span class="w"> </span>report<span class="w">            </span><span class
 <td style="text-align: center;">yes</td>
 <td style="text-align: center;">yes</td>
 <td style="text-align: center;"></td>
+<td style="text-align: center;">yes</td>
 <td style="text-align: center;"></td>
 </tr>
 <tr>
@@ -3116,17 +3188,26 @@ hfim<span class="w"> </span>report<span class="w">            </span><span class
 <td style="text-align: center;">yes</td>
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
+<td style="text-align: center;">yes</td>
 <td style="text-align: center;"></td>
 </tr>
 <tr>
 <td>Time per injection</td>
-<td style="text-align: center;">1 to 3 s</td>
-<td style="text-align: center;">10 to 60 s</td>
-<td style="text-align: center;">about 3 s</td>
-<td style="text-align: center;">about 13 s on the Discovery Kit, one board at a time</td>
+<td style="text-align: center;">about 0.7 s</td>
+<td style="text-align: center;">about 3.5 to 60 s</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;">about 0.016 s (PicoRV32); about 1.3 s (openC906, four workers)</td>
+<td style="text-align: center;">one board at a time</td>
 </tr>
 </tbody>
 </table>
+<p>How each time per injection was measured:</p>
+<ul>
+<li>QEMU: <code>mmult</code> on QEMU virt rv64, native, local, one worker, 200 register injections, mean of the rows that end on their own. A hang runs to the campaign's <code>timeout</code> (30 s there).</li>
+<li>gem5: the simulator's time per injection (<code>execution_time</code>), median of each campaign, on the Allwinner D1 full system, hfim-sim-gem5 23.0, docker, local, one worker: about 3.5 s for <code>mmult</code> with TMR (2000 injections), 20 to 60 s for a small CNN (100 injections).</li>
+<li>RTL: <code>sum</code> on PicoRV32, hfim-sim-rtl 0.6.0, native, Server, one job per injection, 200 injections, mean <code>execution_time</code>: 0.016 s. <code>mmult</code> on openC906, hfim-sim-rtl 0.7.0, native, local, four workers, 200 injections: 1.3 s, the rows' time divided by 200; one row alone takes 2.3 s on average, leaving out the four hangs (52 to 58 s each).</li>
+<li>OVP and boards: no measurement on record with its benchmark.</li>
+</ul>
 <p>The microarchitecture abbreviations are the translation lookaside buffer (TLB), the reorder buffer (ROB) and the miss status holding register (MSHR). A hart is one hardware thread of a RISC-V processor.</p>
 <p>OVP runs its 64-bit RISC-V model (variant RV64GC) with HFIM's own driver. You provide the OVP/Imperas SDK, its processor model and its license on the machine that runs the campaign; HFIM ships only the driver source. The <a href="backends/ovp.html">OVP backend</a> page lists what it refuses and why.</p>
 <h2 id="documentation">Documentation<a class="headerlink" href="#documentation" title="Permanent link">&para;</a></h2>
@@ -3157,6 +3238,10 @@ hfim<span class="w"> </span>report<span class="w">            </span><span class
 <tr>
 <td>Inject into caches, DRAM or the pipeline</td>
 <td><a href="backends/gem5.html">gem5 backend</a></td>
+</tr>
+<tr>
+<td>Inject into the flip-flops of a CPU design</td>
+<td><a href="backends/rtl.html">RTL backend</a></td>
 </tr>
 <tr>
 <td>Run long campaigns on a shared server</td>
@@ -3216,6 +3301,18 @@ hfim<span class="w"> </span>report<span class="w">            </span><span class
 <tr>
 <td><a href="https://github.com/HI-REST/hfim-template-polarfire-zephyr-hardware">hfim-template-polarfire-zephyr-hardware</a></td>
 <td>the same software on a PolarFire SoC Discovery Kit board</td>
+</tr>
+<tr>
+<td><a href="https://github.com/HI-REST/hfim-sim-rtl">hfim-sim-rtl</a></td>
+<td>PicoRV32 and openC906 compiled by Verilator, with HFIM's testbenches, as a Docker image or a native install</td>
+</tr>
+<tr>
+<td><a href="https://github.com/HI-REST/hfim-template-picorv32-baremetal-rtl">hfim-template-picorv32-baremetal-rtl</a></td>
+<td>bare-metal benchmarks on the PicoRV32 design, on RTL</td>
+</tr>
+<tr>
+<td><a href="https://github.com/HI-REST/hfim-template-c906-baremetal-rtl">hfim-template-c906-baremetal-rtl</a></td>
+<td>the nezha-c906-qemu program on the openC906 design, on RTL</td>
 </tr>
 <tr>
 <td><a href="https://github.com/HI-REST/hfim-sim-ovp">hfim-sim-ovp</a></td>

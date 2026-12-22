@@ -589,6 +589,8 @@
       
         
       
+        
+      
     
     
     
@@ -661,6 +663,34 @@
     
   
     Registers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="fault-targets/flops.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flip-flops
   
 
     
@@ -1769,6 +1799,8 @@
       
         
       
+        
+      
     
     
     
@@ -1894,6 +1926,34 @@
     
   
     OVP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backends/rtl.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL
   
 
     
@@ -3155,6 +3215,12 @@ Note: one zone: strata has nothing to weight; the estimate is the simple random 
 <td>OVP backend</td>
 <td>refused</td>
 <td>its replay loop runs a fixed list</td>
+</tr>
+<tr>
+<td>M28b</td>
+<td>RTL backend</td>
+<td>refused</td>
+<td>the adaptive stop is not on RTL yet. Its draw is seeded and uniform over bits and cycles, so a campaign of fixed <code>num_injections</code> is a simple random sample: <code>results.txt</code> prints, under STATISTICAL SAMPLING, each outcome's Wilson interval at 95% (rule of three for an outcome with no event), and when the draw pruned targets, the bits chosen, the bits drawn from and each rate rescaled to every chosen bit (<a href="../backends/rtl.html#results">RTL backend</a>)</td>
 </tr>
 <tr>
 <td>M29</td>

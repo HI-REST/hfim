@@ -16,7 +16,7 @@
       "address-range": "memory.html#address-range",
       "the-stack": "memory.html#the-stack",
       "access-size": "memory.html#how-hfim-applies-the-fault",
-      "random-dram-byte": "memory.html#random-dram-byte",
+      "random-dram-byte": "memory.html#random-dram-word",
       "caches": "cache-data.html",
       "cache-ecc": "cache-ecc.html",
       "dram-and-nvm": "dram.html",
@@ -26,6 +26,9 @@
       "nvm-tag-store": "nvm-tags.html",
       "microarchitecture": "physical-registers.html",
       "coherence": "coherence.html"
+    },
+    "manual/fault-targets/memory.html": {
+      "random-dram-byte": "#random-dram-word"
     },
     "manual/fault-models/index.html": {
       "which-bits-can-be-drawn": "../fault-targets/index.html#bits-that-can-flip",

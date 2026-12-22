@@ -584,6 +584,8 @@
       
         
       
+        
+      
     
     
     
@@ -653,6 +655,34 @@
     
   
     Registers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/flops.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flip-flops
   
 
     
@@ -1575,6 +1605,8 @@
       
         
       
+        
+      
     
     
     
@@ -1816,6 +1848,34 @@
     
   
     OVP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="rtl.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL
   
 
     
@@ -2652,7 +2712,7 @@
 
 
 <h1 id="qemu-backend">QEMU backend<a class="headerlink" href="#qemu-backend" title="Permanent link">&para;</a></h1>
-<p>Injects into architectural state: registers and memory. Default backend. 1 to 3 seconds per injection. Parallel workers on one machine and on the server worker fleet.</p>
+<p>Injects into architectural state: registers and memory. Default backend. About 0.7 s per injection that ends on its own (<code>mmult</code> on QEMU virt rv64, native, local, one worker, 200 register injections, mean); a hang runs to the campaign's <code>timeout</code>. Parallel workers on one machine and on the server worker fleet.</p>
 <h2 id="how-a-fault-is-injected">How a fault is injected<a class="headerlink" href="#how-a-fault-is-injected" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code>flowchart LR
   subgraph host["Host"]

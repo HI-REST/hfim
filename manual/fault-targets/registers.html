@@ -16,7 +16,7 @@
         <link rel="prev" href="index.html">
       
       
-        <link rel="next" href="csr.html">
+        <link rel="next" href="flops.html">
       
       
         
@@ -591,6 +591,8 @@
       
         
       
+        
+      
     
     
     
@@ -748,6 +750,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#on-rtl" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        On RTL
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#keys" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -773,6 +786,34 @@
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="flops.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flip-flops
+  
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -1688,6 +1729,8 @@
       
         
       
+        
+      
     
     
     
@@ -1813,6 +1856,34 @@
     
   
     OVP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../backends/rtl.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL
   
 
     
@@ -2591,6 +2662,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#on-rtl" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        On RTL
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#keys" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2638,7 +2720,7 @@
 
 
 <h1 id="registers">Registers<a class="headerlink" href="#registers" title="Permanent link">&para;</a></h1>
-<p>QEMU, gem5, OVP and hardware. Fault models: single-bit flip, multi-bit, stuck-at. <code>fault: register</code>.</p>
+<p>QEMU, gem5, OVP, hardware and RTL (x1 to x31). Fault models: single-bit flip, multi-bit, stuck-at. <code>fault: register</code>.</p>
 <p>A register fault changes bits in one of the processor's architectural registers: an integer register such as <code>a0</code> (<code>x10</code>), a floating-point register such as <code>fa0</code> (<code>f10</code>), or, on some backends, the program counter. This is the classic single event upset: a particle strike flips one cell of the register file while the program runs. An HFIM campaign applies one such fault per run and compares the run with a fault-free golden run of the same program, so each fault gets its own verdict.</p>
 <p>You choose which registers can be hit, either as an explicit list (<code>target_registers</code>) or by letting HFIM read the registers your compiled program actually uses (<code>auto_registers: true</code>). For every injection, HFIM draws one register from that pool, one bit and one instant.</p>
 <p><img alt="Register x12 holds 0x1028. HFIM flips bit 4 of the 64-bit register, so it holds 0x1038; the zoomed low byte goes from 0x28 to 0x38." src="../../assets/figures/target-registers-light.svg#only-light" />
@@ -2656,6 +2738,7 @@
 <th>QEMU</th>
 <th>gem5</th>
 <th>OVP</th>
+<th>RTL</th>
 <th>Hardware</th>
 </tr>
 </thead>
@@ -2665,10 +2748,12 @@
 <td>GDB (the GNU Debugger) stops the guest, reads, writes back</td>
 <td>the injector compiled into gem5, at the drawn committed-instruction count</td>
 <td>HFIM's OVP driver stops the hart before the drawn instruction</td>
+<td>the testbench writes the flip-flops that hold the register after the drawn clock cycle (<a href="#on-rtl">On RTL</a>)</td>
 <td>GDB through the board's debug probe</td>
 </tr>
 <tr>
 <td>Integer registers</td>
+<td><code>x1</code> to <code>x31</code></td>
 <td><code>x1</code> to <code>x31</code></td>
 <td><code>x1</code> to <code>x31</code></td>
 <td><code>x1</code> to <code>x31</code></td>
@@ -2679,6 +2764,7 @@
 <td><code>f0</code> to <code>f31</code></td>
 <td><code>f0</code> to <code>f31</code></td>
 <td><code>f0</code> to <code>f31</code></td>
+<td>refused; on openC906 reach them with <code>fault: flop</code></td>
 <td>not verified on a board</td>
 </tr>
 <tr>
@@ -2686,6 +2772,7 @@
 <td>yes, named explicitly</td>
 <td>no</td>
 <td>yes, named explicitly</td>
+<td>refused; <code>fault: flop</code></td>
 <td>not verified</td>
 </tr>
 <tr>
@@ -2693,6 +2780,7 @@
 <td>yes</td>
 <td>yes</td>
 <td>not documented</td>
+<td>no: <code>target_registers</code> names x1..x31</td>
 <td>not documented</td>
 </tr>
 <tr>
@@ -2700,6 +2788,7 @@
 <td>yes</td>
 <td>no, always 64</td>
 <td>no, always 64</td>
+<td>no, the width of the flip-flops that hold the register (32 on PicoRV32, 64 on openC906)</td>
 <td>yes</td>
 </tr>
 <tr>
@@ -2707,6 +2796,7 @@
 <td>no</td>
 <td>yes, re-applied after every committed instruction</td>
 <td>stuck-at, or <code>ovp_permanent_model: inverted_cell</code></td>
+<td>stuck-at only, held from the window's first cycle; a bit flip is refused</td>
 <td>no</td>
 </tr>
 </tbody>
@@ -2745,6 +2835,12 @@
 </code></pre></div>
 <p>Row 2 is the figure above. <code>instruction_count</code> is the retired-instruction count at which the fault landed (282). <code>target_name</code> is the register in architectural form (<code>x12</code>, which is <code>a2</code>). <code>original_value</code> and <code>faulty_value</code> are the register before and after the write, and <code>bit_position</code> is the bit that changed. On gem5 and OVP, the two values come from the backend's own report of the injection. <code>outcome</code> is the verdict, and <code>state_match</code> says whether the program's observable state (here <code>result[]</code>) equals the golden run's.</p>
 <p>All three rows are <code>masked</code>: the program finished with the same result as the golden run. A register the program does not read again before it overwrites it cannot change the result; <code>x22</code> and <code>x7</code> both held <code>0x0</code> here, a sign that the program was not using them at that point. A register that holds a live value gives <code>sdc</code> (silent data corruption: the program ends normally but <code>result[]</code> differs) when the value reaches the output. Flipping a pointer such as <code>sp</code> or <code>ra</code> can give <code>crash</code> (the program fails), and flipping a loop counter can give <code>timeout</code> (the run exceeds its time limit). How each outcome is decided: <a href="../fault-classification.html">Fault classification</a>. Every column: <a href="../../reference/output-files.html#injectionscsv">Output files</a>.</p>
+<h2 id="on-rtl">On RTL<a class="headerlink" href="#on-rtl" title="Permanent link">&para;</a></h2>
+<p>The <a href="../../backends/rtl.html">RTL backend</a> runs the CPU design, whose registers are flip-flops of it. <code>fault: register</code> there names the integer registers by their ISA names, <code>x1</code> to <code>x31</code> or their ABI names, as on QEMU; the package tags the state element that holds each one (<code>"arch_reg": "x10"</code> in <code>targets.json</code>: openC906 from hfim-sim-rtl 0.4.0, PicoRV32's <code>cpuregs[N]</code> from 0.6.0). The draw is uniform over the bits of the chosen registers and the clock cycles of the window; a register the golden never reads is left out (<code>include_pruned_targets</code>). A row has <code>target_type</code> <code>register</code> and <code>target_name</code> <code>xN</code>, so it reads as a QEMU row; the element it was written to is in the row's evidence (<code>rtl_evidence/*.json</code>, <code>requested.target</code>), and a <code>faultlist_csv</code> row replays by <code>xN</code>.</p>
+<div class="highlight"><pre><span></span><code><span class="nt">fault</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">register</span>
+<span class="nt">target_registers</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">x1</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">x2</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">x3</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">a0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">s11</span><span class="p p-Indicator">]</span>
+</code></pre></div>
+<p><code>all</code>, <code>pc</code> and the floating-point registers (<code>f0</code> to <code>f31</code>, <code>fa0</code>) are refused at load on RTL with a message that points to <a href="flops.html"><code>fault: flop</code></a>, which reaches every state element of the design by name or path glob (<code>target_elements: [all]</code>); so is a state element's own name (<code>cpuregs[10]</code>). <code>x0</code> holds no state. A register campaign on RTL names its registers: <code>auto_registers</code> picks none there, and a campaign without <code>target_registers</code> is refused. Each fault is one bit, drawn over the width of the element that holds the register, so <code>multi_bit_count</code> above 1 and <code>bit_width</code> are refused; a stuck-at needs <code>fault_persistence: permanent</code>. Up to hfim 1.22, <code>target_registers</code> on RTL named state elements; such a campaign is <code>fault: flop</code> with <code>target_elements</code> now.</p>
 <h2 id="keys">Keys<a class="headerlink" href="#keys" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -2762,7 +2858,7 @@
 </tr>
 <tr>
 <td><code>auto_registers</code></td>
-<td><code>true</code>: the pool is the registers the ELF uses; a <code>target_registers</code> list is added to it</td>
+<td><code>true</code>: the pool is the registers the ELF uses; a <code>target_registers</code> list is added to it (QEMU, gem5)</td>
 <td><code>false</code></td>
 </tr>
 <tr>
@@ -2854,13 +2950,13 @@
         
         
           
-          <a href="csr.html" class="md-footer__link md-footer__link--next" aria-label="Next: Control and status registers">
+          <a href="flops.html" class="md-footer__link md-footer__link--next" aria-label="Next: Flip-flops">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Control and status registers
+                Flip-flops
               </div>
             </div>
             <div class="md-footer__button md-icon">

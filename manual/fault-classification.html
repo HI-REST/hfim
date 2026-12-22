@@ -589,6 +589,8 @@
       
         
       
+        
+      
     
     
     
@@ -661,6 +663,34 @@
     
   
     Registers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="fault-targets/flops.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flip-flops
   
 
     
@@ -1460,6 +1490,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="How timeout is decided">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#how-gem5-reports-a-simulator-failure" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How gem5 reports a simulator failure
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1730,6 +1777,8 @@
       
         
       
+        
+      
     
     
     
@@ -1855,6 +1904,34 @@
     
   
     OVP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backends/rtl.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL
   
 
     
@@ -2663,6 +2740,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="How timeout is decided">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#how-gem5-reports-a-simulator-failure" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How gem5 reports a simulator failure
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2775,12 +2869,13 @@
 <p><code>sdc</code> stands for silent data corruption: the program finished normally and nothing reported an error, but its result is wrong.</p>
 <h2 id="the-order-hfim-checks">The order HFIM checks<a class="headerlink" href="#the-order-hfim-checks" title="Permanent link">&para;</a></h2>
 <p>The classifier reads the evidence of a finished run (its console output, its exit code, whether a limit stopped it, the error message the backend recorded, and the observable variables read at the end) and walks six checks from top to bottom.</p>
-<p><img alt="A finished injection goes through six checks in order, and the first that holds decides the outcome: a crash pattern on the console gives crash, a time or instruction limit gives timeout, a framework failure gives infrastructure_failure, the backend's crash verdict or a run cut short with an error gives crash, fim_exit(1) or the detection string gives detected, and a result equal to the golden run gives masked; otherwise the outcome is sdc." src="../assets/figures/fault-classification-light.svg#only-light" />
-<img alt="A finished injection goes through six checks in order, and the first that holds decides the outcome: a crash pattern on the console gives crash, a time or instruction limit gives timeout, a framework failure gives infrastructure_failure, the backend's crash verdict or a run cut short with an error gives crash, fim_exit(1) or the detection string gives detected, and a result equal to the golden run gives masked; otherwise the outcome is sdc." src="../assets/figures/fault-classification-dark.svg#only-dark" /></p>
+<p><img alt="A finished injection goes through six checks in order, and the first that holds decides the outcome: a framework failure gives infrastructure_failure, a crash pattern on the console gives crash, a time or instruction limit gives timeout, the backend's crash verdict or a run cut short with an error gives crash, fim_exit(1) or the detection string gives detected, and a result equal to the golden run gives masked; otherwise the outcome is sdc." src="../assets/figures/fault-classification-light.svg#only-light" />
+<img alt="A finished injection goes through six checks in order, and the first that holds decides the outcome: a framework failure gives infrastructure_failure, a crash pattern on the console gives crash, a time or instruction limit gives timeout, the backend's crash verdict or a run cut short with an error gives crash, fim_exit(1) or the detection string gives detected, and a result equal to the golden run gives masked; otherwise the outcome is sdc." src="../assets/figures/fault-classification-dark.svg#only-dark" /></p>
+<p>Before these checks, HFIM compares the fault the backend reports applying with the fault the row documents. On gem5, the injection report must give the row's instruction count, 0 included, and, when the row sets a bit mask, that mask. The instruction count is checked for every target, including those whose injector draws its own bits. A report that differs, or does not state a field it is checked on, means the run measured another fault, so its row is <code>infrastructure_failure</code> whatever happened in the run afterwards, a timeout, a crash or gem5's exit after the run included. No check below and no target rule changes it, and the campaign records the row as <code>infrastructure_failure</code> when the run ends. The <code>error_message</code> column starts with <code>infrastructure failure: injection rejected</code> and names the field that differed. The rule is the same in a sequential campaign, with <code>num_workers</code> above 1, and in a faultlist replay.</p>
 <ol>
-<li><strong>Crash pattern on the console.</strong> If the console output contains any string from <code>crash_patterns</code>, the outcome is <code>crash</code>. This comes first because an operating system that halts after a fatal error then sits idle until the time limit, and the crash is the real cause.</li>
+<li><strong>Framework failure.</strong> If the error message says the fault was never applied (the simulator failed to start or exited immediately, the debugger failed to connect, or the run ended before the fault was written), that the run left no record of how it ended, that the debugger refused or did not answer a resume of the program after the fault (also the resume after a state capture), that the icount plugin could not vouch that the stop landed on the drawn instruction, or that the console output could not be read to its end, the outcome is <code>infrastructure_failure</code>. This run measured nothing about the chip, so it is kept out of the <code>masked</code>, <code>sdc</code>, <code>detected</code>, <code>crash</code> and <code>timeout</code> rates. It comes first: a crash report on the console of a run without a fault is not the fault's doing.</li>
+<li><strong>Crash pattern on the console.</strong> If the console output contains any string from <code>crash_patterns</code>, the outcome is <code>crash</code>. This comes before the limit because an operating system that halts after a fatal error then sits idle until the time limit, and the crash is the real cause.</li>
 <li><strong>Time or instruction limit.</strong> If the wall-clock limit or the instruction limit stopped the run, the outcome is <code>timeout</code>.</li>
-<li><strong>Framework failure.</strong> If the error message says the fault was never applied (the simulator failed to start or exited immediately, or the debugger failed to connect), the outcome is <code>infrastructure_failure</code>. This run measured nothing about the chip, so it is kept out of the <code>masked</code>, <code>sdc</code>, <code>detected</code>, <code>crash</code> and <code>timeout</code> rates.</li>
 <li><strong>Crash.</strong> If the backend's crash verdict is set, the outcome is <code>crash</code>. For a run that did not complete, an exit code above 1 or any error message also gives <code>crash</code>.</li>
 <li><strong>Detected.</strong> If the program ended with <code>fim_exit(1)</code>, or its console output contains <code>detection_string</code>, the outcome is <code>detected</code>.</li>
 <li><strong>Masked or sdc.</strong> HFIM compares the result with the golden run: the observable variables when the campaign names them, otherwise the console output. Equal gives <code>masked</code>; different gives <code>sdc</code>.</li>
@@ -2801,20 +2896,20 @@
 2,2026-09-16T12:46:43,942,memory,0x80000210,0x8,0x18,4,0,0x8000021e,sdc,...
 </code></pre></div>
 <p>The byte held 8 and held 24 after the flip, the program still ended with <code>fim_exit(0)</code>, and <code>sdc_details</code> reads <code>result[6]: expected 8, got 24</code>. The <code>state_match</code> column is <code>True</code> when the observables equal the golden run, <code>False</code> when they differ, and empty when no state was compared.</p>
-<p>Without <code>observable_outputs</code>, HFIM compares the console output with the golden run's console output instead. By default it ignores leading and trailing whitespace; <code>comparison_mode: strict</code> compares byte for byte. Observables are the safer choice, because a fault can corrupt a printed line without changing the result, or the reverse. The campaign log says which comparison is active, for example <code>Comparison mode: variable-based</code>.</p>
-<p>When <code>observable_outputs</code> is set but HFIM could not read the variables at the end of a run, the run cannot be compared. If the console output shows a simulator abort (a gem5 <code>panic:</code> or <code>fatal:</code>, a failed assertion, a segmentation fault), the outcome is <code>crash</code>; otherwise it is <code>infrastructure_failure</code>. HFIM never falls back to the console in this case, because a benchmark that publishes its result in memory often prints nothing, and every run would then look <code>masked</code>.</p>
+<p>Without <code>observable_outputs</code>, HFIM compares the console output with the golden run's console output instead. By default it ignores leading and trailing whitespace; <code>comparison_mode: strict</code> compares byte for byte. The console output is the program's own output where the backend can isolate it. When the backend reads the program's output as separate streams (gem5: the UART a full-system script writes to <code>simout</code>; on SE with hfim-sim-gem5 23.5.0 and later, the program's stdout and stderr), HFIM compares the bytes of each stream with the golden run's same stream: a carriage return, a byte that is not valid text and text that moved from stdout to stderr are differences, and the default mode only drops leading and trailing whitespace of each stream. <code>detection_string</code> and <code>crash_patterns</code> are searched in each stream on its own, so a marker never spans the end of stdout and the start of stderr. Each stream is searched as written and with its line endings read as LF (CRLF and a lone CR), as earlier releases read the output: a marker that ends in LF, such as a YAML literal block, matches a line that ends in CRLF, and a CRLF marker matches as written. When such a run left its streams out, there is no output of the program to read: <code>detection_string</code> and <code>crash_patterns</code> find nothing in gem5's own console, and the run is <code>infrastructure_failure</code> (the error message says the run has no guest output of its own to compare) unless its exit code, a limit, a crash or its observables decide it. A golden run measured before HFIM recorded the streams (measurement version 4, HFIM 1.18.3 and earlier) has only text: HFIM measures a new golden run for it, and a run with streams is never compared with a golden run without them (or the other way round): the row is <code>infrastructure_failure</code>, and the error message says to measure the golden run again. Older gem5 packages mix the program's output into gem5's own console, which then includes host text such as gem5's banner, and HFIM reads and compares that console as before. Observables are the safer choice, because a fault can corrupt a printed line without changing the result, or the reverse. The campaign log says which comparison is active, for example <code>Comparison mode: variable-based</code>.</p>
+<p>When <code>observable_outputs</code> is set but HFIM could not read the variables at the end of a run, the run cannot be compared. If the run reaches this comparison without an outcome, a simulator abort signature can give <code>crash</code>. Without that evidence the row is <code>infrastructure_failure</code>. HFIM never falls back to the console in this case, because a benchmark that publishes its result in memory often prints nothing, and every run would then look <code>masked</code>.</p>
 <h2 id="how-detected-is-decided">How detected is decided<a class="headerlink" href="#how-detected-is-decided" title="Permanent link">&para;</a></h2>
 <p>The benchmark checks its own result, for example by computing it twice, and ends with <code>fim_exit(1)</code> when the check fails. Exit code 1 means <code>detected</code>, not <code>crash</code>. The observables are not compared for such a run.</p>
-<p>A campaign can also set <code>detection_string</code>. If that exact text (case-sensitive) appears anywhere in the console output, the run is <code>detected</code>. For a benchmark with observables and no <code>completion_patterns</code>, the detection string also ends the run when it appears, so HFIM does not wait for the time limit.</p>
+<p>A campaign can also set <code>detection_string</code>. If that exact text (case-sensitive) appears anywhere in the console output, the run is <code>detected</code> (on a backend that reads separate streams, within one stream, with the line endings described above). For a benchmark with observables and no <code>completion_patterns</code>, the detection string also ends the run when it appears, so HFIM does not wait for the time limit.</p>
 <div class="highlight"><pre><span></span><code><span class="nt">detection_string</span><span class="p">:</span><span class="w"> </span><span class="s">"MISMATCH"</span>
 </code></pre></div>
 <h2 id="how-crash-is-decided">How crash is decided<a class="headerlink" href="#how-crash-is-decided" title="Permanent link">&para;</a></h2>
-<p>Each backend turns its raw evidence into one crash verdict, and the classifier trusts that verdict. A run is a crash when:</p>
+<p>Each backend turns its raw evidence into one crash verdict, and the classifier trusts that verdict. A run that reaches the crash checks can be classified as <code>crash</code> on this evidence.</p>
 <ul>
 <li>the exit cause or error message contains an abort signature: <code>panic</code>, <code>abort</code>, <code>fatal</code>, <code>segfault</code>, <code>segmentation fault</code> or <code>page table fault</code>;</li>
 <li>the run did not complete and the program exited with a code above 1 (<code>fim_exit(2)</code> is <code>FIM_EXIT_CRASH</code>);</li>
 <li>the debugger lost the target and there is no exit status at all;</li>
-<li>the console shows a string from <code>crash_patterns</code> (check 1 above).</li>
+<li>the console shows a string from <code>crash_patterns</code> (check 2 above).</li>
 </ul>
 <div class="highlight"><pre><span></span><code><span class="nt">crash_patterns</span><span class="p">:</span>
 <span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="s">"ZEPHYR</span><span class="nv"> </span><span class="s">FATAL</span><span class="nv"> </span><span class="s">ERROR"</span>
@@ -2863,9 +2958,13 @@
 </tr>
 </tbody>
 </table>
-<p>With <code>timeout: auto</code>, the limit is <code>max(timeout_floor, ceil(timeout_factor * golden_execution_time))</code>. A wall-clock limit depends on how loaded the host is, so the same injection can finish on an idle machine and time out on a busy one. The instruction limit does not depend on the host. Keep both: a run stalled waiting on a device executes no instructions, so only the wall-clock limit ends it. The <code>timed_out</code> column is <code>True</code> for either limit, and on QEMU the <code>hang_cutoff</code> column is <code>True</code> when the instruction limit was the one that fired. <a href="campaign-configuration.html#time-limits">Time limits</a> has the full rules.</p>
+<p>With <code>timeout: auto</code>, the limit is <code>max(timeout_floor, ceil(timeout_factor * golden_execution_time))</code>. A wall-clock limit depends on how loaded the host is, so the same injection can finish on an idle machine and time out on a busy one. The instruction limit does not depend on the host. Keep both because a run stalled waiting on a device can stop executing instructions. The <code>timed_out</code> column is <code>True</code> for either limit. The <a href="../reference/output-files.html"><code>hang_cutoff</code> column</a> is <code>True</code> only when the backend confirms that the instruction limit stopped the run. A run that stopped making progress leaves it <code>False</code>. <a href="campaign-configuration.html#time-limits">Time limits</a> has the full rules.</p>
+<h3 id="how-gem5-reports-a-simulator-failure">How gem5 reports a simulator failure<a class="headerlink" href="#how-gem5-reports-a-simulator-failure" title="Permanent link">&para;</a></h3>
+<p>On a named full-system gem5 platform, HFIM records <code>infrastructure_failure</code> when the simulator's process status matches a host diagnostic on its stderr and HFIM has no verified guest exit result. A fatal diagnostic with a gem5 source location matches status 1. A source-located panic or a recognized assertion matches SIGABRT (status -6 or 134). With SIGABRT, gem5's abort line followed by its libc backtrace header also supplies evidence, including for a renamed simulator binary. A verified <code>fim_exit</code> probe and its return value still supply the guest result.</p>
+<p>For example, if gem5 prints a source-located fatal containing <code>Received error response packet</code> and exits with status 1 without a verified guest exit, the row is <code>infrastructure_failure</code>. HFIM records the status and evidence in <code>error_message</code>. The row remains in the CSV, with <code>timed_out</code> and <code>hang_cutoff</code> both false, and is excluded from outcome rates and the valid sampling count. If an error response packet diagnostic or the cache assertion <code>!is_error</code> appears without a matching status or an independent end record, HFIM also excludes the row with the reason in <code>error_message</code>.</p>
+<p>A bare fatal message can still give <code>crash</code> through the legacy fallback. In syscall emulation (SE), gem5 can report guest faults with panic and fatal messages, so the existing SE crash checks still apply. An actual instruction-limit stop can still give <code>timeout</code> with <code>hang_cutoff</code> true when the simulator stdout records the limit and the exact committed count. A legacy limit reported only on stderr can give <code>timeout</code> with <code>hang_cutoff</code> false. <a href="../reference/output-files.html#injectionscsv">Output files</a> describes the exact count requirements.</p>
 <h2 id="outcomes-outside-the-five">Outcomes outside the five<a class="headerlink" href="#outcomes-outside-the-five" title="Permanent link">&para;</a></h2>
-<p>Two more values describe HFIM itself rather than the chip: <code>infrastructure_failure</code> (the fault was never applied, or the run could not be compared) and <code>unknown</code> (there was neither an observable nor a golden console output to compare with). <code>results.txt</code> and <code>metadata.json</code> compute the chip outcome percentages over the remaining rows, the <code>VALID</code> count, and show these two values as a share of all rows.</p>
+<p>Two more values describe runs without a usable guest outcome. HFIM records <code>infrastructure_failure</code> when the framework could not apply or verify the fault or establish the guest outcome, and <code>unknown</code> when there was neither an observable nor a golden console output to compare with. <code>results.txt</code> and <code>metadata.json</code> compute the chip outcome percentages over the remaining rows, the <code>VALID</code> count, and show these two values as a share of all rows.</p>
 <p>On gem5, some fault targets refine the outcome after the six checks, using what the simulator saw inside the hardware structure:</p>
 <table>
 <thead>
@@ -2889,9 +2988,9 @@
 </tr>
 </tbody>
 </table>
-<p>These values describe the chip, so they count in the rates. Their pages explain each one.</p>
+<p>These values describe the chip, so they count in the rates. Their pages explain each one. None of these rules applies to a row that is already <code>infrastructure_failure</code>: that run measured no fault outcome, so what the simulator saw inside the structure does not describe the fault the row documents.</p>
 <h2 id="differences-between-backends">Differences between backends<a class="headerlink" href="#differences-between-backends" title="Permanent link">&para;</a></h2>
-<p>The checks are the same on every backend: QEMU, gem5, OVP (the Open Virtual Platforms simulator) and real hardware. What changes is where the evidence comes from.</p>
+<p>The checks are the same on every backend: QEMU, gem5, OVP (the Open Virtual Platforms simulator), RTL (the CPU design in a Verilator testbench) and real hardware. What changes is where the evidence comes from.</p>
 <table>
 <thead>
 <tr>
@@ -2906,9 +3005,16 @@
 <tr>
 <td>Instruction limit</td>
 <td>an instruction-counting plugin inside QEMU; needs <code>injection_mode: icount</code></td>
-<td>committed instructions of the CPU model (<code>--max-insts</code>)</td>
+<td>on a full-system platform (<code>gem5_platform</code>, hfim-sim-gem5 23.5.0 or later) gem5 stops the run at <code>--max-insts</code>; SE and Ruby have none, so a campaign that sets <code>hang_icount_factor</code> there is refused</td>
 <td>required: <code>hang_icount_factor</code> above 1.0; the driver stops the run at that budget</td>
-<td>not available</td>
+<td>not available; a campaign that sets <code>hang_icount_factor</code> is refused</td>
+</tr>
+<tr>
+<td>Compared output</td>
+<td>the UART</td>
+<td>full-system platform: the UART the script writes to <code>simout</code>; SE: the program's stdout and stderr, which hfim-sim-gem5 23.5.0 and later write to <code>guest_stdout.txt</code> and <code>guest_stderr.txt</code> when HFIM asks (<code>guest_output</code>), each compared as bytes; on older packages a <code>simout</code> the configuration script writes, else gem5's whole console, host text included</td>
+<td>the program's console</td>
+<td>the board's console</td>
 </tr>
 <tr>
 <td>State read at <code>fim_exit</code></td>
@@ -2927,10 +3033,24 @@
 </tbody>
 </table>
 <p>On OVP, a fault that never landed before the program ended is <code>infrastructure_failure</code>, not <code>masked</code>.</p>
+<p>On RTL the limit is in clock cycles: a run past <code>hang_icount_factor</code> times the golden's cycles (10 by default) is <code>timeout</code>. The compared output is the observables the testbench reads from its RAM when the program writes the exit device; openC906's UART is the run's output, used as on QEMU (a <code>detection_string</code>), and PicoRV32 has none. A run ends as <code>crash</code> at the first exception the core takes, named by its cause. A fault the testbench did not write as asked, or whose cycle the run never reached, is <code>infrastructure_failure</code>. With hfim-sim-rtl 0.5.0 the testbench also says whether the model's whole state at the end of the run equals the golden's: a <code>masked</code> row then has <code>masked_state</code> <code>state_equal</code> (the fault left no trace) or <code>latent</code> (the result is right, but some state still differs, such as a register the program never reads again). The split is a sub-label: the row stays <code>masked</code> and every rate is unchanged; <code>results.txt</code> counts both. A row without it (an older package, or any other outcome) has the column empty. See <a href="../backends/rtl.html#results">RTL backend</a>.</p>
 <h2 id="comparing-rates-between-campaigns">Comparing rates between campaigns<a class="headerlink" href="#comparing-rates-between-campaigns" title="Permanent link">&para;</a></h2>
 <p>Rates are comparable only between campaigns that use the same observable variables and the same limits. A tighter time limit turns slow runs into <code>timeout</code>, and a different set of observables changes what counts as <code>sdc</code>. <code>provenance.json</code> records the <code>timeout</code> and a hash of the campaign file and of every file it includes, so you can check before you compare.</p>
+<p>Identical CSV column names can carry different reporting semantics across HFIM versions. Older readers could count some full-system gem5 process failures as <code>timeout</code> or <code>crash</code>. When HFIM excludes a row as <code>infrastructure_failure</code>, both the affected outcome count and the valid denominator change. Before comparing rates, check the HFIM version and source identity in <code>provenance.json</code> and compare the valid and excluded counts. A CSV label alone cannot establish the process status and simulator diagnostic needed to review an older result.</p>
 <p>When a campaign has <code>detected</code> rows, <code>results.txt</code> also prints a <code>DMR Effectiveness</code> line (DMR is dual modular redundancy, computing the result twice): <code>detected / (detected + sdc + crash)</code>, the share of harmful faults that the benchmark's own check caught.</p>
 <p>See also: <a href="campaign-configuration.html">Campaign configuration</a> · <a href="writing-a-benchmark.html">Writing a benchmark</a> · <a href="../reference/output-files.html">Output files</a> · <a href="../reference/configuration-keys.html">Configuration keys</a></p>
+<p>A full-system gem5 package can report that it could not model a response.
+HFIM requires process status 86 and one complete stderr record such as
+<code>FIM_SIMULATOR_STOP_V1 unmodeled_data_response</code>. The row preserves status
+86 and the diagnostic, clears both timeout flags and contributes an
+<code>infrastructure_failure</code> exclusion. The same record also supports
+<code>unmodeled_store_response</code> and <code>unmodeled_cache_response</code>. An ambiguous
+or missing record with the reserved status is an infrastructure failure
+even if a guest completion artifact exists.</p>
+<p>A failure to finish and verify an enabled
+<a href="../reference/output-files.html#bounded-gem5-stderr">bounded stderr capture</a>
+also excludes the attempt. The diagnostic records the simulator's process
+status when available.</p>
 
 
 

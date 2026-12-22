@@ -589,6 +589,8 @@
       
         
       
+        
+      
     
     
     
@@ -661,6 +663,34 @@
     
   
     Registers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="fault-targets/flops.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flip-flops
   
 
     
@@ -1697,6 +1727,8 @@
       
         
       
+        
+      
     
     
     
@@ -1822,6 +1854,34 @@
     
   
     OVP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backends/rtl.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL
   
 
     
@@ -2790,7 +2850,7 @@
 <li>Each injection draws its hart by the <code>target_core</code> rules.</li>
 <li>The fault lands in the slice of the CPU that runs the drawn hart.</li>
 </ol>
-<p>The target must split into equal slices of whole accesses, or the campaign stops before it runs. <code>memory_per_core</code> needs <code>num_cores</code> above 1 and <code>fault: memory</code>. With it, memory rows count in the per-hart table of <code>results.txt</code>.</p>
+<p>The target must start at an address aligned to <code>memory_access_size</code> and split into equal slices of whole accesses, or the campaign stops before it runs. A replayed row with a <code>target_core</code> must lie, with all its bytes, in that hart's slice; it is refused, never moved. <code>memory_per_core</code> needs <code>num_cores</code> above 1 and <code>fault: memory</code>. With it, memory rows count in the per-hart table of <code>results.txt</code>.</p>
 <p>The slices are in the operating system's CPU order, which can differ from hart order. In Zephyr, CPU 0 is the hart it booted on (<code>CONFIG_RV_BOOT_HART</code>), and the other CPUs follow the devicetree. A benchmark publishes the mapping in a 32-bit array named <code>fim_cpu_hart</code>, where entry i is the hart CPU i runs on:</p>
 <div class="highlight"><pre><span></span><code><span class="k">volatile</span><span class="w"> </span><span class="kt">uint32_t</span><span class="w"> </span><span class="n">fim_cpu_hart</span><span class="p">[</span><span class="n">CONFIG_MP_MAX_NUM_CPUS</span><span class="p">];</span><span class="w">   </span><span class="cm">/* Zephyr */</span>
 
@@ -2905,6 +2965,7 @@ Run a [batch](running-campaigns.md#batches) with one entry per hart:
 <p><strong>QEMU.</strong> QEMU runs the harts as parallel host threads (MTTCG). How their instructions interleave depends on the host, so the same seed draws the same faults but the run around them can differ. The campaign warns and runs. A board can declare <code>emulation.timing: icount</code> in <code>board.yaml</code>: QEMU then derives the guest clock from instructions, which keeps timed firmware handshakes from failing on a loaded host. It does not make an SMP run reproducible: QEMU then runs the harts one at a time and switches between them on a host timer, which also changes how an operating system spreads work across harts.</p>
 <p><strong>gem5.</strong> The classic backend rejects <code>num_cores</code> above 1: it has no multicore coherence model. <code>simulator_backend: gem5-ruby</code> runs <code>num_cores</code> CPUs under the MESI_Two_Level protocol and models coherence explicitly. Cache ECC (<code>cache_ecc_enabled</code>) is single-core only. Coherence targets: <a href="fault-targets/ruby-controllers.html">Ruby controllers</a> and, for classic caches on one core, <a href="fault-targets/coherence.html">Coherence state</a>. Backend setup: <a href="../backends/gem5.html#ruby">gem5 backend</a>.</p>
 <p><strong>Hardware.</strong> The harts of <code>target_cluster</code> run on the board's own cores. At the injection point every one of them halts, and the fault goes to the hart <code>target_core</code> names; harts outside the cluster keep running. A seed draws the same faults, but the board's timing around them varies from run to run. Backend setup: <a href="../backends/hardware.html">Hardware backend</a>.</p>
+<p><strong>RTL.</strong> Each design has one core, so a campaign with <code>num_cores</code> above 1 is refused at load: <code>num_cores: 2; the RTL design has one core.</code> Backend setup: <a href="../backends/rtl.html">RTL backend</a>.</p>
 
 
 

@@ -584,6 +584,8 @@
       
         
       
+        
+      
     
     
     
@@ -653,6 +655,34 @@
     
   
     Registers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/flops.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flip-flops
   
 
     
@@ -1573,6 +1603,8 @@
       
         
       
+        
+      
     
     
     
@@ -1698,6 +1730,34 @@
     
   
     OVP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backends/rtl.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL
   
 
     
@@ -2485,7 +2545,7 @@
 <tbody>
 <tr>
 <td>backend</td>
-<td>The simulator, or the board, that runs the program: QEMU, gem5 or hardware. Selected with <code>simulator_backend</code>. See <a href="../backends/index.html">Backends</a>.</td>
+<td>The simulator, or the board, that runs the program: QEMU, gem5, OVP, RTL or hardware. Selected with <code>simulator_backend</code>. See <a href="../backends/index.html">Backends</a>.</td>
 </tr>
 <tr>
 <td>batch</td>
@@ -2533,7 +2593,7 @@
 </tr>
 <tr>
 <td>checkpoint</td>
-<td>A QEMU snapshot taken once at an anchor symbol, usually <code>fim_init</code>, and restored before each injection instead of booting again.</td>
+<td>A QEMU snapshot taken once at an anchor symbol, usually <code>fim_init</code>, and restored before each injection instead of booting again. On RTL, a snapshot of the design's whole state that the golden run takes (<code>rtl_checkpoints.bin</code> beside its <code>trace.json</code>); each row starts from the last one at or before its cycle (<code>rtl_checkpoints</code>). See <a href="../backends/rtl.html#checkpoints-and-early-stop">RTL backend</a>.</td>
 </tr>
 <tr>
 <td>cluster</td>
@@ -2554,6 +2614,10 @@
 <tr>
 <td>crash pattern</td>
 <td>A console string in <code>crash_patterns</code> that ends a run as <code>crash</code>, for example <code>ZEPHYR FATAL ERROR</code>.</td>
+</tr>
+<tr>
+<td>cycle</td>
+<td>On RTL, the instant of a fault: a clock cycle counted from the release of reset. Column <code>cycle</code>, and <code>instruction_count</code> too. See <a href="../backends/rtl.html#when-the-fault-lands">RTL backend</a>.</td>
 </tr>
 <tr>
 <td>detected</td>
@@ -2577,7 +2641,7 @@
 </tr>
 <tr>
 <td>fault target</td>
-<td>Where a fault lands: a register, a memory range or variable, or on gem5 a cache, DRAM, NVM, pipeline or coherence structure. See <a href="../manual/fault-targets/index.html">Fault targets</a>.</td>
+<td>Where a fault lands: a register, a memory range or variable, on gem5 a cache, DRAM, NVM, pipeline or coherence structure, or on RTL a state element of the design or a word of an L1 cache's data array. See <a href="../manual/fault-targets/index.html">Fault targets</a>.</td>
 </tr>
 <tr>
 <td>faultlist</td>
@@ -2602,6 +2666,10 @@
 <tr>
 <td>fleet</td>
 <td>The workers of one account on a server, which run injections of a campaign in parallel.</td>
+</tr>
+<tr>
+<td>flop</td>
+<td><code>fault: flop</code>, RTL only: one bit of a state element of the CPU design, named as the design names it (<code>reg_pc</code>, <code>cpuregs[10]</code>, an instance path). Selected with <code>target_elements</code>. See <a href="../manual/fault-targets/flops.html">Flip-flops</a>.</td>
 </tr>
 <tr>
 <td>GDB inferior</td>
@@ -2633,7 +2701,7 @@
 </tr>
 <tr>
 <td><code>infrastructure_failure</code></td>
-<td>Outcome value for an injection that was not carried out: the simulator did not start, GDB did not connect, or the run never reached its injection point. Excluded from rates.</td>
+<td>Outcome value when HFIM could not apply or verify the fault or establish a usable guest outcome. Excluded from rates. See <a href="../manual/fault-classification.html#outcomes-outside-the-five">Fault classification</a>.</td>
 </tr>
 <tr>
 <td>included file</td>
@@ -2661,7 +2729,7 @@
 </tr>
 <tr>
 <td>instruction limit</td>
-<td><code>hang_icount_factor</code> times the golden run's instruction count. A run that exceeds it ends as <code>timeout</code>. QEMU only.</td>
+<td><code>hang_icount_factor</code> times the golden run's instruction count. A run that exceeds it ends as <code>timeout</code>. QEMU (<code>icount</code> mode), OVP, a gem5 full-system platform, and RTL, where it counts clock cycles and the factor is 10 when the campaign states none.</td>
 </tr>
 <tr>
 <td>manifest hash</td>
@@ -2700,6 +2768,10 @@
 <td><code>provenance.json</code>: hashes of the ELF, the configuration, the golden run and the tools, and the parameters a campaign ran with.</td>
 </tr>
 <tr>
+<td>pruned target</td>
+<td>On RTL, a target a seeded draw leaves out because its faults are masked by construction: dead with the build's parameters (<code>dead_by_parameter</code>), or never read by the golden run (<code>never_read</code>). <code>include_pruned_targets</code> takes them back. See <a href="../backends/rtl.html#pruned-targets">Pruned targets</a>.</td>
+</tr>
+<tr>
 <td>results store</td>
 <td>Where the per-injection tree of a campaign is archived, by campaign ID: <code>file://</code> or <code>ssh://</code>. <code>results_store</code> in <code>hfim.yaml</code>.</td>
 </tr>
@@ -2732,6 +2804,10 @@
 <td>An installed, versioned simulator, named <code>&lt;package&gt;@&lt;version&gt;</code>, for example <code>hfim-sim-qemu@9.2.3</code> (short name <code>qemu@9.2.3</code>) or <code>hfim-sim-gem5</code>. <code>hfim init</code> and <code>hfim run</code> (or <code>hfim setup</code> and <code>hfim sim install</code>) build it from its release tag and registers it in <code>~/.hfim/simulators/</code>; its <code>manifest.yaml</code> says what it is and lists the QEMU fixes it carries.</td>
 </tr>
 <tr>
+<td>state element</td>
+<td>On RTL, a target the simulator package lists in its <code>targets.json</code>: a flip-flop, a word of a register file, or (openC906, hfim-sim-rtl 0.7.0) a memory of the design. See <a href="../backends/rtl.html#fault-targets">Fault targets</a>.</td>
+</tr>
+<tr>
 <td>station</td>
 <td>The Linux machine a physical board is plugged into. <code>board.yaml</code> lists what it needs under <code>hardware.host</code>; <code>hfim doctor</code> checks it and prints the command for each missing item. See <a href="../backends/hardware.html#the-station">Hardware backend</a>.</td>
 </tr>
@@ -2756,6 +2832,10 @@
 <td>A repository with one board's description, boot code, benchmarks and campaigns. <code>hfim init &lt;template&gt; &lt;dir&gt;</code> copies it. See <a href="../boards/index.html">Boards</a>.</td>
 </tr>
 <tr>
+<td>testbench</td>
+<td>On RTL, the program of the simulator package (<code>hfim-rtl-picorv32</code>, <code>hfim-rtl-c906</code>) that loads the ELF into the design's RAM, clocks the verilated core and writes the fault. See <a href="../backends/rtl.html#how-a-fault-is-injected">RTL backend</a>.</td>
+</tr>
+<tr>
 <td>timeout</td>
 <td>Outcome. The run exceeded its wall-clock limit (<code>timeout</code>, <code>injection_timeout</code>) or its instruction limit.</td>
 </tr>
@@ -2769,7 +2849,7 @@
 </tr>
 <tr>
 <td>worker</td>
-<td>Runs an injection in a parallel campaign. On local QEMU and gem5 runs, <code>num_workers</code> or <code>--workers</code> sets the number of workers.</td>
+<td>Runs an injection in a parallel campaign. On local QEMU, gem5 and RTL runs, <code>num_workers</code> or <code>--workers</code> sets the number of workers; on RTL each worker is one testbench.</td>
 </tr>
 <tr>
 <td>zone</td>

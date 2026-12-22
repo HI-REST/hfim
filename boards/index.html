@@ -584,6 +584,8 @@
       
         
       
+        
+      
     
     
     
@@ -653,6 +655,34 @@
     
   
     Registers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/flops.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flip-flops
   
 
     
@@ -1573,6 +1603,8 @@
       
         
       
+        
+      
     
     
     
@@ -1698,6 +1730,34 @@
     
   
     OVP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backends/rtl.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL
   
 
     
@@ -2603,9 +2663,25 @@
 <td>none: the board, through the probe <code>hfim-probe-openocd@0.12.0</code></td>
 <td><a href="polarfire-zephyr-hardware.html">polarfire-zephyr-hardware.md</a></td>
 </tr>
+<tr>
+<td><code>hfim-template-picorv32-baremetal-rtl</code></td>
+<td><code>picorv32-baremetal-rtl</code></td>
+<td><code>hfim-rtl-picorv32</code>, the testbench's board: 128 KiB of RAM at 0x0</td>
+<td>PicoRV32 RTL, RV32I, 1 hart, bare metal</td>
+<td><code>hfim-sim-rtl@0.6.0</code></td>
+<td><a href="../backends/rtl.html#a-campaign">rtl.md</a></td>
+</tr>
+<tr>
+<td><code>hfim-template-c906-baremetal-rtl</code></td>
+<td><code>c906-baremetal-rtl</code></td>
+<td><code>hfim-rtl-c906</code>, the testbench's board with the memory map of QEMU virt</td>
+<td>openC906 RTL, RV64GC, 1 hart, bare metal</td>
+<td><code>hfim-sim-rtl@0.7.0</code></td>
+<td><a href="../backends/rtl.html#openc906">rtl.md</a></td>
+</tr>
 </tbody>
 </table>
-<p>A template's name ends in the backend that runs it: <code>-qemu</code>, <code>-gem5</code>, or <code>-hardware</code> for a template on a real board. The Simulator column is the package the template pins in <code>hfim.yaml</code> (a <code>-hardware</code> template pins a probe package instead); a campaign takes it unless it states its own (<a href="../manual/another-simulator.html">Use another simulator</a>). A pin may also use the short name, <code>qemu-xuantie@9.0.2</code> for <code>hfim-sim-qemu-xuantie@9.0.2</code>; both name the same package.</p>
+<p>A template's name ends in the backend that runs it: <code>-qemu</code>, <code>-gem5</code>, <code>-rtl</code>, or <code>-hardware</code> for a template on a real board. The Simulator column is the package the template pins in <code>hfim.yaml</code> (a <code>-hardware</code> template pins a probe package instead); a campaign takes it unless it states its own (<a href="../manual/another-simulator.html">Use another simulator</a>). A pin may also use the short name, <code>qemu-xuantie@9.0.2</code> for <code>hfim-sim-qemu-xuantie@9.0.2</code>; both name the same package.</p>
 <h2 id="create-a-campaign-repository">Create a campaign repository<a class="headerlink" href="#create-a-campaign-repository" title="Permanent link">&para;</a></h2>
 <ol>
 <li>Create a campaign repository from the template. <code>hfim init</code> copies it, installs the packages it pins, checks the machine with <code>hfim doctor</code>, and prints the commands to run next.</li>

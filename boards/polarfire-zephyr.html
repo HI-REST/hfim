@@ -584,6 +584,8 @@
       
         
       
+        
+      
     
     
     
@@ -653,6 +655,34 @@
     
   
     Registers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/flops.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flip-flops
   
 
     
@@ -1573,6 +1603,8 @@
       
         
       
+        
+      
     
     
     
@@ -1698,6 +1730,34 @@
     
   
     OVP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backends/rtl.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL
   
 
     
@@ -3409,7 +3469,7 @@ Replace `simulator:` in the campaign with `qemu_path:` and `gdb_path:`. HFIM can
 ./tools/build_all.sh<span class="w">                </span><span class="c1"># both benchmarks</span>
 </code></pre></div>
 <p>For each benchmark the build writes into <code>build/&lt;benchmark&gt;/</code>: Zephyr forced to 4 CPUs, the patched HSS linked at L2LIM <code>0x08000000</code>, the HSS boot image of the Zephyr ELF, and the GPT SD image.</p>
-<p><code>tools/build_all.sh</code> runs inside a Docker image it builds the first time from <code>tools/Dockerfile.build</code>: Zephyr <code>d1978d9a35e</code> without west modules, Zephyr SDK 0.16.8 riscv64 toolchain, xPack <code>riscv-none-elf-gcc</code> 12.1.0-2. The first build takes several minutes. The image is <code>linux/amd64</code> on every host; on an arm64 host Docker emulates it, which is slower and gives the same compilers.</p>
+<p><code>tools/build_all.sh</code> runs inside a Docker image it builds the first time from <code>tools/Dockerfile.build</code>: Zephyr <code>d1978d9a35e</code> without west modules, Zephyr SDK 0.16.8 riscv64 toolchain, xPack <code>riscv-none-elf-gcc</code> 12.1.0-2. The first build also builds that image. The image is <code>linux/amd64</code> on every host; on an arm64 host Docker emulates it, which is slower and gives the same compilers.</p>
 <details>
 <summary>Build with a local toolchain instead of Docker</summary>
 

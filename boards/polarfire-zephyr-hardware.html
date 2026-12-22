@@ -584,6 +584,8 @@
       
         
       
+        
+      
     
     
     
@@ -653,6 +655,34 @@
     
   
     Registers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/flops.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flip-flops
   
 
     
@@ -1573,6 +1603,8 @@
       
         
       
+        
+      
     
     
     
@@ -1698,6 +1730,34 @@
     
   
     OVP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backends/rtl.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL
   
 
     
@@ -2980,8 +3040,8 @@ hfim<span class="w"> </span>run<span class="w"> </span>campaigns/zephyr_pi_regis
 <span class="nt">timeout</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">60</span>
 <span class="nt">output_dir</span><span class="p">:</span><span class="w"> </span><span class="s">"results/zephyr_pi_register"</span>
 </code></pre></div>
-<p>The timed trigger is not used: <code>zephyr_pi</code> is shorter than one resume of the four U54s over the FlashPro5, 0.24 s, so a timed halt lands after <code>fim_exit</code>.</p>
-<p>One board runs one injection at a time, so run with <code>--workers 1</code>. The first run measures the golden run: three runs, the window from <code>fim_init</code> to <code>fim_exit</code>, and the arrivals at the breakpoint symbol. A masked injection takes about 13 s. A crash or a hang takes about 69 s, because the run waits for <code>timeout</code>.</p>
+<p>The timed trigger is not used: <code>zephyr_pi</code> is shorter than one resume of the four U54s over the FlashPro5, so a timed halt lands after <code>fim_exit</code>.</p>
+<p>One board runs one injection at a time, so run with <code>--workers 1</code>. The first run measures the golden run: three runs, the window from <code>fim_init</code> to <code>fim_exit</code>, and the arrivals at the breakpoint symbol. A crash or a hang takes longer than a masked injection, because the run waits for <code>timeout</code>.</p>
 <h2 id="another-discovery-kit">Another Discovery Kit<a class="headerlink" href="#another-discovery-kit" title="Permanent link">&para;</a></h2>
 <p>The console device in <code>board.yaml</code> names one board by its FlashPro5 serial number. Set another board's in the campaign:</p>
 <div class="highlight"><pre><span></span><code><span class="nt">hardware</span><span class="p">:</span>

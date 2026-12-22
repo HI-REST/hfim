@@ -589,6 +589,8 @@
       
         
       
+        
+      
     
     
     
@@ -661,6 +663,34 @@
     
   
     Registers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fault-targets/flops.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flip-flops
   
 
     
@@ -1710,6 +1740,8 @@
       
         
       
+        
+      
     
     
     
@@ -1835,6 +1867,34 @@
     
   
     OVP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../backends/rtl.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL
   
 
     
@@ -2682,7 +2742,7 @@
 
 
 <h1 id="stuck-at">Stuck-at<a class="headerlink" href="#stuck-at" title="Permanent link">&para;</a></h1>
-<p>QEMU, gem5, OVP (Open Virtual Platforms) and hardware. Targets: registers and memory on every backend, control and status registers (CSRs) on OVP, and the gem5 targets whose page lists stuck-at, such as cache data. <code>fault_model: stuck_at_0</code>, <code>stuck_at_1</code>, with <code>fault_persistence: transient</code> or <code>permanent</code>.</p>
+<p>QEMU, gem5, OVP (Open Virtual Platforms), hardware and RTL. Targets: registers and memory on every backend, control and status registers (CSRs) on OVP, the gem5 targets whose page lists stuck-at, such as cache data, and on RTL the state elements of the design and the L1 caches of openC906. <code>fault_model: stuck_at_0</code>, <code>stuck_at_1</code>, with <code>fault_persistence: transient</code> or <code>permanent</code> (RTL: <code>permanent</code> only).</p>
 <p>A stuck-at fault forces one bit to a fixed value: <code>stuck_at_0</code> makes it 0 and <code>stuck_at_1</code> makes it 1. It models a cell that ignores what is written to it, such as a manufacturing defect or a worn-out cell, where a single-bit flip models a one-off upset. An HFIM campaign applies one fault per run and compares the run with a fault-free golden run of the same program, so each fault gets its own verdict.</p>
 <p>A stuck-at fault changes nothing when the bit already holds the stuck value. That is the first thing that surprises readers: a row where the value before and after the fault are equal is a correct stuck-at injection, not a failed one.</p>
 <p><img alt="Stuck-at-1 on bit 0 turns t0 = 0x04 into 0x05, and stuck-at-0 on bit 0 turns t5 = 0x01 into 0x00. When bit 0 of t0 already holds 1, stuck-at-1 leaves 0x01 unchanged." src="../../assets/figures/model-stuck-at-light.svg#only-light" />
@@ -2746,8 +2806,14 @@
 <td>forced once, by HFIM's OVP driver</td>
 <td>registers <code>x1</code> to <code>x31</code> and <code>f0</code> to <code>f31</code>, and memory: forced again after every program write to the target</td>
 </tr>
+<tr>
+<td>RTL</td>
+<td>rejected at load</td>
+<td>the testbench forces the bit after every rising edge of the clock, from the start of the window to the end of the run</td>
+</tr>
 </tbody>
 </table>
+<p>On RTL a stuck-at is a defect that is there from the start: every fault of the campaign starts at the first cycle of the window (the first fetch of <code>fim_init</code>), and the seeded draw picks only the bit, uniformly over every bit of the targets left after pruning. A bit flip draws its cycle as well. Before hfim 1.22.0 a stuck-at drew its starting cycle as a bit flip does, so a stuck-at campaign of hfim 1.21 measured faults that appear in the middle of the run (<code>RTL_MEASUREMENT_VERSION</code> 3). A row of a <code>faultlist_csv</code> keeps its own cycle. The testbench forces the bit from the cycle on, whatever the design writes into it, so a stuck-at run never stops early on the golden's checkpoints; see <a href="../../backends/rtl.html#fault-models">RTL backend</a>.</p>
 <p>On OVP, the driver watches the target and stops after each write the program makes to it. HFIM then forces the bit again, or keeps the value when the bit already holds the stuck value. A memory target is watched as the whole word of <code>memory_access_size</code> bytes.</p>
 <h2 id="a-campaign">A campaign<a class="headerlink" href="#a-campaign" title="Permanent link">&para;</a></h2>
 <p>This is the QEMU memory campaign of the template's Fibonacci benchmark with only <code>fault_model</code> changed. It forces one bit of <code>result[]</code>, the 64-entry array in <code>.bss</code> that the program fills with Fibonacci numbers.</p>
@@ -2772,7 +2838,7 @@
 </code></pre></div>
 <div class="highlight"><pre><span></span><code>hfim<span class="w"> </span>run<span class="w"> </span>campaigns/fibonacci/memory.yaml
 </code></pre></div>
-<p>To hold the bit for the whole run, move the campaign to gem5 (register targets) or OVP (register or memory targets) and add <code>fault_persistence: permanent</code>. These are the fault keys of the OVP runs below, on a small test program that loads <code>t0</code> with 1 and then writes 2, 4 and 7 to it, storing each value it reads in <code>res[]</code>. The runs replay a two-row faultlist (<code>faultlist_csv</code>) so that both faults hit <code>t0</code> at chosen instants:</p>
+<p>To hold the bit for the whole run, move the campaign to gem5 (register targets), OVP (register or memory targets) or RTL and add <code>fault_persistence: permanent</code>. These are the fault keys of the OVP runs below, on a small test program that loads <code>t0</code> with 1 and then writes 2, 4 and 7 to it, storing each value it reads in <code>res[]</code>. The runs replay a two-row faultlist (<code>faultlist_csv</code>) so that both faults hit <code>t0</code> at chosen instants:</p>
 <div class="highlight"><pre><span></span><code><span class="nt">simulator_backend</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">ovp</span>
 <span class="nt">target_types</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">register</span><span class="p p-Indicator">]</span>
 <span class="nt">target_registers</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">t0</span><span class="p p-Indicator">]</span>
@@ -2814,7 +2880,7 @@
 </tr>
 <tr>
 <td><code>fault_persistence</code></td>
-<td><code>transient</code>, <code>permanent</code> (gem5, OVP)</td>
+<td><code>transient</code>, <code>permanent</code> (gem5, OVP, RTL; RTL takes only <code>permanent</code>)</td>
 <td><code>transient</code></td>
 </tr>
 <tr>
@@ -2837,14 +2903,15 @@
 <p>All keys with their backends: <a href="../../reference/configuration-keys.html#fault-model">Configuration keys</a>.</p>
 <h2 id="limits">Limits<a class="headerlink" href="#limits" title="Permanent link">&para;</a></h2>
 <ul>
-<li><strong><code>permanent</code> is rejected on QEMU and hardware</strong> before anything runs: <code>fault_persistence: permanent is only implemented on gem5 and OVP; the QEMU backend writes the fault once (transient)</code>. Those backends write the fault once, so a permanent campaign there would measure a transient fault.</li>
+<li><strong><code>permanent</code> is rejected on QEMU and hardware</strong> before anything runs: <code>fault_persistence: permanent is only implemented on gem5, OVP and RTL; the QEMU backend writes the fault once (transient)</code>. Those backends write the fault once, so a permanent campaign there would measure a transient fault.</li>
+<li><strong>RTL takes <code>permanent</code> only.</strong> A transient stuck-at is refused: <code>fault_model: stuck_at_1 on RTL holds the bit from the start of the window (the first fetch of fim_init) to the end of the run; state fault_persistence: permanent.</code></li>
 <li><strong>gem5 holds register faults only.</strong> gem5 accepts <code>permanent</code> with any target, but the injector re-applies only integer and float register faults, so a memory, cache or other stuck-at is written once.</li>
 <li><strong>gem5 skips a cache stuck-at that changes nothing.</strong> When the bit of the cache byte already holds the stuck value, the injector logs <code>... is a no-op on original=0x.. (masked bits already at the stuck value); injection NOT performed.</code> and does not write.</li>
 <li><strong><code>permanent</code> with <code>single_bit_flip</code> on gem5 is not a stuck bit.</strong> gem5 applies the XOR again after every committed instruction, so the bit toggles on each instruction. For a held bit, use <code>stuck_at_0</code> or <code>stuck_at_1</code>.</li>
 <li><strong>OVP refuses some permanent faults</strong> before the first injection: <code>permanent</code> with <code>single_bit_flip</code> unless <code>ovp_permanent_model: inverted_cell</code> is set, a permanent fault on <code>pc</code> or on a CSR, and <code>permanent</code> with <code>num_cores</code> above 1.</li>
 <li><strong><code>ovp_permanent_model</code> is read only on OVP.</strong> On any other backend the campaign is rejected: <code>ovp_permanent_model is an OVP-native permanent model (inverted_cell); it is read only with simulator_backend: ovp.</code></li>
 </ul>
-<p>See also: <a href="../../backends/ovp.html">OVP backend</a> · <a href="single-bit-flip.html">Single-bit flip</a> · <a href="../fault-targets/registers.html">Registers</a> · <a href="../../reference/configuration-keys.html#fault-model">Configuration keys</a></p>
+<p>See also: <a href="../../backends/ovp.html">OVP backend</a> · <a href="../../backends/rtl.html">RTL backend</a> · <a href="single-bit-flip.html">Single-bit flip</a> · <a href="../fault-targets/registers.html">Registers</a> · <a href="../../reference/configuration-keys.html#fault-model">Configuration keys</a></p>
 
 
 

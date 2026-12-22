@@ -591,6 +591,8 @@
       
         
       
+        
+      
     
     
     
@@ -663,6 +665,34 @@
     
   
     Registers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="flops.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flip-flops
   
 
     
@@ -1586,6 +1616,8 @@
       
         
       
+        
+      
     
     
     
@@ -1711,6 +1743,34 @@
     
   
     OVP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../backends/rtl.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL
   
 
     
@@ -2536,7 +2596,13 @@
 <td><a href="registers.html">Registers</a></td>
 <td>one integer or floating-point register, or the program counter</td>
 <td><code>register</code></td>
-<td>QEMU, gem5, OVP, hardware</td>
+<td>QEMU, gem5, OVP, hardware; RTL (x1 to x31)</td>
+</tr>
+<tr>
+<td><a href="flops.html">Flip-flops</a></td>
+<td>one bit of a state element of the CPU design (a flip-flop or a register-file word)</td>
+<td><code>flop</code></td>
+<td>RTL</td>
 </tr>
 <tr>
 <td><a href="csr.html">Control and status registers</a></td>
@@ -2548,13 +2614,13 @@
 <td><a href="memory.html">Memory</a></td>
 <td>bits of a byte or word of program memory: a variable, a section, an address range or the stack</td>
 <td><code>memory</code></td>
-<td>QEMU, gem5, OVP, hardware</td>
+<td>QEMU, gem5, OVP, hardware, RTL</td>
 </tr>
 <tr>
 <td><a href="cache-data.html">Cache data</a></td>
-<td>one byte of a valid line in the L1 data, L1 instruction or L2 cache</td>
+<td>one byte of a valid line in the L1 data, L1 instruction or L2 cache; on RTL one bit of a word of the L1 data array</td>
 <td><code>cache_l1d</code>, <code>cache_l1i</code>, <code>cache_l2</code></td>
-<td>gem5</td>
+<td>gem5; RTL (L1I and L1D, openC906)</td>
 </tr>
 <tr>
 <td><a href="cache-tags.html">Cache tags</a></td>
@@ -2630,7 +2696,7 @@
 </tr>
 </tbody>
 </table>
-<p>Every target except registers, memory and CSRs exists only in gem5: set <code>simulator_backend: gem5</code>, or <code>gem5-ruby</code> for <code>nvm_tags</code> and the <code>ruby_*</code> targets. On QEMU, a cache data target stops at setup with <code>Set simulator_backend: gem5 to use cache injection.</code> Backend setup and every gem5 parameter: <a href="../../backends/gem5.html">gem5 backend</a>.</p>
+<p><code>flop</code> exists only on the <a href="../../backends/rtl.html">RTL backend</a>, which refuses every target but <code>register</code>, <code>flop</code>, <code>memory</code>, <code>cache_l1i</code> and <code>cache_l1d</code> at load, naming why and the family that reaches the same state (a CSR or the load-store unit of the design is <code>flop</code> there). Every other target except registers, memory, CSRs and the L1 caches exists only in gem5: set <code>simulator_backend: gem5</code>, or <code>gem5-ruby</code> for <code>nvm_tags</code> and the <code>ruby_*</code> targets. On QEMU, a cache data target stops at setup with <code>Set simulator_backend: gem5 to use cache injection.</code> Backend setup and every gem5 parameter: <a href="../../backends/gem5.html">gem5 backend</a>.</p>
 <h2 id="one-campaign-one-target-family">One campaign, one target family<a class="headerlink" href="#one-campaign-one-target-family" title="Permanent link">&para;</a></h2>
 <p>Some keys belong to one family of targets. A campaign that sets a key of another family is rejected before anything runs, with an error that names the key:</p>
 <div class="highlight"><pre><span></span><code>fault: memory does not use these keys: target_registers. One campaign = one fault type; for several, use a batch campaign file with one entry each, submitted to a Server.
@@ -2650,14 +2716,19 @@
 <td><code>target_registers</code></td>
 </tr>
 <tr>
+<td>flop</td>
+<td><code>flop</code></td>
+<td><code>target_elements</code></td>
+</tr>
+<tr>
 <td>memory</td>
 <td><code>memory</code></td>
-<td><code>memory_start</code>, <code>memory_end</code>, <code>section</code></td>
+<td><code>memory_start</code>, <code>memory_end</code>, <code>section</code>, <code>prune_unread_memory</code></td>
 </tr>
 <tr>
 <td>cache</td>
 <td><code>cache_*</code>, <code>ecc_parity_*</code></td>
-<td><code>cache_set</code>, <code>cache_way</code>, <code>cache_level_sweep</code>, <code>cache_ecc_enabled</code>, <code>cache_ecc_scope</code></td>
+<td><code>cache_lines</code>, <code>cache_set</code>, <code>cache_way</code>, <code>cache_level_sweep</code>, <code>cache_ecc_enabled</code>, <code>cache_ecc_scope</code></td>
 </tr>
 </tbody>
 </table>
@@ -2675,7 +2746,12 @@
 <tbody>
 <tr>
 <td><code>register</code></td>
-<td>0 to 63 on a 64-bit hart; 0 to 31 with <code>xlen: 32</code> on QEMU and hardware; float registers always 0 to 63</td>
+<td>0 to 63 on a 64-bit hart; 0 to 31 with <code>xlen: 32</code> on QEMU and hardware; float registers always 0 to 63; on RTL the width of the element that holds the register</td>
+<td>campaign seed</td>
+</tr>
+<tr>
+<td><code>flop</code></td>
+<td>0 to the element's width - 1 (RTL)</td>
 <td>campaign seed</td>
 </tr>
 <tr>
@@ -2685,12 +2761,17 @@
 </tr>
 <tr>
 <td><code>memory</code></td>
-<td>0 to <code>8 * memory_access_size - 1</code> on QEMU, OVP and hardware; on gem5, 0 to 7 with the default <code>memory_access_size: 1</code></td>
+<td>0 to <code>8 * memory_access_size - 1</code> on every backend; a wider <code>bit_width</code> is refused at load</td>
 <td>campaign seed</td>
 </tr>
 <tr>
 <td><code>cache_l1d</code>, <code>cache_l1i</code>, <code>cache_l2</code></td>
 <td>0 to 7 of one byte; the campaign seed also picks the byte, gem5 picks the line</td>
+<td>campaign seed</td>
+</tr>
+<tr>
+<td><code>cache_l1d</code>, <code>cache_l1i</code> on RTL</td>
+<td>one bit of a word of the data array: of a line valid at the drawn cycle (<code>cache_lines: valid</code>), or of the whole array (<code>all</code>)</td>
 <td>campaign seed</td>
 </tr>
 <tr>

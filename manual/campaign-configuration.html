@@ -807,6 +807,8 @@
       
         
       
+        
+      
     
     
     
@@ -879,6 +881,34 @@
     
   
     Registers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="fault-targets/flops.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flip-flops
   
 
     
@@ -1802,6 +1832,8 @@
       
         
       
+        
+      
     
     
     
@@ -1927,6 +1959,34 @@
     
   
     OVP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backends/rtl.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL
   
 
     
@@ -2999,7 +3059,7 @@ seed = 7    [campaign file campaigns/fibonacci/register.yaml]
 </tbody>
 </table>
 <p>A <code>register</code> campaign also needs <code>target_registers</code> or <code>auto_registers: true</code>. A <code>memory</code> campaign also needs <code>target_symbol</code>, <code>section</code>, or <code>memory_start</code> and <code>memory_end</code>.</p>
-<p><code>target_types: [register]</code> is the list form of <code>fault: register</code> and is accepted in its place. Setting both to different values is rejected.</p>
+<p><code>target_types: [register]</code> is the list form of <code>fault: register</code> and is accepted in its place. If both are set and the first entry of <code>target_types</code> differs from <code>fault</code>, <code>fault</code> wins and <code>target_types</code> is replaced by it; when the first entry is the same, the list is kept, so <code>fault: cache_l1d</code> with <code>target_types: [cache_l1d, cache_l1i]</code> sweeps both levels. Setting <code>fault</code> and its internal name <code>fault_target</code> to different values is rejected.</p>
 <h2 id="seed-and-number-of-injections">Seed and number of injections<a class="headerlink" href="#seed-and-number-of-injections" title="Permanent link">&para;</a></h2>
 <p>The faultlist is generated before the first injection and is a pure function of the seed, the benchmark ELF and the configuration. The same seed on the same ELF draws the same targets, bits and instants in the same order on any machine. <code>faultlist.json</code> in the result directory records the list.</p>
 <table>
@@ -3078,15 +3138,25 @@ seed = 7    [campaign file campaigns/fibonacci/register.yaml]
 <tr>
 <td><code>register</code></td>
 <td><code>target_registers: [a0, a1]</code>, or <code>auto_registers: true</code></td>
-<td>QEMU, gem5</td>
+<td>QEMU, gem5; RTL with <code>target_registers</code> (<code>x1</code> to <code>x31</code>)</td>
 </tr>
 <tr>
 <td><code>memory</code></td>
 <td><code>target_symbol: result</code>, <code>section: .bss</code>, or <code>memory_start</code> / <code>memory_end</code></td>
-<td>QEMU, gem5</td>
+<td>QEMU, gem5, RTL</td>
 </tr>
 <tr>
-<td><code>cache_l1d</code>, <code>cache_l1i</code>, <code>cache_l2</code>, <code>dram</code>, pipeline and coherence values</td>
+<td><code>flop</code></td>
+<td><code>target_elements: [all]</code>, names, register files or path globs, see <a href="fault-targets/flops.html">Flip-flops</a></td>
+<td>RTL</td>
+</tr>
+<tr>
+<td><code>cache_l1d</code>, <code>cache_l1i</code></td>
+<td>see <a href="../backends/gem5.html#fault-targets">gem5 backend</a> and <a href="../backends/rtl.html#caches">RTL backend</a></td>
+<td>gem5; RTL (openC906)</td>
+</tr>
+<tr>
+<td><code>cache_l2</code>, <code>dram</code>, pipeline and coherence values</td>
 <td>see <a href="../backends/gem5.html#fault-targets">gem5 backend</a></td>
 <td>gem5</td>
 </tr>
@@ -3101,7 +3171,7 @@ seed = 7    [campaign file campaigns/fibonacci/register.yaml]
 <span class="c1"># or</span>
 <span class="nt">memory_start</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0x80000000</span><span class="w">     </span><span class="c1"># an address range; either end also takes a section name</span>
 <span class="nt">memory_end</span><span class="p">:</span><span class="w">   </span><span class="l l-Scalar l-Scalar-Plain">0x80000200</span>
-<span class="nt">memory_access_size</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">1</span><span class="w">        </span><span class="c1"># alignment of the drawn address: 1, 2, 4 or 8</span>
+<span class="nt">memory_access_size</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">1</span><span class="w">        </span><span class="c1"># bytes one memory fault writes: 1, 2, 4 or 8</span>
 </code></pre></div>
 <p>Every target, with its rules: <a href="fault-targets/index.html">Fault targets</a>. Every fault model, multi-bit and persistent faults: <a href="fault-models/index.html">Fault models</a>.</p>
 <h2 id="when-to-inject">When to inject<a class="headerlink" href="#when-to-inject" title="Permanent link">&para;</a></h2>
@@ -3147,7 +3217,7 @@ seed = 7    [campaign file campaigns/fibonacci/register.yaml]
 </tr>
 </tbody>
 </table>
-<p>Omit <code>injection_mode</code> on gem5 unless the campaign needs a specific mode. HFIM resolves it to <code>timer</code>, and gem5 counts committed instructions internally. Hardware also defaults to <code>timer</code>. Select <code>breakpoint</code> to stop at a program address. Explicit <code>icount</code> requires QEMU.</p>
+<p>Omit <code>injection_mode</code> on gem5 unless the campaign needs a specific mode. HFIM resolves it to <code>timer</code>, and gem5 counts committed instructions internally. Hardware also defaults to <code>timer</code>. Select <code>breakpoint</code> to stop at a program address. Explicit <code>icount</code> requires QEMU, OVP or RTL. On RTL <code>injection_mode</code> is <code>icount</code> or unstated, and the instant is a clock cycle counted from the release of reset (<a href="../backends/rtl.html#when-the-fault-lands">RTL backend</a>).</p>
 <h3 id="icount">icount<a class="headerlink" href="#icount" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><span class="nt">injection_mode</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">icount</span>
 </code></pre></div>
@@ -3162,7 +3232,7 @@ seed = 7    [campaign file campaigns/fibonacci/register.yaml]
 <span class="nt">inject_at_offset</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0</span><span class="w">           </span><span class="c1"># optional: byte offset from it</span>
 </code></pre></div>
 <p>Without <code>inject_at_symbol</code> or <code>inject_at_addr</code>, each injection draws an instruction address from the window the golden run executed, weighted by how often it ran. Without a golden hit count, the address is drawn from <code>fim_init</code> to the end of <code>.text</code>, 2-byte aligned. With them, every injection stops at that address. <code>inject_at_symbol</code> survives a rebuild that moves code; <code>inject_at_addr</code> takes a literal address.</p>
-<p>An address inside a loop is reached many times. The golden run counts the hits of each address inside the window, and each injection draws one hit K uniformly from that count. <code>injections.csv</code> records it in <code>hit_instance</code>. When the golden run has no count for the address, K is 0 (the first hit). From the 1000th hit on, the icount plugin counts hits inside QEMU and stops only on the K-th; this needs the <code>pc_hit_trigger</code> feature in the simulator package's <code>plugin_features</code>. If the program reaches <code>fim_exit</code> before the K-th hit, the injection draws a new point.</p>
+<p>An address inside a loop is reached many times. The golden run counts the hits of each address inside the window, and each injection draws one hit K uniformly from that count. <code>injections.csv</code> records it in <code>hit_instance</code>. When the golden run has no count for the address, K is 0 (the first hit). From the 1000th hit on, the icount plugin counts hits inside QEMU and stops only on the K-th; this needs the <code>pc_hit_trigger</code> feature in the simulator package's <code>plugin_features</code>. If the program reaches <code>fim_exit</code> before the plugin has held it for this fault, the K-th hit was not reached and the injection draws a new point. Once the plugin has held the program for this fault, the sample is kept: a later miss of the K-th hit (the window closed, or the stop landed off the target) is not redrawn, and the row is <code>infrastructure_failure</code>.</p>
 <p>To keep the random address draw out of startup code or a spin loop:</p>
 <div class="highlight"><pre><span></span><code><span class="nt">injection_pc_exclude</span><span class="p">:</span>
 <span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="s">"0x80000000-0x800001ff"</span><span class="w">                             </span><span class="c1"># a raw range</span>
@@ -3178,7 +3248,7 @@ seed = 7    [campaign file campaigns/fibonacci/register.yaml]
 <h3 id="stepi">stepi<a class="headerlink" href="#stepi" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><span class="nt">injection_mode</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">stepi</span>
 </code></pre></div>
-<p>GDB single-steps the program to the instant, at about 0.2 s per step. Use <code>icount</code> instead.</p>
+<p>GDB single-steps the program to the instant, at about 0.01 s per step (<code>mmult</code> on QEMU virt rv64, native, local, 10 injections of 161 to 1,757 steps, least squares). Use <code>icount</code> instead.</p>
 <h2 id="time-limits">Time limits<a class="headerlink" href="#time-limits" title="Permanent link">&para;</a></h2>
 <p>Every injection has a wall-clock limit. A run that exceeds it is classified <code>timeout</code>.</p>
 <div class="highlight"><pre><span></span><code><span class="nt">timeout</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">auto</span><span class="w">          </span><span class="c1"># derive from the golden run</span>
@@ -3217,14 +3287,14 @@ seed = 7    [campaign file campaigns/fibonacci/register.yaml]
 </tr>
 </tbody>
 </table>
-<p>A wall-clock limit depends on host load: the same injection can finish on an idle host and time out on a loaded one. <code>hang_icount_factor</code> is deterministic and comparable across machines. It is unset by default. On QEMU it needs <code>injection_mode: icount</code>; on gem5 it sets <code>--max-insts</code>. Keep <code>timeout</code> as well: a run stalled on a device executes no instructions, so only the wall-clock limit ends it.</p>
+<p>A wall-clock limit depends on host load: the same injection can finish on an idle host and time out on a loaded one. <code>hang_icount_factor</code> is deterministic and comparable across machines. It is unset by default. The budget is the factor times the golden's instruction count, rounded; a factor whose budget rounds below one instruction is refused at setup. On QEMU it needs <code>injection_mode: icount</code>. OVP requires it. On RTL the budget is in clock cycles, a factor above 1.0, and 10 when the campaign states none. On a gem5 full-system platform (<code>gem5_platform</code>, hfim-sim-gem5 23.5.0 or later) it sets <code>--max-insts</code>, after any <code>--max-insts</code> in <code>gem5_args</code>; an older package is refused at setup. A gem5 SE or Ruby campaign and a hardware campaign cannot use it: the SE and Ruby scripts take no instruction limit (a Ruby run on a <code>gem5_platform</code> included; Ruby is decided by the backend, a <code>ruby_</code> target, a Ruby binary or <code>fim_inject_ruby.py</code> as the <code>inject_config</code>, whatever the binary is called, as the launch routes it) and a board has none, so such a campaign that sets it is refused when it loads, before the golden run and before a board is locked. <code>hfim prepare</code> refuses it the same way. Keep <code>timeout</code> as well: a run stalled on a device executes no instructions, so only the wall-clock limit ends it.</p>
 <h2 id="workers">Workers<a class="headerlink" href="#workers" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><span class="nt">num_workers</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">8</span>
 </code></pre></div>
-<p><code>num_workers</code> is the number of injections run at once. <code>hfim run --workers N</code> sets it from the command line. QEMU and gem5 campaigns run that many injections at once on one machine; OVP refuses more than 1.</p>
+<p><code>num_workers</code> is the number of injections run at once. <code>hfim run --workers N</code> sets it from the command line. QEMU, gem5 and RTL campaigns run that many injections at once on one machine; OVP refuses more than 1. On RTL a worker is one testbench, and <code>HFIM_RTL_MAX_TESTBENCHES</code> caps how many run at once (<a href="../backends/rtl.html#parameters">RTL backend</a>).</p>
 <h2 id="which-simulator">Which simulator<a class="headerlink" href="#which-simulator" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><span class="nt">simulator</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">hfim-sim-qemu@9.2.3</span><span class="w">     </span><span class="c1"># or qemu@9.2.3; a package installed with `hfim sim install`</span>
-<span class="nt">simulator_backend</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">qemu</span><span class="w">            </span><span class="c1"># qemu, gem5, gem5-ruby, hardware</span>
+<span class="nt">simulator_backend</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">qemu</span><span class="w">            </span><span class="c1"># qemu, gem5, gem5-ruby, ovp, rtl, hardware</span>
 </code></pre></div>
 <table>
 <thead>
@@ -3249,7 +3319,7 @@ seed = 7    [campaign file campaigns/fibonacci/register.yaml]
 </tbody>
 </table>
 <p><code>hfim.yaml</code> also names a simulator, but only <code>hfim doctor</code> reads it, to check the installation. The campaign runs on its own <code>simulator:</code>, so keep the two the same.</p>
-<p>A campaign that names neither <code>simulator</code> nor <code>qemu_path</code> takes QEMU and GDB from the toolchain configuration for the benchmark's architecture. Backend-specific keys: <a href="../backends/qemu.html#parameters">QEMU</a>, <a href="../backends/gem5.html#parameters">gem5</a>, <a href="../backends/hardware.html#parameters">Hardware</a>.</p>
+<p>A campaign that names neither <code>simulator</code> nor <code>qemu_path</code> takes QEMU and GDB from the toolchain configuration for the benchmark's architecture. Backend-specific keys: <a href="../backends/qemu.html#parameters">QEMU</a>, <a href="../backends/gem5.html#parameters">gem5</a>, <a href="../backends/ovp.html#parameters">OVP</a>, <a href="../backends/rtl.html#parameters">RTL</a>, <a href="../backends/hardware.html#parameters">Hardware</a>.</p>
 <h2 id="what-counts-as-correct">What counts as correct<a class="headerlink" href="#what-counts-as-correct" title="Permanent link">&para;</a></h2>
 <p>These keys state what a correct run is. They are campaign keys like any other, and they usually sit in the file every campaign of the benchmark includes, so all of them judge correctness the same way:</p>
 <table>
@@ -3316,10 +3386,7 @@ The value is read with the machine halted at the injection point, before the fau
 <span class="w">  </span><span class="nt">cleanup_injections</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span><span class="w">    </span><span class="c1"># delete injections/ when the campaign ends</span>
 </code></pre></div>
 <p>Each campaign writes <code>&lt;output_dir&gt;/&lt;benchmark&gt;[_&lt;campaign_label&gt;]_&lt;timestamp&gt;/</code>. <code>campaign_name</code> is recorded in <code>provenance.json</code> and is not part of the directory name.</p>
-<div class="admonition warning">
-<p class="admonition-title">Warning</p>
-<p>The <code>save_*</code> keys are read only inside the <code>results:</code> block. At the top level they are ignored and the defaults apply.</p>
-</div>
+<p>The <code>save_*</code> keys and <code>cleanup_injections</code> belong inside the <code>results:</code> block. At the top level, or misspelled inside the block, they are refused before the campaign starts, with the closest field named.</p>
 <p>Every file: <a href="../reference/output-files.html">Output files</a>.</p>
 <h2 id="a-board-that-boots-firmware">A board that boots firmware<a class="headerlink" href="#a-board-that-boots-firmware" title="Permanent link">&para;</a></h2>
 <p>For a board that boots its own firmware, which then loads the program:</p>
@@ -3335,7 +3402,7 @@ The value is read with the machine halted at the injection point, before the fau
 <details>
 <summary>The campaign is rejected with <code>unknown key '...': did you mean '...'?</code></summary>
 
-A key that is a near-miss of a known key is rejected, because a misspelled key would be ignored and the campaign would run with the default. Correct the spelling.
+A key that is a near-miss of a known key is rejected, because a misspelled key would be ignored and the campaign would run with the default. The same check applies to the fields inside `results:`, named as `results.<field>`. Correct the spelling.
 </details>
 
 <details>

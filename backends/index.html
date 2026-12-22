@@ -584,6 +584,8 @@
       
         
       
+        
+      
     
     
     
@@ -653,6 +655,34 @@
     
   
     Registers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/flops.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flip-flops
   
 
     
@@ -1575,6 +1605,8 @@
       
         
       
+        
+      
     
     
     
@@ -1703,6 +1735,34 @@
     
   
     OVP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="rtl.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL
   
 
     
@@ -2479,30 +2539,36 @@
 <tr>
 <td>QEMU</td>
 <td>registers, memory</td>
-<td>1 to 3 s</td>
+<td>about 0.7 s (<code>mmult</code> on QEMU virt rv64, native, local, one worker, 200 injections, mean of the rows that end on their own; a hang runs to the campaign's <code>timeout</code>)</td>
 <td><a href="qemu.html">qemu.md</a></td>
 </tr>
 <tr>
 <td>gem5</td>
 <td>registers, memory, caches, DRAM, NVM, pipeline, coherence</td>
-<td>10 to 60 s</td>
+<td>about 3.5 s (<code>mmult</code> with TMR, 2000 injections), 20 to 60 s (a small CNN, 100 injections): the simulator's time per injection, median of each campaign, Allwinner D1 full system, hfim-sim-gem5 23.0, docker, local, one worker</td>
 <td><a href="gem5.html">gem5.md</a></td>
 </tr>
 <tr>
 <td>OVP</td>
 <td>registers, memory, control and status registers (CSRs)</td>
-<td>about 3 s (one full run from reset per injection)</td>
+<td>one full run from reset per injection; no recorded measurement</td>
 <td><a href="ovp.html">ovp.md</a></td>
+</tr>
+<tr>
+<td>RTL</td>
+<td>flip-flops, integer registers x1 to x31 and memory of a CPU design (PicoRV32 or openC906), and openC906's L1 instruction and data caches, at a clock cycle</td>
+<td>about 0.016 s (<code>sum</code> on PicoRV32, hfim-sim-rtl 0.6.0, native, Server, one job per injection, 200 injections, mean <code>execution_time</code>); about 1.3 s (<code>mmult</code> on openC906, hfim-sim-rtl 0.7.0, native, local, four workers, 200 injections, the rows' time / 200; one row alone 2.3 s on average without the four hangs of 52 to 58 s)</td>
+<td><a href="rtl.html">rtl.md</a></td>
 </tr>
 <tr>
 <td>Hardware</td>
 <td>registers, memory on a real board</td>
-<td>about 13 s on the PolarFire SoC Discovery Kit</td>
+<td>one board runs one injection at a time; no recorded measurement</td>
 <td><a href="hardware.html">hardware.md</a></td>
 </tr>
 </tbody>
 </table>
-<p>Use QEMU unless the target exists only in gem5. OVP (Open Virtual Platforms) is the Imperas simulator; it needs the OVP/Imperas SDK and license, which HFIM does not ship, and it is the only backend for CSR faults. Each simulator needs a benchmark built for its execution environment.</p>
+<p>Use QEMU unless the target exists only in gem5. OVP (Open Virtual Platforms) is the Imperas simulator; it needs the OVP/Imperas SDK and license, which HFIM does not ship, and it is the only backend for CSR faults. RTL runs the Verilog of the core in a Verilator testbench, in Docker or as a native install, one testbench per worker that takes the faults one after another; it is the backend for faults in the core's own flip-flops and memories. Each simulator needs a benchmark built for its execution environment.</p>
 <p>The SimObject trees of the gem5 configurations are in <a href="gem5-diagrams/index.html">gem5 diagrams</a>.</p>
 
 

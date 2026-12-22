@@ -589,6 +589,8 @@
       
         
       
+        
+      
     
     
     
@@ -661,6 +663,34 @@
     
   
     Registers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fault-targets/flops.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flip-flops
   
 
     
@@ -1586,6 +1616,8 @@
       
         
       
+        
+      
     
     
     
@@ -1711,6 +1743,34 @@
     
   
     OVP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../backends/rtl.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL
   
 
     
@@ -2612,6 +2672,7 @@
 <th style="text-align: center;">QEMU</th>
 <th style="text-align: center;">gem5</th>
 <th style="text-align: center;">OVP</th>
+<th style="text-align: center;">RTL</th>
 <th style="text-align: center;">Hardware</th>
 </tr>
 </thead>
@@ -2622,12 +2683,14 @@
 <td style="text-align: center;">yes</td>
 <td style="text-align: center;">yes</td>
 <td style="text-align: center;">yes</td>
+<td style="text-align: center;">yes</td>
 </tr>
 <tr>
 <td><code>stuck_at_0</code>, <code>stuck_at_1</code></td>
 <td style="text-align: center;">yes, applied once</td>
 <td style="text-align: center;">yes</td>
 <td style="text-align: center;">yes</td>
+<td style="text-align: center;"><code>permanent</code> only</td>
 <td style="text-align: center;">yes, applied once</td>
 </tr>
 <tr>
@@ -2635,6 +2698,7 @@
 <td style="text-align: center;">yes</td>
 <td style="text-align: center;">yes</td>
 <td style="text-align: center;">yes</td>
+<td style="text-align: center;"><code>memory</code> only</td>
 <td style="text-align: center;">yes</td>
 </tr>
 <tr>
@@ -2642,6 +2706,7 @@
 <td style="text-align: center;">rejected at load</td>
 <td style="text-align: center;">re-applied after every committed instruction, on register targets only</td>
 <td style="text-align: center;">stuck-at, re-applied after every program write to the target</td>
+<td style="text-align: center;">stuck-at only, forced after every rising edge of the clock from the start of the window</td>
 <td style="text-align: center;">rejected at load</td>
 </tr>
 <tr>
@@ -2650,11 +2715,13 @@
 <td style="text-align: center;">rejected at load</td>
 <td style="text-align: center;">yes</td>
 <td style="text-align: center;">rejected at load</td>
+<td style="text-align: center;">rejected at load</td>
 </tr>
 <tr>
 <td><code>dram_error_model</code></td>
 <td style="text-align: center;"></td>
 <td style="text-align: center;">yes, classic memory system</td>
+<td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
 </tr>
@@ -2683,7 +2750,7 @@
 </tr>
 <tr>
 <td><code>fault_persistence</code></td>
-<td><code>transient</code>, <code>permanent</code> (gem5, OVP)</td>
+<td><code>transient</code>, <code>permanent</code> (gem5, OVP, RTL)</td>
 <td><code>transient</code></td>
 </tr>
 <tr>

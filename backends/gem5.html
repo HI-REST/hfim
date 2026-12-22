@@ -584,6 +584,8 @@
       
         
       
+        
+      
     
     
     
@@ -653,6 +655,34 @@
     
   
     Registers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/flops.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flip-flops
   
 
     
@@ -1575,6 +1605,8 @@
       
         
       
+        
+      
     
     
     
@@ -1921,6 +1953,34 @@
     
   
     OVP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="rtl.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL
   
 
     
@@ -2862,7 +2922,7 @@
 
 
 <h1 id="gem5-backend">gem5 backend<a class="headerlink" href="#gem5-backend" title="Permanent link">&para;</a></h1>
-<p>Injects into microarchitectural state: caches, ECC check bits, DRAM, non-volatile memory, pipeline structures and coherence, in addition to registers and memory. RISC-V, in syscall-emulation mode or, for the Allwinner D1, in full system (<a href="#full-system-d1-platform">below</a>). 10 to 60 seconds per injection.</p>
+<p>Injects into microarchitectural state: caches, ECC check bits, DRAM, non-volatile memory, pipeline structures and coherence, in addition to registers and memory. RISC-V, in syscall-emulation mode or, for the Allwinner D1, in full system (<a href="#full-system-d1-platform">below</a>). About 3.5 s (<code>mmult</code> with TMR, 2000 injections), and 20 to 60 s (a small CNN, 100 injections), per injection: the simulator's time, median of each campaign, on the D1 full system (hfim-sim-gem5 23.0, docker, local, one worker).</p>
 <p>The SimObject tree of each configuration (classic, DRAMsim3, NVMain, Ruby) is drawn in <a href="gem5-diagrams/index.html">gem5 diagrams</a>.</p>
 <h2 id="how-a-fault-is-injected">How a fault is injected<a class="headerlink" href="#how-a-fault-is-injected" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code>flowchart LR
@@ -2884,7 +2944,7 @@
   l2 -- "misses, writebacks" --&gt; mem
   ctrl -- "fault and observable values" --&gt; out
 </code></pre></div>
-<p>The FIM controller counts committed instructions and fires at the drawn count. Each arrow into a structure is labelled with the <code>fault</code> values that reach it. At <code>fim_exit</code> the controller writes the observable variables to <code>state_dump.json</code>, each one whole, at the size its symbol has in the ELF's symbol table; the classifier compares them with the golden run.</p>
+<p>The FIM controller counts committed instructions and fires at the drawn count. Each arrow into a structure is labelled with the <code>fault</code> values that reach it. At <code>fim_exit</code> the controller writes the observable variables to <code>state_dump.json</code>, each one whole, at the size its symbol has in the ELF's symbol table; the classifier compares them with the golden run. Without observable variables the classifier compares the program's output; on SE, hfim-sim-gem5 23.5.0 and later write it to its own files in the outdir when HFIM asks (see Limitations for older packages).</p>
 <h2 id="setup">Setup<a class="headerlink" href="#setup" title="Permanent link">&para;</a></h2>
 <p>The <a href="../boards/nezha-c906-gem5.html">Nezha C906 template</a> pins <code>hfim-sim-gem5@23.2.0</code>.</p>
 <div class="highlight"><pre><span></span><code>hfim<span class="w"> </span>init<span class="w"> </span>nezha-c906-gem5<span class="w"> </span>my-campaigns
@@ -2893,7 +2953,7 @@ hfim<span class="w"> </span>run<span class="w"> </span>campaigns/fibonacci/regis
 </code></pre></div>
 <p>A campaign of a QEMU template cannot switch to gem5: its boot code is built for QEMU (<a href="../manual/another-simulator.html#another-backend">Another backend</a>). Outside a template, <code>hfim sim install gem5</code> installs the newest release of the package (<code>hfim-sim-gem5</code>, by its full name) and <code>hfim doctor</code> checks it.</p>
 <p>When the release names a prebuilt image, <code>hfim setup</code> and <code>hfim sim install gem5</code> download it (<code>downloading prebuilt image ... done</code>) and check its digest, which takes minutes instead of hours. <code>--from-source</code> builds the image on this machine (<code>hfim setup --from-source</code>, <code>hfim sim install gem5 --from-source</code>); so does an install whose download fails, after a line that says why. <a href="../developers/extensions.html#prebuilt-images">Prebuilt images</a> describes the download and its check.</p>
-<p>A build compiles gem5 twice, once per memory system. Measured with no Docker cache: 2 hours 25 minutes on an Apple Silicon laptop, where the image is linux/amd64 and runs emulated, and 15 minutes on a 64-core Linux server with <code>DOCKER_BUILD_ARGS="--build-arg JOBS=48"</code> (8 compile jobs without it). Keep the same <code>JOBS</code> on later installs of that machine: another value compiles gem5 again instead of reusing the cache. The image also carries the compiler of gem5 benchmarks, <code>riscv64-linux-gnu-gcc</code>, and <code>hfim run</code> builds a benchmark inside it.</p>
+<p>A build compiles gem5 twice, once per memory system. Measured with no Docker cache: about 13 minutes for hfim-sim-gem5 23.6.0 on a 64-core Linux machine with <code>DOCKER_BUILD_ARGS="--build-arg JOBS=48"</code> (8 compile jobs without it). On an Apple Silicon laptop the image is linux/amd64 and runs emulated, much slower. Keep the same <code>JOBS</code> on later installs of that machine: another value compiles gem5 again instead of reusing the cache. The image also carries the compiler of gem5 benchmarks, <code>riscv64-linux-gnu-gcc</code>, and <code>hfim run</code> builds a benchmark inside it.</p>
 <p>The package holds two gem5 binaries, because a gem5 binary carries one coherence protocol:</p>
 <table>
 <thead>
@@ -2920,6 +2980,7 @@ hfim<span class="w"> </span>run<span class="w"> </span>campaigns/fibonacci/regis
 <div class="highlight"><pre><span></span><code><span class="nt">simulator_backend</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">gem5</span>
 <span class="nt">simulator</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">hfim-sim-gem5@23.2.0</span>
 </code></pre></div>
+<p>A memory campaign needs <code>hfim-sim-gem5@23.4.0</code> or newer: it tells gem5 how many bytes the fault reads and writes (<code>--fault-size</code>). With an older pin the campaign stops at setup and names the version it needs; move the pin to 23.4.0 and install it (<code>hfim sim install gem5</code>). HFIM also checks every run: an injector that does not report the size it wrote makes the row <code>infrastructure_failure</code>, whatever its version says.</p>
 <p>A <code>fault</code> value starting with <code>ruby_</code> selects the Ruby binary also when <code>simulator_backend</code> is <code>gem5</code>. The SDK builds a separate gem5 ELF of the benchmark (<code>&lt;benchmark&gt;_&lt;arch&gt;_gem5.elf</code>), and a gem5 campaign runs that ELF even when a bare-metal one lies beside it.</p>
 <details>
 <summary>Without Docker</summary>
@@ -2992,7 +3053,8 @@ The package manifest sets `LD_LIBRARY_PATH` to the DRAMsim3 library and `FIM_GEM
 <p>A board-driven run needs hfim-sim-gem5 23.0.3 or later. Version 23.0.2 rejects <code>--cpu-clock</code>, <code>--cacheline-size</code> and <code>--no-l2</code> and the run stops; before 23.0.3 every timing CPU had a 256 kB L2, whatever the board said.</p>
 <h2 id="full-system-d1-platform">Full-system D1 platform<a class="headerlink" href="#full-system-d1-platform" title="Permanent link">&para;</a></h2>
 <p>By default gem5 runs a benchmark in syscall-emulation mode: a static Linux ELF built for gem5, in user mode. <code>gem5_platform: d1</code> runs a bare-metal image built for the Allwinner D1 board (the XuanTie C906 of the Nezha) instead, unmodified, in full system, with the T-Head instructions the C906 adds. The package's <code>golden_d1</code> and <code>inject_d1</code> scripts replace the SE ones; hfim-sim-gem5 23.1.0 and later ship them.</p>
-<p>The golden boots the image and takes a checkpoint at the first instruction of a symbol you name. The golden and every injection start from that checkpoint, so a run does not repeat the boot, and the injection instant counts from there. A campaign whose golden left no checkpoint stops before the first injection and asks you to measure the golden again.</p>
+<p>With <code>--checkpoint-symbol</code>, the golden boots the image and takes a checkpoint at the first instruction of the symbol you name. The golden and every injection start from that checkpoint, so a run does not repeat the boot, and the injection instant counts from there. A campaign whose golden left no checkpoint stops before the first injection and asks you to measure the golden again.</p>
+<p>gem5's classic caches keep no lines in a checkpoint: a run restored from one starts with empty L1 caches, and everything written before the checkpoint is clean in memory. On the board the L1D at that point holds what the code before it wrote, dirty. For cache faults, leave <code>--checkpoint-symbol</code> out: the golden and every injection then boot the image from reset, the instant counts from reset, and the window opens at the first commit of <code>fim_init</code> (or <code>--window-start</code>). Each injection repeats the boot, which costs the instructions before the window.</p>
 <p>A board image usually has no <code>fim_init</code> and <code>fim_exit</code> and loops over its work. <code>gem5_args</code> passes the run controls the D1 scripts take, each one string:</p>
 <table>
 <thead>
@@ -3005,6 +3067,10 @@ The package manifest sets `LD_LIBRARY_PATH` to the DRAMsim3 library and `FIM_GEM
 <tr>
 <td><code>--checkpoint-symbol=SYM</code></td>
 <td>the golden checkpoints at the first commit of <code>SYM</code>; every run starts there</td>
+</tr>
+<tr>
+<td><code>--stop-at-fim-exit</code></td>
+<td>for a single-run image (<code>init(); fim_init(); test(); fim_exit(code)</code>): the run stops at the first commit of <code>fim_exit</code>, a0 is the exit code (1 = detected, above 1 = crash), and <code>observable_outputs</code> are read as a load reads them (the L1D's lines first). No fault lands and nothing is read after that commit. Every injection reads a0, with or without <code>observable_outputs</code>; a run stopped at <code>fim_exit</code> with no a0 is an infrastructure failure. How the run ended is the script's <code>FIM_EXIT_CAUSE</code> line, or, when gem5 lost that line, the state dump, which is written once at the first commit of <code>fim_exit</code>; a run with neither is an infrastructure failure, whatever statistics it left, unless gem5 reports a limit or a crash. Any other end is a timeout (<code>max_insts</code>, no commit for 1 ms, <code>max_ticks</code>) or a crash; an end of gem5's own that is neither (its <code>simulate()</code> limit, the program's last thread exiting) says nothing about what the image computed and is an infrastructure failure too. Not with <code>--stop-after-lines</code>. hfim-sim-gem5 23.5.0 and later</td>
 </tr>
 <tr>
 <td><code>--window-start=SYM</code>, <code>--window-end=SYM</code></td>
@@ -3039,7 +3105,7 @@ The package manifest sets `LD_LIBRARY_PATH` to the DRAMsim3 library and `FIM_GEM
 <span class="nt">fault_model</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">single_bit_flip</span>
 <span class="nt">num_injections</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">2000</span>
 </code></pre></div>
-<p>The output the classifier compares is the UART text of the image, without the dropped columns. The machine is the board's, as for SE: the Nezha C906 board gives MinorCPU at 1 GHz, a 32 kB 2-way L1I, a 32 kB 4-way L1D and no L2.</p>
+<p>The output the classifier compares is the UART text of the image, without the dropped columns, read the same way for the golden run and every injection; an image that prints nothing has an empty output in both. It is compared as bytes. gem5's own console is never part of it, and the guest's markers are never read there. The script writes that output to <code>simout</code> when the run ends: a golden without it is refused, and an injection without it (the script failed after the run, before writing it) is <code>infrastructure_failure</code> unless its exit code, a limit, a crash or its observables decide it. The machine is the board's, as for SE: the Nezha C906 board gives MinorCPU at 1 GHz, a 32 kB 2-way L1I, a 32 kB 4-way L1D and no L2.</p>
 <h2 id="parameters">Parameters<a class="headerlink" href="#parameters" title="Permanent link">&para;</a></h2>
 <p>The keys below are read only by the gem5 backend. Keys common to every backend: <a href="../manual/campaign-configuration.html">Campaign configuration</a>. All keys: <a href="../reference/configuration-keys.html">Configuration keys</a>.</p>
 <h3 id="simulator-and-cpu">Simulator and CPU<a class="headerlink" href="#simulator-and-cpu" title="Permanent link">&para;</a></h3>
@@ -3104,7 +3170,7 @@ The package manifest sets `LD_LIBRARY_PATH` to the DRAMsim3 library and `FIM_GEM
 </tr>
 <tr>
 <td><code>gem5_args</code></td>
-<td>list of strings appended last to every golden and injection command</td>
+<td>list of strings appended last to every golden and injection command. An option that defines the fault (<code>--fault-type</code>, <code>--fault-target</code>, <code>--fault-mask</code>, <code>--fault-model</code>, <code>--fault-size</code>, <code>--inject-at-instr</code>, <code>--warmup-instr</code>, <code>--injection-report</code>, <code>--cache-set</code>, <code>--cache-way</code>, <code>--cache-byte</code>, <code>--cache-valid-pick</code>, <code>--dram-seed</code>, <code>--ruby-target-addr</code>, <code>--fault-persistence</code>), or a prefix of one, stops the campaign at setup: HFIM sets them from each fault</td>
 <td>none</td>
 </tr>
 <tr>
@@ -3255,7 +3321,7 @@ The package manifest sets `LD_LIBRARY_PATH` to the DRAMsim3 library and `FIM_GEM
 </tr>
 <tr>
 <td><code>memory_random_fallback</code></td>
-<td><code>true</code>: a <code>memory</code> fault picks any DRAM byte</td>
+<td><code>true</code>: a <code>memory</code> fault picks any DRAM word of <code>memory_access_size</code> bytes</td>
 <td><code>false</code></td>
 </tr>
 </tbody>
@@ -3478,7 +3544,7 @@ The package manifest sets `LD_LIBRARY_PATH` to the DRAMsim3 library and `FIM_GEM
 </table>
 <div class="admonition warning">
 <p class="admonition-title">Important</p>
-<p>Memory and cache-data faults are byte-granular on gem5: one byte is read, modified and written, so only bits 0 to 7 flip.</p>
+<p>A memory fault reads and writes the <code>memory_access_size</code> bytes at its address, so bits 0 to <code>8 * memory_access_size - 1</code> can flip (hfim-sim-gem5 23.4.0 or newer). A cache-data fault is byte-granular: one byte of the line is read, modified and written, so only bits 0 to 7 flip.</p>
 </div>
 <p>What each target corrupts, its keys and the bits that can flip: <a href="../manual/fault-targets/index.html">Fault targets</a>.</p>
 <h2 id="results">Results<a class="headerlink" href="#results" title="Permanent link">&para;</a></h2>
@@ -3559,7 +3625,7 @@ The package manifest sets `LD_LIBRARY_PATH` to the DRAMsim3 library and `FIM_GEM
 <tbody>
 <tr>
 <td><code>latent_clean</code>, <code>latent_dirty</code>, <code>ecc_false_correct</code></td>
-<td>cache with ECC</td>
+<td>cache with ECC; <code>latent_*</code> also for a <code>--stop-at-fim-exit</code> cache flip (below)</td>
 </tr>
 <tr>
 <td><code>tag_false_hit</code>, <code>tag_false_miss</code>, <code>tag_latent</code></td>
@@ -3571,6 +3637,7 @@ The package manifest sets `LD_LIBRARY_PATH` to the DRAMsim3 library and `FIM_GEM
 </tr>
 </tbody>
 </table>
+<p>With <code>--stop-at-fim-exit</code>, a masked row whose cache flip is still in the array at <code>fim_exit</code> is <code>latent_dirty</code> (its line is dirty there: a writeback would carry the flip to memory) or <code>latent_clean</code> (an eviction would drop it). Still in the array means the same line holds the flipped byte and nothing wrote that line after the flip: a store anywhere in it, a refill or an invalidation ends the latent class, because a store of the very value the flip left would leave no trace. The rule errs toward <code>masked</code>.</p>
 <p>Definitions: <a href="../manual/fault-targets/cache-ecc.html#what-you-see-in-the-results">Cache ECC check bits</a>. Every column: <a href="../reference/output-files.html#injectionscsv">Output files</a>.</p>
 <p>A <code>register</code> fault on <code>DerivO3CPU</code> ends with gem5's message <code>Program aborted at tick</code>; the classifier records it as <code>crash</code>.</p>
 <h2 id="limitations">Limitations<a class="headerlink" href="#limitations" title="Permanent link">&para;</a></h2>
@@ -3582,6 +3649,7 @@ The package manifest sets `LD_LIBRARY_PATH` to the DRAMsim3 library and `FIM_GEM
 <li>A <code>register</code> fault on <code>DerivO3CPU</code> aborts gem5; use <code>phys_reg</code>.</li>
 <li>No interconnect model: router buffers and network-on-chip state are out of reach.</li>
 <li>One fault per run. <code>multi_bit_count</code> flips several bits in one word, not two separate events.</li>
+<li>In SE mode, hfim-sim-gem5 23.5.0 and later declare <code>guest_output</code> in their manifest: an option (<code>--guest-output</code>) and two files. HFIM passes the option to the golden run and every injection, and the package's scripts then write the program's stdout and stderr to <code>guest_stdout.txt</code> and <code>guest_stderr.txt</code> in the run's outdir instead of gem5's console. HFIM reads <code>detection_string</code> and <code>crash_patterns</code> in those files only and compares each file's bytes with the golden run's. A run that left them out has no output of the program: its markers are not read in gem5's console, and it is <code>infrastructure_failure</code> unless its exit code, a limit, a crash or its observables decide it; a golden without them is refused. Without the option the package writes as 23.4.0 does, so an HFIM release that predates the option gets the output it always got. Older packages, or a configuration script without the declaration, write the program's output into gem5's console, between gem5's banner (start time, process id, command line), the configuration script's lines and gem5's warnings; HFIM reads the <code>simout</code> such a script writes when it holds anything, else that whole console, and compares it as before: the banner differs from run to run, so a plain console comparison reports <code>sdc</code> for most rows. Use 23.5.0 or later, or <code>observable_outputs</code>, for SE campaigns without a detection string.</li>
 <li>SDC rates describe the simulated workload and machine. Estimating a silicon error rate requires calibration against physical measurements.</li>
 <li>The server's distributed workers run QEMU only; a gem5 campaign runs on one machine. <code>num_workers</code> above 1 runs several gem5 processes at once on that machine.</li>
 </ul>

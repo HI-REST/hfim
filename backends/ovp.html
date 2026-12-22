@@ -16,7 +16,7 @@
         <link rel="prev" href="gem5.html">
       
       
-        <link rel="next" href="hardware.html">
+        <link rel="next" href="rtl.html">
       
       
         
@@ -584,6 +584,8 @@
       
         
       
+        
+      
     
     
     
@@ -653,6 +655,34 @@
     
   
     Registers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/flops.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flip-flops
   
 
     
@@ -1575,6 +1605,8 @@
       
         
       
+        
+      
     
     
     
@@ -1868,6 +1900,34 @@
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="rtl.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -3098,7 +3158,7 @@ hfim<span class="w"> </span>doctor
 <h2 id="limitations">Limitations<a class="headerlink" href="#limitations" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>Your SDK and license.</strong> HFIM ships only its driver source. The driver runs only where the OVP/Imperas SDK and a license are installed, on 64-bit Linux.</li>
-<li><strong>One injection at a time.</strong> <code>num_workers</code> above 1 is refused: each fault is one driver process and the campaign runs them in order. A Fibonacci campaign of 30 register or memory injections on a single host takes about 3 s per injection.</li>
+<li><strong>One injection at a time.</strong> <code>num_workers</code> above 1 is refused: each fault is one driver process and the campaign runs them in order.</li>
 <li><strong><code>auto_registers</code> needs a Linux objdump.</strong> It reads the ELF with <code>riscv64-unknown-linux-gnu-objdump</code>. With only a bare-metal toolchain, set <code>objdump_path</code> in the toolchain profile or list the registers in <code>target_registers</code>.</li>
 <li><strong>No checkpoints.</strong> Every injection runs from reset. <code>checkpoint</code> and <code>checkpoint_locations</code> are refused.</li>
 <li><strong>Architectural state only.</strong> No caches, pipeline, TLB or memory controller.</li>
@@ -3153,13 +3213,13 @@ hfim<span class="w"> </span>doctor
         
         
           
-          <a href="hardware.html" class="md-footer__link md-footer__link--next" aria-label="Next: Hardware">
+          <a href="rtl.html" class="md-footer__link md-footer__link--next" aria-label="Next: RTL">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Hardware
+                RTL
               </div>
             </div>
             <div class="md-footer__button md-icon">

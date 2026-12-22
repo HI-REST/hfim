@@ -589,6 +589,8 @@
       
         
       
+        
+      
     
     
     
@@ -661,6 +663,34 @@
     
   
     Registers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fault-targets/flops.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flip-flops
   
 
     
@@ -1688,6 +1718,8 @@
       
         
       
+        
+      
     
     
     
@@ -1813,6 +1845,34 @@
     
   
     OVP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../backends/rtl.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL
   
 
     
@@ -2638,7 +2698,7 @@
 
 
 <h1 id="multi-bit">Multi-bit<a class="headerlink" href="#multi-bit" title="Permanent link">&para;</a></h1>
-<p>QEMU, gem5, OVP (Open Virtual Platforms) and hardware. Targets: registers, memory, and on gem5 the cache targets. <code>multi_bit_count: N</code>, combined with any <code>fault_model</code>.</p>
+<p>QEMU, gem5, OVP (Open Virtual Platforms), hardware, and RTL for memory only. Targets: registers, memory, and on gem5 the cache targets. <code>multi_bit_count: N</code>, combined with any <code>fault_model</code>.</p>
 <p>A multi-bit fault changes several bits of one value at the same instant. In a real chip this is a multiple-cell upset: one particle strike deposits enough charge to upset more than one storage cell. HFIM models it by drawing N different bit positions and changing all of them in a single write. As with every HFIM campaign, each run receives one such fault and is compared with a fault-free golden run of the same program.</p>
 <p><img alt="The byte at 0x80000240, the low byte of result[12], holds 0x90. With multi_bit_count: 3, HFIM draws bits 0, 3 and 5 independently and flips all three in one write, so the byte becomes 0xb9." src="../../assets/figures/model-multi-bit-light.svg#only-light" />
 <img alt="The byte at 0x80000240, the low byte of result[12], holds 0x90. With multi_bit_count: 3, HFIM draws bits 0, 3 and 5 independently and flips all three in one write, so the byte becomes 0xb9." src="../../assets/figures/model-multi-bit-dark.svg#only-dark" /></p>
@@ -2707,6 +2767,11 @@
 <td>gem5 cache targets (<code>cache_l1d</code>, <code>cache_l1i</code>, <code>cache_l2</code>, <code>cache_tag</code>, <code>cache_tag_parity</code>)</td>
 <td>0 to 7: HFIM caps the draw at 8 bits</td>
 <td>8</td>
+</tr>
+<tr>
+<td>RTL <code>register</code>, <code>flop</code>, <code>cache_l1i</code>, <code>cache_l1d</code></td>
+<td>one bit of the element or word</td>
+<td>1: a count above 1 is refused at load</td>
 </tr>
 </tbody>
 </table>

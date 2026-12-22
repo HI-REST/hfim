@@ -589,6 +589,8 @@
       
         
       
+        
+      
     
     
     
@@ -661,6 +663,34 @@
     
   
     Registers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fault-targets/flops.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flip-flops
   
 
     
@@ -1677,6 +1707,8 @@
       
         
       
+        
+      
     
     
     
@@ -1802,6 +1834,34 @@
     
   
     OVP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../backends/rtl.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL
   
 
     
@@ -2616,7 +2676,7 @@
 
 
 <h1 id="single-bit-flip">Single-bit flip<a class="headerlink" href="#single-bit-flip" title="Permanent link">&para;</a></h1>
-<p>QEMU, gem5, OVP (Open Virtual Platforms) and hardware. Targets: registers and memory on every backend, the gem5 cache targets, and control and status registers (CSRs) on OVP. <code>fault_model: single_bit_flip</code>.</p>
+<p>QEMU, gem5, OVP (Open Virtual Platforms), RTL and hardware. Targets: registers and memory on every backend, the gem5 cache targets, control and status registers (CSRs) on OVP, and on RTL the state elements of the design (<code>flop</code>) and the L1 caches of openC906. <code>fault_model: single_bit_flip</code>.</p>
 <p>A single-bit flip inverts one bit of the target: a 0 becomes a 1, or a 1 becomes a 0. In a real chip this is a single event upset (SEU): a particle strike deposits enough charge in one storage cell to change the bit it holds, and the cell keeps working normally afterwards. It is the fault model most soft-error studies start with, and the one every HFIM template campaign uses.</p>
 <p>An HFIM campaign applies one such fault per run, at an instant drawn from the campaign seed, and compares each run with a fault-free golden run of the same program. The comparison gives each fault a verdict: no visible effect, wrong output, an error the program detected itself, a crash or a hang.</p>
 <p><img alt="The byte at 0x80000210 holds 0x08. HFIM XORs it with 1 &lt;&lt; 4, so bit 4 inverts from 0 to 1 and the byte holds 0x18; the other seven bits keep their values." src="../../assets/figures/model-single-bit-flip-light.svg#only-light" />
@@ -2668,7 +2728,7 @@
 </tbody>
 </table>
 <p>Setting <a href="../../reference/configuration-keys.html#fault-model"><code>bit_width</code></a> (<code>8</code>, <code>16</code>, <code>32</code> or <code>64</code>) narrows the draw. Only the drawn bit changes: on a 64-bit register with <code>bit_width: 32</code>, the upper 32 bits keep their value.</p>
-<p>Every backend computes the faulty value with the same XOR. QEMU and hardware campaigns read the target through the GNU Debugger (GDB), apply the flip in HFIM and write the result back. gem5 applies it inside the simulator, in the injector compiled into gem5. On OVP, HFIM computes the faulty value and its OVP driver writes it into the simulated processor.</p>
+<p>Every backend computes the faulty value with the same XOR. QEMU and hardware campaigns read the target through the GNU Debugger (GDB), apply the flip in HFIM and write the result back. gem5 applies it inside the simulator, in the injector compiled into gem5. On OVP, HFIM computes the faulty value and its OVP driver writes it into the simulated processor. On RTL the testbench writes the bit after the rising edge of the drawn cycle and reads it back, and HFIM checks the readback against the same XOR.</p>
 <h2 id="a-campaign">A campaign<a class="headerlink" href="#a-campaign" title="Permanent link">&para;</a></h2>
 <p>This is <code>campaigns/fibonacci/memory.yaml</code> from the <code>nezha-c906-qemu</code> template. The Fibonacci benchmark fills a 64-entry array <code>result[]</code>, and this campaign flips one bit of one byte of it per run, 20 times.</p>
 <div class="highlight"><pre><span></span><code><span class="nt">include</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">fibonacci.yaml</span><span class="w">          </span><span class="c1"># benchmark: fibonacci, observable result[]</span>
@@ -2714,7 +2774,7 @@
 <li><strong>Applied once.</strong> HFIM writes the flipped value at one instant. If the program writes the target again before reading it, the fault is gone and the run is <code>masked</code>. That is the expected behavior of an upset, not a failed injection.</li>
 <li><strong>One bit, unless you ask for more.</strong> <code>multi_bit_count</code> above 1 keeps the XOR but flips several distinct bits, drawn independently, in one write. See <a href="multi-bit.html">Multi-bit faults</a>.</li>
 <li><strong>Only these three names are accepted.</strong> <code>fault_model</code> takes <code>single_bit_flip</code>, <code>stuck_at_0</code> or <code>stuck_at_1</code>. Another spelling is rejected at load, for example <code>Invalid fault_model 'bit_flip'. Valid values: single_bit_flip, stuck_at_0, stuck_at_1</code>.</li>
-<li><strong><code>fault_persistence: permanent</code> changes the meaning.</strong> QEMU and hardware reject it. OVP rejects it for a flip unless you also set <code>ovp_permanent_model: inverted_cell</code>, where every value the program writes is stored with the bit inverted. On gem5, the injector re-applies the XOR after every committed instruction, so the bit inverts again at each instruction instead of staying inverted, and only for register targets. For a bit that stays at one level, use <a href="stuck-at.html">stuck-at</a> with <code>fault_persistence: permanent</code> on gem5 or OVP.</li>
+<li><strong><code>fault_persistence: permanent</code> changes the meaning.</strong> QEMU, hardware and RTL reject it. OVP rejects it for a flip unless you also set <code>ovp_permanent_model: inverted_cell</code>, where every value the program writes is stored with the bit inverted. On gem5, the injector re-applies the XOR after every committed instruction, so the bit inverts again at each instruction instead of staying inverted, and only for register targets. For a bit that stays at one level, use <a href="stuck-at.html">stuck-at</a> with <code>fault_persistence: permanent</code> on gem5, OVP or RTL.</li>
 <li><strong>A 32-bit hart on QEMU.</strong> With <code>xlen: 32</code>, an integer register of the hart (hardware thread) has 32 bits, but the fault list still draws from 0 to 63 unless you also set <code>bit_width: 32</code>. An injection that drew a bit above 31 fails instead of running. See <a href="../fault-targets/registers.html">Registers</a>.</li>
 <li><strong>CSRs are not drawn.</strong> On OVP, a CSR campaign replays an explicit <code>faultlist_csv</code>, and each row names its register and bit.</li>
 </ul>

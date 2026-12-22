@@ -584,6 +584,8 @@
       
         
       
+        
+      
     
     
     
@@ -653,6 +655,34 @@
     
   
     Registers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/flops.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flip-flops
   
 
     
@@ -1573,6 +1603,8 @@
       
         
       
+        
+      
     
     
     
@@ -1698,6 +1730,34 @@
     
   
     OVP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backends/rtl.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL
   
 
     
@@ -2383,6 +2443,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#rtl-rtl_evidence" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        RTL: rtl_evidence/
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -2404,6 +2475,17 @@
     <span class="md-ellipsis">
       
         Files kept in git
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#bounded-gem5-stderr" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Bounded gem5 stderr
       
     </span>
   </a>
@@ -2887,6 +2969,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#rtl-rtl_evidence" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        RTL: rtl_evidence/
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -2908,6 +3001,17 @@
     <span class="md-ellipsis">
       
         Files kept in git
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#bounded-gem5-stderr" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Bounded gem5 stderr
       
     </span>
   </a>
@@ -3030,6 +3134,26 @@
 <td>with <code>results.save_per_injection: true</code> (default)</td>
 <td>per-injection files, see <a href="#per-injection-files">Per-injection files</a></td>
 </tr>
+<tr>
+<td><code>faultlist.csv</code></td>
+<td>RTL, a seeded draw</td>
+<td>the drawn faults as a fault list that <code>faultlist_csv</code> replays</td>
+</tr>
+<tr>
+<td><code>rtl_targets.json</code></td>
+<td>RTL, a seeded draw</td>
+<td>the package's target list and its SHA-256, the chosen targets and their bits, what was pruned and why, the bits drawn from and the window of cycles; with <code>cache_lines: valid</code> each row's line. See <a href="../backends/rtl.html#results">RTL backend</a></td>
+</tr>
+<tr>
+<td><code>faultlist_qemu.csv</code></td>
+<td>RTL, when a row has <code>instret</code> (openC906)</td>
+<td>the rows on x1 to x31 and in memory, placed by <code>instret</code>, for a backend that counts instructions. See <a href="../backends/rtl.html#results">RTL backend</a></td>
+</tr>
+<tr>
+<td><code>rtl_evidence/injection_NNNN.json</code></td>
+<td>RTL, every injection</td>
+<td>what was requested and what the testbench reported. See <a href="#rtl-rtl_evidence">RTL: rtl_evidence/</a></td>
+</tr>
 </tbody>
 </table>
 <p>The <code>results:</code> block of the campaign controls the per-injection files:</p>
@@ -3069,7 +3193,7 @@
 </tr>
 </tbody>
 </table>
-<p>The four <code>save_*</code> keys are read only under <code>results:</code>. At the top level of the campaign file they are ignored.</p>
+<p>These keys are read only under <code>results:</code>. Any other key in the block, except an annotation starting with <code>x_</code>, and any of them at the top level of the campaign file, is refused before the campaign starts.</p>
 <h2 id="injectionscsv">injections.csv<a class="headerlink" href="#injectionscsv" title="Permanent link">&para;</a></h2>
 <p>One row per injection, sorted by <code>injection_id</code>. The header is the union of every backend's columns. A column outside the always-present set is dropped when it is empty in every row, so a QEMU register campaign has no cache or power columns.</p>
 <h3 id="core-columns">Core columns<a class="headerlink" href="#core-columns" title="Permanent link">&para;</a></h3>
@@ -3095,17 +3219,27 @@
 <tr>
 <td><code>instruction_count</code></td>
 <td>all</td>
-<td><code>icount</code> mode: the retired-instruction count at which the fault was applied. <code>breakpoint</code> mode: the drawn program counter, in decimal. gem5: committed-instruction count</td>
+<td><code>icount</code> mode: the retired-instruction count at which the fault was applied. <code>breakpoint</code> mode: the drawn program counter, in decimal. gem5: committed-instruction count. RTL: the clock cycle (as <code>cycle</code>), so a replay and older readers find it here</td>
+</tr>
+<tr>
+<td><code>cycle</code></td>
+<td>RTL</td>
+<td>the clock cycle from the release of reset at which the fault was written</td>
+</tr>
+<tr>
+<td><code>instret</code></td>
+<td>RTL (openC906)</td>
+<td>the instructions the core retired from the first one of <code>fim_init</code> to the fault: the same point of the program on a backend that counts instructions (<code>faultlist_qemu.csv</code>). Empty on PicoRV32</td>
 </tr>
 <tr>
 <td><code>target_type</code></td>
 <td>all</td>
-<td><code>register</code>, <code>memory</code>, or a gem5 target such as <code>cache</code>, <code>dram</code>, <code>phys_reg</code></td>
+<td><code>register</code>, <code>memory</code>, a gem5 target such as <code>cache</code>, <code>dram</code>, <code>phys_reg</code>, or on RTL <code>flop</code>, <code>cache_l1i</code>, <code>cache_l1d</code></td>
 </tr>
 <tr>
 <td><code>target_name</code></td>
 <td>all</td>
-<td>register name (<code>x14</code>, <code>fa0</code>), byte address (<code>0x80000210</code>), or gem5 structure (<code>cache_l1d</code>)</td>
+<td>register name (<code>x14</code>, <code>fa0</code>), byte address (<code>0x80000210</code>), gem5 structure (<code>cache_l1d</code>), or on RTL a state element (<code>reg_pc</code>) or a word of a cache memory (<code>&lt;memory&gt;[&lt;index&gt;]</code>)</td>
 </tr>
 <tr>
 <td><code>original_value</code></td>
@@ -3145,7 +3279,7 @@
 <tr>
 <td><code>exit_code</code></td>
 <td>all</td>
-<td>the program's exit code; empty when the run did not end (timeout, crash pattern)</td>
+<td>reported exit status. On gem5 a verified guest exit supplies its return value. A gem5 process failure records the simulator's process status. Some backends leave this column empty on a timeout or crash pattern</td>
 </tr>
 <tr>
 <td><code>timed_out</code></td>
@@ -3154,8 +3288,13 @@
 </tr>
 <tr>
 <td><code>hang_cutoff</code></td>
+<td>QEMU, gem5, OVP, RTL</td>
+<td><code>True</code> when the backend confirms the instruction limit (<code>hang_icount_factor</code>) stopped the run, <code>False</code> otherwise. On RTL the limit is the cycle budget</td>
+</tr>
+<tr>
+<td><code>stop_path</code></td>
 <td>QEMU</td>
-<td><code>True</code> when the instruction limit (<code>hang_icount_factor</code>) stopped the run, <code>False</code> otherwise</td>
+<td><code>pc_hit_counted</code> when the plugin counted the hits to a few before the drawn one, gdb the rest, and the plugin's record certified the stop (K hits inside the window, none past it, PC on the target); <code>pc_hit_at_k</code> when that stop was refused or missed and the same fault ran again with the plugin firing on K itself; <code>gdb_ignore_count</code> when the plugin refused the PC-hit stop and the same fault reached its hit on gdb's count of the hits; empty (and the column pruned) otherwise</td>
 </tr>
 <tr>
 <td><code>sdc_details</code></td>
@@ -3167,9 +3306,38 @@
 <td>classifier</td>
 <td><code>True</code> when the observables equal the golden run, <code>False</code> when not, empty when no state was compared</td>
 </tr>
+<tr>
+<td><code>masked_state</code></td>
+<td>RTL (hfim-sim-rtl 0.5.0)</td>
+<td>for a <code>masked</code> row: <code>state_equal</code> when the model's whole state at the end of the run is the golden's, <code>latent</code> when some state still differs; empty otherwise. The outcome is the same either way</td>
+</tr>
 </tbody>
 </table>
 <p><code>hit_instance</code>, <code>actual_pc</code> and <code>hang_cutoff</code> are outside the always-kept set but carry a value in every QEMU row, so they appear in every QEMU campaign.</p>
+<p>On gem5, a timeout sets <code>hang_cutoff</code> only when the simulator reports
+<code>max_insts</code> and exactly one committed-instruction total equal to the
+positive budget. HFIM also recognizes gem5's original wording for the
+instruction limit. HFIM reads only lines that begin with a record's
+marker, both for this flag and for how the run ended. A marker quoted
+inside another line is ignored, so a wrapper message that quotes an
+earlier run's <code>fim_exit</code> or <code>max_insts</code> neither ends nor times out the
+run. The flag requires exactly one exit cause record. A repeated or
+conflicting cause record leaves the flag false. A full-system script can
+report <code>max_insts</code> for a stall before the budget is reached. The smaller
+total keeps <code>hang_cutoff</code> false. A total above the budget also leaves the
+flag false and the stop unconfirmed. Some CPU models can commit more than
+one instruction in a cycle and pass the budget before they stop. Both
+stops are <code>timeout</code> outcomes.</p>
+<p>Simulator packages and forks should write these records to simulator
+stdout. For a run stopped at a budget of 3,000 instructions, write</p>
+<div class="highlight"><pre><span></span><code>FIM_EXIT_CAUSE: max_insts
+FIM_TOTAL_INSTRUCTIONS: 3000
+</code></pre></div>
+<p>Start each record at the beginning of its line. Use the same counter and
+starting point as <code>--max-insts</code>. Print the exact count in decimal without
+padding. A missing, repeated or malformed total leaves the flag false.
+Board diagnostics, guest output and rounded statistics do not supply the
+count.</p>
 <h3 id="present-when-filled">Present when filled<a class="headerlink" href="#present-when-filled" title="Permanent link">&para;</a></h3>
 <table>
 <thead>
@@ -3319,7 +3487,7 @@
 <tbody>
 <tr>
 <td><code>infrastructure_failure</code></td>
-<td>the injection was not carried out: the simulator did not start, GDB did not connect, or the run never reached its injection point</td>
+<td>HFIM could not apply or verify the fault or establish a usable guest outcome. This includes <a href="../manual/fault-classification.html#how-gem5-reports-a-simulator-failure">full-system gem5 process failures</a>, even after a fault was applied</td>
 <td>no</td>
 </tr>
 <tr>
@@ -3620,7 +3788,7 @@
 </tr>
 <tr>
 <td><code>OUTCOME DISTRIBUTION</code></td>
-<td>count and percentage per outcome, <code>VALID</code> and <code>TOTAL</code></td>
+<td>count and percentage per outcome, <code>VALID</code> and <code>TOTAL</code>; <code>VALID</code> shows <code>n/a</code> instead of a percentage when no row is valid</td>
 </tr>
 <tr>
 <td>DMR effectiveness</td>
@@ -3640,7 +3808,11 @@
 </tr>
 <tr>
 <td><code>PROVENANCE</code></td>
-<td>campaign ID, date, benchmark, ELF, seed, fault model, targets; what ran: the simulator package with its form and image, the QEMU binary with its machine and CPU (on the hardware backend, the probe), and the GDB; injection mode and timeout</td>
+<td>campaign ID, date, benchmark, the ELF the campaign resolved (also when a Build or the benchmark directory supplied it), seed, fault model, targets; what ran: the simulator package with its form and image, the QEMU binary with its machine and CPU (on the hardware backend, the probe), and the GDB; injection mode and timeout</td>
+</tr>
+<tr>
+<td><code>STATISTICAL SAMPLING (fixed n)</code></td>
+<td>RTL: each outcome's Wilson interval, the rule of three for an outcome with no event, the bits chosen and drawn from and the rates over every chosen bit when the draw pruned targets, masked rows by <code>masked_state</code>. See <a href="../backends/rtl.html#results">RTL backend</a></td>
 </tr>
 <tr>
 <td><code>STATISTICAL SAMPLING</code></td>
@@ -3903,6 +4075,34 @@
 </tr>
 </tbody>
 </table>
+<h3 id="rtl-rtl_evidence">RTL: <code>rtl_evidence/</code><a class="headerlink" href="#rtl-rtl_evidence" title="Permanent link">&para;</a></h3>
+<p>One <code>injection_NNNN.json</code> per injection, numbered by <code>injection_id</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Contents</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>version</code></td>
+<td><code>1</code></td>
+</tr>
+<tr>
+<td><code>requested</code></td>
+<td>the row's <code>name</code> (<code>xN</code>, an element, an address), the <code>target</code> the testbench was asked to write, the <code>cycle</code>, the <code>bit</code> (or the memory <code>address</code>, <code>size</code> and <code>bits</code>), the <code>family</code>, the <code>model</code>, the <code>mask</code> and <code>budget_cycles</code></td>
+</tr>
+<tr>
+<td><code>observed</code></td>
+<td>the testbench's JSON line for the run, or <code>{"error": ...}</code> when it gave none</td>
+</tr>
+<tr>
+<td><code>error</code></td>
+<td>the row's error message, if any</td>
+</tr>
+</tbody>
+</table>
 <h2 id="golden-run-files">Golden run files<a class="headerlink" href="#golden-run-files" title="Permanent link">&para;</a></h2>
 <p>A <a href="../manual/running-campaigns.html#the-golden-run">golden run</a> is stored under <code>golden/&lt;benchmark&gt;/&lt;record key&gt;/</code>. The key identifies the inputs that produced the run.</p>
 <table>
@@ -3938,6 +4138,10 @@
 <td>the QEMU checkpoint image, for campaigns with <code>checkpoint:</code></td>
 </tr>
 <tr>
+<td><code>rtl_checkpoints.bin</code></td>
+<td>RTL, a package whose manifest says <code>checkpoints: true</code>: the golden's checkpoints, named with their SHA-256 in <code>trace.json</code> (<code>rtl.checkpoints</code>). See <a href="../backends/rtl.html#checkpoints-and-early-stop">RTL backend</a></td>
+</tr>
+<tr>
 <td><code>envelopes/&lt;key&gt;/envelope.json</code></td>
 <td>the stack envelope (<code>stack_sp_min</code>, <code>stack_sp_initial</code>, <code>stack_sp_method</code>, probe counts), for a <code>.stack-live</code> campaign in <code>icount</code> or <code>timer</code> mode on QEMU</td>
 </tr>
@@ -3945,6 +4149,63 @@
 </table>
 <h2 id="files-kept-in-git">Files kept in git<a class="headerlink" href="#files-kept-in-git" title="Permanent link">&para;</a></h2>
 <p>A campaign repository commits <code>injections.csv</code>, <code>faultlist.json</code>, <code>metadata.json</code>, <code>provenance.json</code>, <code>report.tsv</code> and <code>results.txt</code>. The per-injection tree is ignored and goes to a results store with <code>hfim results push</code>, see <a href="../boards/index.html#results-in-a-campaign-repository">Boards</a>.</p>
+<h2 id="bounded-gem5-stderr">Bounded gem5 stderr<a class="headerlink" href="#bounded-gem5-stderr" title="Permanent link">&para;</a></h2>
+<p>Set <code>FIM_GEM5_STDERR_SPILL=1</code> in the worker environment to enable bounded
+stderr capture for native full-system gem5. It uses the same setting for the
+golden run and each injection. The controller reads the setting on the
+worker. The campaign YAML and client command are unchanged.</p>
+<p><code>FIM_GEM5_STDERR_MAX_BYTES</code> sets the per-run storage budget in bytes. It
+defaults to 67,108,864 (64 MiB). The budget covers the log, compressed
+sidecar and index, including their temporary names. The capture charges
+each file in filesystem allocation blocks before writing it. The budget
+covers file data. Directory metadata and other gem5 outputs such as
+stdout, statistics and checkpoints use their regular storage. When a run
+directory is reused, the new attempt supersedes its earlier stderr
+capture. With or without the capture, an injection first removes the
+statistics, injection report, state dump and guest output an earlier
+attempt left in its directory, so a run that ends before writing its own
+is never judged with them. The injection owns its directory from that
+removal until its own records are read: an attempt that starts while
+another still runs in the same directory removes nothing, launches no
+gem5 and is recorded as an infrastructure failure. Use a new directory
+to keep the earlier attempt.</p>
+<p><code>FIM_GEM5_STDERR_MIN_FREE_BYTES</code> optionally sets a free-space floor on
+the filesystem containing the run directory. The default is zero.
+Workers using the floor on the same filesystem serialize allocation
+checks while reserving new blocks. This protects the floor against other
+bounded stderr captures. Account for other writers and gem5 artifacts
+when choosing the floor. Use a run directory below the filesystem's
+mount point.</p>
+<ul>
+<li>Small logs use the original bytes in <code>gem5_stderr.log</code>. At the default
+  budget they can remain plain up to 4 MiB. A smaller budget can cause an
+  earlier switch to compressed capture.</li>
+<li>Large logs keep the exact original bytes in <code>gem5_stderr.full.zst</code>.
+  The <code>gem5_stderr.log</code> view retains non-warning text and context around
+  diagnostic records. It counts omissions of the repeated exact
+  bad-address warning. The view and any buffered line are capped at
+  8 MiB each.</li>
+<li>The commit marker is <code>gem5_stderr.spill.json</code>. Its <code>sidecar</code> Boolean
+  identifies where the original bytes are. The <code>bytes</code> and <code>sha256</code>
+  fields describe the complete original. A compressed capture also
+  records the view and sidecar sizes, its prefix and omission counts and
+  selected diagnostic offsets in the original.</li>
+</ul>
+<p>Keep the index, log and any sidecar together. Read the original through
+the verified restore command.</p>
+<div class="highlight"><pre><span></span><code>python3<span class="w"> </span>-I<span class="w"> </span>fim/core/stderr_spill.py<span class="w"> </span>restore<span class="w"> </span><span class="s2">"</span><span class="nv">$RUN_DIR</span><span class="s2">"</span><span class="w"> </span>&gt;<span class="w"> </span><span class="s2">"</span><span class="nv">$RESTORED_LOG</span><span class="s2">"</span>
+</code></pre></div>
+<p>Compressed captures use checksummed zstd frames and require the system
+<code>libzstd</code> library for capture and restore. The command writes the
+original bytes in order and returns zero after verifying the byte count
+and SHA-256. A downstream program can consume the stream directly if it
+also checks the restore process exit status. Treat any bytes from a
+failed restore as incomplete.</p>
+<p>An exceeded cap, low-space refusal, write error or incomplete helper
+leaves an infrastructure failure with a reason in the injection row.
+Any <code>gem5_stderr.log.part</code>, <code>gem5_stderr.full.zst.part</code> or
+<code>gem5_stderr.spill.json.tmp</code> files retain partial evidence. The restore
+command refuses a missing commit marker or unfinished capture.</p>
 
 
 
