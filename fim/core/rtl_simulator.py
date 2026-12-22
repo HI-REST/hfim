@@ -143,6 +143,12 @@ class RTLSimulatorController(SimulatorController):
         # archs.<arch>.cache_trace: true, hfim-sim-rtl 0.7.0 on openC906):
         # each L1 line's valid bit and tag.
         self._cache_trace = False
+        # The design's testbench reads `observed` through the D-cache and
+        # gives its line layout (archs.<arch>.dcache: true), and its golden
+        # takes --mhcr-trace (archs.<arch>.mhcr_trace: true), hfim-sim-rtl
+        # 0.8.0 on openC906.
+        self._dcache = False
+        self._mhcr_trace = False
         self._memory: Optional[Tuple[int, int, int, int]] = None
         self._stack_top: Optional[int] = None
         self._ram: Tuple[int, int] = (0, 0x20000)
@@ -229,6 +235,8 @@ class RTLSimulatorController(SimulatorController):
         arch = sim.archs.get(self._arch) or {}
         # The design's golden traces its caches' lines (archs.<arch>.cache_trace).
         self._cache_trace = arch.get("cache_trace") is True
+        self._dcache = arch.get("dcache") is True
+        self._mhcr_trace = arch.get("mhcr_trace") is True
         self._check_board(sim, arch)
         try:
             self._binary = sim.binary(self._arch)
@@ -257,17 +265,24 @@ class RTLSimulatorController(SimulatorController):
                 self._chosen = []
         except rtl_plan.PlanRefused as e:
             raise RTLSetupError(str(e)) from None
-        if self._family in rtl_plan.CACHES and self._cache_lines() == "valid" \
-                and not self._cache_trace:
+        # A replay (faultlist_csv) draws nothing: only a draw, or a valid
+        # the campaign states, needs the line trace and layout.
+        draws_valid = self._cache_lines() == "valid" and (
+            not self._view.faultlist_csv or self._view.cache_lines is not None)
+        if self._family in rtl_plan.CACHES and draws_valid and not self._cache_trace:
             raise RTLSetupError(
                 f"fault: {self._family} with cache_lines: valid: the {self._arch} design of "
                 f"{sim.name}@{sim.version} traces no cache line (its manifest has no "
                 f"archs.{self._arch}.cache_trace: true; hfim-sim-rtl 0.7.0 on openC906 does). "
                 f"Use cache_lines: all, or that package.")
-        if self._family == rtl_plan.CACHE_L1D:
-            # D3: openC906's template keeps the D-cache off.
-            logger.warning("RTL: %s; a draw over its valid lines (cache_lines: valid) is "
-                           "refused when the golden fills none.", rtl_plan.DCACHE_OFF)
+        if self._family == rtl_plan.CACHE_L1D and draws_valid and not self._dcache:
+            # 0.7.0 traces the D-cache's tags but gives no layout of its
+            # lines, and reads the result from the RAM.
+            raise RTLSetupError(
+                f"fault: cache_l1d with cache_lines: valid: {sim.name}@{sim.version} gives no "
+                f"layout of the D-cache's lines in its data array (its manifest has no "
+                f"archs.{self._arch}.dcache: true; hfim-sim-rtl 0.8.0 does), so a valid line "
+                f"has no bits to draw. Use cache_lines: all, or that package.")
         self._workers = self._testbench_limit(max(1, int(self._view.num_workers or 1)))
         self._output_dir = self._view.output_dir
         if self._view.elf_path:
@@ -465,13 +480,14 @@ class RTLSimulatorController(SimulatorController):
 
     def _argv(self, max_cycles: int, fault=None, read_trace: bool = False,
               checkpoints_out: bool = False, memory_golden: bool = False,
-              cache_golden: bool = False) -> List[str]:
+              cache_golden: bool = False, mhcr_golden: bool = False) -> List[str]:
         return rtl_protocol.argv(self._image, self._binary, self._elf, max_cycles=max_cycles,
                                  init_addr=self._init_addr, observe=self._observe, fault=fault,
                                  read_trace=read_trace, checkpoints_out=checkpoints_out,
                                  checkpoints=self._ck_path if fault is not None else None,
                                  early_stop=EARLY_STOP, sp_min=memory_golden,
-                                 ram_trace=memory_golden, cache_trace=cache_golden)
+                                 ram_trace=memory_golden, cache_trace=cache_golden,
+                                 mhcr_trace=mhcr_golden)
 
     def _cache_lines(self) -> str:
         """cache_lines of a cache campaign: valid (the default, as on gem5) or all."""
@@ -511,12 +527,14 @@ class RTLSimulatorController(SimulatorController):
             # A package that writes memory faults also gives, on every
             # golden, the lowest sp from fim_init (.stack-live) and the RAM
             # words it reads (prune_unread_memory), and one that traces the
-            # caches each L1 line's valid bit and tag (cache_lines: valid):
+            # caches each L1 line's valid bit and tag (cache_lines: valid)
+            # and, hfim-sim-rtl 0.8.0, the MHCR the program runs with:
             # one Golden serves every family.
             run = rtl_protocol.run(self._argv(cap, read_trace=self._read_trace,
                                               checkpoints_out=bool(ck_file),
                                               memory_golden=self._memory_faults,
-                                              cache_golden=self._cache_trace),
+                                              cache_golden=self._cache_trace,
+                                              mhcr_golden=self._mhcr_trace),
                                    float(timeout), checkpoints_to=ck_file)
         except rtl_protocol.TestbenchError as e:
             raise RTLSetupError(f"RTL golden: {e}") from None
@@ -538,6 +556,15 @@ class RTLSimulatorController(SimulatorController):
         if self._read_trace and not (isinstance(reads, dict) and "never_read" in reads):
             raise RTLSetupError(f"RTL golden: {self._sim.name}@{self._sim.version} declares "
                                 f"read_trace but its testbench reported none")
+        mhcr = run.record.get("mhcr") if self._mhcr_trace else None
+        if self._mhcr_trace and not isinstance(mhcr, dict):
+            raise RTLSetupError(f"RTL golden: {self._sim.name}@{self._sim.version} declares "
+                                f"mhcr_trace but its testbench reported no MHCR")
+        self._check_dcache(run.record)
+        incomplete = rtl_plan.pending_problem(run.record)
+        if incomplete:
+            raise RTLSetupError(f"RTL golden: {incomplete}, so the golden's result is "
+                                f"incomplete and no row can be compared with it.")
         trace = {
             "total_instructions": run.cycles, "fim_init_icount": run.fim_init_cycle,
             "fim_exit_icount": run.cycles, "fim_exit_seen": True,
@@ -553,7 +580,9 @@ class RTLSimulatorController(SimulatorController):
                         **({"ram_trace": run.record.get("ram_trace")}
                            if self._memory_faults else {}),
                         **({"cache_trace": run.record.get("cache_trace")}
-                           if self._cache_trace else {})),
+                           if self._cache_trace else {}),
+                        # The MHCR the program ran with (RTL_MEASUREMENT_VERSION 6).
+                        **({"mhcr": mhcr} if self._mhcr_trace else {})),
         }
         trace.update(self._stack_envelope(run.record))
         # The bytes the program wrote to the UART (openC906; PicoRV32 has
@@ -562,6 +591,34 @@ class RTLSimulatorController(SimulatorController):
                             fim_init_icount=run.fim_init_cycle, checkpoint_dir="", trace=trace,
                             observable_state=state.to_dict() if state is not None else None,
                             fim_exit_icount=run.cycles, execution_time=run.wall_seconds)
+
+    def _check_dcache(self, record: Dict[str, Any]) -> None:
+        """Refuse a golden whose result this package cannot read. A package
+        before hfim-sim-rtl 0.8.0 (no archs.<arch>.dcache: true) reads the
+        observed bytes from the RAM: a program that turns openC906's
+        D-cache on leaves its last stores in dirty lines, and the result
+        read from the RAM is wrong. The golden's D-cache line trace (0.7.0)
+        shows it: a line filled means the D-cache was on. Without that
+        trace (before 0.7.0) nothing tells, and the golden says so."""
+        if self._dcache:
+            return
+        sim = f"{self._sim.name}@{self._sim.version}"
+        why = rtl_plan.dcache_unread(record.get("cache_trace") if self._cache_trace else None)
+        if why:
+            # A program that cleans the D-cache before fim_exit leaves the
+            # RAM right, but the line trace cannot tell it from one that
+            # does not: both are refused.
+            raise RTLSetupError(
+                f"RTL golden: {why}, and {sim} reads the result from the RAM, not through the "
+                f"D-cache: a store still in a dirty line is not there, and the line trace cannot "
+                f"tell whether the program cleans the D-cache before fim_exit, so the result "
+                f"may be wrong. Use hfim-sim-rtl 0.8.0 or newer, which reads the result through "
+                f"the D-cache, or keep the D-cache off (MHCR.DE 0).")
+        if why is None and str(self.identity.get("design")) == "c906":
+            logger.warning(
+                "RTL: %s traces neither the MHCR nor openC906's D-cache lines: if the program "
+                "turns the D-cache on, the result is read from the RAM and can miss a store "
+                "still in a dirty line. hfim-sim-rtl 0.8.0 reads it through the D-cache.", sim)
 
     def _stack_envelope(self, record: Dict[str, Any]) -> Dict[str, Any]:
         """trace.json's stack envelope, the window of section: .stack-live
@@ -597,16 +654,22 @@ class RTLSimulatorController(SimulatorController):
         row): its checkpoint file, when the campaign wants it
         (rtl_checkpoints), the package takes checkpoints, and the file is
         the one its trace.json names, taken on this testbench. Else every
-        row runs from reset, as before."""
+        row runs from reset, as before. A cache_l1d campaign warns here,
+        drawn or replayed, when the golden's MHCR says the D-cache is not on
+        over the whole injection window (rtl_plan.dcache_warning)."""
         self._ck_path = None
-        if self._view.rtl_checkpoints is False or not self._checkpoints or not golden_dir:
-            return
-        why = None
         try:
-            trace = json.loads((Path(golden_dir) / "trace.json").read_text())
+            trace = json.loads((Path(golden_dir) / "trace.json").read_text()) if golden_dir else {}
         except (OSError, ValueError):
             trace = {}
         rtl = trace.get("rtl") if isinstance(trace, dict) else None
+        if self._family == rtl_plan.CACHE_L1D and golden_dir:
+            note = rtl_plan.dcache_warning(rtl)
+            if note:
+                logger.warning("RTL: %s.", note)
+        if self._view.rtl_checkpoints is False or not self._checkpoints or not golden_dir:
+            return
+        why = None
         record = (rtl or {}).get("checkpoints") if isinstance(rtl, dict) else None
         path = os.path.join(str(golden_dir), CHECKPOINTS_FILE)
         build = "image_id" if self._image else "binary_sha256"
@@ -694,10 +757,19 @@ class RTLSimulatorController(SimulatorController):
             "drawn_from": [t.name for t in kept],
             "bits": sum(t.bits for t in kept),
             "window": list(window),
+            **self._mhcr_record(),
             "targets": self._target_records()})
         return [FaultSpec(index=i, instruction_count=cycle, target_type=self._family,
                           target_name=name, bit_position=bit)
                 for i, (name, bit, cycle) in enumerate(drawn)]
+
+    def _mhcr_record(self) -> Dict[str, Any]:
+        """rtl_targets.json's `mhcr`: the MHCR the golden ran with (its
+        rtl.mhcr, hfim-sim-rtl 0.8.0), null when the golden has none; no key
+        when the design traces no MHCR (PicoRV32, an older package)."""
+        if not self._mhcr_trace:
+            return {}
+        return {"mhcr": (self._golden_rtl or {}).get("mhcr")}
 
     def _target_records(self) -> List[Dict[str, Any]]:
         """rtl_targets.json's copy of the target list: name, width, kind and
@@ -722,8 +794,14 @@ class RTLSimulatorController(SimulatorController):
             "image_id": self._image, "family": self._family, "cache_lines": how,
             "chosen": [t.name for t in self._chosen], "chosen_bits": chosen_bits,
             "window": list(window)}
-        if self._family == rtl_plan.CACHE_L1D:
-            record["warning"] = rtl_plan.DCACHE_OFF
+        # The MHCR the golden ran with (hfim-sim-rtl 0.8.0), and for
+        # cache_l1d what it means: no warning with the D-cache on over the
+        # whole window.
+        record.update(self._mhcr_record())
+        note = (rtl_plan.dcache_warning(self._golden_rtl)
+                if self._family == rtl_plan.CACHE_L1D else None)
+        if note:
+            record["warning"] = note
         try:
             if how == "all":
                 drawn = rtl_plan.draw(prng, num, self._chosen, window, with_replacement,
@@ -733,14 +811,19 @@ class RTLSimulatorController(SimulatorController):
                 lines = rtl_plan.cache_lines((self._golden_rtl or {}).get("cache_trace"),
                                              self._family, self._chosen, window[1])
                 drawn = rtl_plan.draw_valid_lines(prng, num, lines, window, with_replacement,
-                                                  permanent=permanent)
+                                                  permanent=permanent, note=note)
                 # The population is conditioned (faults in lines holding
                 # data at their cycle), as gem5's cache_lines: valid: no
                 # rescaling to the whole array.
                 line_bits = lines.line_bits(0)
                 record.update(bits=chosen_bits, lines={
                     "sets": lines.sets, "ways": lines.ways, "line_bits": line_bits,
-                    "valid_lines_in_golden": len(lines.valid)},
+                    "valid_lines_in_golden": len(lines.valid),
+                    # The testbench's check of the layout (a failed one
+                    # refuses the draw, rtl_plan.cache_lines).
+                    "check": lines.check,
+                    **({"dirty_lines_in_golden": len(lines.dirty)}
+                       if lines.dirty is not None else {})},
                     rows=[dict(f[3], injection_id=i + 1, address=hex(f[3]["address"]),
                                tag=hex(f[3]["tag"])) for i, f in enumerate(drawn)])
         except rtl_plan.PlanRefused as e:
@@ -792,7 +875,8 @@ class RTLSimulatorController(SimulatorController):
             "pruned": [{"address": hex(a), "why": "never_read", "bits": "all"}
                        for a in sorted(unread or ())],
             "bits": kept * bits,
-            "window": list(window)})
+            "window": list(window),
+            **self._mhcr_record()})
         return [FaultSpec(index=i, instruction_count=cycle, target_type=rtl_plan.MEMORY,
                           target_name=f"0x{address:x}", bit_position=picked[0],
                           bit_positions=list(picked) if len(picked) > 1 else None)
@@ -1085,8 +1169,17 @@ class RTLSimulatorController(SimulatorController):
                     else {"error": str(result)})
         path = d / f"injection_{pending['id']:04d}.json"
         self._last_dir = str(d)
+        # hfim-sim-rtl 0.8.0: stores pending at the end that the testbench
+        # could not apply; the row keeps its class, results.txt lists it.
+        incomplete = (rtl_plan.pending_problem(observed)
+                      if not isinstance(result, Exception) else None)
+        if incomplete:
+            logger.warning("RTL: injection %d: %s; its class is kept, results.txt lists it.",
+                           pending["id"], incomplete)
         self._write_json(str(path), {"version": EVIDENCE_VERSION, "requested": requested,
-                                     "observed": observed, "error": run.error_message})
+                                     "observed": observed, "error": run.error_message,
+                                     **({"observed_incomplete": incomplete}
+                                        if incomplete else {})})
 
     @staticmethod
     def _write_json(path: str, data: Any) -> None:

@@ -67,7 +67,9 @@ def _run(form, fault=None, max_cycles=17020, **opts):
 
 def test_golden(form):
     r = _run(form)
-    assert (r.status, r.exit_code, r.cycles, r.fim_init_cycle) == ("completed", 0, 1702, 1142)
+    # 1699 cycles from hfim-sim-rtl 0.8.0 (1702 before): its sysmap patch maps
+    # the exit device strongly ordered, which changes the cycles of the exit.
+    assert (r.status, r.exit_code, r.cycles, r.fim_init_cycle) == ("completed", 0, 1699, 1142)
     assert r.observed == {0x80000250: bytes.fromhex("9b000000")}
     assert (r.record["instret"], r.record["bus_errors"], r.record["uart"]) == (200, 0, "")
 
@@ -75,7 +77,9 @@ def test_golden(form):
 @pytest.mark.parametrize("fault,status,word,reason", [
     ((X13, 4, 1300, "bitflip"), "completed", "8b000000", None),     # the accumulator: sdc
     ((X14, 31, 1300, "bitflip"), "crash", "00000000",                # the pointer: out of the map
-     "trap: load access fault (mcause 5), first bus error at 0x1f0"),
+     # 0.8.0: below the RAM is strong order, not cacheable: one beat at the
+     # load's own address, where 0.7.0 filled the line from 0x1f0.
+     "trap: load access fault (mcause 5), first bus error at 0x1f4"),
     ((X12, 20, 1300, "bitflip"), "timeout", "00000000", None),       # the bound: never met
     ((X13, 40, 1300, "stuck1"), "completed", "9b000000", None),      # addw drops the high word
 ])
@@ -179,7 +183,7 @@ def test_controller_classes(installed, tmp_path, reg, bit, want):
                                     target_registers=[reg]))
     assert [t.name for t in c._chosen] == [real]
     golden, res = golden_dir_from(c, tmp_path, elf=ELF64)
-    assert (res.total_instructions, res.fim_init_icount) == (1702, 1142)
+    assert (res.total_instructions, res.fim_init_icount) == (1699, 1142)
     c.set_instruction_budget(10 * res.total_instructions)
     c.prepare_injection(FaultSpec(0, 1300, "register", reg, bit))
     c.inject_register_fault(reg, 1 << bit, instruction_count=1300)

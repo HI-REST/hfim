@@ -138,7 +138,21 @@ OVP_MEASUREMENT_VERSION = 6
 #    memories (kind memory), which the flop draw leaves out. A version 4
 #    Golden has no line trace, so cache_lines: valid could not draw from it.
 #    The rows of the flop, register and memory families are unchanged.
-RTL_MEASUREMENT_VERSION = 5
+# 6: the openC906 D-cache (hfim-sim-rtl 0.8.0). The package maps the devices
+#    strongly ordered and not cacheable (its sysmap patch), which changes the
+#    cycles of every openC906 run, the D-cache off included (sum 1702 ->
+#    1699, mmult 108325 -> 108322); it reads the observed bytes through the
+#    D-cache (a dirty line holds the result of a program that turns it on,
+#    which a version 5 Golden read wrongly from the RAM); and the Golden
+#    records the MHCR the program runs with (rtl.mhcr), from which a
+#    cache_l1d campaign warns, and the D-cache's line layout and dirty bits
+#    (rtl.cache_trace l1d), from which cache_lines: valid draws, as for the
+#    I-cache. A Golden of a package that reads the RAM is refused when its
+#    line trace shows the D-cache on, and a failed layout check refuses
+#    cache_lines: valid. A version 5 Golden has neither, so it is measured
+#    again. The draw of every family is unchanged for a given Golden
+#    (PicoRV32 records are byte for byte 0.7.0's).
+RTL_MEASUREMENT_VERSION = 6
 
 ABSENT = "absent"
 KEY_LENGTH = 16

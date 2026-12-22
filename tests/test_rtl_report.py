@@ -62,6 +62,36 @@ def test_a_replay_has_no_population(tmp_path):
     assert "a replayed faultlist" in text and "Bits chosen" not in text
 
 
+def test_the_section_states_the_measured_mhcr(tmp_path):
+    mhcr = {"reset": "0x108", "changes": [[1084, "0x179"]], "fim_init": "0x179", "end": "0x179",
+            "de_window": "off"}
+    warning = rtl_plan.dcache_warning({"mhcr": mhcr})
+    data = {"chosen": ["a"], "chosen_bits": 100, "bits": 100, "window": [10, 99], "mhcr": mhcr,
+            "warning": warning, "targets": [{"name": "a", "width": 100, "kind": "flop"}]}
+    (tmp_path / "rtl_targets.json").write_text(json.dumps(data))
+    text = rtl_report.section(str(tmp_path), _rows(["masked"] * 3))
+    assert ("  MHCR:            0x179 at fim_init and at the end, the D-cache off over the "
+            "injection window (1 change from reset), measured by the golden") in text
+    assert f"  Warning:         {warning}" in text and "MHCR 0x179" in warning
+    # PicoRV32 or a package without the MHCR trace: no MHCR line.
+    _targets(tmp_path)
+    assert "MHCR" not in rtl_report.section(str(tmp_path), _rows(["masked"] * 3))
+
+
+def test_the_section_lists_the_rows_with_an_incomplete_result(tmp_path):
+    _targets(tmp_path)
+    ev = tmp_path / "rtl_evidence"
+    ev.mkdir()
+    for i in (1, 2, 3):
+        flag = {"observed_incomplete": "the observed bytes miss 1 store"} if i != 2 else {}
+        (ev / f"injection_{i:04d}.json").write_text(json.dumps(dict({"version": 1}, **flag)))
+    text = rtl_report.section(str(tmp_path), _rows(["masked", "sdc", "masked"]))
+    assert ("  Warning:         2 rows with an incomplete result (stores pending at the end the "
+            "testbench could not apply, observed_pending): injection 1, 3; each keeps its class")\
+        in text
+    assert rtl_report.incomplete_rows(str(tmp_path / "none")) == []
+
+
 def test_masked_split_by_state_at_end(tmp_path):
     rows = []
     for i, (outcome, equal) in enumerate([("masked", True), ("masked", False), ("masked", None),

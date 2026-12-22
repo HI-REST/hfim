@@ -78,11 +78,10 @@ FAMILIES = (REGISTER, FLOP, MEMORY) + CACHES
 CACHE_LINES = ("valid", "all")
 # The golden's cache_trace key of each cache family (hfim-sim-rtl 0.7.0).
 CACHE_KEY = {CACHE_L1I: "l1i", CACHE_L1D: "l1d"}
-# openC906's template turns the D-cache off (D3): every cache_l1d fault is
-# masked until a program turns it on.
-DCACHE_OFF = ("cache_l1d: the template's start.S turns openC906's D-cache off (MHCR 0x71, "
-              "only the I-cache on), so the D-cache holds no line and every cache_l1d fault "
-              "is masked until the program turns it on")
+# Whether openC906's D-cache holds data the program reads is measured, not
+# assumed: the golden's MHCR (rtl.mhcr, hfim-sim-rtl 0.8.0, mhcr_trace) or,
+# without it, its D-cache line trace (dcache_warning).
+MHCR_TRACE_SINCE = "hfim-sim-rtl 0.8.0"
 _STATE = ("the core's state is flip-flops: fault: flop with target_elements naming them "
           "(a name, a register file or a path glob such as '*x_lsu*')")
 _RAM = "the memory the program reads is the testbench's RAM: fault: memory"
@@ -581,14 +580,18 @@ def draw(prng, n: int, targets: Sequence[Target], window: Tuple[int, int],
 class CacheLines:
     """One cache's lines in the golden (its trace.json rtl.cache_trace
     entry, hfim-sim-rtl 0.7.0): when each line was valid and with which tag,
-    and where its bytes are in the data array (the testbench's layout).
+    and where its bits are in the data array (the testbench's layout).
 
     `valid[line]` holds (first, last, tag): the line is valid from the
     rising edge of cycle `first` (its fill, or reset) to that of `last`
     (inclusive; its invalidation or refill is at last + 1), line = set *
-    ways + way. `cells[way]` are the line's bytes in address order, each
-    (memory, low index bits, width): the word is memory[set << set_shift |
-    low]."""
+    ways + way. `cells[way]` are the line's words in the order of its bits
+    (bit 0 of byte 0 first), each (memory, low index bits, width): the word
+    is memory[set << set_shift | low], a byte of the I-cache, a bit of the
+    D-cache (hfim-sim-rtl 0.8.0). `dirty[line]` holds the spans (first,
+    last) at which the line is dirty (the D-cache, hfim-sim-rtl 0.8.0;
+    None: the cache has no dirty bits or the golden traced none), and
+    `check` the testbench's check of the layout (cache_trace check)."""
     key: str
     sets: int
     ways: int
@@ -597,12 +600,21 @@ class CacheLines:
     valid: Dict[int, Tuple[Tuple[int, int, int], ...]]
     set_shift: int = 0
     cells: Optional[Tuple[Tuple[Tuple[str, int, int], ...], ...]] = None
+    dirty: Optional[Dict[int, Tuple[Tuple[int, int], ...]]] = None
+    check: Optional[Dict[str, Any]] = None
 
     def valid_at(self, cycle: int) -> List[Tuple[int, int]]:
         """The lines valid after the rising edge of `cycle`, in line order,
         each (line, tag)."""
         return [(line, tag) for line, spans in sorted(self.valid.items())
                 for first, last, tag in spans if first <= cycle <= last]
+
+    def dirty_at(self, line: int, cycle: int) -> Optional[bool]:
+        """Whether the line is dirty after the rising edge of `cycle`; None
+        when the golden traced no dirty bit."""
+        if self.dirty is None:
+            return None
+        return any(a <= cycle <= b for a, b in self.dirty.get(line, ()))
 
     def address(self, line: int, tag: int) -> int:
         """The address of the line's first byte (its tag and set)."""
@@ -613,21 +625,61 @@ class CacheLines:
         """Bit `bit` of the line (bit 0: the low bit of its first byte) as
         (word name, bit of the word, byte of the line)."""
         set_, way = divmod(line, self.ways)
-        for byte, (memory, low, width) in enumerate(self.cells[way]):
-            if bit < width:
-                return f"{memory}[{(set_ << self.set_shift) | low}]", bit, byte
-            bit -= width
+        at = bit
+        for memory, low, width in self.cells[way]:
+            if at < width:
+                return f"{memory}[{(set_ << self.set_shift) | low}]", at, bit // 8
+            at -= width
         raise ValueError(f"bit outside line {line}")
 
     def line_bits(self, line: int) -> int:
         return sum(c[2] for c in self.cells[line % self.ways])
 
 
+def check_problem(check: Any) -> Optional[str]:
+    """Why the testbench's check of a cache's layout (cache_trace check)
+    fails, or None: every line valid at the end holds what it should
+    (`equal` of `valid`) and, on the D-cache (hfim-sim-rtl 0.8.0), every
+    byte the core stored reads back as its last store (`stored`)."""
+    if not isinstance(check, dict):
+        return None
+    if check.get("equal") != check.get("valid"):
+        return (f"{check.get('equal')} of the {check.get('valid')} lines valid at the end hold "
+                f"what they should")
+    stored = check.get("stored")
+    if isinstance(stored, dict) and stored.get("equal") != stored.get("bytes"):
+        return (f"{stored.get('equal')} of the {stored.get('bytes')} bytes the core stored read "
+                f"back as its last store")
+    return None
+
+
+def _spans(events: Iterable[Sequence[Any]], end: int, initial: Iterable[Sequence[Any]] = ()
+           ) -> Dict[int, List[Tuple[int, int, Any]]]:
+    """[cycle, line, on, value...] events (and initial [line, on, value...]
+    lines) as the spans each line is on, (first, last, value)."""
+    spans: Dict[int, List[Tuple[int, int, Any]]] = {}
+    state: Dict[int, Tuple[int, Any]] = {}  # line -> (first, value) while on
+    for line, v, *rest in initial or []:
+        if v:
+            state[int(line)] = (-(1 << 62), rest[0] if rest else None)
+    for cycle, line, v, *rest in events or []:
+        cycle, line = int(cycle), int(line)
+        if line in state:
+            first, old = state.pop(line)
+            spans.setdefault(line, []).append((first, cycle - 1, old))
+        if v:
+            state[line] = (cycle, rest[0] if rest else None)
+    for line, (first, value) in state.items():
+        spans.setdefault(line, []).append((first, int(end), value))
+    return spans
+
+
 def cache_lines(trace: Any, fam: str, memories: Sequence[Target], end: int) -> CacheLines:
     """The golden's CacheLines of family `fam` (rtl.cache_trace[l1i|l1d]),
     its line layout checked against the family's memories; PlanRefused
     when the golden has none (a package before hfim-sim-rtl 0.7.0, or a
-    golden an older core took)."""
+    golden an older core took), or when the testbench's own check of the
+    layout fails."""
     entry = trace.get(CACHE_KEY[fam]) if isinstance(trace, dict) else None
     if not isinstance(entry, dict):
         raise PlanRefused(
@@ -635,20 +687,9 @@ def cache_lines(trace: Any, fam: str, memories: Sequence[Target], end: int) -> C
             f"(rtl.cache_trace, hfim-sim-rtl 0.7.0 with hfim 1.24.0); run the golden again on "
             f"such a package, or draw over every line with cache_lines: all.")
     sets, ways = int(entry["sets"]), int(entry["ways"])
-    spans: Dict[int, List[Tuple[int, int, int]]] = {}
-    state: Dict[int, Tuple[int, int]] = {}  # line -> (first, tag) while valid
-    for line, v, tag in entry.get("initial") or []:
-        if v:
-            state[int(line)] = (-(1 << 62), int(str(tag), 0))
-    for cycle, line, v, tag in entry.get("events") or []:
-        cycle, line = int(cycle), int(line)
-        if line in state:
-            first, old = state.pop(line)
-            spans.setdefault(line, []).append((first, cycle - 1, old))
-        if v:
-            state[line] = (cycle, int(str(tag), 0))
-    for line, (first, tag) in state.items():
-        spans.setdefault(line, []).append((first, int(end), tag))
+    line_bytes = int(entry.get("line_bytes", 64))
+    spans = {line: [(a, b, int(str(tag), 0)) for a, b, tag in v]
+             for line, v in _spans(entry.get("events"), end, entry.get("initial")).items()}
     cells = None
     layout = entry.get("layout")
     set_shift = 0
@@ -662,20 +703,132 @@ def cache_lines(trace: Any, fam: str, memories: Sequence[Target], end: int) -> C
         set_shift = int(layout["set_shift"])
         cells = tuple(tuple((names[m], int(low), width[names[m]].width) for m, low in way)
                       for way in layout["ways"])
-    return CacheLines(CACHE_KEY[fam], sets, ways, int(entry.get("tag_low_bit", 12)),
-                      int(entry.get("line_bytes", 64)),
-                      {line: tuple(v) for line, v in spans.items()}, set_shift, cells)
+        # A layout entry is one word of its memory (word_bits, hfim-sim-rtl
+        # 0.8.0: 8 on the I-cache, 1 on the D-cache), and a line is
+        # line_bytes bytes of them.
+        word_bits = layout.get("word_bits")
+        if (word_bits is not None and any(width[n].width != int(word_bits) for n in names)) \
+                or any(sum(c[2] for c in way) != 8 * line_bytes for way in cells):
+            raise PlanRefused(f"fault: {fam}: the golden's line layout does not cover a line of "
+                              f"{line_bytes} bytes with words of its memories' width")
+        why = check_problem(entry.get("check"))
+        if why:
+            raise PlanRefused(
+                f"cache_lines: valid: the testbench's check of the {CACHE_KEY[fam]} cache's "
+                f"line layout fails in the golden ({why}, rtl.cache_trace "
+                f"{CACHE_KEY[fam]}.check), so a drawn bit may not be the line's. Draw over every "
+                f"line with cache_lines: all.")
+    dirty = None
+    if isinstance(entry.get("dirty"), dict):
+        dirty = {line: tuple((a, b) for a, b, _ in v)
+                 for line, v in _spans(entry.get("dirty_events"), end).items()}
+    return CacheLines(CACHE_KEY[fam], sets, ways, int(entry.get("tag_low_bit", 12)), line_bytes,
+                      {line: tuple(v) for line, v in spans.items()}, set_shift, cells, dirty,
+                      entry.get("check") if isinstance(entry.get("check"), dict) else None)
+
+
+def mhcr_text(mhcr: Any) -> Optional[str]:
+    """The golden's MHCR (rtl.mhcr, hfim-sim-rtl 0.8.0) in words, e.g.
+    `0x17f at fim_init and at the end, the D-cache on over the injection
+    window (1 change from reset)`; None without a trace."""
+    if not isinstance(mhcr, dict):
+        return None
+    init, last = mhcr.get("fim_init"), mhcr.get("end")
+    value = (f"{init} at fim_init and at the end" if init == last
+             else f"{init} at fim_init, {last} at the end")
+    window = {"on": "the D-cache on over the injection window",
+              "off": "the D-cache off over the injection window",
+              "mixed": "the D-cache on at some cycles of the injection window and off at others"
+              }.get(mhcr.get("de_window"), "the injection window not reached")
+    changes = len(mhcr.get("changes") or [])
+    return f"{value}, {window} ({changes} change{'s' if changes != 1 else ''} from reset)"
+
+
+def pending_problem(record: Any) -> Optional[str]:
+    """Why a record's `observed` is incomplete (hfim-sim-rtl 0.8.0,
+    observed_pending): stores pending at the end that the testbench could
+    not apply, for want of data (`unready`) or of a known order to the exit
+    store (`unordered`); None when every pending write was applied."""
+    pending = record.get("observed_pending") if isinstance(record, dict) else None
+    if not isinstance(pending, dict):
+        return None
+    unready, unordered = int(pending.get("unready") or 0), int(pending.get("unordered") or 0)
+    if not unready and not unordered:
+        return None
+    return (f"the observed bytes miss {unready + unordered} store"
+            f"{'s' if unready + unordered != 1 else ''} pending at the end that the testbench "
+            f"could not apply ({unready} unready, {unordered} unordered, observed_pending)")
+
+
+def dcache_unread(trace: Any) -> Optional[str]:
+    """For a package that reads the result from the RAM (before
+    hfim-sim-rtl 0.8.0): whether the golden's D-cache line trace (its
+    cache_trace, 0.7.0) shows the program turning the D-cache on, as the
+    reason the result cannot be read ('' when it shows no fill; None
+    without a trace, which tells nothing)."""
+    entry = trace.get(CACHE_KEY[CACHE_L1D]) if isinstance(trace, dict) else None
+    if not isinstance(entry, dict):
+        return None
+    fills = [e for e in entry.get("events") or [] if e[2]]
+    if not fills:
+        return ""
+    return (f"the program turns openC906's D-cache on (the golden fills {len(fills)} D-cache "
+            f"line{'s' if len(fills) != 1 else ''}, the first at cycle {fills[0][0]})")
+
+
+def dcache_warning(rtl: Any) -> Optional[str]:
+    """What a cache_l1d campaign warns, from the golden's trace.json `rtl`:
+    None when the program keeps the D-cache on (MHCR.DE 1) over the whole
+    injection window, as the golden measured it (rtl.mhcr, hfim-sim-rtl
+    0.8.0). Without an MHCR trace it says only what the golden's line trace
+    shows, and claims nothing about the program."""
+    rtl = rtl if isinstance(rtl, dict) else {}
+    mhcr = rtl.get("mhcr")
+    if isinstance(mhcr, dict):
+        window = mhcr.get("de_window")
+        if window == "on":
+            return None
+        init, last = mhcr.get("fim_init"), mhcr.get("end")
+        value = init if init == last else f"{init} at fim_init, {last} at the end"
+        if window == "off":
+            return (f"cache_l1d: the program keeps the D-cache off (MHCR {value}, DE 0 at every "
+                    f"cycle of the injection window, measured by the golden), so the D-cache "
+                    f"holds no line the program reads and every cache_l1d fault is masked")
+        if window == "mixed":
+            # The golden measures DE, not what a fault at a cycle with DE 0
+            # does: the lines stay valid and the core reads them again once
+            # DE is back.
+            changes = len(mhcr.get("changes") or [])
+            return (f"cache_l1d: the program changes the D-cache's enable (DE) in the injection "
+                    f"window (MHCR {value}, {changes} change{'s' if changes != 1 else ''} "
+                    f"from reset, measured by the golden), so DE is 0 at some cycles of the "
+                    f"injection window")
+        return ("cache_l1d: the golden never reached fim_init, so its MHCR over the injection "
+                "window is unknown")
+    fills = dcache_unread(rtl.get("cache_trace"))
+    if fills is None:
+        return (f"cache_l1d: the golden traces neither the MHCR nor the D-cache's lines "
+                f"({MHCR_TRACE_SINCE} does), so whether the D-cache holds data is not measured")
+    if not fills:
+        return (f"cache_l1d: the golden fills no line of the D-cache (its line trace; the "
+                f"package traces no MHCR, {MHCR_TRACE_SINCE} does), so every cache_l1d fault is "
+                f"masked")
+    return None
 
 
 def draw_valid_lines(prng, n: int, lines: CacheLines, window: Tuple[int, int],
                      with_replacement: bool = True, max_rejections: int = 1000,
-                     permanent: bool = False) -> List[Tuple[str, int, int, Dict[str, int]]]:
+                     permanent: bool = False, note: Optional[str] = None
+                     ) -> List[Tuple[str, int, int, Dict[str, int]]]:
     """n cache faults over the lines valid at their cycle (cache_lines:
-    valid): the cycle uniform over the cycles of `window` at which some line
-    is valid (a stuck-at: the window's first), then the line uniform among
-    those valid after its rising edge, then the bit uniform over the line's
-    bits. Each is (word name, bit, cycle, {line, set, way, byte, tag,
-    address}). Draw order: cycle, line, bit."""
+    valid), clean or dirty: the cycle uniform over the cycles of `window`
+    at which some line is valid (a stuck-at: the window's first), then the
+    line uniform among those valid after its rising edge, then the bit
+    uniform over the line's bits. Each is (word name, bit, cycle, {line,
+    set, way, byte, tag, address}), with, on a cache with dirty bits (the
+    D-cache, hfim-sim-rtl 0.8.0), the bit of the byte and whether the line
+    is dirty then. `note` says, when no line is valid, why (the golden's
+    MHCR, dcache_warning). Draw order: cycle, line, bit."""
     lo, hi = int(window[0]), int(window[1])
     if hi < lo:
         raise PlanRefused(f"the injection window [{lo}, {hi}] is empty")
@@ -692,7 +845,7 @@ def draw_valid_lines(prng, n: int, lines: CacheLines, window: Tuple[int, int],
         raise PlanRefused(
             f"cache_lines: valid: no line of the {lines.key} cache is valid at any cycle of the "
             f"injection window ({lo} to {hi}) in the golden, so every fault there is masked"
-            + (f" ({DCACHE_OFF})" if lines.key == CACHE_KEY[CACHE_L1D] else "")
+            + (f" ({note})" if note else "")
             + ". Draw over every line with cache_lines: all.")
     if lines.cells is None:
         raise PlanRefused(
@@ -733,8 +886,11 @@ def draw_valid_lines(prng, n: int, lines: CacheLines, window: Tuple[int, int],
             seen.add(fault)
         rejected = 0
         set_, way = divmod(line, lines.ways)
-        faults.append(fault + ({"line": line, "set": set_, "way": way, "byte": byte,
-                                "tag": tag, "address": lines.address(line, tag)},))
+        where = {"line": line, "set": set_, "way": way, "byte": byte, "tag": tag,
+                 "address": lines.address(line, tag)}
+        if lines.dirty is not None:
+            where.update(bit=bit % 8, dirty=lines.dirty_at(line, cycle))
+        faults.append(fault + (where,))
     return faults
 
 

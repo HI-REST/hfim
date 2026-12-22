@@ -105,6 +105,11 @@ def section(out_dir: str, rows: Iterable[Any], confidence: float = 0.95) -> str:
             lines.append("  Population:      cache_lines: valid, faults in the lines valid at "
                          "their cycle in the golden (a conditioned population, not the whole "
                          "array)")
+        if "mhcr" in targets:
+            # The MHCR the golden ran with (hfim-sim-rtl 0.8.0, openC906).
+            from fim.core.rtl_plan import mhcr_text
+            said = mhcr_text(targets["mhcr"])
+            lines.append(f"  MHCR:            {said or 'not traced by the golden'}, measured by the golden")
         if targets.get("warning"):
             lines.append(f"  Warning:         {targets['warning']}")
     elif replay:
@@ -136,6 +141,13 @@ def section(out_dir: str, rows: Iterable[Any], confidence: float = 0.95) -> str:
         lines.append(f"  rescaled: the rate over every chosen bit, x {scale:.5f} (bits drawn "
                      f"from / bits chosen) for a failure outcome; the pruned faults are all "
                      f"masked, so the rescaling is exact")
+    incomplete = incomplete_rows(out_dir)
+    if incomplete:
+        shown = ", ".join(str(i) for i in incomplete[:20]) + (", ..." if len(incomplete) > 20 else "")
+        lines += ["", f"  Warning:         {len(incomplete)} row{'s' if len(incomplete) != 1 else ''}"
+                      f" with an incomplete result (stores pending at the end the testbench "
+                      f"could not apply, observed_pending): injection {shown}; each keeps its "
+                      f"class, rtl_evidence/ says how many stores"]
     split = _masked_split(rows)
     if split:
         lines += ["", f"  Masked by state at the end: {split['state_equal']} state equal to the "
@@ -143,6 +155,25 @@ def section(out_dir: str, rows: Iterable[Any], confidence: float = 0.95) -> str:
                       + (f", {split['unknown']} not said" if split["unknown"] else "")]
     lines.append("  Adaptive stop (sampling:) is not on RTL yet: num_injections is the sample.")
     return "\n".join(lines) + "\n\n"
+
+
+def incomplete_rows(out_dir: str) -> List[int]:
+    """The injection ids whose evidence says the result is incomplete
+    (observed_incomplete, hfim-sim-rtl 0.8.0's observed_pending)."""
+    d = os.path.join(out_dir, "rtl_evidence")
+    try:
+        names = sorted(n for n in os.listdir(d) if n.startswith("injection_") and n.endswith(".json"))
+    except OSError:
+        return []
+    out = []
+    for n in names:
+        try:
+            with open(os.path.join(d, n)) as fh:
+                if json.load(fh).get("observed_incomplete"):
+                    out.append(int(n[len("injection_"):-len(".json")]))
+        except (OSError, ValueError):
+            continue
+    return out
 
 
 def _masked_split(rows: List[Mapping[str, Any]]) -> Optional[Dict[str, int]]:
