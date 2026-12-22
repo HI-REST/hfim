@@ -13,7 +13,7 @@
 - `sum_riscv64.elf`: the same `sum` for the openC906 design (hfim-sim-rtl 0.4.0, arch riscv64),
   built as hfim-sdk builds `--arch riscv64` (rv64imafdc, lp64d, medany) with the
   c906-baremetal-rtl template's startup (`src/start_rv64.S`, I-cache on) and linker script
-  (`src/link_rv64.ld`, RAM at 0x80000000); `./build.sh` rebuilds it byte for byte. Golden: 1702
+  (`src/link_rv64.ld`, RAM at 0x80000000); `./build.sh` rebuilds it byte for byte. Golden: 1699 (1702 before hfim-sim-rtl 0.8.0)
   cycles, 200 instructions, `fim_init` (0x80000070) fetched at cycle 1142, `result` at 0x80000250.
   Registers: a3 (x13) accumulator, a4 (x14) pointer, a2 (x12) loop bound.
 - `sum_dcache_riscv64.elf`: that `sum` with the D-cache on too (`src/start_rv64_dcache.S`, MHCR
