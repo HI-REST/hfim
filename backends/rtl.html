@@ -3398,7 +3398,8 @@ hfim<span class="w"> </span>run<span class="w"> </span>campaigns/mmult/gpr.yaml<
 <th>Campaign</th>
 <th>Form, workers</th>
 <th>Whole campaign</th>
-<th>Per injection (rows' time / 200)</th>
+<th>Per injection, wall (<code>Duration</code> / 200)</th>
+<th>Per injection, rows (<code>Injection time</code> / 200, median)</th>
 <th>Golden</th>
 </tr>
 </thead>
@@ -3407,46 +3408,53 @@ hfim<span class="w"> </span>run<span class="w"> </span>campaigns/mmult/gpr.yaml<
 <td><code>sum</code> on PicoRV32</td>
 <td>native, 1</td>
 <td>3.0 s</td>
-<td>0.0072 s</td>
+<td>0.010 s (2 s)</td>
+<td>0.0017 s (0.0010 s)</td>
 <td>0.04 s</td>
 </tr>
 <tr>
 <td><code>sum</code> on PicoRV32</td>
 <td>docker, 1</td>
 <td>5.8 s</td>
-<td>0.014 s</td>
+<td>0.015 s (3 s)</td>
+<td>0.0044 s (0.0030 s)</td>
 <td>0.35 s</td>
 </tr>
 <tr>
 <td><code>mmult</code> on openC906</td>
 <td>native, 4</td>
 <td>278 s</td>
-<td>1.33 s</td>
+<td>1.34 s (267 s)</td>
+<td>3.38 s (1.98 s)</td>
 <td>8.9 s</td>
 </tr>
 <tr>
 <td><code>mmult</code> on openC906</td>
 <td>docker, 4</td>
 <td>291 s</td>
-<td>1.38 s</td>
+<td>1.39 s (278 s)</td>
+<td>3.53 s (2.18 s)</td>
 <td>10.4 s</td>
 </tr>
 <tr>
 <td><code>mmult</code> on openC906, D-cache on (hfim 1.25.0, hfim-sim-rtl 0.8.0 at b593c5d, template 0.5.0, load 17 to 19)</td>
 <td>native, 4</td>
 <td>209 s</td>
-<td>2.74 s (median 2.46 s)</td>
+<td>1.00 s (200 s)</td>
+<td>2.74 s (2.46 s)</td>
 <td>7.3 s</td>
 </tr>
 <tr>
 <td><code>mmult</code> on openC906, D-cache off (hfim 1.25.0, hfim-sim-rtl 0.8.0 at 3e6c9db, MHCR <code>0x71</code>, load 6 to 7)</td>
 <td>native, 4</td>
 <td>289 s</td>
-<td>3.50 s (median 2.06 s)</td>
+<td>1.40 s (279 s)</td>
+<td>3.50 s (2.06 s)</td>
 <td>8.9 s</td>
 </tr>
 </tbody>
 </table>
+<p>The whole campaign is the command's wall time, build and golden included. <code>Duration</code> is the campaign's own wall time from its <code>provenance.json</code>, to the second (<a href="../reference/output-files.html#duration">results.txt</a>); with four workers the rows' times added are 2.5 to 2.7 times it in this table.</p>
 <p>On a Server (<code>sum</code> on PicoRV32, hfim-sim-rtl 0.6.0, native, one job per injection, 200 injections) an injection's <code>execution_time</code> is 0.0156 s on average. The testbench's share of a <code>sum</code> row is 1.7 ms native and 4.4 ms docker (<code>execution_time</code>, mean); the rest is HFIM's own work on each row. The worker's container starts once, which is most of the docker golden's 0.35 s. On <code>mmult</code> four hangs (<code>timeout</code> rows) take 52 to 58 s each, a fifth of the campaign. With 0.2.0 an injection took about 0.37 s in the docker form, where starting and removing a container for each injection takes nearly all of it, and about 0.035 s in the native form (<code>sum</code>, 200 injections, one worker, local).</p>
 <h2 id="on-a-server">On a Server<a class="headerlink" href="#on-a-server" title="Permanent link">&para;</a></h2>
 <p>A Server runs an RTL campaign as it runs a QEMU one: one Injection Job per row, each <code>run_campaign --inject-index I</code>, which regenerates the campaign's fault list and runs row I from reset, or from the golden's checkpoints (the prepare step's golden left them beside its <code>trace.json</code>). Every row is the one the whole campaign records at that index. A Server Job runs one testbench whatever the campaign's <code>num_workers</code> says (also in any process with <code>FIM_WORKER_INDEX</code> set); the Server's Worker Fleet and Concurrency Cap set how many run at a time. A Server account sets <code>HFIM_RUNTIME=native</code>, so the Server needs the native form of the package: <code>hfim-sim-rtl</code> in the <code>simulators:</code> of its Server Plan, which <code>hfim server install</code> and <code>hfim server update</code> build into <code>/opt/hfim/sim</code> (<a href="../developers/server-administration.html#simulators">Server administration</a>). A campaign that sets <code>runtime: docker</code> is refused before anything is sent. A release with no native form (0.1.0) runs in docker there, when the worker accounts can reach Docker.</p>

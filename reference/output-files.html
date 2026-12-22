@@ -2385,6 +2385,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="results.txt">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#duration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Duration
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2910,6 +2927,23 @@
       
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="results.txt">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#duration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Duration
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -3737,7 +3771,7 @@ count.</p>
 </tr>
 <tr>
 <td><code>execution</code></td>
-<td><code>started_at</code>, <code>completed_at</code>, <code>injections_completed</code>, <code>injections_failed</code></td>
+<td><code>started_at</code> (after the golden is bound, before it is loaded), <code>completed_at</code> (once the results are written), <code>injections_completed</code>, <code>injections_failed</code></td>
 </tr>
 <tr>
 <td><code>outputs</code></td>
@@ -3753,7 +3787,7 @@ count.</p>
 </tr>
 <tr>
 <td><code>fleet</code></td>
-<td>parallel and server campaigns: <code>indices_with_provenance</code>, <code>reference_index</code>, <code>consistent</code>, <code>differing_indices</code></td>
+<td>parallel and server campaigns: <code>indices_with_provenance</code>, <code>reference_index</code>, <code>consistent</code>, <code>differing_indices</code>, and when every index has its times <code>started_at</code> (the first index's start), <code>completed_at</code> (the last index's end) and <code>longest_idle_s</code> (the longest time no index ran)</td>
 </tr>
 <tr>
 <td><code>integrity.manifest_hash</code></td>
@@ -3784,7 +3818,7 @@ count.</p>
 <tbody>
 <tr>
 <td>header</td>
-<td>benchmark, architecture, fault model, injection mode, seed, total, duration, average time per injection</td>
+<td>benchmark, architecture, fault model, injection mode, seed, total, duration, injection time, average time per injection. See <a href="#duration">Duration</a></td>
 </tr>
 <tr>
 <td><code>OUTCOME DISTRIBUTION</code></td>
@@ -3820,6 +3854,14 @@ count.</p>
 </tr>
 </tbody>
 </table>
+<h3 id="duration">Duration<a class="headerlink" href="#duration" title="Permanent link">&para;</a></h3>
+<p><code>Duration</code> is the campaign's wall time, from <code>provenance.json</code>: <code>execution.started_at</code> to <code>execution.completed_at</code> for a local campaign on any backend and any <code>num_workers</code>, or the fleet's <code>started_at</code> to <code>completed_at</code> for a server campaign. It leaves out the ELF build and the golden run, which come before the campaign, and counts loading the golden, drawing the fault list, the injections, the classification and writing the results. It is to the second, since the provenance times are whole seconds: on one worker it can read up to a second off <code>Injection time</code> (<code>247s</code> next to <code>247.1s</code>). <code>Injection time</code> is every row's <code>execution_time</code> added: with N workers it is up to N times the wall time (2.5 to 3.9 times measured with 4). <code>Avg per inject</code> is that sum over the rows.</p>
+<div class="highlight"><pre><span></span><code>  Duration:        121s (2.0m)
+  Injection time:  473.5s (7.9m), every row's time added over 4 workers
+  Avg per inject:  2.37s
+</code></pre></div>
+<p>A <code>results.txt</code> written by hfim before 1.25.1 labels the rows' times added <code>Duration</code>, with no <code>Injection time</code> line; so does every campaign a Server runs until its core is updated to 1.25.1.</p>
+<p>When the wall time is not known, <code>results.txt</code> has no <code>Duration</code> line and gives <code>Injection time</code> alone: a server campaign merged by an older hfim, a <code>provenance.json</code> without times, rows that are not the ones its run counted (<code>injections_completed</code> plus <code>injections_failed</code>), a server campaign some of whose indices have no <code>provenance.json</code>, or one with no index running for more than 10 minutes (a resumed campaign, such as a job reclaimed from a dead worker after the others finished).</p>
 <h2 id="samplingjson">sampling.json<a class="headerlink" href="#samplingjson" title="Permanent link">&para;</a></h2>
 <p>Written by a campaign with a <code>sampling:</code> block, in the campaign directory and as the <code>sampling</code> field of <code>metadata.json</code>. How the stop works is in <a href="../manual/statistical-sampling.html">Statistical sampling</a>. Trimmed from a real QEMU campaign that stopped at 400 of a cap of 2000:</p>
 <div class="highlight"><pre><span></span><code><span class="p">{</span>
