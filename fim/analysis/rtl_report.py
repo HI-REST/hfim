@@ -66,6 +66,78 @@ def population(targets: Optional[Mapping[str, Any]]) -> Optional[Dict[str, int]]
     return {"chosen_bits": chosen, "bits": int(targets["bits"])}
 
 
+def rescaled_rates(out_dir: str, counts: Mapping[str, int],
+                   confidence: float = 0.95) -> Optional[Dict[str, Any]]:
+    """Each outcome's rate over the bits drawn from and over every chosen
+    bit, when the draw pruned some; None otherwise (no rtl_targets.json, a
+    replay, nothing pruned, cache_lines: valid, no valid row).
+
+    `counts` maps each silicon outcome to its count over the valid rows.
+    The pruned faults are all masked, so a failure outcome's rate over
+    every chosen bit is its rate over the bits drawn from times
+    bits / chosen_bits, and masked's is 1 - (1 - p) x bits / chosen_bits,
+    both exact; an interval (Wilson) and, with no event, the rule of three
+    map the same way. results.txt, metadata.json (statistics_rescaled),
+    report.html, report.tsv and the STATISTICAL SAMPLING block all take
+    their rescaled numbers from here."""
+    from fim.analysis.sampling import SILICON, interval, rule_of_three
+    pop = population(load_targets(out_dir))
+    if pop is None or pop["bits"] >= pop["chosen_bits"]:
+        return None
+    counts = {o: int(counts.get(o) or 0) for o in SILICON}
+    valid = sum(counts.values())
+    if valid == 0:
+        return None
+    scale = pop["bits"] / pop["chosen_bits"]
+    r3 = rule_of_three(valid, confidence)
+
+    def over_all(name: str, p: float) -> float:
+        return 1 - (1 - p) * scale if name == "masked" else p * scale
+
+    outcomes: Dict[str, Any] = {}
+    for name, x in list(counts.items()) + [("failure", valid - counts["masked"])]:
+        ci = interval(x, valid, confidence, "wilson")
+        entry: Dict[str, Any] = {
+            "count": x,
+            "drawn": {"estimate": ci.estimate, "lower": ci.lower, "upper": ci.upper},
+            "rescaled": {"estimate": over_all(name, ci.estimate),
+                         "lower": over_all(name, ci.lower), "upper": over_all(name, ci.upper)}}
+        if x == 0:
+            entry["rule_of_three"] = {"drawn": r3, "rescaled": over_all(name, r3)}
+        outcomes[name] = entry
+    return {"population": "drawn subset", "bits": pop["bits"], "chosen_bits": pop["chosen_bits"],
+            "pruned_bits": pop["chosen_bits"] - pop["bits"], "scale": scale, "valid": valid,
+            "confidence": confidence, "interval": "wilson", "outcomes": outcomes}
+
+
+def counts_of(stats: Mapping[str, Any]) -> Dict[str, int]:
+    """The silicon outcome counts of an outcome distribution
+    (classifier.outcome_statistics), as rescaled_rates() takes them."""
+    from fim.analysis.sampling import SILICON
+    return {o: int(stats[o].get("count") or 0) for o in SILICON
+            if isinstance(stats.get(o), Mapping)}
+
+
+def drawn_subset(rescaled: Mapping[str, Any]) -> str:
+    """`drawn subset: X of Y bits`: the population a rate over the drawn
+    bits is over."""
+    return f"drawn subset: {rescaled['bits']} of {rescaled['chosen_bits']} bits"
+
+
+def summary_lines(rescaled: Mapping[str, Any]) -> List[str]:
+    """The rescaled rates in short lines (report.tsv, the run's log)."""
+    lines = [f"Pruned draw, {drawn_subset(rescaled)}. Over all {rescaled['chosen_bits']} bits "
+             f"({rescaled['pruned_bits']} pruned, masked by construction), "
+             f"Wilson {rescaled['confidence']:.0%}:"]
+    for name, e in rescaled["outcomes"].items():
+        if e["count"] or name in ("masked", "sdc", "failure"):
+            r = e["rescaled"]
+            lines.append(f"  {name.upper():12s}: {e['count']:5d} ({100 * e['drawn']['estimate']:5.1f}%"
+                         f" of drawn) {100 * r['estimate']:5.1f}% of all bits "
+                         f"[{100 * r['lower']:.1f}%, {100 * r['upper']:.1f}%]")
+    return lines
+
+
 def section(out_dir: str, rows: Iterable[Any], confidence: float = 0.95) -> str:
     """The STATISTICAL SAMPLING block of an RTL campaign's results.txt."""
     from fim.analysis.sampling import interval, outcome_counts, rule_of_three
@@ -120,21 +192,20 @@ def section(out_dir: str, rows: Iterable[Any], confidence: float = 0.95) -> str:
         head += f"   {'rescaled':>8s} {'lower':>8s} {'upper':>8s}"
     lines += ["", head]
     reported = [o for o in counts if counts[o] or o in ("masked", "sdc")] + ["failure"]
+    rescaled = rescaled_rates(out_dir, counts, confidence) if rescale else None
     for o in reported:
         x = valid - counts["masked"] if o == "failure" else counts[o]
         ci = interval(x, valid, confidence, "wilson")
         line = f"  {o:<10s} {x:>6d} {ci.estimate:>8.5f} {ci.lower:>8.5f} {ci.upper:>8.5f}"
-        if rescale:
-            if o == "masked":
-                # masked over every chosen bit: 1 - (1 - p) x bits / chosen
-                vals = (1 - (1 - ci.estimate) * scale, 1 - (1 - ci.lower) * scale,
-                        1 - (1 - ci.upper) * scale)
-            else:
-                vals = (ci.estimate * scale, ci.lower * scale, ci.upper * scale)
-            line += f"   {vals[0]:>8.5f} {vals[1]:>8.5f} {vals[2]:>8.5f}"
+        if rescaled:
+            r = rescaled["outcomes"][o]["rescaled"]
+            line += f"   {r['estimate']:>8.5f} {r['lower']:>8.5f} {r['upper']:>8.5f}"
         if x == 0:
-            r3 = rule_of_three(valid, confidence)
-            line += f"  (rule of three: <= {r3 * (scale if rescale else 1):.5f})"
+            # Over every chosen bit when rescaled: masked's bound maps as
+            # its rate, 1 - (1 - r3) x bits / chosen, not r3 x bits / chosen.
+            r3 = (rescaled["outcomes"][o]["rule_of_three"]["rescaled"] if rescaled
+                  else rule_of_three(valid, confidence))
+            line += f"  (rule of three: <= {r3:.5f})"
         lines.append(line)
     lines.append("  failure: every valid outcome but masked")
     if rescale:

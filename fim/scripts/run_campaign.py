@@ -1079,10 +1079,26 @@ class CampaignRunner:
         if sampling is not None:
             metadata['sampling'] = sampling
 
+        rescaled = self._rescaled(stats)
+        if rescaled is not None:
+            metadata['statistics_rescaled'] = rescaled
+
         with open(metadata_path, 'w') as f:
             json.dump(metadata, f, indent=2)
 
         self.logger.debug(f"Metadata saved to: {metadata_path}")
+
+    def _rescaled(self, stats: dict) -> Optional[Dict[str, Any]]:
+        """An RTL draw that pruned targets: each rate over the bits drawn
+        from and over every chosen bit (rtl_report.rescaled_rates); None
+        for any other campaign, whose outputs then do not change."""
+        if self.campaign_spec.backend != 'rtl' or not self.output_dir:
+            return None
+        from fim.analysis.rtl_report import counts_of, rescaled_rates
+        try:
+            return rescaled_rates(self.output_dir, counts_of(stats))
+        except (OSError, ValueError, TypeError, KeyError):
+            return None
 
     def _build_target_block(self, results: List) -> Optional[Dict[str, Any]]:
         """Record what was actually injected: the resolved address range and its
@@ -1272,6 +1288,12 @@ class CampaignRunner:
                         percentage = outcome_data['percentage']
                         if count > 0:  # Only show outcomes that occurred
                             f.write(f"#   {outcome_name.upper():12s}:\t{count:5d}\t({percentage:5.1f}%)\n")
+                rescaled = self._rescaled(stats)
+                if rescaled is not None:
+                    from fim.analysis.rtl_report import summary_lines
+                    f.write('#\n')
+                    for line in summary_lines(rescaled):
+                        f.write(f"# {line}\n")
 
                 # DMR effectiveness (if applicable)
                 if 'dmr_effectiveness' in stats and stats['dmr_effectiveness'] > 0:
@@ -1380,6 +1402,12 @@ class CampaignRunner:
                     self.logger.info(
                         f"  {outcome_name.upper():12s}: {count:5d} ({percentage:5.1f}%)"
                     )
+        rescaled = self._rescaled(stats)
+        if rescaled is not None:
+            from fim.analysis.rtl_report import summary_lines
+            self.logger.info("")
+            for line in summary_lines(rescaled):
+                self.logger.info(line)
 
         self.logger.info("")
 

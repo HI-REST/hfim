@@ -478,8 +478,26 @@ def _write_report_tsv(out_dir: str, rows: list, tally: dict,
                 base = total if name in NON_SILICON_OUTCOMES else valid_total
                 pct = (count / base * 100.0) if base else 0.0
                 f.write(f"#   {name.upper():12s}:\t{count:5d}\t({pct:5.1f}%)\n")
+        rescaled = _rescaled(out_dir, cfg, tally)
+        if rescaled is not None:
+            from fim.analysis.rtl_report import summary_lines
+            f.write("#\n")
+            for line in summary_lines(rescaled):
+                f.write(f"# {line}\n")
         f.write("# " + "=" * 78 + "\n")
     return tsv_path
+
+
+def _rescaled(out_dir: str, spec, tally: dict) -> Optional[dict]:
+    """An RTL draw that pruned targets: its rates over every chosen bit
+    (rtl_report.rescaled_rates, as the inline runner); None otherwise."""
+    if spec.backend != "rtl":
+        return None
+    from fim.analysis.rtl_report import rescaled_rates
+    try:
+        return rescaled_rates(out_dir, tally)
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
 
 
 def _target_block_from_rows(rows: list, cfg: dict) -> Optional[dict]:
@@ -632,6 +650,10 @@ def _write_metadata(out_dir: str, rows: list, tally: dict,
     target = _target_block_from_rows(rows, cfg)
     if target is not None:
         metadata["target"] = target
+
+    rescaled = _rescaled(out_dir, spec, tally)
+    if rescaled is not None:
+        metadata["statistics_rescaled"] = rescaled
 
     meta_path = os.path.join(out_dir, "metadata.json")
     with open(meta_path, "w") as f:
