@@ -1834,6 +1834,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -1987,6 +1991,62 @@
     
   
     RTL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backends/rtl-reference.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backends/rtl-changelog.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL changelog
   
 
     
@@ -3152,7 +3212,7 @@ seed = 7    [campaign file campaigns/fibonacci/register.yaml]
 </tr>
 <tr>
 <td><code>cache_l1d</code>, <code>cache_l1i</code></td>
-<td>see <a href="../backends/gem5.html#fault-targets">gem5 backend</a> and <a href="../backends/rtl.html#caches">RTL backend</a></td>
+<td>see <a href="../backends/gem5.html#fault-targets">gem5 backend</a> and <a href="../backends/rtl-reference.html#caches">RTL backend</a></td>
 <td>gem5; RTL (openC906)</td>
 </tr>
 <tr>
@@ -3217,7 +3277,7 @@ seed = 7    [campaign file campaigns/fibonacci/register.yaml]
 </tr>
 </tbody>
 </table>
-<p>Omit <code>injection_mode</code> on gem5 unless the campaign needs a specific mode. HFIM resolves it to <code>timer</code>, and gem5 counts committed instructions internally. Hardware also defaults to <code>timer</code>. Select <code>breakpoint</code> to stop at a program address. Explicit <code>icount</code> requires QEMU, OVP or RTL. On RTL <code>injection_mode</code> is <code>icount</code> or unstated, and the instant is a clock cycle counted from the release of reset (<a href="../backends/rtl.html#when-the-fault-lands">RTL backend</a>).</p>
+<p>Omit <code>injection_mode</code> on gem5 unless the campaign needs a specific mode. HFIM resolves it to <code>timer</code>, and gem5 counts committed instructions internally. Hardware also defaults to <code>timer</code>. Select <code>breakpoint</code> to stop at a program address. Explicit <code>icount</code> requires QEMU, OVP or RTL. On RTL <code>injection_mode</code> is <code>icount</code> or unstated, and the instant is a clock cycle counted from the release of reset (<a href="../backends/rtl-reference.html#when-the-fault-lands">RTL backend</a>).</p>
 <h3 id="icount">icount<a class="headerlink" href="#icount" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><span class="nt">injection_mode</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">icount</span>
 </code></pre></div>
@@ -3258,7 +3318,10 @@ seed = 7    [campaign file campaigns/fibonacci/register.yaml]
 <p>With <code>auto</code>, the limit is:</p>
 <div class="highlight"><pre><span></span><code>timeout = max(timeout_floor, ceil(timeout_factor * golden_execution_time))
 </code></pre></div>
-<p>The floor covers simulator and debugger start-up, which takes seconds whatever the benchmark length. Raise it on a loaded host. The resolved value is in the campaign log:</p>
+<p>The floor covers simulator and debugger start-up, which takes seconds whatever the benchmark length. Raise it on a loaded host. On RTL (hfim 1.25.2) a run that hangs goes on to the cycle budget, <code>hang_icount_factor</code> times the golden's cycles, so <code>auto</code> covers it, with a factor of 2 for a loaded host:</p>
+<div class="highlight"><pre><span></span><code>timeout = max(timeout_floor, ceil(timeout_factor * hang_icount_factor * 2 * golden_execution_time))
+</code></pre></div>
+<p>QEMU, gem5, OVP and the boards keep the first formula. The resolved value is in the campaign log:</p>
 <div class="highlight"><pre><span></span><code>timeout=auto resolved to 30s (1.5x golden 3.048s, floor 30s)
 </code></pre></div>
 <table>
@@ -3291,7 +3354,7 @@ seed = 7    [campaign file campaigns/fibonacci/register.yaml]
 <h2 id="workers">Workers<a class="headerlink" href="#workers" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><span class="nt">num_workers</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">8</span>
 </code></pre></div>
-<p><code>num_workers</code> is the number of injections run at once. <code>hfim run --workers N</code> sets it from the command line. QEMU, gem5 and RTL campaigns run that many injections at once on one machine; OVP refuses more than 1. On RTL a worker is one testbench, and <code>HFIM_RTL_MAX_TESTBENCHES</code> caps how many run at once (<a href="../backends/rtl.html#parameters">RTL backend</a>).</p>
+<p><code>num_workers</code> is the number of injections run at once. <code>hfim run --workers N</code> sets it from the command line. QEMU, gem5 and RTL campaigns run that many injections at once on one machine; OVP refuses more than 1. On RTL a worker is one testbench, and <code>HFIM_RTL_MAX_TESTBENCHES</code> caps how many run at once (<a href="../backends/rtl-reference.html#parameters">RTL backend</a>).</p>
 <h2 id="which-simulator">Which simulator<a class="headerlink" href="#which-simulator" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><span class="nt">simulator</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">hfim-sim-qemu@9.2.3</span><span class="w">     </span><span class="c1"># or qemu@9.2.3; a package installed with `hfim sim install`</span>
 <span class="nt">simulator_backend</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">qemu</span><span class="w">            </span><span class="c1"># qemu, gem5, gem5-ruby, ovp, rtl, hardware</span>
@@ -3319,7 +3382,7 @@ seed = 7    [campaign file campaigns/fibonacci/register.yaml]
 </tbody>
 </table>
 <p><code>hfim.yaml</code> also names a simulator, but only <code>hfim doctor</code> reads it, to check the installation. The campaign runs on its own <code>simulator:</code>, so keep the two the same.</p>
-<p>A campaign that names neither <code>simulator</code> nor <code>qemu_path</code> takes QEMU and GDB from the toolchain configuration for the benchmark's architecture. Backend-specific keys: <a href="../backends/qemu.html#parameters">QEMU</a>, <a href="../backends/gem5.html#parameters">gem5</a>, <a href="../backends/ovp.html#parameters">OVP</a>, <a href="../backends/rtl.html#parameters">RTL</a>, <a href="../backends/hardware.html#parameters">Hardware</a>.</p>
+<p>A campaign that names neither <code>simulator</code> nor <code>qemu_path</code> takes QEMU and GDB from the toolchain configuration for the benchmark's architecture. Backend-specific keys: <a href="../backends/qemu.html#parameters">QEMU</a>, <a href="../backends/gem5.html#parameters">gem5</a>, <a href="../backends/ovp.html#parameters">OVP</a>, <a href="../backends/rtl-reference.html#parameters">RTL</a>, <a href="../backends/hardware.html#parameters">Hardware</a>.</p>
 <h2 id="what-counts-as-correct">What counts as correct<a class="headerlink" href="#what-counts-as-correct" title="Permanent link">&para;</a></h2>
 <p>These keys state what a correct run is. They are campaign keys like any other, and they usually sit in the file every campaign of the benchmark includes, so all of them judge correctness the same way:</p>
 <table>

@@ -1940,6 +1940,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2093,6 +2097,62 @@
     
   
     RTL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backends/rtl-reference.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backends/rtl-changelog.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL changelog
   
 
     
@@ -3369,7 +3429,7 @@ Run `hfim doctor`. It reports the tool version, whether Docker is running, which
 </tr>
 <tr>
 <td>RTL</td>
-<td>one testbench at a time: a process of the native install, or a container in the docker form. A package whose manifest says <code>batch: true</code> keeps one testbench per worker and sends it row after row; each row runs on a new model. See <a href="../backends/rtl.html#parameters">RTL backend</a></td>
+<td>one testbench at a time: a process of the native install, or a container in the docker form. A package whose manifest says <code>batch: true</code> keeps one testbench per worker and sends it row after row; each row runs on a new model. See <a href="../backends/rtl-reference.html#parameters">RTL backend</a></td>
 </tr>
 </tbody>
 </table>
@@ -3445,7 +3505,7 @@ Run `hfim doctor`. It reports the tool version, whether Docker is running, which
 </table>
 <p>One campaign injects one kind of fault. A sweep over fault types is one entry per type.</p>
 <h2 id="checkpoints">Checkpoints<a class="headerlink" href="#checkpoints" title="Permanent link">&para;</a></h2>
-<p>A checkpoint is a snapshot of the machine taken once, at an anchor symbol, and restored before every injection. Boot and initialization then run once per campaign instead of once per injection. Checkpoints work on QEMU only, through its <code>savevm</code> and <code>loadvm</code> commands over QMP (the QEMU Machine Protocol). The RTL backend refuses <code>checkpoint:</code> and takes its own checkpoints of the golden run (<code>rtl_checkpoints</code>, <a href="../backends/rtl.html#checkpoints-and-early-stop">RTL backend</a>).</p>
+<p>A checkpoint is a snapshot of the machine taken once, at an anchor symbol, and restored before every injection. Boot and initialization then run once per campaign instead of once per injection. Checkpoints work on QEMU only, through its <code>savevm</code> and <code>loadvm</code> commands over QMP (the QEMU Machine Protocol). The RTL backend refuses <code>checkpoint:</code> and takes its own checkpoints of the golden run (<code>rtl_checkpoints</code>, <a href="../backends/rtl-reference.html#checkpoints-and-early-stop">RTL backend</a>).</p>
 <div class="highlight"><pre><span></span><code><span class="nt">injection_mode</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">breakpoint</span><span class="w">     </span><span class="c1"># required with checkpoint</span>
 <span class="nt">checkpoint</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">anchor</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">fim_init</span>

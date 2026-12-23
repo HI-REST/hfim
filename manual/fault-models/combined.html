@@ -1731,6 +1731,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -1884,6 +1888,62 @@
     
   
     RTL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../backends/rtl-reference.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../backends/rtl-changelog.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL changelog
   
 
     
@@ -2930,7 +2990,7 @@
 <p><code>fault_persistence: permanent</code> loads only on gem5, OVP and RTL. On QEMU and hardware the campaign stops at load with <code>fault_persistence: permanent is only implemented on gem5, OVP and RTL; the QEMU backend writes the fault once (transient)</code>. Those backends write the fault once, so a permanent campaign there would measure a transient fault.</p>
 <p>On gem5, a <code>permanent</code> fault is applied again only on integer and float register targets. A memory or cache target with <code>fault_persistence: permanent</code> is accepted but written once, exactly as <code>transient</code>.</p>
 <p>On gem5, <code>single_bit_flip</code> with <code>fault_persistence: permanent</code> is accepted, but it does not hold a flipped bit. gem5 applies the XOR again after every committed instruction, so the faulted bits invert at every instruction and the register alternates between two values. To hold a bit, use <code>stuck_at_0</code> or <code>stuck_at_1</code>. For a permanent flip with a defined meaning, use OVP's inverted cell.</p>
-<p>On RTL, a stuck-at needs <code>fault_persistence: permanent</code> and a flip needs <code>transient</code>; each other pairing is refused at load. <code>multi_bit_count</code> above 1 is refused on every RTL family but <code>memory</code>: the testbench writes one bit of a state element per fault. See <a href="../../backends/rtl.html#fault-models">RTL backend</a>.</p>
+<p>On RTL, a stuck-at needs <code>fault_persistence: permanent</code> and a flip needs <code>transient</code>; each other pairing is refused at load. <code>multi_bit_count</code> above 1 is refused on every RTL family but <code>memory</code>: the testbench writes one bit of a state element per fault. See <a href="../../backends/rtl-reference.html#fault-models">RTL backend</a>.</p>
 <p>On OVP, <code>fault_persistence: permanent</code> needs a stuck-at model or <code>ovp_permanent_model: inverted_cell</code>; <code>single_bit_flip</code> alone is refused. A permanent fault is refused on a CSR (control and status register) target and on a campaign with more than one hart (hardware thread, <code>num_cores</code> above 1). An inverted memory cell must keep all drawn bits in one byte of the word.</p>
 <p>On a gem5 cache target, a stuck-at fault whose drawn bits all hold the stuck value already is not written: gem5 logs <code>injection NOT performed</code> for that run.</p>
 <p>DRAM error models (<code>dram_error_model</code>) count their bits with their own key, <code>dram_multi_bit_count</code>. See <a href="dram-error-models.html">DRAM error models</a>.</p>

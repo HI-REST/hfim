@@ -1605,6 +1605,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -1758,6 +1762,62 @@
     
   
     RTL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backends/rtl-reference.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backends/rtl-changelog.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL changelog
   
 
     
@@ -2593,7 +2653,7 @@
 </tr>
 <tr>
 <td>checkpoint</td>
-<td>A QEMU snapshot taken once at an anchor symbol, usually <code>fim_init</code>, and restored before each injection instead of booting again. On RTL, a snapshot of the design's whole state that the golden run takes (<code>rtl_checkpoints.bin</code> beside its <code>trace.json</code>); each row starts from the last one at or before its cycle (<code>rtl_checkpoints</code>). See <a href="../backends/rtl.html#checkpoints-and-early-stop">RTL backend</a>.</td>
+<td>A QEMU snapshot taken once at an anchor symbol, usually <code>fim_init</code>, and restored before each injection instead of booting again. On RTL, a snapshot of the design's whole state that the golden run takes (<code>rtl_checkpoints.bin</code> beside its <code>trace.json</code>); each row starts from the last one at or before its cycle (<code>rtl_checkpoints</code>). See <a href="../backends/rtl-reference.html#checkpoints-and-early-stop">RTL backend</a>.</td>
 </tr>
 <tr>
 <td>cluster</td>
@@ -2617,7 +2677,7 @@
 </tr>
 <tr>
 <td>cycle</td>
-<td>On RTL, the instant of a fault: a clock cycle counted from the release of reset. Column <code>cycle</code>, and <code>instruction_count</code> too. See <a href="../backends/rtl.html#when-the-fault-lands">RTL backend</a>.</td>
+<td>On RTL, the instant of a fault: a clock cycle counted from the release of reset. Column <code>cycle</code>, and <code>instruction_count</code> too. See <a href="../backends/rtl-reference.html#when-the-fault-lands">RTL backend</a>.</td>
 </tr>
 <tr>
 <td>detected</td>
@@ -2769,7 +2829,7 @@
 </tr>
 <tr>
 <td>pruned target</td>
-<td>On RTL, a target a seeded draw leaves out because its faults are masked by construction: dead with the build's parameters (<code>dead_by_parameter</code>), or never read by the golden run (<code>never_read</code>). <code>include_pruned_targets</code> takes them back. See <a href="../backends/rtl.html#pruned-targets">Pruned targets</a>.</td>
+<td>On RTL, a target a seeded draw leaves out because its faults are masked by construction: dead with the build's parameters (<code>dead_by_parameter</code>), or never read by the golden run (<code>never_read</code>). <code>include_pruned_targets</code> takes them back. See <a href="../backends/rtl-reference.html#pruned-targets">Pruned targets</a>.</td>
 </tr>
 <tr>
 <td>results store</td>
@@ -2805,7 +2865,7 @@
 </tr>
 <tr>
 <td>state element</td>
-<td>On RTL, a target the simulator package lists in its <code>targets.json</code>: a flip-flop, a word of a register file, or (openC906, hfim-sim-rtl 0.7.0) a memory of the design. See <a href="../backends/rtl.html#fault-targets">Fault targets</a>.</td>
+<td>On RTL, a target the simulator package lists in its <code>targets.json</code>: a flip-flop, a word of a register file, or (openC906, hfim-sim-rtl 0.7.0) a memory of the design. See <a href="../backends/rtl-reference.html#fault-targets">Fault targets</a>.</td>
 </tr>
 <tr>
 <td>station</td>
@@ -2833,7 +2893,7 @@
 </tr>
 <tr>
 <td>testbench</td>
-<td>On RTL, the program of the simulator package (<code>hfim-rtl-picorv32</code>, <code>hfim-rtl-c906</code>) that loads the ELF into the design's RAM, clocks the verilated core and writes the fault. See <a href="../backends/rtl.html#how-a-fault-is-injected">RTL backend</a>.</td>
+<td>On RTL, the program of the simulator package (<code>hfim-rtl-picorv32</code>, <code>hfim-rtl-c906</code>) that loads the ELF into the design's RAM, clocks the verilated core and writes the fault. See <a href="../backends/rtl-reference.html#how-a-fault-is-injected">RTL backend</a>.</td>
 </tr>
 <tr>
 <td>timeout</td>

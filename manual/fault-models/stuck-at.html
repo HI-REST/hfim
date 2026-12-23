@@ -1742,6 +1742,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -1895,6 +1899,62 @@
     
   
     RTL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../backends/rtl-reference.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../backends/rtl-changelog.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL changelog
   
 
     
@@ -2813,7 +2873,7 @@
 </tr>
 </tbody>
 </table>
-<p>On RTL a stuck-at is a defect that is there from the start: every fault of the campaign starts at the first cycle of the window (the first fetch of <code>fim_init</code>), and the seeded draw picks only the bit, uniformly over every bit of the targets left after pruning. A bit flip draws its cycle as well. Before hfim 1.22.0 a stuck-at drew its starting cycle as a bit flip does, so a stuck-at campaign of hfim 1.21 measured faults that appear in the middle of the run (<code>RTL_MEASUREMENT_VERSION</code> 3). A row of a <code>faultlist_csv</code> keeps its own cycle. The testbench forces the bit from the cycle on, whatever the design writes into it, so a stuck-at run never stops early on the golden's checkpoints; see <a href="../../backends/rtl.html#fault-models">RTL backend</a>.</p>
+<p>On RTL a stuck-at is a defect that is there from the start: every fault of the campaign starts at the first cycle of the window (the first fetch of <code>fim_init</code>), and the seeded draw picks only the bit, uniformly over every bit of the targets left after pruning. A bit flip draws its cycle as well. Before hfim 1.22.0 a stuck-at drew its starting cycle as a bit flip does, so a stuck-at campaign of hfim 1.21 measured faults that appear in the middle of the run (<code>RTL_MEASUREMENT_VERSION</code> 3). A row of a <code>faultlist_csv</code> keeps its own cycle. The testbench forces the bit from the cycle on, whatever the design writes into it, so a stuck-at run never stops early on the golden's checkpoints; see <a href="../../backends/rtl-reference.html#fault-models">RTL backend</a>.</p>
 <p>On OVP, the driver watches the target and stops after each write the program makes to it. HFIM then forces the bit again, or keeps the value when the bit already holds the stuck value. A memory target is watched as the whole word of <code>memory_access_size</code> bytes.</p>
 <h2 id="a-campaign">A campaign<a class="headerlink" href="#a-campaign" title="Permanent link">&para;</a></h2>
 <p>This is the QEMU memory campaign of the template's Fibonacci benchmark with only <code>fault_model</code> changed. It forces one bit of <code>result[]</code>, the 64-entry array in <code>.bss</code> that the program fills with Fibonacci numbers.</p>

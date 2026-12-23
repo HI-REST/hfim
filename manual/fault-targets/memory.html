@@ -1792,6 +1792,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -1945,6 +1949,62 @@
     
   
     RTL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../backends/rtl-reference.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../backends/rtl-changelog.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL changelog
   
 
     
@@ -2978,9 +3038,9 @@
 <p>On the <a href="../../backends/rtl.html">RTL backend</a> the memory is the testbench's RAM (PicoRV32: 128 KiB at <code>0x0</code>; openC906: 64 MiB at <code>0x80000000</code>), not the design's: it is the memory chip, the same memory <code>fault: memory</code> corrupts on QEMU and gem5. Every rule above holds as written: the window (<code>target_symbol</code>, <code>section</code>, <code>.stack</code>, <code>.stack-live</code>, <code>memory_start</code>/<code>memory_end</code>) comes from the ELF, the address is aligned to <code>memory_access_size</code>, the bits lie inside the access and <code>bit_width</code> and <code>multi_bit_count</code> narrow or widen the draw as on QEMU. It needs hfim-sim-rtl 0.6.0 (its manifest says <code>memory_faults: true</code>); an older package is refused at setup.</p>
 <ul>
 <li><strong>The instant is a clock cycle.</strong> The draw is uniform over the accesses of the window, their bits and the cycles of the golden's window (the first fetch of <code>fim_init</code> to the cycle before the exit write). At that cycle, after the rising edge and the RAM writes it makes, the testbench reads the access, applies the fault model, writes it back and reads it again; a read the bus answers at a later cycle sees the fault. A stuck-at starts at the window's first cycle and is forced again after every later bus write to a byte of the access, so no read returns another value of its bits.</li>
-<li><strong>The check is QEMU's.</strong> A readback that is not the fault model applied to the value before, or a fault the run never reached, is <code>infrastructure_failure</code>. <code>original_value</code> and <code>faulty_value</code> are the access before and after; <code>target_type</code> is <code>memory</code> and <code>target_name</code> the address, so a row compares with a QEMU row one to one. On openC906 <code>instret</code> places the row in the program and <code>faultlist_qemu.csv</code> lists it for a QEMU replay (<a href="../../backends/rtl.html#results">RTL results</a>).</li>
+<li><strong>The check is QEMU's.</strong> A readback that is not the fault model applied to the value before, or a fault the run never reached, is <code>infrastructure_failure</code>. <code>original_value</code> and <code>faulty_value</code> are the access before and after; <code>target_type</code> is <code>memory</code> and <code>target_name</code> the address, so a row compares with a QEMU row one to one. On openC906 <code>instret</code> places the row in the program and <code>faultlist_qemu.csv</code> lists it for a QEMU replay (<a href="../../backends/rtl-reference.html#results">RTL results</a>).</li>
 <li><strong><code>.stack-live</code>.</strong> The window runs from <code>sp_min</code>, the lowest value of <code>x2</code> at the end of any cycle from the first fetch of <code>fim_init</code> to the end of the golden (read through the register file, <code>stack_sp_method</code> <code>rtl-x2-every-cycle</code> in its <code>trace.json</code>), to <code>__stack_top</code>. No probe run is needed. QEMU's probes measure from reset, so a program that pushes deeper before <code>fim_init</code> than after it gets a wider window there.</li>
-<li><strong><code>prune_unread_memory: true</code></strong> (RTL only, off by default) leaves out of the draw the accesses no byte of which the golden reads (its RAM read trace): a fault there is masked at any cycle. Off, the population is the one QEMU draws from; on, <code>results.txt</code> rescales the rates to every access of the window, as for <a href="../../backends/rtl.html#pruned-targets">pruned targets</a>.</li>
+<li><strong><code>prune_unread_memory: true</code></strong> (RTL only, off by default) leaves out of the draw the accesses no byte of which the golden reads (its RAM read trace): a fault there is masked at any cycle. Off, the population is the one QEMU draws from; on, <code>results.txt</code> rescales the rates to every access of the window, as for <a href="../../backends/rtl-reference.html#pruned-targets">pruned targets</a>.</li>
 <li><strong>Caches.</strong> PicoRV32 has none. openC906's template turns the I-cache on and leaves the D-cache off: a data load reads the RAM and sees the fault from the next cycle, as on QEMU; a fault in code acts only when its line is next filled from the RAM, so a fault in a loop the I-cache already holds can be masked where QEMU executes it.</li>
 </ul>
 <h2 id="a-campaign">A campaign<a class="headerlink" href="#a-campaign" title="Permanent link">&para;</a></h2>

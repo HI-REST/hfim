@@ -1,0 +1,3564 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Fault injection campaigns for RISC-V programs on QEMU, gem5, OVP and real boards.">
+      
+      
+      
+        <link rel="canonical" href="https://hi-rest.github.io/hfim/backends/rtl-reference.html">
+      
+      
+        <link rel="prev" href="rtl.html">
+      
+      
+        <link rel="next" href="rtl-changelog.html">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/hi-rest-logo.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>RTL reference - HFIM</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/hfim.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#rtl-backend-reference" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../index.html" title="HFIM" class="md-header__button md-logo" aria-label="HFIM" data-md-component="logo">
+      
+  <img src="../assets/hi-rest-logo-dark.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            HFIM
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              RTL reference
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/HI-REST/hfim" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    HI-REST/hfim
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../index.html" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../manual/index.html" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Manual
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="index.html" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Backends
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../boards/index.html" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Boards
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../reference/index.html" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../developers/index.html" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Developers
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../index.html" title="HFIM" class="md-nav__button md-logo" aria-label="HFIM" data-md-component="logo">
+      
+  <img src="../assets/hi-rest-logo-dark.svg" alt="logo">
+
+    </a>
+    HFIM
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/HI-REST/hfim" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    HI-REST/hfim
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../index.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../manual/index.html" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Manual
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_2" id="__nav_2_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Manual
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/campaign-configuration.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Campaign configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2_3" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../manual/fault-targets/index.html" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fault targets
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_2_3" id="__nav_2_3_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_2_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Fault targets
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/registers.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Registers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/flops.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flip-flops
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/csr.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Control and status registers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/memory.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/cache-data.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cache data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/cache-tags.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cache tags
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/cache-ecc.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cache ECC check bits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/dram.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DRAM
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/nvm-tags.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    NVM tag store and endurance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/physical-registers.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Physical registers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/rename-map.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rename map
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/reorder-buffer.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reorder buffer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/load-store-queue.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Load/store queue
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/branch-predictor.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Branch predictor
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/tlb.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TLB
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/coherence.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Coherence state
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-targets/ruby-controllers.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ruby controllers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2_4" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../manual/fault-models/index.html" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fault models
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_2_4" id="__nav_2_4_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_2_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Fault models
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-models/single-bit-flip.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Single-bit flip
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-models/multi-bit.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Multi-bit
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-models/stuck-at.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Stuck-at
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-models/combined.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Combined fault models
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-models/dram-error-models.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DRAM error models
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/fault-classification.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fault classification
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/statistical-sampling.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Statistical sampling
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/running-campaigns.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Running campaigns
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/writing-a-benchmark.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Writing a benchmark
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/multicore.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Multicore
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/another-simulator.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Use another simulator
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/updating.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Updating
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/uninstalling.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Uninstalling
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="index.html" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Backends
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3" id="__nav_3_label" tabindex="">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Backends
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="qemu.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    QEMU
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="gem5.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    gem5
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="ovp.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OVP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="rtl.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL reference
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="rtl-reference.html" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#how-a-fault-is-injected" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How a fault is injected
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#installing-the-package" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Installing the package
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#fault-families" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fault families
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#fault-targets" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fault targets
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Fault targets">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#pruned-targets" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pruned targets
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#checkpoints-and-early-stop" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Checkpoints and early stop
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#openc906" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        openC906
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#caches" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Caches
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#memory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Memory
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#fault-models" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fault models
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#when-the-fault-lands" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When the fault lands
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#parameters" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Parameters
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#results" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Results
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cost" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cost
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#on-a-server" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        On a Server
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#limitations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Limitations
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="rtl-changelog.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL changelog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="hardware.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hardware
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="gem5-diagrams/index.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    gem5 diagrams
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../boards/index.html" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Boards
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_4" id="__nav_4_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Boards
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../boards/nezha-c906.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Nezha C906 on QEMU
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../boards/nezha-c906-gem5.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Nezha C906 on gem5
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../boards/polarfire-zephyr.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PolarFire SoC with Zephyr on QEMU
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../boards/polarfire-zephyr-hardware.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PolarFire SoC with Zephyr on the board
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../boards/diagrams/index.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Board diagrams
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../reference/index.html" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_5" id="__nav_5_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/commands.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Commands
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/configuration-keys.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration keys
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/output-files.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Output files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/glossary.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Glossary
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../developers/index.html" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Developers
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_6" id="__nav_6_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Developers
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../developers/internals.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Internals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../developers/extensions.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Extending HFIM
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../developers/server-administration.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Server administration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../contributing/index.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../contributing/core-contracts.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Core contracts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#how-a-fault-is-injected" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How a fault is injected
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#installing-the-package" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Installing the package
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#fault-families" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fault families
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#fault-targets" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fault targets
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Fault targets">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#pruned-targets" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pruned targets
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#checkpoints-and-early-stop" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Checkpoints and early stop
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#openc906" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        openC906
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#caches" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Caches
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#memory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Memory
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#fault-models" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fault models
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#when-the-fault-lands" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When the fault lands
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#parameters" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Parameters
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#results" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Results
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cost" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cost
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#on-a-server" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        On a Server
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#limitations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Limitations
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/HI-REST/hfim/blob/main/docs/backends/rtl-reference.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="rtl-backend-reference">RTL backend reference<a class="headerlink" href="#rtl-backend-reference" title="Permanent link">&para;</a></h1>
+<p>The full detail of the RTL backend: how a fault is injected, every key, every family and target, the measurements and the limits. New to the backend? Start with the <a href="rtl.html">RTL backend</a> guide. What changed in each hfim and hfim-sim-rtl release is in the <a href="rtl-changelog.html">RTL changelog</a>.</p>
+<h2 id="how-a-fault-is-injected">How a fault is injected<a class="headerlink" href="#how-a-fault-is-injected" title="Permanent link">&para;</a></h2>
+<p>Each injection is one run of the testbench, <code>hfim-rtl-picorv32</code> (<code>hfim-rtl-c906</code> for openC906), from reset, or from the golden's last checkpoint before the fault (<a href="#checkpoints-and-early-stop">Checkpoints and early stop</a>). When the package's manifest says <code>batch: true</code> (hfim-sim-rtl 0.3.0 or later), HFIM keeps one testbench per worker for the whole campaign and sends it one fault after another on its standard input; for each fault the testbench builds the design's model anew, loads the ELF again and answers with the line a testbench of its own would print, so every row is the one a separate run gives. In the docker form a testbench runs in a container (<code>docker run --rm</code>, named <code>hfim_rtl_&lt;run&gt;_&lt;n&gt;</code>, where <code>&lt;run&gt;</code> is random per HFIM process and is also the container's <code>org.hfim.rtl.run</code> label; in a Server Job <code>hfim_rtl_&lt;run&gt;_&lt;job&gt;_&lt;n&gt;</code>, with the Job's id). The container runs the image by the id its tag had when the campaign started, recorded as <code>image_id</code> in the golden's <code>trace.json</code> and in <code>rtl_targets.json</code>, so a tag moved to another image during a campaign changes nothing that runs; a later setup of the same campaign that finds the tag moved refuses to go on. The ELF reaches the container on its standard input, so no file of the machine that runs HFIM is mounted, and a worker that itself runs in a container with the host's Docker socket works the same. In the native form it is a process of the native install that reads the ELF where it is. The testbench loads the ELF into the design's RAM, releases reset and clocks the core. Cycle 0 is the first rising edge with reset released.</p>
+<p>HFIM passes the fault as a target, a bit, a cycle and a model (a memory fault as an address, its size, its bits, a cycle and a model, <a href="#memory">Memory</a>). Right after the rising edge of that cycle the testbench reads the target through VPI (Verilog Procedural Interface), writes it with the bit changed, and reads it back. When the program writes the exit device, the testbench reads the observable variables from RAM and prints one JSON line: how the run ended, the cycle, the bytes it read and the fault's value before and after the write.</p>
+<p>HFIM checks the readback against its own fault arithmetic (<code>fim/core/fault_models.py</code>): a bit flip must XOR the bit, a stuck-at must clear or set it. A target that did not take the value, or a fault whose cycle the run never reached, is an <code>infrastructure_failure</code>, never <code>masked</code>: the run did not measure the fault it was asked for.</p>
+<h2 id="installing-the-package">Installing the package<a class="headerlink" href="#installing-the-package" title="Permanent link">&para;</a></h2>
+<p><code>rtl</code> is the short name of <code>hfim-sim-rtl</code>. The install clones the release's tag and registers the package. In the docker form a release whose manifest names a prebuilt image (every release tag from 0.1.0 does) downloads it as <code>hfim-sim-rtl:&lt;version&gt;</code>; <code>--from-source</code> builds the image instead (about three minutes: hfim-sim-rtl 0.4.1, no Docker cache, 8 jobs, local). With <code>HFIM_RUNTIME=native</code> the install builds the native form: Verilator 5.030 from source, the release in the image, and the testbenches with it, into <code>$HFIM_HOME/sim/hfim-sim-rtl/&lt;version&gt;</code> (about one minute for Verilator and PicoRV32: 0.2.0, local; openC906 adds about 105 s: 0.7.0, 8 jobs, local). Both forms give the same rows.</p>
+<p>To build a checkout of your own (a changed testbench, another design, or a machine without access to GitHub), name it: <code>hfim sim install --path hfim-sim-rtl</code> from the directory that holds it. A checkout is always built, never downloaded. Which hfim runs which hfim-sim-rtl release, and how: <a href="rtl-changelog.html">RTL changelog</a>. The template, its pins and the board: <a href="rtl.html#a-campaign">A campaign</a>.</p>
+<h2 id="fault-families">Fault families<a class="headerlink" href="#fault-families" title="Permanent link">&para;</a></h2>
+<p>A campaign's <code>fault</code> (or <code>target_types</code>) is one of five families, each with the meaning it has on every backend that has it:</p>
+<table>
+<thead>
+<tr>
+<th><code>fault</code></th>
+<th>What it corrupts</th>
+<th>Selected by</th>
+<th>Row (<code>target_type</code>, <code>target_name</code>)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>flop</code> (RTL only)</td>
+<td>one bit of a state element of the design</td>
+<td><code>target_elements</code>: <code>all</code>, names, register files, path globs (<a href="../manual/fault-targets/flops.html">Flip-flops</a>)</td>
+<td><code>flop</code>, the element's name</td>
+</tr>
+<tr>
+<td><code>register</code></td>
+<td>one bit of an integer register x1 to x31, the state element the package tags with it</td>
+<td><code>target_registers</code>: <code>x1</code> to <code>x31</code> or ABI names (<a href="../manual/fault-targets/registers.html#on-rtl">Registers</a>)</td>
+<td><code>register</code>, <code>xN</code></td>
+</tr>
+<tr>
+<td><code>memory</code></td>
+<td>bits of an access of the testbench's RAM</td>
+<td>the memory window of QEMU (<a href="../manual/fault-targets/memory.html#on-rtl">Memory</a>)</td>
+<td><code>memory</code>, the address</td>
+</tr>
+<tr>
+<td><code>cache_l1i</code>, <code>cache_l1d</code> (openC906)</td>
+<td>one bit of a word of the L1 cache's data array</td>
+<td><code>cache_lines</code>: <code>valid</code> (default) or <code>all</code>, as on gem5 (<a href="../manual/fault-targets/cache-data.html#on-rtl">Cache data</a>)</td>
+<td><code>cache_l1i</code> or <code>cache_l1d</code>, the word (<code>&lt;memory&gt;[&lt;index&gt;]</code>)</td>
+</tr>
+</tbody>
+</table>
+<p>Every other fault target is refused at load with why and what reaches the same state, for example <code>fault: tlb is not on the RTL backend: the TLB (openC906's JTLB) is state of the design with no family of its own. Instead, the core's state is flip-flops: fault: flop with target_elements naming them (a name, a register file or a path glob such as '*x_lsu*').</code> On <code>register</code>, <code>all</code>, <code>pc</code>, <code>f0</code> to <code>f31</code> and a state element's name are refused with a message that points to <code>flop</code>. On QEMU, gem5, OVP and hardware <code>fault: flop</code> is refused: <code>fault: flop exists only on simulator_backend: rtl</code>.</p>
+<p>A campaign of hfim 1.22 or earlier that named state elements in <code>target_registers</code>, and a faultlist of its rows, still run: <a href="rtl-changelog.html#hfim-1230-hfim-sim-rtl-060">RTL changelog, hfim 1.23.0</a>.</p>
+<h2 id="fault-targets">Fault targets<a class="headerlink" href="#fault-targets" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Target</th>
+<th>Selected by</th>
+<th>Bits</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>every state element</td>
+<td><code>target_elements: [all]</code></td>
+<td>every bit of each</td>
+</tr>
+<tr>
+<td>a register file</td>
+<td><code>target_elements: [cpuregs]</code></td>
+<td>the 32 bits of each of its words</td>
+</tr>
+<tr>
+<td>one element</td>
+<td><code>target_elements: [reg_pc, cpuregs[10], cpu_state]</code></td>
+<td>its width</td>
+</tr>
+<tr>
+<td>elements by path</td>
+<td><code>target_elements: ["*x_aq_lsu_top*"]</code></td>
+<td>every bit of each</td>
+</tr>
+<tr>
+<td>a memory of the design (openC906, hfim-sim-rtl 0.7.0)</td>
+<td><code>target_elements: ["*icache_tag_array*"]</code>, a name or a glob, never <code>all</code></td>
+<td>every bit of every word</td>
+</tr>
+<tr>
+<td>integer registers</td>
+<td><code>fault: register</code>, <code>target_registers: [x1, a0]</code></td>
+<td>the width of the element that holds each</td>
+</tr>
+</tbody>
+</table>
+<p>The package lists the targets in <code>targets.json</code> in its image: every variable of the design assigned with a non-blocking assignment (a flip-flop, or a register-file word), minus registers that only exist for simulation (the disassembly strings, the <code>dbg_*</code> copies, the trace port) and <code>cpuregs[0]</code>, which the core reads as 0 and never writes. Combinational nets are not targets. On PicoRV32 there are 155 targets, <code>cpuregs[1]</code> to <code>cpuregs[31]</code> among them. The list is identified by its SHA-256 in each campaign's <code>rtl_targets.json</code>.</p>
+<p>A seeded draw is uniform over every bit of the chosen targets but the pruned ones (below), so a 32-bit register is drawn 32 times as often as a 1-bit flag, and over every cycle from the first fetch of <code>fim_init</code> to the cycle before the exit write. The draw is also written as <code>faultlist.csv</code>, which a campaign replays with <code>faultlist_csv</code>.</p>
+<h3 id="pruned-targets">Pruned targets<a class="headerlink" href="#pruned-targets" title="Permanent link">&para;</a></h3>
+<p>Two kinds of target cannot change the outcome of a run, and a seeded draw leaves them out by default (hfim-sim-rtl 0.3.0 or later):</p>
+<table>
+<thead>
+<tr>
+<th>Pruned</th>
+<th>Why its faults are masked</th>
+<th>Where it comes from</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>dead_by_parameter</code></td>
+<td>no output the testbench reads depends on it with the build's parameters (<code>ENABLE_IRQ=0</code>, no PCPI) and port ties: the IRQ state and timer, the PCPI handshake, the compressed-ISA prefetch flags, the two-cycle ALU flags, flip-flops only debug code reads; 22 targets, 209 bits on PicoRV32</td>
+<td><code>targets.json</code> tags them <code>"dead": "param"</code>, from Yosys (the package's <code>designs/picorv32/dead.txt</code>)</td>
+</tr>
+<tr>
+<td><code>never_read</code></td>
+<td>the golden run never reads it, and until a fault's element is read the run is the fault-free one: register-file words the program never names, <code>count_cycle</code> and <code>count_instr</code> when it never executes <code>rdcycle</code>/<code>rdinstr</code></td>
+<td>the golden's read trace (<code>trace.json</code> <code>rtl.read_trace</code>), so it depends on the program</td>
+</tr>
+</tbody>
+</table>
+<p><code>include_pruned_targets</code> takes them back: <code>true</code> for both, or a list of <code>dead_by_parameter</code> and <code>never_read</code>. Each campaign's <code>rtl_targets.json</code> names what it pruned and why (<code>pruned</code>), the golden's read trace, and the targets and bits it drew from (<code>drawn_from</code>, <code>bits</code>). A <code>faultlist_csv</code> is replayed as written, pruned targets included. A campaign whose chosen targets are all pruned is refused.</p>
+<div class="highlight"><pre><span></span><code><span class="nt">include_pruned_targets</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span><span class="w">          </span><span class="c1"># draw every chosen target</span>
+<span class="nt">include_pruned_targets</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">never_read</span><span class="p p-Indicator">]</span><span class="w">  </span><span class="c1"># leave out only the dead ones</span>
+</code></pre></div>
+<p>Pruning changes what a campaign measures (the masked share drops). The rates of a pruned draw are over the bits it drew from; <code>results.txt</code> also gives them over every chosen bit (<a href="#results">Results</a>).</p>
+<h2 id="checkpoints-and-early-stop">Checkpoints and early stop<a class="headerlink" href="#checkpoints-and-early-stop" title="Permanent link">&para;</a></h2>
+<p>When the package's manifest says <code>checkpoints: true</code> (hfim-sim-rtl 0.4.0 or later), the golden run also takes checkpoints of its whole state: the design's (every variable of the verilated model, saved by Verilator's <code>--savable</code>) and the testbench's (the RAM, the cycle of the first fetch of <code>fim_init</code>, the MMIO result word). It keeps between 32 and 64 of them, evenly spaced (on <code>sum</code>, 54 at every 16th cycle), in <code>rtl_checkpoints.bin</code> beside the golden's <code>trace.json</code>, which names the file and its SHA-256 (<code>rtl.checkpoints</code>). The file is part of the Golden: it is published, snapshotted and reused with it, so a Server's Injection Job finds it where it finds <code>trace.json</code>, with no new mount; in the docker form it reaches the container on its standard input, after the ELF.</p>
+<p>With <code>rtl_checkpoints: true</code> (the default) every row starts from the last checkpoint at or before its cycle instead of from reset: until then a faulty run is the golden. A bit flip then compares its state with the golden's at each of the next 16 checkpoints; at the first one where the whole state is equal (byte for byte, and the hash), the rest of the run would be the golden's, so the testbench stops there and reports the golden's end: the outcome, exit code, cycles and observables of the golden, and this fault's values before and after. That is the record the run to the end gives, column for column. A fault still different after 16 checkpoints runs to the end (latent), and so does every stuck-at fault (it keeps forcing its bit). Each row's evidence says where it started and whether it stopped early (<code>rtl_evidence/*.json</code>, <code>observed.checkpoint</code>).</p>
+<p><code>rtl_checkpoints: false</code> runs every row from reset to the end. The rows are the same either way, so the key changes no Record and no measured value (<code>RTL_MEASUREMENT_VERSION</code> stays 2). A golden without checkpoints (an older package, or one measured by hfim 1.20.0), or a checkpoint file that is not the one its <code>trace.json</code> names or was taken on another testbench build, is not used: the rows run from reset and the log says why.</p>
+<p>On <code>sum</code> (hfim-sim-rtl 0.4.0, seed 42, default draw, native form, one worker, local, the machine loaded) 1000 rows give the same 1000 records with and without checkpoints; 414 stop early. The campaign takes 9.4 and 11.5 s with checkpoints against 10.7 and 11.8 s without, and the testbench's own time (<code>execution_time</code>, summed) is 1.3 to 1.4 s against 1.5 to 1.9 s; in the docker form 11.6 s against 11.4 s. <code>sum</code> ends after 851 cycles, so a short program gains little: the gain grows with the program's length and the design's size. Many masked faults do not stop early: a flipped register-file word that the program never writes again stays different to the end.</p>
+<h2 id="openc906">openC906<a class="headerlink" href="#openc906" title="Permanent link">&para;</a></h2>
+<p><code>arch: riscv64</code> runs openC906 at commit b0c06eb in its default configuration (RV64GC with the FPU, 32 KiB I-cache and D-cache, Sv39 MMU, PMP), testbench <code>hfim-rtl-c906</code>, board <code>hfim-rtl-c906</code> (hfim 1.21.0 or later, hfim-sim-rtl 0.4.0 or later). The template <a href="https://github.com/HI-REST/hfim-template-c906-baremetal-rtl">hfim-template-c906-baremetal-rtl</a> has the board, the startup and <code>mmult</code> (<a href="rtl.html#openc906">its first campaign</a>).</p>
+<ul>
+<li>The board has the memory map of QEMU virt (64 MiB of RAM at <code>0x80000000</code>, the exit device at <code>0x100000</code>, a UART at <code>0x10000000</code>), so the ELF of the nezha-c906-qemu template runs unchanged and a fault list can be replayed on QEMU's <code>c906fdv</code>. The template's startup (from template 0.5.0, hfim-sim-rtl 0.8.0) sets the caches as a real C906 boot does (Sophgo's FSBL, T-Head's smart_run): MCOR <code>0x30013</code> invalidates the caches, BHT and BTB, MHCR <code>0x7F</code> turns on the I-cache, the D-cache (write-back with write-allocate), the return stack, the branch predictor and the BTB, and MHINT <code>0x610C</code> turns on the D-cache prefetch, the I-cache prefetch of the next line and AMR (stores that stream over consecutive lines go to the bus without allocating). The testbench checks an I-cache line against its last fill, a refill (AXI ID 0) or a prefetch (ID 1). hfim-sim-rtl 0.8.0 maps the exit device and the UART strongly ordered and not cacheable (a patch of the C906's system map).</li>
+<li>The targets are the 4,317 flip-flops of the core (30,128 bits), named by their instance path below the wrapper, and with hfim-sim-rtl 0.7.0 or later its 544 memories (585,566 bits: the I-cache and D-cache data and tags, the BHT, the JTLB and a few register arrays), one target each with its width, depth and family. <code>target_elements: [all]</code> is the flip-flops alone; a name or a path glob reaches a memory (the tags, BHT, JTLB have no family of their own), and the caches' data arrays are <code>fault: cache_l1i</code> and <code>cache_l1d</code> (<a href="#caches">Caches</a>). <code>fault: register</code> takes the integer registers by their ISA name, <code>x1</code> to <code>x31</code>: the package tags each one's flip-flops (<code>"arch_reg"</code> in <code>targets.json</code>). 317 targets (2,127 bits: the debug module, the vector unit's fields, the PLIC's bus) are dead by parameter, from Yosys, and pruned by default.</li>
+<li><strong>The D-cache, as the golden measures it.</strong> The template's startup turns the D-cache on (MHCR <code>0x7F</code> and MHINT <code>0x610C</code>, from template 0.5.0). With hfim-sim-rtl 0.8.0 (<code>archs.riscv64.mhcr_trace</code> and <code>dcache</code>) HFIM does not assume it: every golden records the MHCR the program runs with (<code>rtl.mhcr</code> in <code>trace.json</code>: at reset, at <code>fim_init</code>, at the end, every change, and whether DE is on over the whole injection window), <code>rtl_targets.json</code> and <code>results.txt</code> state it, and the testbench reads the observables at the end as a load of the core would, through the D-cache, so a program that keeps its result in a dirty line (MHCR <code>0x7F</code>, as the boot firmware of real C906 parts writes it) is judged by it. The D-cache's write policy is fixed in this RTL: MHCR.WB is the constant 1 (no write-through), and MHCR reads back with WB and WBR set (<code>0x71</code> reads <code>0x179</code>, <code>0x7F</code> reads <code>0x17f</code>). With hfim-sim-rtl 0.7.0 the observables are read from the RAM: HFIM refuses a golden whose D-cache line trace shows a fill, even one of a program that cleans the D-cache before <code>fim_exit</code>, since the trace cannot tell the two apart (0.8.0 reads through the D-cache); with an older package, which traces neither, it logs that it cannot tell. hfim-sim-rtl 0.8.0 lays the writes still pending at the end over the observables (<code>observed_pending</code>). A golden with a pending store the testbench could not apply (<code>unready</code>, <code>unordered</code>) is refused, since its result is incomplete. A fault row with one keeps its class, and its evidence (<code>observed_incomplete</code>) and <code>results.txt</code> list it. The D-cache's flip-flops (its control and its refill and write-back state) stay targets and are drawn like any other.</li>
+<li><strong>The UART is the output.</strong> What the program writes to the UART (<code>0x10000000</code>) is the run's output, as QEMU's console is: it is in each row's evidence (<code>uart</code>) and decides <code>detected</code> with a <code>detection_string</code>; <code>sdc</code> is decided by the observables, as on QEMU with <code>observable_outputs</code>.</li>
+<li>A run ends as <code>crash</code> at the first exception the core takes; the message names the cause (<code>trap: load access fault (mcause 5), first bus error at 0x1f4</code>). An address outside the map is answered with a bus error, which the core turns into an access fault. This is a policy, not what the program would do next: the template's program has no trap handler (<code>mtvec</code> is 0). On QEMU (the nezha-c906-qemu template, the same program) an unhandled trap jumps to <code>mtvec</code> and loops until the campaign's timeout, so the same fault is <code>crash</code> here and <code>timeout</code> there; a comparison of the two backends counts them as one class only where QEMU is seen to take the exception.</li>
+<li>Pruned as never read: with hfim-sim-rtl 0.5.0, the integer and floating-point registers the golden never reads (on <code>mmult</code> with the D-cache on, template 0.5.0: 14 registers, 896 bits, so <code>flop.yaml</code> draws from 27,105 of 30,128 bits; on <code>gpr.yaml</code> 13 of x1..x31, 832 bits, so it draws from 18 of the 31 registers; with the D-cache off, template 0.4.x: 13 registers, 832 bits, and 12, 768 bits). With 0.4.x the read trace judges no element of this design and nothing is pruned as never read. The rates over the bits drawn from are then higher than over every chosen bit, and they move when the pruning does: compare two campaigns by the rate over every chosen bit, the All bits column of <code>results.txt</code> (<a href="#results">Results</a>).</li>
+<li>A hang runs to the cycle budget (<code>hang_icount_factor</code>, 10x the golden's cycles), which on <code>mmult</code> takes about 45 s (native, local, four workers, mean of the 45 hangs of <code>gpr.yaml</code>, hfim-sim-rtl 0.8.0 with the D-cache on; 55 s with it off on 0.7.0), up to 125 s on a loaded host (<code>cache_l1i.yaml</code>, native, local, four workers, the longest of its 9 hangs, load 61 to 63 on 64 cores, hfim 1.25.2), against a golden of about 7 s (native, one run); the golden of that campaign took 12.4 s at load 57, so its <code>timeout: auto</code> would have been 372 s and the hang 10x its golden. <code>timeout: auto</code> on RTL covers that budget: <code>timeout_factor</code> (1.5) x <code>hang_icount_factor</code> x 2 x the golden's wall time, at least 30 s (219 s for <code>mmult</code>; the 2 is a margin for a loaded host, since the golden runs alone and the rows <code>num_workers</code> at a time). A row the cap still stops is <code>infrastructure_failure</code> with <code>the wall-clock cap (timeout) stopped the run before its cycle budget, so it may be a hang: raise timeout</code>, and <code>results.txt</code> counts those rows. The template states <code>timeout: 600</code>.</li>
+</ul>
+<p>On <code>mmult</code> (108,325 cycles, 59,199 instructions), 200 flips over every flip-flop (seed 42) give 198 masked and 2 timeouts: most of the core's flip-flops are in units <code>mmult</code> does not use (the vector unit, the debug trigger unit, the MMU with translation off). 200 flips in x1..x31 (<code>gpr.yaml</code>, seed 7) give 160 masked, 14 SDC, 3 crashes and 23 timeouts (20.0% failures, 15.0% to 26.1%, Wilson 95%). With hfim-sim-rtl 0.5.0, which prunes the registers the golden never reads, the same campaigns draw other faults: 195 masked, 1 SDC and 4 timeouts over every flip-flop (2.5% of the 27,169 bits drawn from, 2.3% failures over all 30,128 bits, 0.97% to 5.2%), and 127 masked, 26 SDC, 6 crashes and 41 timeouts in x1..x31 (36.5% of the 19 registers drawn from, 22.4% over all 31, 18.5% to 26.6%, which agrees with the 20.0% of the draw that pruned nothing).</p>
+<p>With the D-cache on (template 0.5.0, hfim-sim-rtl 0.8.0, native, seed 42 and 7 as above) <code>mmult</code> takes 80,749 cycles (59,205 instructions, <code>fim_init</code> at cycle 10,454): its window is 70,295 cycles instead of 98,960, since a load that hits the D-cache does not wait for the bus. Over every flip-flop it gives 191 masked, 5 SDC, 2 crashes and 2 timeouts (4.5% of the 27,105 bits drawn from; over all 30,128 bits 4.0% failures, 2.1% to 7.5%, Wilson 95%); with the D-cache off on the same package (MHCR <code>0x71</code>) 195 masked, 1 SDC and 4 timeouts (2.5% of the 27,169 bits drawn from; 2.3% over all bits, 0.97% to 5.2%), the reference rows of hfim-sim-rtl 0.6.0 column for column. The intervals overlap: 200 rows do not tell the two rates apart. With the same seed, 28 of the 200 rows flip the same bit of the same target, none at the same cycle (the windows differ), and none of the 28 changes outcome; the populations differ too (27,105 bits drawn from instead of 27,169: the golden reads other registers). With the D-cache off three of the four hangs are in the MMU, the instruction buffer and the LSU's line fill buffer, the fourth in a BIU write entry (<code>wtable_vld</code>); with it on, one hang is in that BIU write entry and one in the RTU's write-back (<code>wb_wb_rbus_preg</code>), and of the 25 rows whose target is below <code>x_aq_lsu_top</code> one is an SDC (the store buffer's merge data); with it off 34 such rows, one the line fill buffer's hang. In x1..x31 (<code>gpr.yaml</code>) it gives 117 masked, 28 SDC, 10 crashes and 45 timeouts: 41.5% of the 18 registers drawn from, and over all 31 registers 24.1% failures, 20.3% to 28.1% (SDC 8.1%, 5.7% to 11.3%), against 22.4%, 18.5% to 26.6% (SDC 8.0%), with the D-cache off. The rates over the drawn registers, 41.5% against 36.5%, differ more only because fewer registers are drawn from: 13 registers are never read with the D-cache on (832 bits pruned), 12 with it off (768). Over all 31 registers the intervals overlap, so 200 rows do not tell these rates apart either.</p>
+<p>On openC906 most masked faults never return to the golden's state: of 146 masked rows of the 200 that did not stop early, 133 differed at every later checkpoint in the flipped flip-flop alone (a vector-unit or debug-trigger register, a CSR, an FP or integer register the program never writes again). hfim-sim-rtl 0.4.0 also stops a bit flip whose state differs only in integer or floating-point registers the golden never reads again (their index on no read port of the register file until its end; such a register reaches nothing else, <a href="https://github.com/HI-REST/hfim-sim-rtl/blob/main/PROTOCOL.md#openc906">PROTOCOL.md</a>); any other difference runs to the end. On <code>mmult</code>, 1000 flips over every flip-flop (hfim-sim-rtl 0.4.0, seed 42, four workers, native form, local) give the same 1000 rows with and without checkpoints (every column but the timestamp and the wall time), 286 stop early (43 by unread registers); the testbench's time is 3,427 s against 14,988 s (4.4x) and the campaign 1,380 s against 4,597 s (3.3x). On <code>gpr.yaml</code> (200 flips in x1..x31) 149 rows stop early (112 by unread registers), the same 200 rows, 1,512 s of testbench time against 2,679 s and 814 s against 1,000 s of campaign: its 23 timeouts run to the cycle budget either way and take 90% of the time.</p>
+<h2 id="caches">Caches<a class="headerlink" href="#caches" title="Permanent link">&para;</a></h2>
+<p>When the package's manifest says <code>archs.riscv64.cache_trace: true</code> (hfim-sim-rtl 0.7.0 or later), <code>fault: cache_l1i</code> and <code>fault: cache_l1d</code> flip a bit of a word of openC906's L1 instruction or data cache: the memories the package tags with that family (the I-cache's 16 RAMs of 2048 x 8 bits, the D-cache's 256 of 1024 x 1 bit, 262,144 bits each). The row names the word, <code>&lt;memory&gt;[&lt;index&gt;]</code>, and its bit; the testbench writes it after the rising edge of the cycle and reads it back, as a flip-flop. <code>cache_lines</code> is gem5's key:</p>
+<ul>
+<li><code>valid</code> (the default): the fault hits a line that holds data at its cycle. Every golden of such a package records each line's fills and invalidations from the caches' valid bits and tags (<code>rtl.cache_trace</code> in <code>trace.json</code>) and where a line's 64 bytes are in the data array, checked at the end by the testbench. A failed check (a valid line that does not hold what it should, or with the D-cache a stored byte that does not read back) refuses <code>valid</code>; <code>rtl_targets.json</code> records it (<code>lines.check</code>). The draw takes a cycle uniform over the cycles of the window at which some line is valid, a line uniform among those valid after its rising edge, and a bit uniform over the line's 512; a stuck-at holds from the window's first cycle. <code>rtl_targets.json</code> names each row's line, set, way, byte and address (and for the D-cache the bit of the byte and whether the line is dirty then). As on gem5, the rates are over this conditioned population, not the array.</li>
+<li><code>all</code>: a bit uniform over every bit of the data array and a cycle uniform over the window, valid line or not.</li>
+</ul>
+<p><code>faultlist.csv</code> replays as any RTL list: each row is a word of the family's memories, a bit inside it and a cycle of the golden. The evidence of each row (<code>rtl_evidence/</code>) has the testbench's own view of the line when it wrote the fault (<code>cache_line</code>: set, way, valid, tag; for the D-cache also the bit and the dirty bit). Refused at load or setup: a cache campaign on PicoRV32 (no cache) or on a package before 0.7.0, <code>cache_l1d</code> drawn with <code>valid</code>, or with <code>cache_lines: valid</code> stated, on a package before 0.8.0 (no D-cache layout; a replay of <code>faultlist.csv</code> runs), <code>cache_set</code>, <code>cache_way</code> and <code>cache_level_sweep</code> (gem5 only), <code>bit_width</code>, <code>multi_bit_count</code> and <code>include_pruned_targets</code>. <code>cache_tag</code>, <code>branch_pred</code> and <code>tlb</code> stay refused with a pointer to <code>flop</code> and a path glob.</p>
+<p>The I-cache holds what the program fetched, so most of it is never valid: in <code>mmult</code> six lines (384 bytes) are filled, the last two just after <code>fim_init</code> (cycles 9,367 and 9,391), and none is invalidated. A fault there acts when the core fetches the faulty word again; a fault in a line that is not valid is overwritten by its next fill or never read. Measured on <code>sum</code> for RV64: the low byte of the loop's <code>c.addw a5,a5,a3</code> (byte 24 of the line at <code>0x80000040</code>, the word 11 of <code>x_aq_spsram_2048x32_0.x_aq_f_spsram_2048x32.ram0.mem</code>), bit 2 flipped at cycle 1300 with the line valid, is an sdc (<code>result</code> <code>0x80000255</code>), where the same flip in the RAM is masked because the loop runs from the cache; at cycle 1100, before the fill, it is masked with the golden's state.</p>
+<p><strong>The D-cache, as the golden measured it.</strong> With hfim-sim-rtl 0.8.0 the golden's MHCR (<code>rtl.mhcr</code>) decides what a <code>cache_l1d</code> campaign says: when DE is 0 at every cycle of the injection window the setup warns <code>the program keeps the D-cache off (MHCR 0x179, ...)</code> with the value it measured, <code>rtl_targets.json</code> and <code>results.txt</code> repeat it, and <code>cache_lines: valid</code> is refused (<code>no line of the l1d cache is valid at any cycle of the injection window</code>); when DE is 1 over the whole window there is no warning; when DE changes within the window the warning says so and gives the measured MHCR, without claiming what a fault at DE 0 does (the lines stay valid). The package gives the D-cache's layout (each line 512 words of one bit, in 256 RAMs of 1024 x 1 bit) and its dirty bits, so <code>valid</code> draws from clean and dirty lines alike. With hfim-sim-rtl 0.7.0 (no MHCR trace) the warning says only what the line trace shows (<code>the golden fills no line of the D-cache</code>), and a draw with <code>valid</code> is refused at setup (a replay runs).</p>
+<p>Measured on <code>mmult</code> with hfim-sim-rtl 0.8.0 (native, 8 workers, seed 42, 200 rows). With template 0.4.x's start.S (MHCR <code>0x71</code>, read back <code>0x179</code>): golden 108,322 cycles, the warning, <code>valid</code> refused, <code>all</code> 200 masked (a row: mean 3.2 s, median 3.3 s). With start.S at MHCR <code>0x7F</code> (read back <code>0x17f</code>, the D-cache on from cycle 1,084): golden 79,987 cycles, the result read through the D-cache equal to the <code>0x71</code> golden's, 49 D-cache lines valid, all dirty at the end, the layout check 49 of 49 and 3,084 of 3,084 stored bytes; <code>cache_lines: valid</code> gives 68 masked and 132 SDC (66%, 59% to 72%), every row on a line valid at its cycle by the golden's events and by the testbench's own <code>cache_line</code>, campaign 70 s (a row: mean 2.4 s, median 2.4 s); its <code>faultlist.csv</code> replayed gives the same 200 rows.</p>
+<p>The template from 0.5.0 (MCOR <code>0x30013</code>, MHCR <code>0x7F</code>, MHINT <code>0x610C</code>; <code>cache_l1d.yaml</code> with <code>cache_lines: valid</code>, native, four workers, seed 42, 200 rows): golden 80,749 cycles and 7.3 s (one run), the D-cache on from cycle 2,126, 38 lines valid, all dirty at the end and none written back, the layout check 38 of 38 and 3,084 of 3,084 stored bytes. A and B are in the cache before <code>fim_init</code> (33 lines); with AMR most stores to <code>result</code> stream to the bus without allocating, so 4 of its 16 lines are allocated (cycles 14,150 to 27,357), and one stack line. With hfim 1.25.2, which draws each (valid line, cycle) pair alike, it gives 57 masked and 143 SDC (71.5%, 64.9% to 77.3%): counted by the byte each row flips, 66 of the 69 rows in B are SDC (every row of the product reads it), 51 of 98 in A (a row of A is read once), 26 of 27 in <code>result</code> (a flip before the word's store is overwritten), and the 6 on the stack are masked. Every row is on a line valid and dirty at its cycle by the golden's events and by the testbench's <code>cache_line</code>; campaign 290 s (native, local, four workers, load 57 to 61 on 64 cores; a row: mean 5.44 s, median 5.41 s); its <code>faultlist.csv</code> replayed gives the same 200 rows, every column but the times (native, four workers). hfim 1.25.1 drew the cycle uniform and then a line valid at it, and gave 55 masked and 145 SDC (72.5%, 65.9% to 78.2%; B 78 of 81, A 44 of 84, <code>result</code> 23 of 26, the stack 9 masked; campaign 253 s, native, local, four workers, load 50 to 52, a row: mean 4.91 s, median 4.78 s); its <code>faultlist.csv</code> replayed gave the same 200 rows, every column but the times. On <code>mmult</code> the two draws differ little: A and B are valid over the whole window, so the mean fault cycle a uniform (line, cycle) draw expects is 46,053 against 45,601 for a uniform cycle. <code>cache_l1i.yaml</code> there fills eight lines (the I-cache prefetch adds the line after a miss), the check 8 of 8, and gives 171 masked, 10 SDC, 10 crashes and 9 timeouts with hfim 1.25.2 (native, local, four workers, 200 rows, campaign 1,196 s at load 61 to 63 on 64 cores; a row: mean 11.06 s, median 6.32 s; the 9 hangs mean 111.8 s, the longest 125.3 s); hfim 1.25.1's draw gave 165, 11, 13 and 11 (159, 17, 16 and 8 with the D-cache off).</p>
+<h2 id="memory">Memory<a class="headerlink" href="#memory" title="Permanent link">&para;</a></h2>
+<p>When the package's manifest says <code>memory_faults: true</code> (hfim-sim-rtl 0.6.0 or later), <code>fault: memory</code> corrupts the testbench's RAM, the memory chip outside the design, with the keys and rules of <code>fault: memory</code> on QEMU (<a href="../manual/fault-targets/memory.html#on-rtl">Memory</a>): the window from the ELF, an access of <code>memory_access_size</code> bytes aligned to it, its bits, and a clock cycle of the golden's window. The testbench writes the access after the rising edge of the cycle and after that edge's RAM writes, and reads it back; HFIM checks the readback against its fault arithmetic, as for a state element. A stuck-at is forced again after every later bus write to a byte of the access. With such a package every golden also records the lowest <code>sp</code> from <code>fim_init</code> (<code>stack_sp_min</code>, the bottom of <code>.stack-live</code>) and the RAM words it reads (<code>rtl.ram_trace</code>, used by <code>prune_unread_memory</code>, off by default). The checkpoints hold the RAM, so a memory bit flip the program overwrites stops early.</p>
+<p>Measured (hfim-sim-rtl 0.6.0, native form, seed 42, <code>memory_access_size: 4</code> but 8 on the C906 stack):</p>
+<table>
+<thead>
+<tr>
+<th>Campaign</th>
+<th>Window</th>
+<th>Rows</th>
+<th>Early stops</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>sum</code>, <code>memory_bss.yaml</code></td>
+<td><code>.bss</code>: <code>result</code>, 4 bytes</td>
+<td>187 masked, 13 SDC</td>
+<td>61, the 200 rows equal to <code>rtl_checkpoints: false</code></td>
+</tr>
+<tr>
+<td><code>sum</code>, <code>.rodata</code></td>
+<td>the 32 integers, 128 bytes</td>
+<td>103 masked, 97 SDC</td>
+<td>none (a flipped integer stays in RAM); rows equal</td>
+</tr>
+<tr>
+<td><code>sum</code>, <code>memory_stack.yaml</code></td>
+<td><code>.stack-live</code>, 32 bytes</td>
+<td>200 masked</td>
+<td></td>
+</tr>
+<tr>
+<td><code>mmult</code>, <code>memory_bss.yaml</code></td>
+<td><code>.bss</code>: A, B, result, 3,072 bytes</td>
+<td>59 masked, 141 SDC</td>
+<td>17, the 200 rows equal to <code>rtl_checkpoints: false</code> (267 s against 415 s on four workers)</td>
+</tr>
+<tr>
+<td><code>mmult</code>, <code>memory_stack.yaml</code></td>
+<td><code>.stack-live</code>, 32 bytes</td>
+<td>200 masked</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p>With the D-cache on (template 0.5.0, hfim-sim-rtl 0.8.0) <code>memory_bss.yaml</code> gives 186 masked and 14 SDC, and <code>memory_stack.yaml</code> 200 masked. A and B are in the D-cache before <code>fim_init</code> and stay there dirty, and every load reads the cache, so no load reads their flips in the RAM (134 rows, all masked). Most stores to <code>result</code> go to the RAM without allocating (AMR), and the result is read from the RAM where no line holds it: the 14 SDC are all in <code>result</code>. The RAM is read again only when a line is filled again, as code is for the I-cache. QEMU models no cache: in a <code>faultlist_qemu.csv</code> replay there a load reads the flip.</p>
+<p>The 200 rows of <code>mmult</code> <code>memory_bss.yaml</code>, replayed on QEMU <code>c906fdv</code> from its <code>faultlist_qemu.csv</code> (each at the golden's <code>fim_init_icount</code> + <code>instret</code>, same ELF, same window and access size), read the same value before the flip on 199 rows, and all 199 end in the same class (58 masked, 141 SDC). The other row flips a word of <code>result</code> while the store that writes it is in flight: the core has retired the store, so QEMU has written the word (0x22f) and the flip stays (<code>sdc</code>), but the bus write lands on the RTL RAM after the cycle of the fault, reads 0x0 before it and overwrites the flip (<code>masked</code>). On PicoRV32 there is no QEMU model to compare with.</p>
+<h2 id="fault-models">Fault models<a class="headerlink" href="#fault-models" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Model</th>
+<th>Keys</th>
+<th>What happens</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>bit flip</td>
+<td><code>fault_model: single_bit_flip</code></td>
+<td>the bit is XORed once, after the rising edge of the cycle</td>
+</tr>
+<tr>
+<td>stuck-at</td>
+<td><code>fault_model: stuck_at_0</code> or <code>stuck_at_1</code> with <code>fault_persistence: permanent</code></td>
+<td>the bit is forced after every rising edge from the start of the window (the first fetch of <code>fim_init</code>) to the end of the run; in memory, after every bus write to a byte of the access</td>
+</tr>
+</tbody>
+</table>
+<p>A transient stuck-at and a permanent bit flip are refused, and so is <code>multi_bit_count</code> above 1 except on <code>memory</code>. A stuck-at is a defect there from the start: its seeded draw picks only the bit, and every fault starts at the window's first cycle. A <code>faultlist_csv</code> row keeps its own cycle. A bit flip's draw is unchanged.</p>
+<h2 id="when-the-fault-lands">When the fault lands<a class="headerlink" href="#when-the-fault-lands" title="Permanent link">&para;</a></h2>
+<p>The instant is a clock cycle counted from the release of reset. HFIM's instruction-count fields carry it: in a fault list <code>instruction_count</code> is the cycle, and in <code>injections.csv</code> both <code>instruction_count</code> (kept, so a replay, <code>faultlist_csv</code> of an <code>injections.csv</code> and older readers find it where they did) and <code>cycle</code> hold it. On openC906 the testbench also counts the instructions the core retires, and <code>instret</code> is where the fault is in the program: the instructions retired from the first one of <code>fim_init</code> to the fault. PicoRV32 leaves it empty. hfim-sim-rtl 0.4.x counts one instruction short when one retires on the fault's own edge (87 of the 200 rows of <code>gpr.yaml</code>); 0.5.0 counts it (200 of 200 against the retire trace). The golden's <code>total_instructions</code> is the cycle of its exit write and <code>fim_init_icount</code> the cycle of the first fetch of <code>fim_init</code>. On PicoRV32 an instruction takes about four cycles, so a fault at a cycle can land in the middle of an instruction: a register flipped while an instruction already holds its old value in an operand register is overwritten when that instruction writes back.</p>
+<p><code>injection_mode</code> is <code>icount</code> or unstated. <code>breakpoint</code>, <code>stepi</code> and <code>timer</code> are refused.</p>
+<h2 id="parameters">Parameters<a class="headerlink" href="#parameters" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Values</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>simulator</code></td>
+<td><code>hfim-sim-rtl@0.8.0</code>, or the short <code>rtl@0.8.0</code></td>
+<td>required</td>
+</tr>
+<tr>
+<td><code>arch</code></td>
+<td><code>riscv32</code> (PicoRV32), <code>riscv64</code> (openC906, hfim-sim-rtl 0.4.0)</td>
+<td><code>riscv32</code></td>
+</tr>
+<tr>
+<td><code>simulator_backend</code></td>
+<td><code>rtl</code></td>
+<td><code>qemu</code></td>
+</tr>
+<tr>
+<td><code>fault</code> (or <code>target_types</code>)</td>
+<td><code>flop</code>, <code>register</code>, <code>memory</code>, and on openC906 <code>cache_l1i</code>, <code>cache_l1d</code></td>
+<td>required</td>
+</tr>
+<tr>
+<td><code>target_elements</code></td>
+<td><code>flop</code>: <code>all</code>, register files, state elements, path globs, and openC906's memories by name or glob</td>
+<td>required</td>
+</tr>
+<tr>
+<td><code>cache_lines</code></td>
+<td><code>cache_l1i</code>, <code>cache_l1d</code>: <code>valid</code> (the lines valid at the fault's cycle), <code>all</code>; <code>cache_l1d</code> <code>valid</code> needs hfim-sim-rtl 0.8.0</td>
+<td><code>valid</code></td>
+</tr>
+<tr>
+<td><code>target_registers</code></td>
+<td><code>register</code>: <code>x1</code> to <code>x31</code> or ABI names</td>
+<td>required; <code>auto_registers</code> is QEMU and gem5 only</td>
+</tr>
+<tr>
+<td><code>section</code>, <code>target_symbol</code>, <code>memory_start</code>, <code>memory_end</code>, <code>memory_access_size</code>, <code>bit_width</code>, <code>multi_bit_count</code></td>
+<td><code>memory</code>: as on QEMU</td>
+<td></td>
+</tr>
+<tr>
+<td><code>prune_unread_memory</code></td>
+<td><code>memory</code>: <code>true</code> leaves out the accesses the golden never reads</td>
+<td><code>false</code></td>
+</tr>
+<tr>
+<td><code>fault_model</code></td>
+<td><code>single_bit_flip</code>, <code>stuck_at_0</code>, <code>stuck_at_1</code></td>
+<td>required</td>
+</tr>
+<tr>
+<td><code>fault_persistence</code></td>
+<td><code>transient</code> (bit flip), <code>permanent</code> (stuck-at)</td>
+<td><code>transient</code></td>
+</tr>
+<tr>
+<td><code>hang_icount_factor</code></td>
+<td>number above 1.0, a multiple of the golden's cycles</td>
+<td><code>10</code></td>
+</tr>
+<tr>
+<td><code>faultlist_csv</code></td>
+<td>a fault list to replay row by row</td>
+<td></td>
+</tr>
+<tr>
+<td><code>num_workers</code></td>
+<td>1 or more</td>
+<td>1</td>
+</tr>
+<tr>
+<td><code>max_instructions</code></td>
+<td>the golden's cycle limit</td>
+<td>50000000</td>
+</tr>
+<tr>
+<td><code>include_pruned_targets</code></td>
+<td><code>true</code>, <code>false</code>, or a list of <code>dead_by_parameter</code>, <code>never_read</code></td>
+<td><code>false</code></td>
+</tr>
+<tr>
+<td><code>rtl_checkpoints</code></td>
+<td><code>true</code>, <code>false</code>: start each row from the golden's checkpoints and stop a bit flip early</td>
+<td><code>true</code></td>
+</tr>
+<tr>
+<td><code>sampling</code></td>
+<td>refused: the adaptive stop is not on RTL yet</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p><code>num_workers</code> above 1 runs that many testbenches at a time, a few rows ahead of the one the campaign records; there are never more testbench processes (or containers) than workers, nor more than <code>HFIM_RTL_MAX_TESTBENCHES</code> when the machine sets it. Each run starts from reset or from the golden's checkpoints, so the rows are the same as on one worker, and an interrupted campaign keeps every row it recorded and leaves no testbench behind. A row whose testbench passes the campaign's <code>timeout</code> (wall clock) or dies is an <code>infrastructure_failure</code>; its testbench is removed and a new one runs the rows after it. A row can therefore run before its <code>injection_start</code> hook: a hook that must run before its injection needs <code>num_workers: 1</code>. All keys: <a href="../reference/configuration-keys.html">Configuration keys</a>.</p>
+<h2 id="results">Results<a class="headerlink" href="#results" title="Permanent link">&para;</a></h2>
+<p>An RTL campaign writes the same files as a QEMU campaign, plus its own evidence:</p>
+<div class="highlight"><pre><span></span><code>results/&lt;campaign_id&gt;/
+├── injections.csv          one row per injection
+├── faultlist.json          what each injection was asked to do
+├── faultlist.csv           the seeded draw, replayable with faultlist_csv
+├── faultlist_qemu.csv      the rows on x1..x31 and in memory (openC906), for a backend that counts instructions
+├── rtl_targets.json        the target list, its SHA-256, the chosen targets and their bits, what was pruned and why, the bits drawn from, and the window
+├── metadata.json
+├── provenance.json
+├── report.tsv
+├── results.txt             outcome distribution and each outcome's interval
+└── rtl_evidence/
+    └── injection_0001.json what was requested and the testbench's JSON line
+</code></pre></div>
+<p>In <code>injections.csv</code>, <code>original_value</code> and <code>faulty_value</code> are the target's value read before and after the write; <code>cycle</code> and <code>instret</code> say when (<a href="#when-the-fault-lands">When the fault lands</a>). With hfim-sim-rtl 0.5.0 a <code>masked</code> row also has <code>masked_state</code>: <code>state_equal</code> when the model's whole state at the end of the run is the golden's (always on an early stop at a checkpoint), <code>latent</code> when some state still differs (a register the program never reads again, a vector-unit field). It is a sub-label: the row is <code>masked</code> either way and no rate changes; an older package leaves it empty. On <code>sum</code> (seed 42) 87 of the 174 masked rows are <code>state_equal</code> (the 73 that stop early among them) and 87 <code>latent</code>; on <code>mmult</code> (<code>flop.yaml</code>) 57 of 195 and 138.</p>
+<p><code>results.txt</code> has a STATISTICAL SAMPLING block. The draw is seeded and uniform over every bit and every cycle, so a campaign of fixed <code>num_injections</code> is a simple random sample: each outcome (and <code>failure</code>, every outcome but masked) gets its Wilson interval at 95%, and an outcome with no event the rule of three (3/n). When the draw pruned targets, the block prints the bits chosen and the bits drawn from, and each rate over every chosen bit: the pruned faults are all masked, so a failure rate times bits drawn from / bits chosen is the rate of the whole chosen population, and its interval rescales the same way (masked: 1 - (1 - p) x bits drawn from / bits chosen; with no masked row its rule of three maps the same way). The OUTCOME DISTRIBUTION table says it too: its title names the population (<code>drawn subset: 1152 of 1984 bits</code>), each Percentage is over the drawn subset, and the All bits column beside it is the rate over every chosen bit with its interval, with a FAILURE row; <code>report.html</code> and <code>report.tsv</code> give the same, and <code>metadata.json</code> adds <code>statistics_rescaled</code> (its <code>statistics</code> are unchanged). Compare two campaigns that pruned differently (another program, another start.S, the D-cache on or off) by the All bits rates: the rate over the drawn subset grows when fewer targets are live. A row the wall-clock cap stopped before the cycle budget is counted in a warning: it is <code>infrastructure_failure</code>, out of the rates, and may be a hang. On <code>sum</code> (seed 42) the default draw picks from 985 of 1,802 bits: its 11 SDC in 200, 5.5% [3.1%, 9.6%], are 3.0% [1.7%, 5.2%] over every bit, inside the 2.0% [0.8%, 5.0%] the campaign with <code>include_pruned_targets: true</code> measures; failures (every outcome but masked) 7.1% [4.9%, 10.0%] against 6.5% [3.8%, 10.8%]. A <code>sampling:</code> block (the adaptive stop) is refused on RTL; set <code>num_injections</code> instead.</p>
+<p><code>faultlist_qemu.csv</code> (openC906) lists each row on an integer register (a <code>register</code> row, or a <code>flop</code> row on a flip-flop tagged with one in <code>targets.json</code>) as a fault on <code>xN</code>, and each <code>memory</code> row as a fault at its address (with <code>bit_positions</code> when it has several bits), at <code>instret</code> instructions from <code>fim_init</code>, with <code>instruction_count</code> empty and the RTL cycle and flip-flop beside it. A QEMU or gem5 campaign replays it with <code>faultlist_csv</code>: such a row lands at the golden's <code>fim_init_icount</code> + <code>instret</code>, the same instruction of the same ELF. The RTL backend refuses a row by <code>instret</code>. The registers are equal at that point only when no write of the register is in flight around the cycle (a load lands some cycles after it retires), so compare the rows where <code>original_value</code> agrees. On <code>mmult</code>, 20 rows of <code>gpr.yaml</code> (seed 7, hfim-sim-rtl 0.5.0) away from any write or read of their register, replayed this way on QEMU <code>c906fdv</code> (the nezha-c906-qemu template's QEMU, same ELF), read the same value before the flip on all 20 rows, and 18 end in the same class; the other two flip bit 40 or 44 of a pointer, which the C906 ignores (it has 40 physical address bits) and QEMU does not (<code>masked</code> here, <code>timeout</code> there). With 0.4.1 the same check gives 20 of 20 values as well (on those rows the instruction it misses writes no register in question), 18 of 20 classes.</p>
+<table>
+<thead>
+<tr>
+<th>How the run ended</th>
+<th>Outcome</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>the program wrote the exit device with <code>fim_exit(0)</code>; observables equal to the golden run</td>
+<td><code>masked</code></td>
+</tr>
+<tr>
+<td>the same, observables differ</td>
+<td><code>sdc</code> (silent data corruption)</td>
+</tr>
+<tr>
+<td>the same, with <code>fim_exit(1)</code></td>
+<td><code>detected</code></td>
+</tr>
+<tr>
+<td>the core trapped (illegal or misaligned instruction, <code>ebreak</code>), or accessed an address outside RAM and the exit device</td>
+<td><code>crash</code>; the message names the trap or the address</td>
+</tr>
+<tr>
+<td>the cycle budget from <code>hang_icount_factor</code> ran out</td>
+<td><code>timeout</code></td>
+</tr>
+<tr>
+<td>the testbench or its container did not start, died or printed no result; the image or the native install is missing; the fault never landed or its readback is wrong</td>
+<td><code>infrastructure_failure</code></td>
+</tr>
+</tbody>
+</table>
+<p>How many faults a result needs, the crash and timeout table of each backend, and the two cautions on <code>target_elements: [all]</code> and <code>.stack-live</code>: <a href="rtl.html#results">Reading the results</a>.</p>
+<p>On PicoRV32, <code>sum</code> with 200 single-bit flips (seed 42) over every state element but the pruned ones gives 174 masked, 11 SDC, 11 crashes and 4 timeouts (87% of the 985 bits drawn from are masked; over all 1,802 bits 92.9%, 90.0% to 95.1%): 108 of the masked faults are in register-file words the program does read (a fault that lands after a word's last read, or that a write replaces before the next read, is masked), the rest mostly in operand and decoder registers reloaded on every instruction. With <code>include_pruned_targets: true</code> the same campaign gives 187 masked, 4 SDC, 5 crashes and 4 timeouts (93.5% masked, 89.2% to 96.2%, which agrees with the 92.9% above); 95 of its 200 faults are on pruned targets (22 dead by parameter, 73 never read), every one masked.</p>
+<h2 id="cost">Cost<a class="headerlink" href="#cost" title="Permanent link">&para;</a></h2>
+<p>Measured with hfim 1.24.0 and hfim-sim-rtl 0.7.0, local, <code>flop.yaml</code> of each template, 200 injections, build and golden included, one run each:</p>
+<table>
+<thead>
+<tr>
+<th>Campaign</th>
+<th>Form, workers</th>
+<th>Whole campaign</th>
+<th>Per injection, wall (<code>Duration</code> / 200)</th>
+<th>Per injection, rows (<code>Injection time</code> / 200, median)</th>
+<th>Golden</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>sum</code> on PicoRV32</td>
+<td>native, 1</td>
+<td>3.0 s</td>
+<td>0.010 s (2 s)</td>
+<td>0.0017 s (0.0010 s)</td>
+<td>0.04 s</td>
+</tr>
+<tr>
+<td><code>sum</code> on PicoRV32</td>
+<td>docker, 1</td>
+<td>5.8 s</td>
+<td>0.015 s (3 s)</td>
+<td>0.0044 s (0.0030 s)</td>
+<td>0.35 s</td>
+</tr>
+<tr>
+<td><code>mmult</code> on openC906</td>
+<td>native, 4</td>
+<td>278 s</td>
+<td>1.34 s (267 s)</td>
+<td>3.38 s (1.98 s)</td>
+<td>8.9 s</td>
+</tr>
+<tr>
+<td><code>mmult</code> on openC906</td>
+<td>docker, 4</td>
+<td>291 s</td>
+<td>1.39 s (278 s)</td>
+<td>3.53 s (2.18 s)</td>
+<td>10.4 s</td>
+</tr>
+<tr>
+<td><code>mmult</code> on openC906, D-cache on (hfim 1.25.0, hfim-sim-rtl 0.8.0 at b593c5d, template 0.5.0, load 17 to 19)</td>
+<td>native, 4</td>
+<td>209 s</td>
+<td>1.00 s (200 s)</td>
+<td>2.74 s (2.46 s)</td>
+<td>7.3 s</td>
+</tr>
+<tr>
+<td><code>mmult</code> on openC906, D-cache off (hfim 1.25.0, hfim-sim-rtl 0.8.0 at 3e6c9db, MHCR <code>0x71</code>, load 6 to 7)</td>
+<td>native, 4</td>
+<td>289 s</td>
+<td>1.40 s (279 s)</td>
+<td>3.50 s (2.06 s)</td>
+<td>8.9 s</td>
+</tr>
+</tbody>
+</table>
+<p>The whole campaign is the command's wall time, build and golden included. <code>Duration</code> is the campaign's own wall time from its <code>provenance.json</code>, to the second (<a href="../reference/output-files.html#duration">results.txt</a>); with four workers the rows' times added are 2.5 to 2.7 times it in this table.</p>
+<p>On a Server (<code>sum</code> on PicoRV32, hfim-sim-rtl 0.6.0, native, one job per injection, 200 injections) an injection's <code>execution_time</code> is 0.0156 s on average. The testbench's share of a <code>sum</code> row is 1.7 ms native and 4.4 ms docker (<code>execution_time</code>, mean); the rest is HFIM's own work on each row. The worker's container starts once, which is most of the docker golden's 0.35 s. On <code>mmult</code> four hangs (<code>timeout</code> rows) take 52 to 58 s each, a fifth of the campaign.</p>
+<h2 id="on-a-server">On a Server<a class="headerlink" href="#on-a-server" title="Permanent link">&para;</a></h2>
+<p>A Server runs an RTL campaign as it runs a QEMU one: one Injection Job per row, each <code>run_campaign --inject-index I</code>, which regenerates the campaign's fault list and runs row I from reset, or from the golden's checkpoints (the prepare step's golden left them beside its <code>trace.json</code>). Every row is the one the whole campaign records at that index. A Server Job runs one testbench whatever the campaign's <code>num_workers</code> says (also in any process with <code>FIM_WORKER_INDEX</code> set); the Server's Worker Fleet and Concurrency Cap set how many run at a time. A Server account sets <code>HFIM_RUNTIME=native</code>, so the Server needs the native form of the package: <code>hfim-sim-rtl</code> in the <code>simulators:</code> of its Server Plan, which <code>hfim server install</code> and <code>hfim server update</code> build into <code>/opt/hfim/sim</code> (<a href="../developers/server-administration.html#simulators">Server administration</a>). A campaign that sets <code>runtime: docker</code> is refused before anything is sent. A release with no native form (0.1.0) runs in docker there, when the worker accounts can reach Docker.</p>
+<h2 id="limitations">Limitations<a class="headerlink" href="#limitations" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Two designs, one per arch.</strong> PicoRV32 with its default parameters (RV32I, no compressed ISA, no multiply or divide, no interrupts), and openC906 in its default configuration, its flip-flops and, from hfim-sim-rtl 0.7.0, its memories. Flip-flops of features the parameters or the board's ties turn off stay targets, pruned from the draw by default.</li>
+<li><strong>Pruning is coarse in time.</strong> A target the golden reads only before the window, or a word last read long before the fault, is still drawn; its faults count as masked.</li>
+<li><strong>State elements, memories and the RAM.</strong> No transient faults on combinational nets. Of openC906's memories only the L1 data arrays have families of their own (<code>cache_l1i</code>, <code>cache_l1d</code>); the tags, BHT and JTLB are reached with <code>flop</code> and a glob, and <code>cache_lines: valid</code> needs the line layout the package gives (the I-cache from hfim-sim-rtl 0.7.0, the D-cache from 0.8.0).</li>
+<li><strong>One bit per fault</strong> of a state element; a memory fault takes several (<code>multi_bit_count</code>).</li>
+<li><strong>The observables decide.</strong> A run is judged by the observables the testbench reads from its RAM; openC906's UART is the run's output as on QEMU, PicoRV32's testbench has none.</li>
+<li><strong>No adaptive stop.</strong> <code>sampling:</code> is refused; a fixed-n campaign gets its intervals in <code>results.txt</code>.</li>
+<li><strong>Checkpoints are of the golden only.</strong> A fault run starts from the golden's state and compares with it; a fault whose state never returns to the golden's (a flipped register-file word the program never writes again, a stuck-at) runs to the end.</li>
+</ul>
+<p>See also: <a href="rtl.html">RTL backend</a> · <a href="rtl-changelog.html">RTL changelog</a> · <a href="ovp.html">OVP backend</a> · <a href="qemu.html">QEMU backend</a> · <a href="../manual/another-simulator.html">Use another simulator</a></p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="rtl.html" class="md-footer__link md-footer__link--prev" aria-label="Previous: RTL">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                RTL
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="rtl-changelog.html" class="md-footer__link md-footer__link--next" aria-label="Next: RTL changelog">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                RTL changelog
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.sections", "navigation.indexes", "navigation.footer", "toc.follow", "search.highlight", "search.suggest", "content.code.copy", "content.code.annotate", "content.action.edit"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../assets/javascripts/old-anchors.js"></script>
+      
+    
+  </body>
+</html>

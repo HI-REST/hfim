@@ -1529,6 +1529,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Differences between backends">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#crash-and-timeout-on-each-backend" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Crash and timeout on each backend
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1779,6 +1796,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -1932,6 +1953,62 @@
     
   
     RTL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backends/rtl-reference.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backends/rtl-changelog.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL changelog
   
 
     
@@ -2779,6 +2856,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Differences between backends">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#crash-and-timeout-on-each-backend" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Crash and timeout on each backend
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -3033,7 +3127,64 @@
 </tbody>
 </table>
 <p>On OVP, a fault that never landed before the program ended is <code>infrastructure_failure</code>, not <code>masked</code>.</p>
-<p>On RTL the limit is in clock cycles: a run past <code>hang_icount_factor</code> times the golden's cycles (10 by default) is <code>timeout</code>. The compared output is the observables the testbench reads from its RAM when the program writes the exit device; openC906's UART is the run's output, used as on QEMU (a <code>detection_string</code>), and PicoRV32 has none. A run ends as <code>crash</code> at the first exception the core takes, named by its cause. A fault the testbench did not write as asked, or whose cycle the run never reached, is <code>infrastructure_failure</code>. With hfim-sim-rtl 0.5.0 the testbench also says whether the model's whole state at the end of the run equals the golden's: a <code>masked</code> row then has <code>masked_state</code> <code>state_equal</code> (the fault left no trace) or <code>latent</code> (the result is right, but some state still differs, such as a register the program never reads again). The split is a sub-label: the row stays <code>masked</code> and every rate is unchanged; <code>results.txt</code> counts both. A row without it (an older package, or any other outcome) has the column empty. See <a href="../backends/rtl.html#results">RTL backend</a>.</p>
+<p>On RTL the limit is in clock cycles: a run past <code>hang_icount_factor</code> times the golden's cycles (10 by default) is <code>timeout</code>. The compared output is the observables the testbench reads from its RAM when the program writes the exit device; openC906's UART is the run's output, used as on QEMU (a <code>detection_string</code>), and PicoRV32 has none. A run ends as <code>crash</code> at the first exception the core takes, named by its cause. A fault the testbench did not write as asked, or whose cycle the run never reached, is <code>infrastructure_failure</code>. With hfim-sim-rtl 0.5.0 the testbench also says whether the model's whole state at the end of the run equals the golden's: a <code>masked</code> row then has <code>masked_state</code> <code>state_equal</code> (the fault left no trace) or <code>latent</code> (the result is right, but some state still differs, such as a register the program never reads again). The split is a sub-label: the row stays <code>masked</code> and every rate is unchanged; <code>results.txt</code> counts both. A row without it (an older package, or any other outcome) has the column empty. See <a href="../backends/rtl-reference.html#results">RTL backend</a>.</p>
+<h3 id="crash-and-timeout-on-each-backend">Crash and timeout on each backend<a class="headerlink" href="#crash-and-timeout-on-each-backend" title="Permanent link">&para;</a></h3>
+<p>The same fault can be <code>crash</code> on one backend and <code>timeout</code> on another. This table says what ends a run as each, from the evidence each backend has. On every backend a <code>crash_patterns</code> match on the console is <code>crash</code>, and it comes before the limit (check 2 above).</p>
+<table>
+<thead>
+<tr>
+<th>Backend</th>
+<th><code>crash</code></th>
+<th><code>timeout</code></th>
+<th>An exception the program does not handle (bare metal, <code>mtvec</code> 0)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>QEMU</td>
+<td><code>fim_exit</code> with a code above 1, an abort signature in the error message, or the debugger lost the target with no exit status. HFIM does not watch the guest's traps</td>
+<td>the wall-clock <code>timeout</code>, or with <code>injection_mode: icount</code> the instruction limit from <code>hang_icount_factor</code></td>
+<td>the hart jumps to <code>mtvec</code> and loops there until a limit: <code>timeout</code></td>
+</tr>
+<tr>
+<td>gem5, syscall emulation (SE)</td>
+<td>gem5's own panic or fatal message for a guest fault, <code>fim_exit</code> with a code above 1, or an exit code above 1 of a run that did not complete</td>
+<td>the wall-clock <code>timeout</code>, or gem5's tick limit; SE has no instruction limit</td>
+<td>gem5 can report the guest fault with a panic or fatal message: <code>crash</code></td>
+</tr>
+<tr>
+<td>gem5, full system (<code>gem5_platform</code>)</td>
+<td>an abort signature in gem5's exit cause, or <code>fim_exit</code> with a code above 1. A gem5 process failure that its status and stderr confirm is <code>infrastructure_failure</code></td>
+<td>the wall-clock <code>timeout</code>, the instruction limit (<code>--max-insts</code>, from <code>hang_icount_factor</code>), the tick limit, and for a single-run image the UART line limit</td>
+<td>the script reports a run that stopped committing as the instruction limit: <code>timeout</code></td>
+</tr>
+<tr>
+<td>OVP</td>
+<td>the hart trapped and reached the reset trap vector with no handler installed; the message gives <code>mcause</code>, <code>mepc</code> and <code>mtval</code></td>
+<td>the instruction budget from <code>hang_icount_factor</code> only. A run the wall-clock <code>timeout</code> kills is <code>infrastructure_failure</code></td>
+<td><code>crash</code>. A load or store outside memory that stops the model before the trap is <code>infrastructure_failure</code></td>
+</tr>
+<tr>
+<td>RTL, PicoRV32</td>
+<td>the core trapped (illegal or misaligned instruction, <code>ebreak</code>), or it accessed an address outside the RAM and the exit device</td>
+<td>the cycle budget, <code>hang_icount_factor</code> (10 by default) times the golden's cycles. A row the wall-clock cap stops first is <code>infrastructure_failure</code></td>
+<td><code>crash</code>, at the trap</td>
+</tr>
+<tr>
+<td>RTL, openC906</td>
+<td>the first exception the core takes, named by its cause (<code>trap: load access fault (mcause 5), ...</code>). An address outside the map gets a bus error, which the core turns into an access fault</td>
+<td>as on PicoRV32</td>
+<td><code>crash</code>, at the first exception</td>
+</tr>
+<tr>
+<td>Hardware (a physical board)</td>
+<td>the hart stopped before <code>fim_exit</code> for a reason other than the time limit</td>
+<td>the wall-clock <code>timeout</code> only: there is no instruction limit</td>
+<td>not documented: it depends on whether the probe halts the hart on the exception. A hart that loops without a halt runs to <code>timeout</code></td>
+</tr>
+</tbody>
+</table>
+<p>To compare two backends, count <code>crash</code> and <code>timeout</code> as one class (the program did not finish), unless both backends are seen to take the same trap. For example, openC906 on RTL ends a run as <code>crash</code> at the first exception, while on QEMU the same bare-metal ELF with <code>mtvec</code> 0 loops until the campaign's timeout, so the same fault is <code>timeout</code> there. Keep <code>infrastructure_failure</code> out of both sides: a wall-clock stop is <code>timeout</code> on QEMU, gem5 and hardware, but <code>infrastructure_failure</code> on OVP and RTL, where only the instruction or cycle budget counts as a hang.</p>
 <h2 id="comparing-rates-between-campaigns">Comparing rates between campaigns<a class="headerlink" href="#comparing-rates-between-campaigns" title="Permanent link">&para;</a></h2>
 <p>Rates are comparable only between campaigns that use the same observable variables and the same limits. A tighter time limit turns slow runs into <code>timeout</code>, and a different set of observables changes what counts as <code>sdc</code>. <code>provenance.json</code> records the <code>timeout</code> and a hash of the campaign file and of every file it includes, so you can check before you compare.</p>
 <p>Identical CSV column names can carry different reporting semantics across HFIM versions. Older readers could count some full-system gem5 process failures as <code>timeout</code> or <code>crash</code>. When HFIM excludes a row as <code>infrastructure_failure</code>, both the affected outcome count and the valid denominator change. Before comparing rates, check the HFIM version and source identity in <code>provenance.json</code> and compare the valid and excluded counts. A CSV label alone cannot establish the process status and simulator diagnostic needed to review an older result.</p>

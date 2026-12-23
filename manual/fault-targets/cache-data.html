@@ -1748,6 +1748,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -1901,6 +1905,62 @@
     
   
     RTL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../backends/rtl-reference.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../backends/rtl-changelog.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL changelog
   
 
     
@@ -2808,7 +2868,7 @@
 <p>The default geometry applies when neither the board nor the campaign describes the caches. A board's <code>cache:</code> section replaces it. The <code>nezha-c906-gem5</code> template's board gives the L1D 32 kB in 4 ways (128 sets), the L1I 32 kB in 2 ways (256 sets), and no L2.</p>
 <p>To aim at one slot instead of a drawn line, set both <code>cache_set</code> and <code>cache_way</code>; only the byte is drawn. HFIM checks both against the cache geometry before the first run. With <code>cache_lines: all</code>, a stated <code>cache_set</code> or <code>cache_way</code> is kept and the other one is drawn. <code>cache_lines: valid</code> stated together with <code>cache_set</code> or <code>cache_way</code> is refused, since the two name the line in different ways.</p>
 <h3 id="valid-lines-or-the-whole-array">Valid lines or the whole array<a class="headerlink" href="#valid-lines-or-the-whole-array" title="Permanent link">&para;</a></h3>
-<p>The two values answer different questions. <code>all</code> measures what an upset anywhere in the array does. On a small program most lines of an instruction cache are empty: a 32 kB L1I has 512 lines, and a benchmark whose code fits in 2 kB keeps about 32 of them valid, so about 94 % of the faults land on empty lines and few runs tell you anything about the code. <code>valid</code> measures what an upset does once it has hit a line that holds data. It is a conditional rate: to compare it with an <code>all</code> campaign, multiply it by the fraction of valid lines at the injection, which every report states.</p>
+<p>The two values answer different questions. <code>all</code> measures what an upset anywhere in the array does. On a small program most lines of an instruction cache are empty: a 32 kB L1I has 512 lines, and a benchmark whose code fits in 2 kB keeps about 32 of them valid, so about 94 % of the faults land on empty lines and few runs tell you anything about the code. <code>valid</code> measures what an upset does once it has hit a line that holds data. It is a conditional rate: to compare it with an <code>all</code> campaign, multiply it by the fraction of valid lines at the injection, which every report states. The two backends weigh the instants differently. On gem5 the instant is uniform over the window and then the line uniform among those valid at it, so an instant with few valid lines (a cold cache) counts as much as one with all of them full, and the faults land more often on lines valid early. On RTL, from hfim 1.25.2, each (valid line, cycle) pair is equally likely, as an upset uniform over the bits and the time is: a cycle with N valid lines is drawn N times as often as one with a single line (hfim 1.25.1 drew as gem5 does). On a program whose lines are valid over the whole window the two agree; on one that fills its cache during the window they do not, so compare a gem5 and an RTL <code>valid</code> rate only with that in mind. The gem5 draw is not changed: campaigns already run with it keep their rows.</p>
 <p><code>valid</code> needs hfim-sim-gem5 23.2.0 or newer, the first release whose injection script takes the campaign's pick. With an older package, a campaign that draws the pick stops before its first injection and names the installed version. Run <code>hfim sim install gem5</code> to update the package, or set <code>cache_lines: all</code>. A stated <code>cache_set</code> and <code>cache_way</code>, an ultra target and a Ruby run draw no pick and run on any release.</p>
 <h2 id="a-campaign">A campaign<a class="headerlink" href="#a-campaign" title="Permanent link">&para;</a></h2>
 <p>This campaign comes from the <code>nezha-c906-gem5</code> template, <code>campaigns/fibonacci/cache_l1d.yaml</code>. It flips one bit of the L1D in each of 10 runs of the Fibonacci benchmark. The included <code>fibonacci.yaml</code> names the benchmark and its observable, the <code>result</code> array.</p>
@@ -2933,12 +2993,12 @@
 </table>
 <p><code>cache_lines</code>, <code>cache_set</code>, <code>cache_way</code>, <code>cache_level_sweep</code> and the ECC keys belong to the cache family. A register or memory campaign that sets them is rejected before anything runs.</p>
 <h2 id="on-rtl">On RTL<a class="headerlink" href="#on-rtl" title="Permanent link">&para;</a></h2>
-<p>From hfim 1.24.0 with hfim-sim-rtl 0.7.0, <code>fault: cache_l1i</code> and <code>cache_l1d</code> also run on the <a href="../../backends/rtl.html#caches">RTL backend</a>, on openC906 only (PicoRV32 has no cache, and is refused): the fault is one bit of a word of the real cache's data array, a memory of the design (the I-cache: 16 RAMs of 2048 x 8 bits; the D-cache: 256 RAMs of 1024 x 1 bit; 32 KiB each), at a clock cycle. <code>cache_lines</code> means what it means on gem5:</p>
+<p>From hfim 1.24.0 with hfim-sim-rtl 0.7.0, <code>fault: cache_l1i</code> and <code>cache_l1d</code> also run on the <a href="../../backends/rtl-reference.html#caches">RTL backend</a>, on openC906 only (PicoRV32 has no cache, and is refused): the fault is one bit of a word of the real cache's data array, a memory of the design (the I-cache: 16 RAMs of 2048 x 8 bits; the D-cache: 256 RAMs of 1024 x 1 bit; 32 KiB each), at a clock cycle. <code>cache_lines</code> means what it means on gem5:</p>
 <ul>
-<li><code>valid</code> (the default): the golden records every fill and invalidation of each line from the cache's valid bits and tags, and the draw takes a cycle with a valid line, one of the lines valid then, and a bit of its 64 bytes. Each row's line, set, way and address are in <code>rtl_targets.json</code>, and the testbench reports the line's state as it writes the fault.</li>
+<li><code>valid</code> (the default): the golden records every fill and invalidation of each line from the cache's valid bits and tags, and the draw takes a (line, cycle) pair uniformly over the cycles at which each line is valid, then a bit of its 64 bytes (hfim 1.25.2; hfim 1.24.0 to 1.25.1 took a cycle with a valid line, then one of the lines valid then). Each row's line, set, way and address are in <code>rtl_targets.json</code>, and the testbench reports the line's state as it writes the fault.</li>
 <li><code>all</code>: any bit of the array at any cycle of the window.</li>
 </ul>
-<p>The row's <code>target_type</code> is the family and its <code>target_name</code> the word (<code>...ram0.mem[11]</code>); <code>faultlist.csv</code> replays it. <code>cache_set</code>, <code>cache_way</code>, <code>cache_level_sweep</code>, <code>bit_width</code>, <code>multi_bit_count</code> and <code>include_pruned_targets</code> are refused on RTL. A stuck-at needs <code>fault_persistence: permanent</code> there and holds its bit from the first cycle of the window; with <code>cache_lines: valid</code> it is refused when no line is valid at that cycle. From its 0.5.0 (hfim 1.25.0, hfim-sim-rtl 0.8.0) the C906 template turns the D-cache on, write-back with write-allocate, with its prefetch and AMR (MHCR <code>0x7F</code>, MHINT <code>0x610C</code>, as a real C906 boot does), and <code>cache_l1d.yaml</code> draws over the valid lines: on <code>mmult</code> 38 lines, all dirty, give 55 masked and 145 SDC of 200. A program that keeps the D-cache off gets a warning with the MHCR the golden measured, and <code>cache_lines: valid</code> is refused, since no line is ever valid. Measured on <code>sum</code> for RV64: a flip in the I-cache's copy of the loop's <code>c.addw</code>, with the line valid, is an sdc, where the same flip in the RAM is masked (the loop runs from the cache).</p>
+<p>The row's <code>target_type</code> is the family and its <code>target_name</code> the word (<code>...ram0.mem[11]</code>); <code>faultlist.csv</code> replays it. <code>cache_set</code>, <code>cache_way</code>, <code>cache_level_sweep</code>, <code>bit_width</code>, <code>multi_bit_count</code> and <code>include_pruned_targets</code> are refused on RTL. A stuck-at needs <code>fault_persistence: permanent</code> there and holds its bit from the first cycle of the window; with <code>cache_lines: valid</code> it is refused when no line is valid at that cycle. From its 0.5.0 (hfim 1.25.0, hfim-sim-rtl 0.8.0) the C906 template turns the D-cache on, write-back with write-allocate, with its prefetch and AMR (MHCR <code>0x7F</code>, MHINT <code>0x610C</code>, as a real C906 boot does), and <code>cache_l1d.yaml</code> draws over the valid lines: on <code>mmult</code> 38 lines, all dirty, give 57 masked and 143 SDC of 200 (hfim 1.25.2; 55 and 145 with the draw of 1.25.1). A program that keeps the D-cache off gets a warning with the MHCR the golden measured, and <code>cache_lines: valid</code> is refused, since no line is ever valid. Measured on <code>sum</code> for RV64: a flip in the I-cache's copy of the loop's <code>c.addw</code>, with the line valid, is an sdc, where the same flip in the RAM is masked (the loop runs from the cache).</p>
 <h2 id="limits">Limits<a class="headerlink" href="#limits" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>gem5, and RTL for L1I and L1D.</strong> QEMU has no cache state to corrupt. A QEMU campaign stops with <code>fault_target: 'cache_l1d' is not supported on the QEMU backend (QEMU does not expose cache state). Set simulator_backend: gem5 to use cache injection.</code></li>

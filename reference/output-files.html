@@ -1605,6 +1605,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -1758,6 +1762,62 @@
     
   
     RTL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backends/rtl-reference.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backends/rtl-changelog.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL changelog
   
 
     
@@ -2352,6 +2412,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="metadata.json">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#statistics_rescaled" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        statistics_rescaled
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2895,6 +2972,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="metadata.json">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#statistics_rescaled" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        statistics_rescaled
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -3092,7 +3186,7 @@
 ├── marker_readback.csv     only with record_at_injection
 ├── infra_diagnostics/      only when a run never reached its injection point
 │   └── injection_0076.txt
-├── source/                 benchmark sources and the injected ELF
+├── source/                 only on a Server: benchmark sources and the injected ELF
 └── injections/
     ├── 0001/
     │   ├── output.txt
@@ -3160,8 +3254,8 @@
 </tr>
 <tr>
 <td><code>source/</code></td>
-<td>parallel and server campaigns <!-- VERIFY: whether a local single-process hfim run also writes source/ --></td>
-<td>the benchmark's <code>.c</code>, <code>.h</code>, <code>.S</code>, <code>.rs</code>, <code>.py</code>, <code>Makefile</code>, <code>Cargo.toml</code>, and the ELF under <code>source/build/</code></td>
+<td>Server campaigns (<code>hfim run --on</code>), when the job that records the last row merges the rows; a local <code>hfim run</code> does not write it, with any <code>num_workers</code></td>
+<td>the benchmark's <code>.c</code>, <code>.h</code>, <code>.S</code>, <code>.rs</code>, <code>.py</code>, <code>Makefile</code>, <code>Cargo.toml</code> and <code>fim.yaml</code>, and the ELF under <code>source/build/</code></td>
 </tr>
 <tr>
 <td><code>injections/NNNN/</code></td>
@@ -3176,12 +3270,12 @@
 <tr>
 <td><code>rtl_targets.json</code></td>
 <td>RTL, a seeded draw</td>
-<td>the package's target list and its SHA-256, the chosen targets and their bits, what was pruned and why, the bits drawn from and the window of cycles; with <code>cache_lines: valid</code> each row's line. See <a href="../backends/rtl.html#results">RTL backend</a></td>
+<td>the package's target list and its SHA-256, the chosen targets and their bits, what was pruned and why, the bits drawn from and the window of cycles; with <code>cache_lines: valid</code> each row's line. See <a href="../backends/rtl-reference.html#results">RTL backend</a></td>
 </tr>
 <tr>
 <td><code>faultlist_qemu.csv</code></td>
 <td>RTL, when a row has <code>instret</code> (openC906)</td>
-<td>the rows on x1 to x31 and in memory, placed by <code>instret</code>, for a backend that counts instructions. See <a href="../backends/rtl.html#results">RTL backend</a></td>
+<td>the rows on x1 to x31 and in memory, placed by <code>instret</code>, for a backend that counts instructions. See <a href="../backends/rtl-reference.html#results">RTL backend</a></td>
 </tr>
 <tr>
 <td><code>rtl_evidence/injection_NNNN.json</code></td>
@@ -3705,6 +3799,58 @@ count.</p>
 <td><code>sampling</code></td>
 <td>campaigns with a <code>sampling:</code> block: the same object as <a href="#samplingjson">sampling.json</a>. <code>num_injections</code> stays the cap; <code>statistics</code> counts the rows that ran</td>
 </tr>
+<tr>
+<td><code>statistics_rescaled</code></td>
+<td>RTL campaigns whose seeded draw pruned targets (hfim 1.25.2). Each outcome's rate over the bits drawn from and over every chosen bit; <code>statistics</code> is unchanged. See <a href="#statistics_rescaled">statistics_rescaled</a></td>
+</tr>
+</tbody>
+</table>
+<h3 id="statistics_rescaled">statistics_rescaled<a class="headerlink" href="#statistics_rescaled" title="Permanent link">&para;</a></h3>
+<p>Written only for an RTL campaign whose draw pruned targets (<a href="../backends/rtl-reference.html#pruned-targets">Pruned targets</a>); not for a replay of a fault list, a draw that pruned nothing or <code>cache_lines: valid</code>. The pruned faults are all masked, so a failure rate over every chosen bit is its rate over the bits drawn from times <code>scale</code>, and masked's is 1 - (1 - p) x <code>scale</code>. Rates are fractions, not percentages.</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>population</code></td>
+<td><code>drawn subset</code>: the rates of <code>statistics</code> are over the bits drawn from</td>
+</tr>
+<tr>
+<td><code>bits</code>, <code>chosen_bits</code>, <code>pruned_bits</code></td>
+<td>the bits drawn from, the bits of the chosen targets, and the difference</td>
+</tr>
+<tr>
+<td><code>scale</code></td>
+<td><code>bits</code> / <code>chosen_bits</code></td>
+</tr>
+<tr>
+<td><code>valid</code>, <code>confidence</code>, <code>interval</code></td>
+<td>the valid rows, the confidence (0.95) and the interval, <code>wilson</code></td>
+</tr>
+<tr>
+<td><code>outcomes</code></td>
+<td>one entry each for <code>masked</code>, <code>sdc</code>, <code>detected</code>, <code>crash</code>, <code>timeout</code> and <code>failure</code> (every outcome but masked)</td>
+</tr>
+<tr>
+<td><code>outcomes.&lt;name&gt;.count</code></td>
+<td>its rows</td>
+</tr>
+<tr>
+<td><code>outcomes.&lt;name&gt;.drawn</code></td>
+<td><code>estimate</code>, <code>lower</code>, <code>upper</code>: the rate and its interval over the bits drawn from</td>
+</tr>
+<tr>
+<td><code>outcomes.&lt;name&gt;.rescaled</code></td>
+<td><code>estimate</code>, <code>lower</code>, <code>upper</code>: the same over every chosen bit</td>
+</tr>
+<tr>
+<td><code>outcomes.&lt;name&gt;.rule_of_three</code></td>
+<td>only for an outcome with no row: <code>drawn</code> and <code>rescaled</code>, the rule-of-three upper bound over each</td>
+</tr>
 </tbody>
 </table>
 <h2 id="provenancejson">provenance.json<a class="headerlink" href="#provenancejson" title="Permanent link">&para;</a></h2>
@@ -3846,7 +3992,7 @@ count.</p>
 </tr>
 <tr>
 <td><code>STATISTICAL SAMPLING (fixed n)</code></td>
-<td>RTL: each outcome's Wilson interval, the rule of three for an outcome with no event, the bits chosen and drawn from and the rates over every chosen bit when the draw pruned targets, masked rows by <code>masked_state</code>. See <a href="../backends/rtl.html#results">RTL backend</a></td>
+<td>RTL: each outcome's Wilson interval, the rule of three for an outcome with no event, the bits chosen and drawn from and the rates over every chosen bit when the draw pruned targets, masked rows by <code>masked_state</code>. See <a href="../backends/rtl-reference.html#results">RTL backend</a></td>
 </tr>
 <tr>
 <td><code>STATISTICAL SAMPLING</code></td>
@@ -4181,7 +4327,7 @@ count.</p>
 </tr>
 <tr>
 <td><code>rtl_checkpoints.bin</code></td>
-<td>RTL, a package whose manifest says <code>checkpoints: true</code>: the golden's checkpoints, named with their SHA-256 in <code>trace.json</code> (<code>rtl.checkpoints</code>). See <a href="../backends/rtl.html#checkpoints-and-early-stop">RTL backend</a></td>
+<td>RTL, a package whose manifest says <code>checkpoints: true</code>: the golden's checkpoints, named with their SHA-256 in <code>trace.json</code> (<code>rtl.checkpoints</code>). See <a href="../backends/rtl-reference.html#checkpoints-and-early-stop">RTL backend</a></td>
 </tr>
 <tr>
 <td><code>envelopes/&lt;key&gt;/envelope.json</code></td>

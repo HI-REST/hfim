@@ -1720,6 +1720,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -1873,6 +1877,62 @@
     
   
     RTL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../backends/rtl-reference.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../backends/rtl-changelog.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RTL changelog
   
 
     
@@ -2701,9 +2761,9 @@
 <p>RTL only. Fault models: single-bit flip, stuck-at. <code>fault: flop</code>.</p>
 <p>A flop fault changes one bit of one state element of the CPU design itself: a flip-flop, or a word of a register file, named as the Verilog names it (<code>reg_pc</code>, <code>cpuregs[10]</code>, <code>x_cpu_top.x_aq_top_0.x_aq_core.x_aq_rtu_top.x_aq_rtu_retire.retire_vld</code>). This is the target of an upset in the core's logic, below the architecture: a pipeline register, a decoder flag, a CSR bit, a bus handshake. Only the <a href="../../backends/rtl.html">RTL backend</a> runs the design, so only it has this family: on QEMU, gem5, OVP and hardware a campaign with <code>fault: flop</code> stops at load with <code>fault: flop exists only on simulator_backend: rtl</code>.</p>
 <h2 id="how-hfim-applies-the-fault">How HFIM applies the fault<a class="headerlink" href="#how-hfim-applies-the-fault" title="Permanent link">&para;</a></h2>
-<p>The package lists the design's state elements in its <code>targets.json</code> (every variable assigned with a non-blocking assignment, minus simulation-only registers; <a href="../../backends/rtl.html#fault-targets">Fault targets</a>). For each injection the campaign seed draws one bit, uniformly over every bit of the chosen elements, and one clock cycle, uniformly over the golden's window (the first fetch of <code>fim_init</code> to the cycle before the exit write). Right after the rising edge of that cycle the testbench writes the bit through VPI and reads it back; a readback that is not the fault is <code>infrastructure_failure</code>. A seeded draw leaves out the elements whose faults are masked by construction (dead with the build's parameters, never read by the golden): <a href="../../backends/rtl.html#pruned-targets">Pruned targets</a>.</p>
+<p>The package lists the design's state elements in its <code>targets.json</code> (every variable assigned with a non-blocking assignment, minus simulation-only registers; <a href="../../backends/rtl-reference.html#fault-targets">Fault targets</a>). For each injection the campaign seed draws one bit, uniformly over every bit of the chosen elements, and one clock cycle, uniformly over the golden's window (the first fetch of <code>fim_init</code> to the cycle before the exit write). Right after the rising edge of that cycle the testbench writes the bit through VPI and reads it back; a readback that is not the fault is <code>infrastructure_failure</code>. A seeded draw leaves out the elements whose faults are masked by construction (dead with the build's parameters, never read by the golden): <a href="../../backends/rtl-reference.html#pruned-targets">Pruned targets</a>.</p>
 <h2 id="a-campaign">A campaign<a class="headerlink" href="#a-campaign" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><span class="c1"># campaigns/sum/register.yaml of hfim-template-picorv32-baremetal-rtl</span>
+<div class="highlight"><pre><span></span><code><span class="c1"># campaigns/sum/flop.yaml of hfim-template-picorv32-baremetal-rtl</span>
 <span class="nt">include</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">sum.yaml</span>
 <span class="nt">simulator_backend</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">rtl</span>
 <span class="nt">seed</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">42</span>
@@ -2746,7 +2806,7 @@
 <p>An entry that names no element stops the campaign at setup with a sample of the names the design has.</p>
 <p>From hfim-sim-rtl 0.7.0 openC906's memories are targets too, one per memory (<code>"kind": "memory"</code> with its <code>depth</code> and <code>family</code> in <code>targets.json</code>): the caches' tag arrays, the BHT, the JTLB and a few register arrays, which have no fault family of their own, are reached with a name or a glob (<code>"*icache_tag_array*"</code>), and a fault there is a bit of one word, drawn over every bit of every word; the row names the word, <code>&lt;memory&gt;[&lt;index&gt;]</code>. <code>all</code> stays the flip-flops, so an <code>all</code> campaign draws the faults it drew before. The L1 data arrays are <a href="cache-data.html#on-rtl"><code>fault: cache_l1i</code> and <code>cache_l1d</code></a>.</p>
 <h2 id="what-you-see-in-the-results">What you see in the results<a class="headerlink" href="#what-you-see-in-the-results" title="Permanent link">&para;</a></h2>
-<p>A row of <code>injections.csv</code> has <code>target_type</code> <code>flop</code>, <code>target_name</code> the element's name, <code>bit_position</code> the bit, <code>instruction_count</code> and <code>cycle</code> the clock cycle, and <code>original_value</code> and <code>faulty_value</code> the element before and after the write. A row on the element that holds an ISA register (tagged <code>arch_reg</code> in <code>targets.json</code>) is also in <code>faultlist_qemu.csv</code> as a register fault on <code>xN</code>, for a QEMU replay (<a href="../../backends/rtl.html#results">RTL results</a>). Up to hfim 1.22 these rows had <code>target_type</code> <code>register</code>; the draw is the same, row for row.</p>
+<p>A row of <code>injections.csv</code> has <code>target_type</code> <code>flop</code>, <code>target_name</code> the element's name, <code>bit_position</code> the bit, <code>instruction_count</code> and <code>cycle</code> the clock cycle, and <code>original_value</code> and <code>faulty_value</code> the element before and after the write. A row on the element that holds an ISA register (tagged <code>arch_reg</code> in <code>targets.json</code>) is also in <code>faultlist_qemu.csv</code> as a register fault on <code>xN</code>, for a QEMU replay (<a href="../../backends/rtl-reference.html#results">RTL results</a>). Up to hfim 1.22 these rows had <code>target_type</code> <code>register</code>; the draw is the same, row for row.</p>
 <h2 id="keys">Keys<a class="headerlink" href="#keys" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
