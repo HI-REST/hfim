@@ -36,7 +36,7 @@ The template [hfim-template-picorv32-baremetal-rtl](https://github.com/HI-REST/h
 ```sh
 hfim init picorv32-baremetal-rtl       # copies the template, installs what it pins
 cd picorv32-baremetal-rtl
-hfim run campaigns/sum/register.yaml
+hfim run campaigns/sum/flop.yaml
 ```
 
 With `HFIM_RUNTIME=native` set, `hfim init` installs the native form. `hfim setup` in the folder checks each pin and installs what is missing. For a changed testbench or design, a developer installs a checkout of hfim-sim-rtl instead: `hfim sim install --path <checkout>` ([What you need](#what-you-need)).
@@ -44,7 +44,7 @@ With `HFIM_RUNTIME=native` set, `hfim init` installs the native form. `hfim setu
 It builds the benchmark, measures the golden run and draws 200 faults from seed 42. The campaign file:
 
 ```yaml
-# campaigns/sum/register.yaml
+# campaigns/sum/flop.yaml
 include: sum.yaml                 # benchmark: sum, arch: riscv32, observable `result`
 
 simulator_backend: rtl
@@ -137,7 +137,7 @@ From hfim 1.21.0 with hfim-sim-rtl 0.4.0, `arch: riscv64` runs openC906 at commi
 ```sh
 hfim init c906-baremetal-rtl           # copies the template, installs what it pins
 cd c906-baremetal-rtl
-hfim run campaigns/mmult/register.yaml    # 200 flips over every flip-flop
+hfim run campaigns/mmult/flop.yaml        # 200 flips over every flip-flop
 hfim run campaigns/mmult/gpr.yaml         # 200 flips in x1..x31
 ```
 
@@ -249,13 +249,13 @@ results/<campaign_id>/
     └── injection_0001.json what was requested and the testbench's JSON line
 ```
 
-In `injections.csv`, `original_value` and `faulty_value` are the target's value read before and after the write; `cycle` and `instret` say when ([When the fault lands](#when-the-fault-lands)). With hfim-sim-rtl 0.5.0 a `masked` row also has `masked_state`: `state_equal` when the model's whole state at the end of the run is the golden's (always on an early stop at a checkpoint), `latent` when some state still differs (a register the program never reads again, a vector-unit field). It is a sub-label: the row is `masked` either way and no rate changes; an older package leaves it empty. On `sum` (seed 42) 87 of the 174 masked rows are `state_equal` (the 73 that stop early among them) and 87 `latent`; on `mmult` (`register.yaml`) 57 of 195 and 138.
+In `injections.csv`, `original_value` and `faulty_value` are the target's value read before and after the write; `cycle` and `instret` say when ([When the fault lands](#when-the-fault-lands)). With hfim-sim-rtl 0.5.0 a `masked` row also has `masked_state`: `state_equal` when the model's whole state at the end of the run is the golden's (always on an early stop at a checkpoint), `latent` when some state still differs (a register the program never reads again, a vector-unit field). It is a sub-label: the row is `masked` either way and no rate changes; an older package leaves it empty. On `sum` (seed 42) 87 of the 174 masked rows are `state_equal` (the 73 that stop early among them) and 87 `latent`; on `mmult` (`flop.yaml`) 57 of 195 and 138.
 
 `results.txt` has a STATISTICAL SAMPLING block. The draw is seeded and uniform over every bit and every cycle, so a campaign of fixed `num_injections` is a simple random sample: each outcome (and `failure`, every outcome but masked) gets its Wilson interval at 95%, and an outcome with no event the rule of three (3/n). When the draw pruned targets, the block prints the bits chosen and the bits drawn from, and each rate over every chosen bit: the pruned faults are all masked, so a failure rate times bits drawn from / bits chosen is the rate of the whole chosen population, and its interval rescales the same way (masked: 1 - (1 - p) x bits drawn from / bits chosen; with no masked row its rule of three maps the same way). From hfim 1.25.2 the OUTCOME DISTRIBUTION table says it too: its title names the population (`drawn subset: 1152 of 1984 bits`), each Percentage is over the drawn subset, and the All bits column beside it is the rate over every chosen bit with its interval, with a FAILURE row; `report.html` and `report.tsv` give the same, and `metadata.json` adds `statistics_rescaled` (its `statistics` are unchanged). Compare two campaigns that pruned differently (another program, another start.S, the D-cache on or off) by the All bits rates: the rate over the drawn subset grows when fewer targets are live. Without pruning, and on every other backend, these files are as before. A row the wall-clock cap stopped before the cycle budget is counted in a warning: it is `infrastructure_failure`, out of the rates, and may be a hang. On `sum` (seed 42) the default draw picks from 985 of 1,802 bits: its 11 SDC in 200, 5.5% [3.1%, 9.6%], are 3.0% [1.7%, 5.2%] over every bit, inside the 2.0% [0.8%, 5.0%] the campaign with `include_pruned_targets: true` measures; failures (every outcome but masked) 7.1% [4.9%, 10.0%] against 6.5% [3.8%, 10.8%]. A `sampling:` block (the adaptive stop) is refused on RTL; set `num_injections` instead.
 
 `faultlist_qemu.csv` (openC906) lists each row on an integer register (a `register` row, or a `flop` row on a flip-flop tagged with one in `targets.json`) as a fault on `xN`, and each `memory` row as a fault at its address (with `bit_positions` when it has several bits), at `instret` instructions from `fim_init`, with `instruction_count` empty and the RTL cycle and flip-flop beside it. A QEMU or gem5 campaign replays it with `faultlist_csv`: such a row lands at the golden's `fim_init_icount` + `instret`, the same instruction of the same ELF. The RTL backend refuses a row by `instret`. The registers are equal at that point only when no write of the register is in flight around the cycle (a load lands some cycles after it retires), so compare the rows where `original_value` agrees. On `mmult`, 20 rows of `gpr.yaml` (seed 7, hfim-sim-rtl 0.5.0) away from any write or read of their register, replayed this way on QEMU `c906fdv` (the nezha-c906-qemu template's QEMU, same ELF), read the same value before the flip on all 20 rows, and 18 end in the same class; the other two flip bit 40 or 44 of a pointer, which the C906 ignores (it has 40 physical address bits) and QEMU does not (`masked` here, `timeout` there). With 0.4.1 the same check gives 20 of 20 values as well (on those rows the instruction it misses writes no register in question), 18 of 20 classes.
 
-The families of hfim 1.23.0 change no fault of an existing campaign (hfim-sim-rtl 0.5.0, native form): `sum` with `fault: flop`, `target_elements: [all]` gives the rows of hfim 1.22.0 on 200 (seed 42, default draw and `include_pruned_targets: true`) and 1000 rows, and `mmult` (`register.yaml`) on 200 rows, every column equal but `target_type`, `flop` where it was `register`. `mmult` with `fault: register` on x1..x31 (`gpr.yaml`, seed 7) gives the 200 rows of hfim 1.22.0 with `target_name` `xN` in place of the flip-flop that holds it, every other column equal, and the same `faultlist_qemu.csv`.
+The families of hfim 1.23.0 change no fault of an existing campaign (hfim-sim-rtl 0.5.0, native form): `sum` with `fault: flop`, `target_elements: [all]` gives the rows of hfim 1.22.0 on 200 (seed 42, default draw and `include_pruned_targets: true`) and 1000 rows, and `mmult` (`flop.yaml`) on 200 rows, every column equal but `target_type`, `flop` where it was `register`. `mmult` with `fault: register` on x1..x31 (`gpr.yaml`, seed 7) gives the 200 rows of hfim 1.22.0 with `target_name` `xN` in place of the flip-flop that holds it, every other column equal, and the same `faultlist_qemu.csv`.
 
 | How the run ended | Outcome |
 |---|---|
@@ -272,7 +272,7 @@ On PicoRV32, `sum` with 200 single-bit flips (seed 42) over every state element 
 
 ## Cost
 
-Measured with hfim 1.24.0 and hfim-sim-rtl 0.7.0, local, `register.yaml` of each template, 200 injections, build and golden included, one run each:
+Measured with hfim 1.24.0 and hfim-sim-rtl 0.7.0, local, `flop.yaml` of each template, 200 injections, build and golden included, one run each:
 
 | Campaign | Form, workers | Whole campaign | Per injection, wall (`Duration` / 200) | Per injection, rows (`Injection time` / 200, median) | Golden |
 |---|---|---|---|---|---|

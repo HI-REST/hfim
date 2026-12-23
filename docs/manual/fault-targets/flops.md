@@ -11,7 +11,7 @@ The package lists the design's state elements in its `targets.json` (every varia
 ## A campaign
 
 ```yaml
-# campaigns/sum/register.yaml of hfim-template-picorv32-baremetal-rtl
+# campaigns/sum/flop.yaml of hfim-template-picorv32-baremetal-rtl
 include: sum.yaml
 simulator_backend: rtl
 seed: 42
