@@ -1035,6 +1035,13 @@ class RTLSimulatorController(SimulatorController):
             return self._draw_cache(prng, int(num), window, with_replacement, permanent)
         include = rtl_plan.include_pruned(self._view.include_pruned_targets)
         reads = self._golden_reads
+        if reads and self._cores > 1:
+            # The draw prunes one core's registers for every core: a read
+            # trace of one core would leave out a register another core
+            # reads. Nothing is pruned as never read on several cores.
+            logger.warning("RTL: the golden's read trace is not used on a design of several "
+                           "cores: nothing is pruned as never read")
+            reads = None
         kept, pruned = rtl_plan.prune(self._chosen, reads.get("never_read") if reads else None,
                                       include)
         # A design of several cores: the core of each fault, drawn after its

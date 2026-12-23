@@ -45,10 +45,10 @@ DEFAULT_QEMU = "qemu-system-riscv64"
 DEFAULT_GDB = "gdb-multiarch"
 DEFAULT_GDB_PORT = 1234
 DEFAULT_QMP_PORT = 4444
-DEFAULT_TIMEOUT = 60
+DEFAULT_TIMEOUT = 60  # seconds; a gem5 Golden takes its campaign's (_run_gem5_golden)
 # An RTL Golden's wall cap when neither --timeout nor a numeric campaign
 # timeout gives one: a 4-core design runs zephyr_pi in five to seven minutes.
-RTL_GOLDEN_CAP_S = 7200  # seconds; a gem5 Golden takes its campaign's (_run_gem5_golden)
+RTL_GOLDEN_CAP_S = 7200
 DEFAULT_SP_PROBE_BUDGET = 1800  # seconds the sp probe pass may take
 TRACE_SAMPLE_INTERVAL = 100  # Sample trace every N instructions
 

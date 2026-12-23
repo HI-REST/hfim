@@ -603,3 +603,17 @@ def test_an_rtl_golden_gets_the_campaigns_wall_cap_not_60_s(tmp_path, monkeypatc
     g = _run(root, "fim.scripts.run_golden", "zephyr_pi", "--backend", "rtl",
              "--config", "campaigns/rtl.yaml", "--elf", str(elf))
     assert g.returncode == 0 and "Golden wall cap: 900s" in g.stdout + g.stderr
+
+
+def test_a_read_trace_prunes_nothing_on_several_cores(tmp_path, monkeypatch, caplog):
+    # The draw picks one core's registers for every core: a read trace of
+    # one core would leave out a register another core reads.
+    _package(tmp_path, monkeypatch)
+    c = _controller(_config(tmp_path))
+    _golden(c, tmp_path)
+    c.set_golden_trace({"read_trace": {"elements": [], "never_read": [fake_rocket4._name(0, 1)]}})
+    from fim.utils.prng import SeededPRNG
+    c.draw_faultlist(SeededPRNG(1), 10, (1000, 6000))
+    record = json.loads((tmp_path / "out" / "rtl_targets.json").read_text())
+    assert record["pruned"] == [] and record["bits"] == record["chosen_bits"]
+    assert "nothing is pruned as never read" in caplog.text

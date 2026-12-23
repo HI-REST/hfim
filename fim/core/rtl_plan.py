@@ -1186,6 +1186,15 @@ def check_replay(faults, targets: Sequence[Target], golden_cycles: Optional[int]
                                 f"0x{pc:x}{what}: it has {len(arrivals.window)} in the "
                                 f"injection window (0 to {len(arrivals.window) - 1}); a row "
                                 f"is never redrawn")
+            elif (getattr(f, "recorded_cycle", None) is not None
+                  and int(f.recorded_cycle) != arrivals.at(k)[0]) or (
+                    getattr(f, "recorded_arrival_core", None) is not None
+                    and int(f.recorded_arrival_core) != arrivals.at(k)[1]):
+                problems.append(
+                    f"{where}: the row was run at arrival {k} on cycle {f.recorded_cycle}, core "
+                    f"{f.recorded_arrival_core}; this golden's arrival {k} is cycle "
+                    f"{arrivals.at(k)[0]}, core {arrivals.at(k)[1]}: another golden (a rebuilt "
+                    f"ELF or package), so the row would run at another instant")
             elif arriving and getattr(f, "target_core", None) is not None \
                     and int(f.target_core) != arrivals.at(k)[1]:
                 problems.append(f"{where}: target_core {f.target_core} is not the core of "

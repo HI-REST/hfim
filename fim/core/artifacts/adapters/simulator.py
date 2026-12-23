@@ -144,9 +144,20 @@ class PackageSimulator:
             from fim.core.rtl_view import rtl_view
             r = rtl_view(cfg)
             if r.injection_mode == "breakpoint":
-                parts["rtl_arrivals"] = [r.inject_at_symbol, r.inject_at_addr,
-                                         r.inject_at_offset]
+                parts["rtl_arrivals"] = [r.inject_at_symbol, point_number(r.inject_at_addr),
+                                         point_number(r.inject_at_offset)]
         return InputFingerprint("simulator", name, prefix + sha256_bytes(canonical_json(parts)))
+
+
+def point_number(value):
+    """An address or offset of a breakpoint point as the key holds it: a
+    number however the campaign spells it (4, "4", "0x4"), None unstated."""
+    if value in (None, ""):
+        return None
+    try:
+        return int(str(value), 0)
+    except ValueError:
+        return str(value)
 
 
 __all__ = ["PackageSimulator", "docker_image_id", "ABSENT"]
