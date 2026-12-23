@@ -792,7 +792,7 @@ class RTLSimulatorController(SimulatorController):
                         **({"mhcr": mhcr} if self._mhcr_trace else {}),
                         # A design of several cores: each core's count, the
                         # arrivals at the breakpoint's point and the proof
-                        # of the observed reading (RTL_MEASUREMENT_VERSION 7).
+                        # of the observed reading (RTL_MEASUREMENT_VERSION 8).
                         **cores.pop("rtl", {})),
         }
         # window_hits (the arrivals in the window, the count FaultlistBuilder
