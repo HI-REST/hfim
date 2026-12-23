@@ -395,7 +395,8 @@ class FaultlistBuilder:
             # Create fault specification. A breakpoint at a symbol keeps its
             # name, so the row replays on an ELF that places it elsewhere
             # (the same program on another backend, load_from_csv).
-            symbol = self._plan.inject_at_symbol if injection_mode == 'breakpoint' else None
+            symbol = (self._plan.inject_at_symbol
+                      if injection_mode == 'breakpoint' and self._reports_arrivals() else None)
             offset = (self._symbol_offset() or None) if symbol else None
             fault_spec = FaultSpec(
                 index=i,
@@ -431,6 +432,14 @@ class FaultlistBuilder:
 
         self._logger.info(f"Faultlist generated: {len(faultlist)} entries")
         return faultlist
+
+    def _reports_arrivals(self) -> bool:
+        """A campaign that opts into the 1.26.0 arrival columns
+        (fim/campaigns/arrivals.py); any other writes 1.25.x's files."""
+        if not hasattr(self, '_arrivals_cached'):
+            from fim.campaigns.arrivals import reports_arrivals
+            self._arrivals_cached = reports_arrivals(self._config)
+        return self._arrivals_cached
 
     def _plan_arriving(self) -> bool:
         """target_core: arriving (QEMU, RTL breakpoint mode)."""

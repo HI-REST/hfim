@@ -125,9 +125,9 @@ count.
 | `target_core` | QEMU, gem5, hardware, RTL | multicore: the hart whose registers took the fault, numbered within `target_cluster` |
 | `target_cluster` | QEMU, gem5, hardware, RTL | multicore: the cluster of that hart |
 | `target_pc` | QEMU | multicore register fault: where the targeted hart was when the fault landed; can differ from `actual_pc`, the hart that reached the injection point |
-| `arrival_core` | QEMU, RTL | multicore `breakpoint` register fault: the hart whose arrival at the point was the stop (QEMU: the thread GDB stopped on when it is at the point, else the lowest hart there; RTL: the core of the golden's arrival `hit_instance`). It need not be `target_core` |
-| `harts_at_pc` | QEMU, RTL | multicore `breakpoint` register fault: every hart of `target_cluster` at the point at that stop, `;` between them (RTL: the cores that arrive on that cycle) |
-| `inject_symbol`, `inject_offset` | all | `breakpoint` mode with `inject_at_symbol`, or a `faultlist_csv` row given by symbol: the symbol (and offset) `instruction_count` was resolved from, so the row replays on another ELF with `instruction_count` blank |
+| `arrival_core` | QEMU, RTL | multicore `breakpoint` register fault of a campaign that opts in (`target_core: arriving`, a design of several cores on RTL, or a `faultlist_csv` with `inject_symbol`): the hart whose arrival at the point was the stop (QEMU: the thread GDB stopped on when it is at the point, else the lowest hart there; after the plugin's pause, the only hart at the point, blank when several are; RTL: the core of the golden's arrival `hit_instance`). It need not be `target_core` |
+| `harts_at_pc` | QEMU, RTL | multicore `breakpoint` register fault of a campaign that opts in (as `arrival_core`): every hart of `target_cluster` at the point at that stop, `;` between them (RTL: the cores that arrive on that cycle) |
+| `inject_symbol`, `inject_offset` | all | `breakpoint` mode with `inject_at_symbol` in a campaign that opts in (as `arrival_core`), or a `faultlist_csv` row given by symbol: the symbol (and offset) `instruction_count` was resolved from, so the row replays on another ELF with `instruction_count` blank |
 | `error_message` | all | reason for `crash`, `infrastructure_failure` or `unknown` |
 | `cache_level` | gem5 | `l1d`, `l1i` or `l2` |
 | `set` | gem5 | cache set index |
@@ -216,7 +216,7 @@ Written before the first injection. It is a pure function of the seed, the ELF a
 | `hit_instance` | which execution of the address, 0 = first |
 | `bit_positions` | multi-bit faults only |
 | `target_core` | multicore only: the drawn hart |
-| `inject_symbol`, `inject_offset` | `breakpoint` mode with `inject_at_symbol`: the symbol the address is |
+| `inject_symbol`, `inject_offset` | `breakpoint` mode with `inject_at_symbol`, in a campaign that opts in (`target_core: arriving`, or a design of several cores on RTL): the symbol the address is |
 
 With a `sampling:` block the campaign draws the whole cap and, when it stops, rewrites this file with the entries that ran: `faults` holds indices 0 to k - 1 and `num_injections` is k, the stop index. The entries after them are the ones the same seed draws, so they are not stored.
 
@@ -291,7 +291,7 @@ One line per injection, tab-separated, for `grep` and `awk`.
 index	target_type	target_name	instruction_count	bit_position	original_value	faulty_value	outcome	exit_code	execution_time	timed_out	state_match	error_message
 ```
 
-Multicore campaigns append `target_core`, `target_cluster`, `target_pc`, and in `breakpoint` mode `arrival_core` and `harts_at_pc` after them. `index` is `injection_id`. `timed_out` is lowercase `true` or `false`.
+Multicore campaigns append `target_core`, `target_cluster`, `target_pc`, and in `breakpoint` mode, when the campaign opts in (as for `arrival_core` in `injections.csv`), `arrival_core` and `harts_at_pc` after them. `index` is `injection_id`. `timed_out` is lowercase `true` or `false`.
 
 ## results.txt
 

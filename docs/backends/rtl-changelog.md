@@ -12,6 +12,9 @@ hfim-sim-rtl 0.9.0 requires hfim 1.26.0 or later; its PicoRV32 and openC906 reco
 - `RTL_MEASUREMENT_VERSION` 8: the golden of a design of several cores records its cores, arrivals, observed proof and CPU-to-hart map; the point of a breakpoint campaign is in the golden's key. A single-core golden records what it did and is measured again once.
 - An RTL golden's wall cap is the campaign's numeric `timeout`, else 7,200 s (`hfim run` gave it 60 s).
 - `faultlist_qemu.csv` is not written for a design of several cores, which counts instructions per core.
+- **On QEMU, hardware and OVP too: a replayed `breakpoint` row is pinned.** A row of `faultlist_csv` whose `hit_instance` the golden does not reach is refused at load, and a hit the run does not reach is an `infrastructure_failure`; up to hfim 1.25 a QEMU replay drew another point after a miss (a drawn campaign still does). On the hardware backend the golden's hits are capped at `hardware.debug.max_pc_hits`, so a row drawn under a larger cap is refused ([Replaying exact faults](../manual/running-campaigns.md#replaying-exact-faults)).
+- **Arrival columns only where they are asked for.** `arrival_core`, `harts_at_pc` and `inject_symbol` (in `injections.csv`, `report.tsv` and `faultlist.json`) are written only by a campaign with `target_core: arriving`, on a design of several cores on RTL, or replaying a `faultlist_csv` that names its points by `inject_symbol`; every other campaign writes the files of hfim 1.25.x.
+- An RTL breakpoint replay of an `injections.csv` refuses a row whose `cycle` or `arrival_core` is not the golden's arrival `hit_instance` (another golden: a rebuilt ELF or package).
 
 ## hfim 1.25.2
 

@@ -425,7 +425,9 @@ def _write_report_tsv(out_dir: str, rows: list, tally: dict,
     multicore = cfg.num_cores > 1
     if multicore:
         header += ["target_core", "target_cluster", "target_pc"]
-    arrivals = multicore and _plan(config).injection_mode == "breakpoint"
+    from fim.campaigns.arrivals import reports_arrivals
+    arrivals = (multicore and _plan(config).injection_mode == "breakpoint"
+                and reports_arrivals(config))
     if arrivals:
         header += ["arrival_core", "harts_at_pc"]
     with open(tsv_path, "w") as f:

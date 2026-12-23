@@ -895,28 +895,52 @@ class GDBController:
             pass
         return out
 
-    def thread_table(self) -> List[Dict[str, Any]]:
+    def thread_table(self, attempts: int = 3, timeout: float = 10.0) -> List[Dict[str, Any]]:
         """Every GDB thread as -thread-info gives it: {"id", "target_id",
-        "pc" (None while running), "state", "current"}. Read only; a failed
-        query returns an empty list (it only adds a column to a result)."""
+        "pc" (None while running), "state", "current"}.
+
+        The query carries an MI token and only the result with that token
+        answers it, so a late answer is never taken for another command's,
+        nor another command's for this one. When no answer comes in
+        `timeout`, the reader waits as long again for it (an answer left in
+        the stream would be read as the next command's), then asks again
+        with a new token; after `attempts` the stream cannot be trusted and
+        GDBError is raised: the injection is an infrastructure failure."""
+        self._check_connected()
+        problems = []
+        for _ in range(max(1, attempts)):
+            token = next(_MI_TOKENS)
+            out = self._read_until_result(self._send_only(f"{token}-thread-info"),
+                                          timeout=timeout, token=token)
+            result = next((m for m in out if m.get("type") == "result"
+                           and m.get("token") == token), None)
+            if result is None:
+                out += self._read_until_result([], timeout=timeout, token=token)
+                result = next((m for m in out if m.get("type") == "result"
+                               and m.get("token") == token), None)
+            if result is None:
+                problems.append(f"no answer to token {token} in {2 * timeout:.0f} s")
+                continue
+            payload = result.get("payload")
+            if result.get("message") != "done" or not isinstance(payload, dict):
+                problems.append(f"token {token} answered {result.get('message')}: {payload}")
+                continue
+            return self._threads_of(payload)
+        raise GDBError("-thread-info: " + "; ".join(problems))
+
+    @staticmethod
+    def _threads_of(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
+        current = str(payload.get("current-thread-id") or "")
         out: List[Dict[str, Any]] = []
-        try:
-            for msg in self._execute_command("-thread-info", timeout=3):
-                payload = msg.get("payload")
-                if msg.get("type") != "result" or not isinstance(payload, dict):
-                    continue
-                current = str(payload.get("current-thread-id") or "")
-                for t in payload.get("threads", []):
-                    addr = (t.get("frame") or {}).get("addr")
-                    try:
-                        pc: Optional[int] = int(str(addr), 16)
-                    except (TypeError, ValueError):
-                        pc = None
-                    out.append({"id": str(t.get("id")), "target_id": str(t.get("target-id") or ""),
-                                "pc": pc, "state": t.get("state"),
-                                "current": str(t.get("id")) == current})
-        except Exception:
-            return []
+        for t in payload.get("threads", []):
+            addr = (t.get("frame") or {}).get("addr")
+            try:
+                pc: Optional[int] = int(str(addr), 16)
+            except (TypeError, ValueError):
+                pc = None
+            out.append({"id": str(t.get("id")), "target_id": str(t.get("target-id") or ""),
+                        "pc": pc, "state": t.get("state"),
+                        "current": str(t.get("id")) == current})
         return out
 
     def exit_code_at(self, address: int) -> Optional[int]:

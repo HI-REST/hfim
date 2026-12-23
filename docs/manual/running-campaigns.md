@@ -458,6 +458,9 @@ A campaign normally draws its faults from `seed`: for each injection, the seed p
 
 Replay is how you run the same faults twice. For example, you inject the faults of an earlier campaign into a hardened build of the program, or you inject a fault list that another tool produced, so that both tools see the same faults.
 
+> [!NOTE]
+> From hfim 1.26.0 a replayed `breakpoint` row is pinned on every backend (QEMU, hardware, OVP, RTL): a row whose `hit_instance` the golden does not reach is refused at load, and a hit the run does not reach is an `infrastructure_failure`. Up to hfim 1.25 a QEMU replay drew another point after a miss. A drawn campaign still does. On the hardware backend the golden's hits are capped at `hardware.debug.max_pc_hits`, so a row drawn under a larger cap is refused.
+
 ### Replay an earlier campaign
 
 The `injections.csv` of any campaign is a valid fault list. This campaign file replays one campaign's faults with the settings of `register.yaml`:

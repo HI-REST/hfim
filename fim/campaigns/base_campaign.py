@@ -444,6 +444,20 @@ class InjectionResult:
         }
 
 
+def _reports_arrivals(campaign) -> bool:
+    """The campaign writes the 1.26.0 arrival columns (fim/campaigns/arrivals.py),
+    decided once per campaign object."""
+    cached = getattr(campaign, '_reports_arrivals_cached', None)
+    if cached is None:
+        from fim.campaigns.arrivals import reports_arrivals
+        cached = reports_arrivals(getattr(campaign, 'config', None) or {})
+        try:
+            campaign._reports_arrivals_cached = cached
+        except AttributeError:
+            pass
+    return cached
+
+
 def _is_arriving(config: Dict[str, Any]) -> bool:
     """target_core: arriving (QEMU, RTL breakpoint mode)."""
     from fim.utils.board_view import board_settings
@@ -783,7 +797,7 @@ class FaultSpec:
                     f"non-integer target_core: {raw_core!r}"
                 )
 
-        return cls(
+        spec = cls(
             index=injection_id - 1,
             instruction_count=instruction_count,
             target_type=target_type,
@@ -797,6 +811,16 @@ class FaultSpec:
             inject_symbol=symbol,
             inject_offset=inject_offset,
         )
+        # What a replayed injections.csv recorded of its instant (RTL: the
+        # cycle and the arriving core), for a backend that checks the row
+        # still means it; kept off faultlist.json.
+        for key in ("cycle", "arrival_core"):
+            raw = row.get(key)
+            try:
+                setattr(spec, f"recorded_{key}", int(raw) if raw not in (None, "") else None)
+            except (TypeError, ValueError):
+                setattr(spec, f"recorded_{key}", None)
+        return spec
 
 
 # Tier-3 (ultra) fault targets whose C++ injector applies
@@ -3482,18 +3506,28 @@ class BaseCampaign(ABC):
     def _record_arrival(self) -> None:
         """Breakpoint mode on several harts, at the stop and before
         target_core is selected: which hart of target_cluster arrived at the
-        point (the thread GDB stopped on, when it is there; else the lowest
-        hart there) and every hart of the cluster at it (harts_at_pc), from
-        GDB's threads. It need not be target_core. Best effort: nothing is
-        recorded when GDB cannot say."""
+        point and every hart of the cluster at it (harts_at_pc), from GDB's
+        threads. It need not be target_core. On a GDB breakpoint stop the
+        arriving hart is the thread GDB stopped on (else the lowest hart at
+        the point). After the plugin's pause (_stop_by_pause) GDB's current
+        thread is QEMU's own choice: the arriving hart is the only hart at
+        the point, and unknown (None) when several are there, since the
+        plugin does not say which vCPU it holds. A thread list GDB does not
+        give is an infrastructure failure (GDBController.thread_table)."""
         self._last_arrival = None
         pc = getattr(self, '_last_actual_pc', None)
         table = getattr(self.gdb, 'thread_table', None)
         if pc is None or not callable(table):
             return
+        try:
+            threads = table() or []
+        except GDBError as e:
+            raise CampaignExecutionError(
+                f"infrastructure failure: GDB gave no thread list at the stop ({e}); "
+                f"nothing was injected") from e
         process = self.campaign_spec.target_cluster + 1
         members = []
-        for t in table() or []:
+        for t in threads:
             m = BaseCampaign._GDB_THREAD.match(str(t.get("target_id") or ""))
             if m and int(m.group(1)) == process:
                 members.append((int(m.group(2)), t))
@@ -3501,9 +3535,12 @@ class BaseCampaign(ABC):
         at = [i for i, (_, t) in enumerate(members) if t.get("pc") == pc]
         if not at:
             return
+        harts = ";".join(str(i) for i in at)
+        if getattr(self, '_stop_by_pause', False):
+            self._last_arrival = (at[0] if len(at) == 1 else None, harts)
+            return
         current = next((i for i, (_, t) in enumerate(members) if t.get("current")), None)
-        self._last_arrival = (current if current in at else at[0],
-                              ";".join(str(i) for i in at))
+        self._last_arrival = (current if current in at else at[0], harts)
 
     def _arriving(self) -> bool:
         """target_core: arriving: the fault goes into the registers of the
@@ -3517,6 +3554,11 @@ class BaseCampaign(ABC):
         own target_core (a replay) does not choose it: on QEMU the hart that
         arrives can change from run to run."""
         arrival = getattr(self, '_last_arrival', None)
+        if arrival is not None and arrival[0] is None:
+            raise CampaignExecutionError(
+                f"infrastructure failure: target_core: arriving: harts {arrival[1]} are at the "
+                f"point after the plugin's pause, and which of them the plugin holds is not "
+                f"known (it does not report its vCPU); nothing was injected")
         if arrival is None:
             raise CampaignExecutionError(
                 f"infrastructure failure: target_core: arriving: GDB shows no hart of "
@@ -3564,7 +3606,7 @@ class BaseCampaign(ABC):
         self._last_target_pc = None
         arrival = getattr(self, '_last_arrival', None)
         self._last_arrival = None
-        if arrival is not None:
+        if arrival is not None and _reports_arrivals(self):
             result.arrival_core, result.harts_at_pc = arrival
         return result
 
@@ -4872,6 +4914,10 @@ class BaseCampaign(ABC):
                                     hitting breakpoint (dead code path), or
                                     execution fails.
         """
+        # Set when the stop is the plugin's pause (QMP) with the hart on the
+        # point, where GDB's current thread is QEMU's own choice, not
+        # necessarily the hart the plugin holds (_record_arrival).
+        self._stop_by_pause = False
         drawn_hit = hit_instance
         self.logger.debug(
             f"Breakpoint mode: setting breakpoint at 0x{target_address:x} "
@@ -4994,6 +5040,7 @@ class BaseCampaign(ABC):
                     # The pause is the stop before hit K+1 itself.
                     self._certify_pc_hit_count(target_address, pc_now, what)
                     self._last_actual_pc = pc_now
+                    self._stop_by_pause = True
                     return
                 # gdb steps the thread it resumes over a breakpoint at its
                 # own PC without reporting it: that hit runs uncounted.
@@ -5013,6 +5060,7 @@ class BaseCampaign(ABC):
                     pc_now = None
                 if pc_now == target_address:
                     self._last_actual_pc = pc_now
+                    self._stop_by_pause = True
                     return
 
         # Set GDB breakpoint at random address. ignore_count=hit_instance makes

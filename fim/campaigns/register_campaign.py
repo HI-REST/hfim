@@ -591,7 +591,11 @@ class RegisterCampaign(BaseCampaign):
         try:
             # Breakpoint mode on several harts: which hart arrived, before
             # the selection below moves GDB to target_core.
-            if self.fault_plan.num_cores > 1 and self.clock.injection_mode == "breakpoint":
+            # Only a campaign that opts into the arrival columns asks GDB
+            # (fim/campaigns/arrivals.py): any other runs as in 1.25.x.
+            from fim.campaigns.base_campaign import _reports_arrivals
+            if (self.fault_plan.num_cores > 1 and self.clock.injection_mode == "breakpoint"
+                    and _reports_arrivals(self)):
                 self._record_arrival()
             # On a multicore campaign, scope the injection to
             # target_core before reading/writing (no-op single-core).

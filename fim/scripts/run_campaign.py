@@ -1222,7 +1222,9 @@ class CampaignRunner:
                     header_fields += ['target_core', 'target_cluster', 'target_pc']
                 # Breakpoint mode on several harts: the hart whose arrival
                 # was the stop and the harts at the point, after those.
-                arrivals = multicore and self.fault_plan.injection_mode == "breakpoint"
+                from fim.campaigns.arrivals import reports_arrivals
+                arrivals = (multicore and self.fault_plan.injection_mode == "breakpoint"
+                            and reports_arrivals(self.config))
                 if arrivals:
                     header_fields += ['arrival_core', 'harts_at_pc']
                 f.write('\t'.join(header_fields) + '\n')
