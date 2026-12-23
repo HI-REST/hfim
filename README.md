@@ -24,7 +24,7 @@ HFIM (Fault-Injection Manager) is an automated framework for early reliability a
 
 ## Quick start
 
-You need Linux or macOS, Python 3.9 or newer, git and a running Docker. The PyPI package is `hfim-cli`; the command it installs is `hfim`.
+You need Linux or macOS, Python 3.9 or newer, git and a running Docker. The PyPI package is `hfim-cli`; the command it installs is `hfim`. The RTL backend also needs a host cross compiler, `riscv64-unknown-elf-gcc` (Debian's `gcc-riscv64-unknown-elf`); PicoRV32 builds with `--arch riscv32` and needs its `rv32i/ilp32` multilib.
 
 With [pipx](https://pipx.pypa.io/) (`sudo apt install pipx` or `brew install pipx`, then `pipx ensurepath`):
 

@@ -17,7 +17,7 @@ results/fibonacci_20260916_124622_491942/
 ├── marker_readback.csv     only with record_at_injection
 ├── infra_diagnostics/      only when a run never reached its injection point
 │   └── injection_0076.txt
-├── source/                 benchmark sources and the injected ELF
+├── source/                 only on a Server: benchmark sources and the injected ELF
 └── injections/
     ├── 0001/
     │   ├── output.txt
@@ -37,11 +37,11 @@ results/fibonacci_20260916_124622_491942/
 | `report.html` | by `hfim report [campaign_id]` | HTML report with charts |
 | `marker_readback.csv` | when an observable sets `record_at_injection: true` | the value of each observable at the injection point, before the fault. See [marker_readback.csv](#marker_readbackcsv) |
 | `infra_diagnostics/injection_NNNN.txt` | when a run timed out waiting for its injection point | whether it reached `fim_init`, the PC and registers of every hart, the end of the consoles |
-| `source/` | parallel and server campaigns <!-- VERIFY: whether a local single-process hfim run also writes source/ --> | the benchmark's `.c`, `.h`, `.S`, `.rs`, `.py`, `Makefile`, `Cargo.toml`, and the ELF under `source/build/` |
+| `source/` | Server campaigns (`hfim run --on`), when the job that records the last row merges the rows; a local `hfim run` does not write it, with any `num_workers` | the benchmark's `.c`, `.h`, `.S`, `.rs`, `.py`, `Makefile`, `Cargo.toml` and `fim.yaml`, and the ELF under `source/build/` |
 | `injections/NNNN/` | with `results.save_per_injection: true` (default) | per-injection files, see [Per-injection files](#per-injection-files) |
 | `faultlist.csv` | RTL, a seeded draw | the drawn faults as a fault list that `faultlist_csv` replays |
-| `rtl_targets.json` | RTL, a seeded draw | the package's target list and its SHA-256, the chosen targets and their bits, what was pruned and why, the bits drawn from and the window of cycles; with `cache_lines: valid` each row's line. See [RTL backend](../backends/rtl.md#results) |
-| `faultlist_qemu.csv` | RTL, when a row has `instret` (openC906) | the rows on x1 to x31 and in memory, placed by `instret`, for a backend that counts instructions. See [RTL backend](../backends/rtl.md#results) |
+| `rtl_targets.json` | RTL, a seeded draw | the package's target list and its SHA-256, the chosen targets and their bits, what was pruned and why, the bits drawn from and the window of cycles; with `cache_lines: valid` each row's line. See [RTL backend](../backends/rtl-reference.md#results) |
+| `faultlist_qemu.csv` | RTL, when a row has `instret` (openC906) | the rows on x1 to x31 and in memory, placed by `instret`, for a backend that counts instructions. See [RTL backend](../backends/rtl-reference.md#results) |
 | `rtl_evidence/injection_NNNN.json` | RTL, every injection | what was requested and what the testbench reported. See [RTL: rtl_evidence/](#rtl-rtl_evidence) |
 
 The `results:` block of the campaign controls the per-injection files:
@@ -234,6 +234,23 @@ With a `sampling:` block the campaign draws the whole cap and, when it stops, re
 | `target` | memory campaigns: the resolved address range and its size in bytes |
 | `expected_injections`, `partial` | parallel and server campaigns: the planned count, and whether rows are missing |
 | `sampling` | campaigns with a `sampling:` block: the same object as [sampling.json](#samplingjson). `num_injections` stays the cap; `statistics` counts the rows that ran |
+| `statistics_rescaled` | RTL campaigns whose seeded draw pruned targets (hfim 1.25.2). Each outcome's rate over the bits drawn from and over every chosen bit; `statistics` is unchanged. See [statistics_rescaled](#statistics_rescaled) |
+
+### statistics_rescaled
+
+Written only for an RTL campaign whose draw pruned targets ([Pruned targets](../backends/rtl-reference.md#pruned-targets)); not for a replay of a fault list, a draw that pruned nothing or `cache_lines: valid`. The pruned faults are all masked, so a failure rate over every chosen bit is its rate over the bits drawn from times `scale`, and masked's is 1 - (1 - p) x `scale`. Rates are fractions, not percentages.
+
+| Key | Meaning |
+|---|---|
+| `population` | `drawn subset`: the rates of `statistics` are over the bits drawn from |
+| `bits`, `chosen_bits`, `pruned_bits` | the bits drawn from, the bits of the chosen targets, and the difference |
+| `scale` | `bits` / `chosen_bits` |
+| `valid`, `confidence`, `interval` | the valid rows, the confidence (0.95) and the interval, `wilson` |
+| `outcomes` | one entry each for `masked`, `sdc`, `detected`, `crash`, `timeout` and `failure` (every outcome but masked) |
+| `outcomes.<name>.count` | its rows |
+| `outcomes.<name>.drawn` | `estimate`, `lower`, `upper`: the rate and its interval over the bits drawn from |
+| `outcomes.<name>.rescaled` | `estimate`, `lower`, `upper`: the same over every chosen bit |
+| `outcomes.<name>.rule_of_three` | only for an outcome with no row: `drawn` and `rescaled`, the rule-of-three upper bound over each |
 
 ## provenance.json
 
@@ -289,7 +306,7 @@ Sections, in order:
 | `PER-HART BREAKDOWN (target_core)` | multicore: outcome counts per hart, named as in `board.yaml` |
 | `STATISTICAL CONFIDENCE` | sample size, error margin at 95 % and 99 %, injections needed for ±1 % |
 | `PROVENANCE` | campaign ID, date, benchmark, the ELF the campaign resolved (also when a Build or the benchmark directory supplied it), seed, fault model, targets; what ran: the simulator package with its form and image, the QEMU binary with its machine and CPU (on the hardware backend, the probe), and the GDB; injection mode and timeout |
-| `STATISTICAL SAMPLING (fixed n)` | RTL: each outcome's Wilson interval, the rule of three for an outcome with no event, the bits chosen and drawn from and the rates over every chosen bit when the draw pruned targets, masked rows by `masked_state`. See [RTL backend](../backends/rtl.md#results) |
+| `STATISTICAL SAMPLING (fixed n)` | RTL: each outcome's Wilson interval, the rule of three for an outcome with no event, the bits chosen and drawn from and the rates over every chosen bit when the draw pruned targets, masked rows by `masked_state`. See [RTL backend](../backends/rtl-reference.md#results) |
 | `STATISTICAL SAMPLING` | campaigns with a `sampling:` block: the rule, the stop index and reason, the [valid rows](glossary.md) and the excluded ones, each outcome's rate and interval, the zones and their sizes, notes. See [sampling.json](#samplingjson) |
 
 ### Duration
@@ -449,7 +466,7 @@ A [golden run](../manual/running-campaigns.md#the-golden-run) is stored under `g
 | `initial_registers.json`, `final_registers.json` | registers at the start and end |
 | `icount.json` | instruction counts from the icount plugin |
 | `checkpoints/<key>/snapshot.qcow2` | the QEMU checkpoint image, for campaigns with `checkpoint:` |
-| `rtl_checkpoints.bin` | RTL, a package whose manifest says `checkpoints: true`: the golden's checkpoints, named with their SHA-256 in `trace.json` (`rtl.checkpoints`). See [RTL backend](../backends/rtl.md#checkpoints-and-early-stop) |
+| `rtl_checkpoints.bin` | RTL, a package whose manifest says `checkpoints: true`: the golden's checkpoints, named with their SHA-256 in `trace.json` (`rtl.checkpoints`). See [RTL backend](../backends/rtl-reference.md#checkpoints-and-early-stop) |
 | `envelopes/<key>/envelope.json` | the stack envelope (`stack_sp_min`, `stack_sp_initial`, `stack_sp_method`, probe counts), for a `.stack-live` campaign in `icount` or `timer` mode on QEMU |
 
 ## Files kept in git

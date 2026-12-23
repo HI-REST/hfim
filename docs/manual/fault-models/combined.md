@@ -137,7 +137,7 @@ On gem5, a `permanent` fault is applied again only on integer and float register
 
 On gem5, `single_bit_flip` with `fault_persistence: permanent` is accepted, but it does not hold a flipped bit. gem5 applies the XOR again after every committed instruction, so the faulted bits invert at every instruction and the register alternates between two values. To hold a bit, use `stuck_at_0` or `stuck_at_1`. For a permanent flip with a defined meaning, use OVP's inverted cell.
 
-On RTL, a stuck-at needs `fault_persistence: permanent` and a flip needs `transient`; each other pairing is refused at load. `multi_bit_count` above 1 is refused on every RTL family but `memory`: the testbench writes one bit of a state element per fault. See [RTL backend](../../backends/rtl.md#fault-models).
+On RTL, a stuck-at needs `fault_persistence: permanent` and a flip needs `transient`; each other pairing is refused at load. `multi_bit_count` above 1 is refused on every RTL family but `memory`: the testbench writes one bit of a state element per fault. See [RTL backend](../../backends/rtl-reference.md#fault-models).
 
 On OVP, `fault_persistence: permanent` needs a stuck-at model or `ovp_permanent_model: inverted_cell`; `single_bit_flip` alone is refused. A permanent fault is refused on a CSR (control and status register) target and on a campaign with more than one hart (hardware thread, `num_cores` above 1). An inverted memory cell must keep all drawn bits in one byte of the word.
 

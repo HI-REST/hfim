@@ -44,8 +44,8 @@ class Gem5SimulatorController(SimulatorController):
     and continue_and_wait() launches the gem5 subprocess with that spec.
     """
 
-    # gem5 has no --inject-index path: a Server runs the campaign as one Job.
-    job_granularity = "campaign"
+    # gem5 has no --inject-index path: a Server runs the campaign as one Job
+    # (fim.core.JOB_GRANULARITY).
 
     @property
     def fault_target(self) -> str:

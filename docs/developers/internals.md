@@ -28,17 +28,17 @@ flowchart LR
 
 | Package | Version | Role | Depends on |
 |---|---|---|---|
-| hfim | 1.25.1 | CLI, campaign engine, fault models, classifier, Server provisioning | nothing in this list |
+| hfim | 1.25.2 | CLI, campaign engine, fault models, classifier, Server provisioning | nothing in this list |
 | hfim-sim-qemu | 9.2.4 | QEMU binaries per architecture, `gdb-multiarch`, `libicount_breakpoint.so` | hfim `>=1.1,<2` |
 | hfim-sim-qemu-xuantie | 9.0.2 | the XuanTie fork of QEMU, its plugin and XuanTie's compiler, in a `linux/amd64` image | hfim `>=1.1,<2` |
 | hfim-sim-gem5 | 23.2.0 | `gem5.opt` (classic and Ruby), DRAMsim3, config scripts | hfim `>=1.1,<2` |
 | hfim-sim-rtl | 0.8.0 | Verilator 5.030, PicoRV32 and openC906 verilated with HFIM's testbenches, their `targets.json`; a Docker image or a native install | hfim `>=1.25.0,<2` |
 | hfim-sdk | 1.6.0 | build script (`--arch riscv32` from 1.6.0) and the `fim_init`/`fim_exit` contract | hfim `>=1.1,<2` |
-| hfim-server | 1.7.16 | Gateway, workers, Redis ACL, systemd units | hfim `>=1.18.3,<1.27` |
+| hfim-server | 1.7.17 | Gateway, workers, Redis ACL, systemd units | hfim `>=1.26.0,<1.27` |
 | hfim-template-nezha-c906-qemu | 1.1.2 | board, startup code, benchmarks, campaigns | `simulator: hfim-sim-qemu-xuantie@9.0.2`, `sdk: "hfim-sdk>=1.3,<2"` |
 | hfim-template-nezha-c906-gem5 | 1.2.0 | board, benchmarks, campaigns | `simulator: hfim-sim-gem5@23.2.0`, `sdk: "hfim-sdk>=1.5,<2"` |
-| hfim-template-picorv32-baremetal-rtl | 0.5.1 | board, startup code, benchmarks, campaigns | `simulator: hfim-sim-rtl@0.6.0`, `sdk: "hfim-sdk>=1.6,<2"` |
-| hfim-template-c906-baremetal-rtl | 0.5.0 | board, startup code, `mmult`, campaigns | `simulator: hfim-sim-rtl@0.8.0`, `sdk: "hfim-sdk>=1.6,<2"` |
+| hfim-template-picorv32-baremetal-rtl | 0.6.0 | board, startup code, benchmarks, campaigns | `simulator: hfim-sim-rtl@0.8.0`, `sdk: "hfim-sdk>=1.6,<2"` |
+| hfim-template-c906-baremetal-rtl | 0.6.0 | board, startup code, `mmult`, campaigns | `simulator: hfim-sim-rtl@0.8.0`, `sdk: "hfim-sdk>=1.6,<2"` |
 
 `hfim init nezha-c906` selects `hfim-template-nezha-c906-qemu`. To use your own template, pass its Git URL or local checkout to `hfim init`.
 

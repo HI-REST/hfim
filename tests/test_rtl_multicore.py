@@ -470,7 +470,7 @@ def test_a_drawn_campaign_on_four_cores(tmp_path, monkeypatch):
     assert "arrival_core" not in rows[0] and "inject_symbol" not in rows[0]
     text = (out / "results.txt").read_text()
     assert "PER-HART BREAKDOWN (target_core)" in text and "rocket3 (0/3)" in text
-    assert "Bits chosen:     2560" in text and "of cores [0, 1, 2, 3], 640 bits a core" in text
+    assert "Bits chosen:     2560" in text and "of each of cores [0, 1, 2, 3]" in text
     assert "faultlist_qemu.csv: not written" in text
     assert not (out / "faultlist_qemu.csv").exists()
     header = (out / "report.tsv").read_text().splitlines()[0].split("\t")

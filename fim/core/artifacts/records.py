@@ -152,7 +152,13 @@ OVP_MEASUREMENT_VERSION = 6
 #    cache_lines: valid. A version 5 Golden has neither, so it is measured
 #    again. The draw of every family is unchanged for a given Golden
 #    (PicoRV32 records are byte for byte 0.7.0's).
-# 7: hfim 1.25.2 (its own text).
+# 7: cache_lines: valid draws the (line, cycle) pair uniform over the lines
+#    valid at each cycle of the window; version 6 drew the cycle uniform
+#    and then a line valid at it, which weighted the cycles with few valid
+#    lines more. Its rows are not this version's for the same seed. What
+#    the Golden records, cache_lines: all, a replayed faultlist and every
+#    other family's rows are unchanged, but the version is in every RTL
+#    Golden's key, so a version 6 Golden is measured again (hfim 1.25.2).
 # 8: designs of several cores (hfim-sim-rtl 0.9.0, rocket4), chosen by the
 #    campaign's board (machines). Their Golden records each core's counts,
 #    the cores of fim_init and of the end, the proof of the observed reading
@@ -162,9 +168,9 @@ OVP_MEASUREMENT_VERSION = 6
 #    map (cpu_harts); a run ends at the retirement of fim_exit, and is a
 #    crash at that of z_fatal_error. The draw gives each fault a core,
 #    after its register, bit and cycle. A single-core Golden records what a
-#    version 6 one records, and its draw is unchanged (PicoRV32 and
-#    openC906 rows are those of 1.25.1); it is measured again only because
-#    the version is in its key.
+#    version 7 one records, and its draw is unchanged (PicoRV32 and
+#    openC906 rows are those of 1.25.2); it is measured again only because
+#    the version is in its key (hfim 1.26.0).
 RTL_MEASUREMENT_VERSION = 8
 
 ABSENT = "absent"

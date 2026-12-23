@@ -264,10 +264,10 @@ async def stage(ws: str, mhash: str, request: Request):
 # -- Submissions ------------------------------------------------------------------------
 
 def _job_shape(cfg) -> str:
-    """One Campaign Job for a backend without --inject-index (gem5), else
-    Injection Jobs."""
-    from hfim_server.campaign_config import is_gem5
-    return "campaign" if is_gem5(cfg) else "injections"
+    """One Campaign Job or Injection Jobs, as core's JOB_GRANULARITY says
+    for the campaign's backend (gem5: one Campaign Job)."""
+    from fim.core import job_granularity
+    return job_granularity(cfg)
 
 
 def _output_dir(run: Path, cfg) -> str:

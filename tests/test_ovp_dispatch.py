@@ -60,8 +60,6 @@ def test_existing_backends_unchanged():
     assert SimulatorController.injection_loop == "staged"
     assert Gem5SimulatorController.injection_loop == "staged"
     assert HardwareSimulatorController.injection_loop == "staged"
-    assert Gem5SimulatorController.job_granularity == "campaign"
-    assert HardwareSimulatorController.job_granularity == "injections"
     for backend, shape in (("qemu", "injections"), ("hardware", "injections"),
                            ("gem5", "campaign"), ("gem5-ruby", "campaign")):
         assert job_granularity({"simulator_backend": backend}) == shape, backend
@@ -69,11 +67,14 @@ def test_existing_backends_unchanged():
 
 
 def test_job_granularity_capability():
-    """On the core side, OVP declares one Campaign Job and the replay loop,
-    and the table the Server reads agrees with every controller class."""
-    from fim.core.gem5_simulator import Gem5SimulatorController
-    assert OVPSimulatorController.job_granularity == "campaign" == job_granularity(
-        {"simulator_backend": "ovp"})
+    """JOB_GRANULARITY is the one source the Server reads: OVP and RTL run
+    as Injection Jobs, as the Server has scheduled them (its v1 API asked
+    only whether the backend was gem5), and no controller class carries a
+    second copy that could disagree."""
+    from fim.core import controller_class
+    assert job_granularity({"simulator_backend": "ovp"}) == "injections"
+    assert job_granularity({"simulator_backend": "rtl"}) == "injections"
     assert OVPSimulatorController.injection_loop == "replay"
-    assert JOB_GRANULARITY["ovp"] == OVPSimulatorController.job_granularity
-    assert JOB_GRANULARITY["gem5"] == Gem5SimulatorController.job_granularity
+    for backend in ("qemu", "gem5", "hardware", "ovp", "rtl"):
+        assert not hasattr(controller_class(backend), "job_granularity"), backend
+    assert set(JOB_GRANULARITY.values()) <= {"campaign", "injections"}

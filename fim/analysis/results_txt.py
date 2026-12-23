@@ -220,18 +220,40 @@ def write_results_txt(out_dir: str, campaign_id: str, config: Optional[Mapping],
             f.write(f"  Avg per inject:  {total_time/len(times):.2f}s\n")
         f.write("\n")
 
-        # Outcome distribution table
+        # Outcome distribution table. An RTL draw that pruned targets has
+        # its rates over the bits drawn from: the table says so and puts
+        # the rate over every chosen bit beside each (rtl_report).
+        rescaled = None
+        if spec.backend == 'rtl':
+            from fim.analysis.rtl_report import counts_of, drawn_subset, rescaled_rates
+            try:
+                rescaled = rescaled_rates(out_dir, counts_of(stats))
+            except (OSError, ValueError, TypeError, KeyError):
+                rescaled = None
         f.write("-" * 72 + "\n")
-        f.write("  OUTCOME DISTRIBUTION\n")
+        f.write("  OUTCOME DISTRIBUTION"
+                + (f" ({drawn_subset(rescaled)})" if rescaled else "") + "\n")
         f.write("-" * 72 + "\n")
-        f.write(f"  {'Outcome':<14s} {'Count':>6s} {'Percentage':>10s}\n")
-        f.write(f"  {'─'*14} {'─'*6} {'─'*10}\n")
+        f.write(f"  {'Outcome':<14s} {'Count':>6s} {'Percentage':>10s}"
+                + (f"  {'All bits':>8s}  {rescaled['confidence']:.0%} interval" if rescaled else "") + "\n")
+        f.write(f"  {'─'*14} {'─'*6} {'─'*10}"
+                + (f"  {'─'*8}  {'─'*16}" if rescaled else "") + "\n")
+
+        def all_bits(name: str) -> str:
+            e = (rescaled or {}).get("outcomes", {}).get(name)
+            if not e:
+                return ""
+            r = e["rescaled"]
+            return (f"  {100 * r['estimate']:>7.1f}%  "
+                    f"[{100 * r['lower']:.1f}%, {100 * r['upper']:.1f}%]")
+
         for outcome_name in CORE_OUTCOME_ORDER:
             if outcome_name in stats:
                 count = stats[outcome_name]['count']
                 pct = stats[outcome_name]['percentage']
                 if count > 0:
-                    f.write(f"  {outcome_name.upper():<14s} {count:>6d} {pct:>9.1f}%\n")
+                    f.write(f"  {outcome_name.upper():<14s} {count:>6d} {pct:>9.1f}%"
+                            f"{all_bits(outcome_name)}\n")
         f.write(f"  {'─'*14} {'─'*6} {'─'*10}\n")
         # Silicon percentages are over the valid rows, so they sum to 100
         # there; framework rows are shown as a share of everything.
@@ -239,6 +261,16 @@ def write_results_txt(out_dir: str, campaign_id: str, config: Optional[Mapping],
         share = f"{'100.0':>9s}%" if valid_total > 0 else f"{'n/a':>10s}"
         f.write(f"  {'VALID':<14s} {valid_total:>6d} {share}\n")
         f.write(f"  {'TOTAL':<14s} {stats['total']:>6d}\n")
+        if rescaled:
+            failure = rescaled["outcomes"]["failure"]
+            f.write(f"  {'FAILURE':<14s} {failure['count']:>6d} "
+                    f"{100 * failure['drawn']['estimate']:>9.1f}%{all_bits('failure')}\n")
+            f.write(f"  Percentage: over the {rescaled['bits']} bits drawn from.\n"
+                    f"  All bits: over the {rescaled['chosen_bits']} chosen bits, the "
+                    f"{rescaled['pruned_bits']} pruned ones\n"
+                    f"  masked by construction (exact rescaling), Wilson "
+                    f"{rescaled['confidence']:.0%}.\n"
+                    f"  Compare campaigns with different pruning by the All bits column.\n")
         f.write("\n")
 
         # DMR effectiveness

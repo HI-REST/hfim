@@ -31,8 +31,10 @@ def test_the_consumers_read_no_clock_key():
 
 
 def test_every_field_is_a_setting():
+    """Every field is a key, but those derived from keys: the forced margin,
+    and auto_budget, from the backend's hang factor (hfim 1.25.2)."""
     names = {f.name for f in dataclasses.fields(InjectionClock)}
-    assert names - {"precise_stop_margin_forced"} <= set(schema.BY_KEY)
+    assert names - {"precise_stop_margin_forced", "auto_budget"} <= set(schema.BY_KEY)
 
 
 def test_the_auto_cap_is_factor_times_golden_above_the_floor():
