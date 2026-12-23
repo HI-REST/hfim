@@ -227,8 +227,10 @@ def test_the_picker_on_a_real_terminal(machine, tmp_path, monkeypatch):
                             stdin=sub, stdout=sub, stderr=sub, env=env, close_fds=True)
     os.close(sub)
     try:
-        shown = _read_until(main, b"Esc to cancel")
-        assert b"nezha-c906-qemu" in shown
+        # The header and the list can come in separate reads on a loaded
+        # host: wait for an entry of the list, not for the header.
+        shown = _read_until(main, b"nezha-c906-qemu")
+        assert b"Esc to cancel" in shown and b"nezha-c906-qemu" in shown
         os.write(main, b"\x1b[B")
         time.sleep(0.2)
         os.write(main, b"\x1b[A")
