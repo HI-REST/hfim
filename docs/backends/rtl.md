@@ -31,12 +31,15 @@ To build a checkout of your own (a changed testbench, another design, or a machi
 
 ## A campaign
 
-The template [hfim-template-picorv32-baremetal-rtl](https://github.com/HI-REST/hfim-template-picorv32-baremetal-rtl) has the board, the startup code and three benchmarks. From the directory that holds the template and the hfim-sdk checkout:
+The template [hfim-template-picorv32-baremetal-rtl](https://github.com/HI-REST/hfim-template-picorv32-baremetal-rtl) has the board, the startup code and three benchmarks. `hfim init` copies it into a folder of its own and installs the hfim-sim-rtl and hfim-sdk versions its `hfim.yaml` pins:
 
 ```sh
-cd hfim-template-picorv32-baremetal-rtl
+hfim init picorv32-baremetal-rtl       # copies the template, installs what it pins
+cd picorv32-baremetal-rtl
 hfim run campaigns/sum/register.yaml
 ```
+
+With `HFIM_RUNTIME=native` set, `hfim init` installs the native form. `hfim setup` in the folder checks each pin and installs what is missing. For a changed testbench or design, a developer installs a checkout of hfim-sim-rtl instead: `hfim sim install --path <checkout>` ([What you need](#what-you-need)).
 
 It builds the benchmark, measures the golden run and draws 200 faults from seed 42. The campaign file:
 
@@ -132,7 +135,8 @@ On `sum` (hfim-sim-rtl 0.4.0, seed 42, default draw, native form, one worker, lo
 From hfim 1.21.0 with hfim-sim-rtl 0.4.0, `arch: riscv64` runs openC906 at commit b0c06eb in its default configuration (RV64GC with the FPU, 32 KiB I-cache and D-cache, Sv39 MMU, PMP), testbench `hfim-rtl-c906`, board `hfim-rtl-c906`. The template [hfim-template-c906-baremetal-rtl](https://github.com/HI-REST/hfim-template-c906-baremetal-rtl) has the board, the startup and `mmult`:
 
 ```sh
-cd hfim-template-c906-baremetal-rtl
+hfim init c906-baremetal-rtl           # copies the template, installs what it pins
+cd c906-baremetal-rtl
 hfim run campaigns/mmult/register.yaml    # 200 flips over every flip-flop
 hfim run campaigns/mmult/gpr.yaml         # 200 flips in x1..x31
 ```
