@@ -1071,7 +1071,7 @@ class RTLSimulatorController(SimulatorController):
             # allows (each fault's core is drawn among them), and the
             # register targets of the first, which the draw picks from.
             **({"cores": self._cores, "target_core": list(self._candidates),
-                "registers": [t.arch_reg for t in self._chosen],
+                "registers": sorted((t.arch_reg for t in self._chosen), key=lambda r: int(r[1:])),
                 "bits_per_core": sum(t.bits for t in kept)} if cores else {}),
             "targets": self._target_records()})
         return [FaultSpec(index=i, instruction_count=cycle, target_type=self._family,
@@ -1088,7 +1088,7 @@ class RTLSimulatorController(SimulatorController):
         faultlist, the population its rows name points of."""
         a = self._arrivals
         rec = self._arrivals_record if isinstance(self._arrivals_record, dict) else {}
-        regs = [t.arch_reg for t in self._chosen]
+        regs = sorted((t.arch_reg for t in self._chosen), key=lambda r: int(r[1:]))
         width = self._chosen[0].width if self._chosen else 0
         n = len(a.window) if a is not None else 0
         self._write_json(os.path.join(self._output_dir, "rtl_targets.json"), {
