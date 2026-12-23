@@ -163,7 +163,7 @@ The fault list is generated once, from the seed, before any injection starts. Th
 |---|---|
 | QEMU | a thread with its own QEMU and GDB (GNU Debugger) process, own ports and a private copy of the disk image |
 | gem5 | a process in a pool; it starts one gem5 subprocess per injection |
-| RTL | one testbench at a time: a process of the native install, or a container in the docker form. A package whose manifest says `batch: true` keeps one testbench per worker and sends it row after row; each row runs on a new model. See [RTL backend](../backends/rtl.md#parameters) |
+| RTL | one testbench at a time: a process of the native install, or a container in the docker form. A package whose manifest says `batch: true` keeps one testbench per worker and sends it row after row; each row runs on a new model. See [RTL backend](../backends/rtl-reference.md#parameters) |
 
 Rules:
 
@@ -212,7 +212,7 @@ One campaign injects one kind of fault. A sweep over fault types is one entry pe
 
 ## Checkpoints
 
-A checkpoint is a snapshot of the machine taken once, at an anchor symbol, and restored before every injection. Boot and initialization then run once per campaign instead of once per injection. Checkpoints work on QEMU only, through its `savevm` and `loadvm` commands over QMP (the QEMU Machine Protocol). The RTL backend refuses `checkpoint:` and takes its own checkpoints of the golden run (`rtl_checkpoints`, [RTL backend](../backends/rtl.md#checkpoints-and-early-stop)).
+A checkpoint is a snapshot of the machine taken once, at an anchor symbol, and restored before every injection. Boot and initialization then run once per campaign instead of once per injection. Checkpoints work on QEMU only, through its `savevm` and `loadvm` commands over QMP (the QEMU Machine Protocol). The RTL backend refuses `checkpoint:` and takes its own checkpoints of the golden run (`rtl_checkpoints`, [RTL backend](../backends/rtl-reference.md#checkpoints-and-early-stop)).
 
 ```yaml
 injection_mode: breakpoint     # required with checkpoint

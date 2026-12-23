@@ -821,14 +821,18 @@ def draw_valid_lines(prng, n: int, lines: CacheLines, window: Tuple[int, int],
                      permanent: bool = False, note: Optional[str] = None
                      ) -> List[Tuple[str, int, int, Dict[str, int]]]:
     """n cache faults over the lines valid at their cycle (cache_lines:
-    valid), clean or dirty: the cycle uniform over the cycles of `window`
-    at which some line is valid (a stuck-at: the window's first), then the
-    line uniform among those valid after its rising edge, then the bit
-    uniform over the line's bits. Each is (word name, bit, cycle, {line,
-    set, way, byte, tag, address}), with, on a cache with dirty bits (the
-    D-cache, hfim-sim-rtl 0.8.0), the bit of the byte and whether the line
-    is dirty then. `note` says, when no line is valid, why (the golden's
-    MHCR, dcache_warning). Draw order: cycle, line, bit."""
+    valid), clean or dirty: the (line, cycle) pair uniform over every
+    cycle of `window` of every line valid after that cycle's rising edge,
+    then the bit uniform over the line's bits (a stuck-at: the window's
+    first cycle, the line uniform among those valid then). A cycle with N
+    valid lines is drawn N times as often as one with a single line, as a
+    physical upset uniform over the bits and the time is; hfim 1.25.1 drew
+    the cycle uniform and then the line, which gave the cycles with few
+    valid lines more weight (RTL_MEASUREMENT_VERSION 7). Each is (word name,
+    bit, cycle, {line, set, way, byte, tag, address}), with, on a cache
+    with dirty bits (the D-cache, hfim-sim-rtl 0.8.0), the bit of the byte
+    and whether the line is dirty then. `note` says, when no line is valid,
+    why (the golden's MHCR, dcache_warning). Draw order: (line, cycle), bit."""
     lo, hi = int(window[0]), int(window[1])
     if hi < lo:
         raise PlanRefused(f"the injection window [{lo}, {hi}] is empty")
@@ -856,8 +860,16 @@ def draw_valid_lines(prng, n: int, lines: CacheLines, window: Tuple[int, int],
         raise PlanRefused(
             f"cache_lines: valid: a stuck-at holds from the window's first cycle ({lo}), at "
             f"which no line of the {lines.key} cache is valid in the golden. Use cache_lines: all.")
+    # Each line's spans in the window, in line order: the (line, cycle)
+    # pairs, one after the other. Uniform over (bit, cycle) only if every
+    # line has as many bits, as the caches of these designs do.
+    if len({lines.line_bits(w) for w in range(lines.ways)}) > 1:
+        raise PlanRefused(f"cache_lines: valid: the ways of the {lines.key} cache have lines of "
+                          f"different widths; draw over every line with cache_lines: all.")
+    segments = [(line, max(lo, a), min(hi, b), tag) for line, v in sorted(lines.valid.items())
+                for a, b, tag in sorted(v) if a <= hi and b >= lo]
     starts, total = [], 0
-    for a, b in merged:
+    for _, a, b, _ in segments:
         starts.append(total)
         total += b - a + 1
     faults: List[Tuple[str, int, int, Dict[str, int]]] = []
@@ -866,12 +878,13 @@ def draw_valid_lines(prng, n: int, lines: CacheLines, window: Tuple[int, int],
     while len(faults) < n:
         if permanent:
             cycle = lo
+            valid = lines.valid_at(cycle)
+            line, tag = valid[prng.randint(0, len(valid) - 1)]
         else:
             k = prng.randint(0, total - 1)
             i = bisect.bisect_right(starts, k) - 1
-            cycle = merged[i][0] + k - starts[i]
-        valid = lines.valid_at(cycle)
-        line, tag = valid[prng.randint(0, len(valid) - 1)]
+            line, a, _, tag = segments[i]
+            cycle = a + k - starts[i]
         bit = prng.randint(0, lines.line_bits(line) - 1)
         name, word_bit, byte = lines.word(line, bit)
         fault = (name, word_bit, cycle)

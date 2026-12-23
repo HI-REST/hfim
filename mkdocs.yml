@@ -141,6 +141,8 @@ nav:
       - gem5: backends/gem5.md
       - OVP: backends/ovp.md
       - RTL: backends/rtl.md
+      - RTL reference: backends/rtl-reference.md
+      - RTL changelog: backends/rtl-changelog.md
       - Hardware: backends/hardware.md
       - gem5 diagrams: backends/gem5-diagrams/README.md
   - Boards:

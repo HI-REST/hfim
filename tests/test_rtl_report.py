@@ -12,7 +12,7 @@ import json
 import pytest
 
 from fim.analysis import rtl_report
-from fim.analysis.sampling import wilson_interval
+from fim.analysis.sampling import rule_of_three, wilson_interval
 from fim.campaigns.base_campaign import FaultSpec, InjectionResult
 from fim.core import rtl_plan
 from fim.utils.prng import SeededPRNG
@@ -200,3 +200,149 @@ def test_a_permanent_stuck_at_loads_on_rtl_and_not_on_qemu():
         assert "permanent" not in str(e), e
     with pytest.raises(ConfigValidationError, match="the QEMU backend writes the fault once"):
         validate_config(dict(rtl, simulator_backend="qemu"))
+
+
+# The rates of a pruned draw (AUDIT 3): openC906 mmult gpr.yaml, hfim-sim-rtl
+# 0.8.0 with the D-cache on (template 0.5.0): 18 of 31 registers drawn from,
+# 117 masked, 28 sdc, 10 crash, 45 timeout.
+GPR_R6C = ["masked"] * 117 + ["sdc"] * 28 + ["crash"] * 10 + ["timeout"] * 45
+
+
+def _pruned_campaign(tmp_path, outcomes=GPR_R6C, bits=18 * 64, chosen_bits=31 * 64):
+    _targets(tmp_path, bits=bits, chosen_bits=chosen_bits)
+    rows = [{"injection_id": str(i + 1), "instruction_count": str(100 + i),
+             "target_type": "register", "target_name": "x5",
+             "outcome": o, "execution_time": "1.0"} for i, o in enumerate(outcomes)]
+    with open(tmp_path / "injections.csv", "w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=list(rows[0]))
+        w.writeheader()
+        w.writerows(rows)
+    return rows
+
+
+def test_rescaled_rates_is_the_rate_over_every_chosen_bit(tmp_path):
+    _pruned_campaign(tmp_path)
+    r = rtl_report.rescaled_rates(str(tmp_path), {"masked": 117, "sdc": 28, "crash": 10,
+                                                  "timeout": 45})
+    s = 18 / 31
+    assert (r["bits"], r["chosen_bits"], r["pruned_bits"], r["valid"]) == (1152, 1984, 832, 200)
+    fail = r["outcomes"]["failure"]
+    ci = wilson_interval(83, 200)
+    assert fail["count"] == 83 and fail["drawn"]["estimate"] == pytest.approx(0.415)
+    assert [fail["rescaled"][k] for k in ("estimate", "lower", "upper")] == pytest.approx(
+        [ci.estimate * s, ci.lower * s, ci.upper * s])
+    assert fail["rescaled"]["estimate"] == pytest.approx(0.2410, abs=5e-5)
+    assert r["outcomes"]["sdc"]["rescaled"]["estimate"] == pytest.approx(0.0813, abs=5e-5)
+    assert r["outcomes"]["masked"]["rescaled"]["estimate"] == pytest.approx(1 - 0.415 * s)
+    # Nothing pruned, a replay, or a conditioned (cache_lines: valid) draw: none.
+    _targets(tmp_path, bits=100, chosen_bits=100)
+    assert rtl_report.rescaled_rates(str(tmp_path), {"masked": 3}) is None
+    assert rtl_report.rescaled_rates(str(tmp_path / "none"), {"masked": 3}) is None
+
+
+def test_no_masked_row_bounds_masked_over_every_chosen_bit(tmp_path):
+    # The rule of three of masked maps as masked does: 1 - (1 - r3) x s,
+    # not r3 x s (which would be below the masked share pruning alone gives).
+    _targets(tmp_path, bits=50, chosen_bits=100)
+    text = rtl_report.section(str(tmp_path), _rows(["sdc"] * 100))
+    masked = next(l for l in text.splitlines() if l.strip().startswith("masked"))
+    r3 = rule_of_three(100)
+    assert f"(rule of three: <= {1 - (1 - r3) * 0.5:.5f})" in masked
+    assert float(masked.split()[5]) == pytest.approx(0.5)
+    sdc = rtl_report.rescaled_rates(str(tmp_path), {"sdc": 100})["outcomes"]["sdc"]
+    assert "rule_of_three" not in sdc
+    crash = rtl_report.rescaled_rates(str(tmp_path), {"sdc": 100})["outcomes"]["crash"]
+    assert crash["rule_of_three"]["rescaled"] == pytest.approx(r3 * 0.5)
+    line = next(l for l in text.splitlines() if l.strip().startswith("failure"))
+    assert "rule of three" not in line
+
+
+def _results_txt(tmp_path, rows, backend="rtl"):
+    from fim.analysis.classifier import outcome_statistics
+    from fim.analysis.results_txt import write_results_txt
+    config = {"benchmark": "mmult", "seed": 7, "fault_model": "single_bit_flip",
+              "num_injections": len(rows), "target_types": ["register"]}
+    if backend:
+        config["simulator_backend"] = backend
+    return open(write_results_txt(str(tmp_path), "cid", config, rows,
+                                  outcome_statistics(r["outcome"] for r in rows))).read()
+
+
+def test_results_txt_says_the_drawn_subset_and_puts_the_rate_over_all_bits_beside(tmp_path):
+    text = _results_txt(tmp_path, _pruned_campaign(tmp_path))
+    assert "  OUTCOME DISTRIBUTION (drawn subset: 1152 of 1984 bits)\n" in text
+    assert "  SDC                28      14.0%      8.1%  [5.7%, 11.3%]\n" in text
+    assert "  FAILURE            83      41.5%     24.1%  [20.3%, 28.1%]\n" in text
+    assert "  All bits: over the 1984 chosen bits, the 832 pruned ones\n  masked by construction" in text
+    table = text[text.index("OUTCOME DISTRIBUTION"):text.index("STATISTICAL CONFIDENCE")]
+    assert max(len(l) for l in table.splitlines()) <= 72
+    # The STATISTICAL SAMPLING block says the same numbers.
+    sdc = next(l for l in text.splitlines() if l.strip().startswith("sdc "))
+    assert sdc.split()[5] == "0.08129"
+
+
+def test_without_pruning_results_txt_has_the_old_table(tmp_path):
+    rows = _pruned_campaign(tmp_path, bits=100, chosen_bits=100)
+    text = _results_txt(tmp_path, rows)
+    assert "  OUTCOME DISTRIBUTION\n" in text and "All bits" not in text
+    assert "FAILURE" not in text
+    # Another backend never reads rtl_targets.json.
+    _targets(tmp_path, bits=50, chosen_bits=100)
+    assert "All bits" not in _results_txt(tmp_path, rows, backend=None)
+
+
+def test_metadata_report_tsv_and_report_html_carry_the_rescaled_rates(tmp_path):
+    from fim.analysis.consolidate import consolidate
+    from fim.analysis.reporter import generate_report
+    out = tmp_path / "c"
+    out.mkdir()
+    rows = _pruned_campaign(out)
+    for row in rows:
+        d = out / "injections" / row["injection_id"].zfill(4)
+        d.mkdir(parents=True)
+        with open(d / "injections.csv", "w", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=list(row))
+            w.writeheader()
+            w.writerow(row)
+    config = {"benchmark": "mmult", "seed": 7, "fault_model": "single_bit_flip",
+              "num_injections": 200, "target_types": ["register"], "simulator_backend": "rtl"}
+    consolidate(str(out), config=config, campaign_id="cid")
+    meta = json.loads((out / "metadata.json").read_text())
+    assert meta["statistics"]["sdc"]["count"] == 28
+    assert meta["statistics"]["sdc"]["percentage"] == pytest.approx(14.0)
+    r = meta["statistics_rescaled"]
+    assert r == rtl_report.rescaled_rates(str(out), {"masked": 117, "sdc": 28, "crash": 10,
+                                                     "timeout": 45})
+    tsv = (out / "report.tsv").read_text()
+    assert "# Pruned draw, drawn subset: 1152 of 1984 bits." in tsv
+    assert "#   FAILURE     :    83 ( 41.5% of drawn)  24.1% of all bits [20.3%, 28.1%]" in tsv
+    html = open(generate_report("c", str(tmp_path))).read()
+    assert "Percentages over the drawn subset: 1152 of 1984 bits" in html
+    assert "8.1% of all bits [5.7%, 11.3%]" in html and "24.1% of all bits [20.3%, 28.1%]" in html
+    # A campaign written before statistics_rescaled: report.html reads rtl_targets.json.
+    del meta["statistics_rescaled"]
+    (out / "metadata.json").write_text(json.dumps(meta))
+    assert "8.1% of all bits" in open(generate_report("c", str(tmp_path))).read()
+    # Without pruning nothing is added.
+    _targets(out, bits=100, chosen_bits=100)
+    consolidate(str(out), config=config, campaign_id="cid")
+    assert "statistics_rescaled" not in json.loads((out / "metadata.json").read_text())
+    assert "of all bits" not in open(generate_report("c", str(tmp_path))).read()
+    assert "Pruned draw" not in (out / "report.tsv").read_text()
+
+
+def test_a_valid_cache_draw_says_how_its_cycles_are_weighted(tmp_path):
+    data = {"chosen": ["m"], "chosen_bits": 4096, "bits": 4096, "window": [10, 99],
+            "cache_lines": "valid", "lines": {"line_bits": 512, "valid_lines_in_golden": 8},
+            "targets": []}
+    # A campaign of hfim 1.25.1 drew the cycle first and records no valid_draw.
+    (tmp_path / "rtl_targets.json").write_text(json.dumps(data))
+    assert "  Cycles:          10 to 99, uniform" in rtl_report.section(str(tmp_path), _rows(["sdc"]))
+    (tmp_path / "rtl_targets.json").write_text(json.dumps(dict(data, valid_draw="line_cycle")))
+    text = rtl_report.section(str(tmp_path), _rows(["masked", "sdc"]))
+    assert "  Cycles:          10 to 99, each (valid line, cycle) pair alike" in text
+    # A conditioned population is never rescaled, whatever its bits say.
+    (tmp_path / "rtl_targets.json").write_text(json.dumps(dict(data, bits=100)))
+    assert rtl_report.rescaled_rates(str(tmp_path), {"masked": 1, "sdc": 1}) is None
+    _targets(tmp_path)
+    assert "  Cycles:          10 to 99, uniform" in rtl_report.section(str(tmp_path), _rows(["masked"]))

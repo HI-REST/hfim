@@ -1710,9 +1710,11 @@ class BaseCampaign(ABC):
         gold = self.golden_execution_time
         derived, from_golden = clock.auto_timeout(gold)
         if from_golden:
+            budget = (f" x {clock.auto_budget:g} for the cycle budget"
+                      if clock.auto_budget else "")
             self.logger.info(
                 f"timeout=auto resolved to {derived:.0f}s "
-                f"({factor}x golden {gold:.3f}s, floor {clock.timeout_floor:.0f}s)"
+                f"({factor}x golden {gold:.3f}s{budget}, floor {clock.timeout_floor:.0f}s)"
             )
         else:
             self.logger.warning(

@@ -46,6 +46,10 @@ class InjectionClock:
     timeout: Any                # as stated: seconds, or "auto"
     timeout_factor: float
     timeout_floor: float
+    # How many golden wall times a run that hangs may take before its
+    # budget stops it, or None: the backend's budget is no part of `auto`
+    # (_auto_budget). RTL: the hang factor times a margin for a loaded host.
+    auto_budget: Optional[float] = None
 
     @property
     def hardware_breakpoints(self) -> bool:
@@ -70,9 +74,12 @@ class InjectionClock:
 
     def auto_timeout(self, golden_s: Optional[float]) -> Tuple[float, bool]:
         """(cap, from_golden): factor x the golden's wall time, at least
-        the floor; the floor alone when the golden did not record its time."""
+        the floor; the floor alone when the golden did not record its time.
+        On a backend whose budget stops a hang (auto_budget), factor x the
+        time that budget takes, so a hang reaches it and is a timeout."""
         if golden_s and golden_s > 0:
-            return float(max(self.timeout_floor, math.ceil(self.timeout_factor * golden_s))), True
+            span = golden_s * (self.auto_budget or 1.0)
+            return float(max(self.timeout_floor, math.ceil(self.timeout_factor * span))), True
         return float(self.timeout_floor), False
 
     def hang_cutoff(self, golden_icount: Optional[int]) -> Optional[int]:
@@ -100,17 +107,42 @@ def _hang_factor(config: Mapping[str, Any]) -> Optional[float]:
     return getattr(cls, "default_hang_icount_factor", None) if cls is not None else None
 
 
+def _auto_budget(config: Mapping[str, Any], hang: Optional[float]) -> Optional[float]:
+    """The golden wall times a hang takes to reach the budget, for a backend
+    whose controller class sets auto_timeout_load_margin (RTL): its hang
+    factor (a budget in cycles from reset, so a run takes about that many
+    golden times) times that margin. None elsewhere: QEMU, gem5, OVP and
+    the boards keep factor x the golden."""
+    backend = str(config.get("simulator_backend") or "qemu")
+    if backend == "qemu" or hang is None:
+        return None
+    from fim.core import controller_class
+    try:
+        cls = controller_class(backend)
+    except ImportError:
+        return None
+    margin = getattr(cls, "auto_timeout_load_margin", None) if cls is not None else None
+    if margin is None:
+        return None
+    try:
+        return float(hang) * float(margin)
+    except (TypeError, ValueError):
+        return None
+
+
 def injection_clock(config: Mapping[str, Any]) -> InjectionClock:
     from fim.utils.config import INJECTION_MODE_DEFAULT
     g = config.get
+    hang = _hang_factor(config)
     return InjectionClock(
         injection_mode=g("injection_mode", INJECTION_MODE_DEFAULT) or INJECTION_MODE_DEFAULT,
         breakpoint_kind=g("breakpoint_kind"),
         timer_scale_factor=float(g("timer_scale_factor", DEFAULT_TIMER_SCALE)),
         precise_stop_margin=int(g("precise_stop_margin", 0) or 0),
         precise_stop_margin_forced=bool(g("precise_stop_margin_i_know_it_is_broken")),
-        hang_icount_factor=_hang_factor(config),
+        hang_icount_factor=hang,
         timeout=g("timeout"),
         timeout_factor=float(g("timeout_factor", DEFAULT_TIMEOUT_FACTOR)),
         timeout_floor=float(g("timeout_floor", AUTO_TIMEOUT_FLOOR_S)),
+        auto_budget=_auto_budget(config, hang),
     )

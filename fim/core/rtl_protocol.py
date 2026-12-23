@@ -91,6 +91,10 @@ _lock = threading.Lock()
 _counter = itertools.count(1)
 
 
+# How a TestbenchError of the wall-clock cap (the campaign's timeout) starts.
+WALL_TIMEOUT = "wall-clock timeout"
+
+
 class TestbenchError(RuntimeError):
     """The testbench did not produce a run to judge: the container did not
     start or died, the image is missing, the JSON line is absent or not
@@ -357,7 +361,7 @@ def run(cmd: List[str], timeout: float, checkpoints_to: Optional[str] = None) ->
         out = raw.decode(errors="replace")
     except subprocess.TimeoutExpired:
         _stop(proc, name)
-        raise TestbenchError(f"wall-clock timeout after {timeout:.0f}s "
+        raise TestbenchError(f"{WALL_TIMEOUT} after {timeout:.0f}s "
                              f"({f'container {name}' if name else 'testbench'} removed)")
     except BaseException:
         # An interrupt: the docker client may still be creating the
@@ -458,7 +462,7 @@ class Batch:
             line = self._lines.get(timeout=max(0.0, timeout - (time.monotonic() - start)))
         except queue.Empty:
             self.close(final=False)
-            raise TestbenchError(f"wall-clock timeout after {timeout:.0f}s "
+            raise TestbenchError(f"{WALL_TIMEOUT} after {timeout:.0f}s "
                                  f"({f'container {name}' if name else 'testbench'} removed)")
         except BaseException:
             self.close(final=False)

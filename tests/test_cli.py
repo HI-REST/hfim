@@ -36,6 +36,10 @@ def registry(tmp_path, monkeypatch):
     monkeypatch.setenv("HFIM_HOME", str(tmp_path))
     monkeypatch.delenv("HFIM_SIM_QEMU", raising=False)
     monkeypatch.delenv("HFIM_SIM_GEM5", raising=False)
+    # No Server Plan: on a Server (/etc/hfim/server.yaml) `hfim doctor`
+    # also judges the host's Server, and a Drift there made the doctor
+    # tests fail on every lab run (tests/install/test_server_plan_path.py).
+    monkeypatch.setenv("HFIM_SERVER_PLAN", str(tmp_path / "no-server-plan.yaml"))
     return tmp_path
 
 
@@ -471,3 +475,17 @@ def test_doctor_simulator_form_matches_resolve_simulator(tmp_path, monkeypatch, 
     out = capsys.readouterr().out
     assert "runtime: native, from HFIM_RUNTIME (it comes before a campaign's runtime: key)" in out
     assert "forced by HFIM_RUNTIME" not in out
+
+
+def test_init_names_the_flop_campaign_of_an_rtl_template(tmp_path):
+    """The RTL templates name their flip-flop campaign flop.yaml (hfim 1.25.2,
+    was register.yaml): `hfim init` still names it, not a cache campaign."""
+    from fim.cli import _first_campaign
+    d = tmp_path / "campaigns" / "mmult"
+    d.mkdir(parents=True)
+    (d / "mmult.yaml").write_text("benchmark: mmult\n")
+    for name in ("cache_l1d", "cache_l1i", "flop", "gpr", "memory_bss"):
+        (d / f"{name}.yaml").write_text("include: mmult.yaml\n")
+    assert _first_campaign(tmp_path) == "campaigns/mmult/flop.yaml"
+    (d / "flop.yaml").rename(d / "register.yaml")
+    assert _first_campaign(tmp_path) == "campaigns/mmult/register.yaml"
