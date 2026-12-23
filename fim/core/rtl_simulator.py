@@ -112,7 +112,6 @@ class RTLSimulatorController(SimulatorController):
     """One CPU design in a Verilator testbench, state-element faults by replay."""
 
     injection_loop = "replay"
-    job_granularity = "campaign"
     # The testbench stops every replay at the cycle budget.
     enforces_instruction_budget = True
     # The budget a campaign that states no hang_icount_factor gets.

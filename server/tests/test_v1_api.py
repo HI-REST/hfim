@@ -575,3 +575,19 @@ def test_a_job_survives_a_ledger_that_cannot_be_opened(gw, monkeypatch):
     assert gw.r.xpending(JOBS_STREAM, GROUP)["pending"] == 1
     drain(gw)
     assert gw.client.get(f"/v1/submissions/{sid}").json()["state"] == "succeeded"
+
+
+@pytest.mark.parametrize("backend,shape", [(None, "injections"), ("qemu", "injections"),
+                                           ("gem5", "campaign"), ("gem5-ruby", "campaign"),
+                                           ("ovp", "injections"), ("rtl", "injections"),
+                                           ("hardware", "injections")])
+def test_the_job_shape_is_core_s_job_granularity(backend, shape, monkeypatch):
+    """The Server schedules a campaign as core's JOB_GRANULARITY says, the
+    one table (QEMU, gem5 and OVP as before; RTL as measured)."""
+    from fim.core import JOB_GRANULARITY
+    from hfim_server.v1.api import _job_shape
+    cfg = {"benchmark": "fibonacci"} if backend is None else {"simulator_backend": backend}
+    assert _job_shape(cfg) == shape
+    # The table decides: change it and the Server follows.
+    monkeypatch.setitem(JOB_GRANULARITY, "rtl", "campaign")
+    assert _job_shape({"simulator_backend": "rtl"}) == "campaign"
