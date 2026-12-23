@@ -67,6 +67,7 @@ Full method: [Fault classification](manual/fault-classification.md).
 | git | any | `git --version` |
 | Docker | running, usable without sudo | `docker ps` |
 | pipx | any | `pipx --version` |
+| `riscv64-unknown-elf-gcc` | RTL backend only (Debian's `gcc-riscv64-unknown-elf`); for PicoRV32 (`--arch riscv32`) with the `rv32i/ilp32` multilib | `riscv64-unknown-elf-gcc -print-multi-lib` |
 
 <details>
 <summary><code>docker ps</code> prints <code>permission denied</code></summary>
