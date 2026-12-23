@@ -14,7 +14,7 @@ HFIM checks the readback against its own fault arithmetic (`fim/core/fault_model
 
 ## What you need
 
-1. Docker, or for the native form git, g++, make, autoconf, flex, bison, perl and python3.
+1. Docker, or for the native form git, g++, make, autoconf, flex, bison, perl, patch and python3.
 2. `riscv64-unknown-elf-gcc`, to build the benchmark; for PicoRV32 with the `rv32i/ilp32` multilib (`riscv64-unknown-elf-gcc -print-multi-lib` lists it).
 3. hfim-sdk 1.6 or later, which builds `--arch riscv32` and `--arch riscv64`.
 4. The simulator package. In a campaign repository `hfim setup` (or the first `hfim run`) installs the version its template pins. Elsewhere:
@@ -209,7 +209,7 @@ The instant is a clock cycle counted from the release of reset. HFIM's instructi
 
 | Key | Values | Default |
 |---|---|---|
-| `simulator` | `hfim-sim-rtl@0.7.0`, or the short `rtl@0.7.0` | required |
+| `simulator` | `hfim-sim-rtl@0.8.0`, or the short `rtl@0.8.0` | required |
 | `arch` | `riscv32` (PicoRV32), `riscv64` (openC906, hfim-sim-rtl 0.4.0) | `riscv32` |
 | `simulator_backend` | `rtl` | `qemu` |
 | `fault` (or `target_types`) | `flop`, `register`, `memory`, and on openC906 `cache_l1i`, `cache_l1d` | required |
@@ -267,6 +267,13 @@ The families of hfim 1.23.0 change no fault of an existing campaign (hfim-sim-rt
 | the testbench or its container did not start, died or printed no result; the image or the native install is missing; the fault never landed or its readback is wrong | `infrastructure_failure` |
 
 What `crash` and `timeout` mean on each backend, and how to merge them to compare RTL with QEMU: [Crash and timeout on each backend](../manual/fault-classification.md#crash-and-timeout-on-each-backend).
+
+Most results on this page are of 200 faults. 200 faults is a check of the setup, not a measurement to publish: at a rate near 50% the interval is about +/-7 points. `hfim sampling plan --margin` gives the number of faults for the margin you need ([Statistical sampling](../manual/statistical-sampling.md#planning-a-campaign)).
+
+Two more things to know before you read an RTL result:
+
+- `fault: flop` with `target_elements: [all]` covers the flip-flops only, not the memories of the design. On openC906 that is 30,128 flip-flop bits against 585,566 memory bits (the caches, the BHT, the JTLB), so `all` is about 5% of the state bits. The caches' data arrays are `fault: cache_l1i` and `cache_l1d` ([Caches](#caches)).
+- `section: .stack-live` on a simple `main()` (`sum`, `mmult`) gives 200 of 200 masked. `main` keeps only a few words on the stack and calls `fim_exit()` without returning, so the registers it saved are never loaded again. This is not a bug, but it says nothing about a program that returns.
 
 On PicoRV32, `sum` with 200 single-bit flips (seed 42) over every state element but the pruned ones gives 174 masked, 11 SDC, 11 crashes and 4 timeouts (87% of the 985 bits drawn from are masked; over all 1,802 bits 92.9%, 90.0% to 95.1%): 108 of the masked faults are in register-file words the program does read (a fault that lands after a word's last read, or that a write replaces before the next read, is masked), the rest mostly in operand and decoder registers reloaded on every instruction. With `include_pruned_targets: true` the same campaign gives 187 masked, 4 SDC, 5 crashes and 4 timeouts (93.5% masked, 89.2% to 96.2%, which agrees with the 92.9% above); 95 of its 200 faults are on pruned targets (22 dead by parameter, 73 never read), every one masked.
 
