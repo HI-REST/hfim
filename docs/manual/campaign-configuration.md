@@ -124,7 +124,7 @@ fault_model: single_bit_flip
 | `register` | `target_registers: [a0, a1]`, or `auto_registers: true` | QEMU, gem5; RTL with `target_registers` (`x1` to `x31`) |
 | `memory` | `target_symbol: result`, `section: .bss`, or `memory_start` / `memory_end` | QEMU, gem5, RTL |
 | `flop` | `target_elements: [all]`, names, register files or path globs, see [Flip-flops](fault-targets/flops.md) | RTL |
-| `cache_l1d`, `cache_l1i` | see [gem5 backend](../backends/gem5.md#fault-targets) and [RTL backend](../backends/rtl.md#caches) | gem5; RTL (openC906) |
+| `cache_l1d`, `cache_l1i` | see [gem5 backend](../backends/gem5.md#fault-targets) and [RTL backend](../backends/rtl-reference.md#caches) | gem5; RTL (openC906) |
 | `cache_l2`, `dram`, pipeline and coherence values | see [gem5 backend](../backends/gem5.md#fault-targets) | gem5 |
 
 One campaign injects one family. Keys of another family (for example `target_registers` in a `memory` campaign) are rejected at load. To sweep several families, write one batch entry per family, see [Running campaigns](running-campaigns.md).
@@ -155,7 +155,7 @@ Every target, with its rules: [Fault targets](fault-targets/README.md). Every fa
 | `timer` | a wall-clock delay | no | fast | the icount plugin cannot follow the workload |
 | `stepi` | single-stepping N instructions | yes | very slow | not recommended; `icount` reaches the same instant |
 
-Omit `injection_mode` on gem5 unless the campaign needs a specific mode. HFIM resolves it to `timer`, and gem5 counts committed instructions internally. Hardware also defaults to `timer`. Select `breakpoint` to stop at a program address. Explicit `icount` requires QEMU, OVP or RTL. On RTL `injection_mode` is `icount` or unstated, and the instant is a clock cycle counted from the release of reset ([RTL backend](../backends/rtl.md#when-the-fault-lands)).
+Omit `injection_mode` on gem5 unless the campaign needs a specific mode. HFIM resolves it to `timer`, and gem5 counts committed instructions internally. Hardware also defaults to `timer`. Select `breakpoint` to stop at a program address. Explicit `icount` requires QEMU, OVP or RTL. On RTL `injection_mode` is `icount` or unstated, and the instant is a clock cycle counted from the release of reset ([RTL backend](../backends/rtl-reference.md#when-the-fault-lands)).
 
 ### icount
 
@@ -257,7 +257,7 @@ A wall-clock limit depends on host load: the same injection can finish on an idl
 num_workers: 8
 ```
 
-`num_workers` is the number of injections run at once. `hfim run --workers N` sets it from the command line. QEMU, gem5 and RTL campaigns run that many injections at once on one machine; OVP refuses more than 1. On RTL a worker is one testbench, and `HFIM_RTL_MAX_TESTBENCHES` caps how many run at once ([RTL backend](../backends/rtl.md#parameters)).
+`num_workers` is the number of injections run at once. `hfim run --workers N` sets it from the command line. QEMU, gem5 and RTL campaigns run that many injections at once on one machine; OVP refuses more than 1. On RTL a worker is one testbench, and `HFIM_RTL_MAX_TESTBENCHES` caps how many run at once ([RTL backend](../backends/rtl-reference.md#parameters)).
 
 ## Which simulator
 
@@ -274,7 +274,7 @@ simulator_backend: qemu            # qemu, gem5, gem5-ruby, ovp, rtl, hardware
 
 `hfim.yaml` also names a simulator, but only `hfim doctor` reads it, to check the installation. The campaign runs on its own `simulator:`, so keep the two the same.
 
-A campaign that names neither `simulator` nor `qemu_path` takes QEMU and GDB from the toolchain configuration for the benchmark's architecture. Backend-specific keys: [QEMU](../backends/qemu.md#parameters), [gem5](../backends/gem5.md#parameters), [OVP](../backends/ovp.md#parameters), [RTL](../backends/rtl.md#parameters), [Hardware](../backends/hardware.md#parameters).
+A campaign that names neither `simulator` nor `qemu_path` takes QEMU and GDB from the toolchain configuration for the benchmark's architecture. Backend-specific keys: [QEMU](../backends/qemu.md#parameters), [gem5](../backends/gem5.md#parameters), [OVP](../backends/ovp.md#parameters), [RTL](../backends/rtl-reference.md#parameters), [Hardware](../backends/hardware.md#parameters).
 
 ## What counts as correct
 

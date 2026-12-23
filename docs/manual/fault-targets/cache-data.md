@@ -118,7 +118,7 @@ A cache data fault often ends `masked`. Many valid lines are never read again be
 
 ## On RTL
 
-From hfim 1.24.0 with hfim-sim-rtl 0.7.0, `fault: cache_l1i` and `cache_l1d` also run on the [RTL backend](../../backends/rtl.md#caches), on openC906 only (PicoRV32 has no cache, and is refused): the fault is one bit of a word of the real cache's data array, a memory of the design (the I-cache: 16 RAMs of 2048 x 8 bits; the D-cache: 256 RAMs of 1024 x 1 bit; 32 KiB each), at a clock cycle. `cache_lines` means what it means on gem5:
+From hfim 1.24.0 with hfim-sim-rtl 0.7.0, `fault: cache_l1i` and `cache_l1d` also run on the [RTL backend](../../backends/rtl-reference.md#caches), on openC906 only (PicoRV32 has no cache, and is refused): the fault is one bit of a word of the real cache's data array, a memory of the design (the I-cache: 16 RAMs of 2048 x 8 bits; the D-cache: 256 RAMs of 1024 x 1 bit; 32 KiB each), at a clock cycle. `cache_lines` means what it means on gem5:
 
 - `valid` (the default): the golden records every fill and invalidation of each line from the cache's valid bits and tags, and the draw takes a (line, cycle) pair uniformly over the cycles at which each line is valid, then a bit of its 64 bytes (hfim 1.25.2; hfim 1.24.0 to 1.25.1 took a cycle with a valid line, then one of the lines valid then). Each row's line, set, way and address are in `rtl_targets.json`, and the testbench reports the line's state as it writes the fault.
 - `all`: any bit of the array at any cycle of the window.

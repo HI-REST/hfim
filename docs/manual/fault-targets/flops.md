@@ -6,7 +6,7 @@ A flop fault changes one bit of one state element of the CPU design itself: a fl
 
 ## How HFIM applies the fault
 
-The package lists the design's state elements in its `targets.json` (every variable assigned with a non-blocking assignment, minus simulation-only registers; [Fault targets](../../backends/rtl.md#fault-targets)). For each injection the campaign seed draws one bit, uniformly over every bit of the chosen elements, and one clock cycle, uniformly over the golden's window (the first fetch of `fim_init` to the cycle before the exit write). Right after the rising edge of that cycle the testbench writes the bit through VPI and reads it back; a readback that is not the fault is `infrastructure_failure`. A seeded draw leaves out the elements whose faults are masked by construction (dead with the build's parameters, never read by the golden): [Pruned targets](../../backends/rtl.md#pruned-targets).
+The package lists the design's state elements in its `targets.json` (every variable assigned with a non-blocking assignment, minus simulation-only registers; [Fault targets](../../backends/rtl-reference.md#fault-targets)). For each injection the campaign seed draws one bit, uniformly over every bit of the chosen elements, and one clock cycle, uniformly over the golden's window (the first fetch of `fim_init` to the cycle before the exit write). Right after the rising edge of that cycle the testbench writes the bit through VPI and reads it back; a readback that is not the fault is `infrastructure_failure`. A seeded draw leaves out the elements whose faults are masked by construction (dead with the build's parameters, never read by the golden): [Pruned targets](../../backends/rtl-reference.md#pruned-targets).
 
 ## A campaign
 
@@ -40,7 +40,7 @@ From hfim-sim-rtl 0.7.0 openC906's memories are targets too, one per memory (`"k
 
 ## What you see in the results
 
-A row of `injections.csv` has `target_type` `flop`, `target_name` the element's name, `bit_position` the bit, `instruction_count` and `cycle` the clock cycle, and `original_value` and `faulty_value` the element before and after the write. A row on the element that holds an ISA register (tagged `arch_reg` in `targets.json`) is also in `faultlist_qemu.csv` as a register fault on `xN`, for a QEMU replay ([RTL results](../../backends/rtl.md#results)). Up to hfim 1.22 these rows had `target_type` `register`; the draw is the same, row for row.
+A row of `injections.csv` has `target_type` `flop`, `target_name` the element's name, `bit_position` the bit, `instruction_count` and `cycle` the clock cycle, and `original_value` and `faulty_value` the element before and after the write. A row on the element that holds an ISA register (tagged `arch_reg` in `targets.json`) is also in `faultlist_qemu.csv` as a register fault on `xN`, for a QEMU replay ([RTL results](../../backends/rtl-reference.md#results)). Up to hfim 1.22 these rows had `target_type` `register`; the draw is the same, row for row.
 
 ## Keys
 
