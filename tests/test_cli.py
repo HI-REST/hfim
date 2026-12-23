@@ -36,6 +36,10 @@ def registry(tmp_path, monkeypatch):
     monkeypatch.setenv("HFIM_HOME", str(tmp_path))
     monkeypatch.delenv("HFIM_SIM_QEMU", raising=False)
     monkeypatch.delenv("HFIM_SIM_GEM5", raising=False)
+    # No Server Plan: on a Server (/etc/hfim/server.yaml) `hfim doctor`
+    # also judges the host's Server, and a Drift there made the doctor
+    # tests fail on every lab run (tests/install/test_server_plan_path.py).
+    monkeypatch.setenv("HFIM_SERVER_PLAN", str(tmp_path / "no-server-plan.yaml"))
     return tmp_path
 
 
