@@ -145,7 +145,10 @@ def section(out_dir: str, rows: Iterable[Any], confidence: float = 0.95) -> str:
     outcomes = [str(r.get("outcome") or "unknown").strip().lower() for r in rows]
     counts, valid, excluded = outcome_counts(outcomes)
     if valid == 0:
-        return ""
+        capped = wall_capped_rows(rows)
+        return (f"  Warning:         every row is infrastructure_failure; {len(capped)} of them "
+                f"stopped by the wall-clock cap (timeout) before the cycle budget, and each may "
+                f"be a hang: raise timeout and run them again\n\n" if capped else "")
     targets = load_targets(out_dir)
     pop = population(targets)
     replay = targets is None
@@ -212,6 +215,13 @@ def section(out_dir: str, rows: Iterable[Any], confidence: float = 0.95) -> str:
         lines.append(f"  rescaled: the rate over every chosen bit, x {scale:.5f} (bits drawn "
                      f"from / bits chosen) for a failure outcome; the pruned faults are all "
                      f"masked, so the rescaling is exact")
+    capped = wall_capped_rows(rows)
+    if capped:
+        shown = ", ".join(str(i) for i in capped[:20]) + (", ..." if len(capped) > 20 else "")
+        lines += ["", f"  Warning:         {len(capped)} row{'s' if len(capped) != 1 else ''} "
+                      f"stopped by the wall-clock cap (timeout) before the cycle budget: "
+                      f"infrastructure_failure, left out of the rates above, and each may be a "
+                      f"hang (a timeout); raise timeout and run them again: injection {shown}"]
     incomplete = incomplete_rows(out_dir)
     if incomplete:
         shown = ", ".join(str(i) for i in incomplete[:20]) + (", ..." if len(incomplete) > 20 else "")
@@ -226,6 +236,18 @@ def section(out_dir: str, rows: Iterable[Any], confidence: float = 0.95) -> str:
                       + (f", {split['unknown']} not said" if split["unknown"] else "")]
     lines.append("  Adaptive stop (sampling:) is not on RTL yet: num_injections is the sample.")
     return "\n".join(lines) + "\n\n"
+
+
+def wall_capped_rows(rows: Iterable[Mapping[str, Any]]) -> List[int]:
+    """The injection ids of the infrastructure_failure rows the wall-clock
+    cap stopped (rtl_protocol.WALL_TIMEOUT in their error_message)."""
+    from fim.core.rtl_protocol import WALL_TIMEOUT
+    out = []
+    for r in rows:
+        if (str(r.get("outcome") or "").strip().lower() == "infrastructure_failure"
+                and WALL_TIMEOUT in str(r.get("error_message") or "")):
+            out.append(_int(r.get("injection_id")) or 0)
+    return out
 
 
 def incomplete_rows(out_dir: str) -> List[int]:

@@ -61,6 +61,10 @@ logger = get_logger("fim.core.rtl_simulator")
 EVIDENCE_VERSION = 1
 EVIDENCE_DIR = "rtl_evidence"
 INFRA = "infrastructure failure: "
+# Said of a row the wall-clock cap stopped: it may be a hang the cycle
+# budget had not reached yet (results.txt counts these rows).
+WALL_CAP_HINT = ("the wall-clock cap (timeout) stopped the run before its cycle budget, so it "
+                 "may be a hang: raise timeout and run the row again")
 # The golden's own cycle cap when the campaign states no max_instructions.
 GOLDEN_MAX_CYCLES = 50_000_000
 # The golden's checkpoints (hfim-sim-rtl 0.4.0, PROTOCOL.md), in its directory.
@@ -113,6 +117,11 @@ class RTLSimulatorController(SimulatorController):
     enforces_instruction_budget = True
     # The budget a campaign that states no hang_icount_factor gets.
     default_hang_icount_factor = rtl_plan.DEFAULT_HANG_FACTOR
+    # timeout: auto covers the budget: timeout_factor x hang factor x this
+    # x the golden's wall time (clock_view). The golden runs alone and the
+    # rows num_workers at a time: a hang of openC906 took up to 14.4 golden
+    # times with a budget of 10 (cache_l1i, load 45 to 50 on 64 cores).
+    auto_timeout_load_margin = 2.0
     # FaultlistBuilder.generate asks draw_faultlist for the seeded draw.
     draws_own_faults = True
 
@@ -1090,7 +1099,9 @@ class RTLSimulatorController(SimulatorController):
                                 stats=stats or {}, completed=False)
 
         if isinstance(result, rtl_protocol.TestbenchError):
-            return infra(f"RTL testbench: {result}",
+            hint = (f"; {WALL_CAP_HINT}" if str(result).startswith(rtl_protocol.WALL_TIMEOUT)
+                    else "")
+            return infra(f"RTL testbench: {result}{hint}",
                          {"injection_report": {"cycle": pending["cycle"]}})
         stats = self._stats(result, pending["cycle"])
         if not (result.fault or {}).get("applied"):
