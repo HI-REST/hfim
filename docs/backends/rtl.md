@@ -14,7 +14,7 @@ HFIM checks the readback against its own fault arithmetic (`fim/core/fault_model
 
 ## What you need
 
-1. Docker, or for the native form git, g++, make, autoconf, flex, bison, perl and python3.
+1. Docker, or for the native form git, g++, make, autoconf, flex, bison, perl, patch and python3.
 2. `riscv64-unknown-elf-gcc`, to build the benchmark; for PicoRV32 with the `rv32i/ilp32` multilib (`riscv64-unknown-elf-gcc -print-multi-lib` lists it).
 3. hfim-sdk 1.6 or later, which builds `--arch riscv32` and `--arch riscv64`.
 4. The simulator package. In a campaign repository `hfim setup` (or the first `hfim run`) installs the version its template pins. Elsewhere:
@@ -31,17 +31,20 @@ To build a checkout of your own (a changed testbench, another design, or a machi
 
 ## A campaign
 
-The template [hfim-template-picorv32-baremetal-rtl](https://github.com/HI-REST/hfim-template-picorv32-baremetal-rtl) has the board, the startup code and three benchmarks. From the directory that holds the template and the hfim-sdk checkout:
+The template [hfim-template-picorv32-baremetal-rtl](https://github.com/HI-REST/hfim-template-picorv32-baremetal-rtl) has the board, the startup code and three benchmarks. `hfim init` copies it into a folder of its own and installs the hfim-sim-rtl and hfim-sdk versions its `hfim.yaml` pins:
 
 ```sh
-cd hfim-template-picorv32-baremetal-rtl
-hfim run campaigns/sum/register.yaml
+hfim init picorv32-baremetal-rtl       # copies the template, installs what it pins
+cd picorv32-baremetal-rtl
+hfim run campaigns/sum/flop.yaml
 ```
+
+With `HFIM_RUNTIME=native` set, `hfim init` installs the native form. `hfim setup` in the folder checks each pin and installs what is missing. For a changed testbench or design, a developer installs a checkout of hfim-sim-rtl instead: `hfim sim install --path <checkout>` ([What you need](#what-you-need)).
 
 It builds the benchmark, measures the golden run and draws 200 faults from seed 42. The campaign file:
 
 ```yaml
-# campaigns/sum/register.yaml
+# campaigns/sum/flop.yaml
 include: sum.yaml                 # benchmark: sum, arch: riscv32, observable `result`
 
 simulator_backend: rtl
@@ -132,8 +135,9 @@ On `sum` (hfim-sim-rtl 0.4.0, seed 42, default draw, native form, one worker, lo
 From hfim 1.21.0 with hfim-sim-rtl 0.4.0, `arch: riscv64` runs openC906 at commit b0c06eb in its default configuration (RV64GC with the FPU, 32 KiB I-cache and D-cache, Sv39 MMU, PMP), testbench `hfim-rtl-c906`, board `hfim-rtl-c906`. The template [hfim-template-c906-baremetal-rtl](https://github.com/HI-REST/hfim-template-c906-baremetal-rtl) has the board, the startup and `mmult`:
 
 ```sh
-cd hfim-template-c906-baremetal-rtl
-hfim run campaigns/mmult/register.yaml    # 200 flips over every flip-flop
+hfim init c906-baremetal-rtl           # copies the template, installs what it pins
+cd c906-baremetal-rtl
+hfim run campaigns/mmult/flop.yaml        # 200 flips over every flip-flop
 hfim run campaigns/mmult/gpr.yaml         # 200 flips in x1..x31
 ```
 
@@ -205,7 +209,7 @@ The instant is a clock cycle counted from the release of reset. HFIM's instructi
 
 | Key | Values | Default |
 |---|---|---|
-| `simulator` | `hfim-sim-rtl@0.7.0`, or the short `rtl@0.7.0` | required |
+| `simulator` | `hfim-sim-rtl@0.8.0`, or the short `rtl@0.8.0` | required |
 | `arch` | `riscv32` (PicoRV32), `riscv64` (openC906, hfim-sim-rtl 0.4.0) | `riscv32` |
 | `simulator_backend` | `rtl` | `qemu` |
 | `fault` (or `target_types`) | `flop`, `register`, `memory`, and on openC906 `cache_l1i`, `cache_l1d` | required |
@@ -245,13 +249,13 @@ results/<campaign_id>/
     └── injection_0001.json what was requested and the testbench's JSON line
 ```
 
-In `injections.csv`, `original_value` and `faulty_value` are the target's value read before and after the write; `cycle` and `instret` say when ([When the fault lands](#when-the-fault-lands)). With hfim-sim-rtl 0.5.0 a `masked` row also has `masked_state`: `state_equal` when the model's whole state at the end of the run is the golden's (always on an early stop at a checkpoint), `latent` when some state still differs (a register the program never reads again, a vector-unit field). It is a sub-label: the row is `masked` either way and no rate changes; an older package leaves it empty. On `sum` (seed 42) 87 of the 174 masked rows are `state_equal` (the 73 that stop early among them) and 87 `latent`; on `mmult` (`register.yaml`) 57 of 195 and 138.
+In `injections.csv`, `original_value` and `faulty_value` are the target's value read before and after the write; `cycle` and `instret` say when ([When the fault lands](#when-the-fault-lands)). With hfim-sim-rtl 0.5.0 a `masked` row also has `masked_state`: `state_equal` when the model's whole state at the end of the run is the golden's (always on an early stop at a checkpoint), `latent` when some state still differs (a register the program never reads again, a vector-unit field). It is a sub-label: the row is `masked` either way and no rate changes; an older package leaves it empty. On `sum` (seed 42) 87 of the 174 masked rows are `state_equal` (the 73 that stop early among them) and 87 `latent`; on `mmult` (`flop.yaml`) 57 of 195 and 138.
 
 `results.txt` has a STATISTICAL SAMPLING block. The draw is seeded and uniform over every bit and every cycle, so a campaign of fixed `num_injections` is a simple random sample: each outcome (and `failure`, every outcome but masked) gets its Wilson interval at 95%, and an outcome with no event the rule of three (3/n). When the draw pruned targets, the block prints the bits chosen and the bits drawn from, and each rate over every chosen bit: the pruned faults are all masked, so a failure rate times bits drawn from / bits chosen is the rate of the whole chosen population, and its interval rescales the same way (masked: 1 - (1 - p) x bits drawn from / bits chosen; with no masked row its rule of three maps the same way). From hfim 1.25.2 the OUTCOME DISTRIBUTION table says it too: its title names the population (`drawn subset: 1152 of 1984 bits`), each Percentage is over the drawn subset, and the All bits column beside it is the rate over every chosen bit with its interval, with a FAILURE row; `report.html` and `report.tsv` give the same, and `metadata.json` adds `statistics_rescaled` (its `statistics` are unchanged). Compare two campaigns that pruned differently (another program, another start.S, the D-cache on or off) by the All bits rates: the rate over the drawn subset grows when fewer targets are live. Without pruning, and on every other backend, these files are as before. A row the wall-clock cap stopped before the cycle budget is counted in a warning: it is `infrastructure_failure`, out of the rates, and may be a hang. On `sum` (seed 42) the default draw picks from 985 of 1,802 bits: its 11 SDC in 200, 5.5% [3.1%, 9.6%], are 3.0% [1.7%, 5.2%] over every bit, inside the 2.0% [0.8%, 5.0%] the campaign with `include_pruned_targets: true` measures; failures (every outcome but masked) 7.1% [4.9%, 10.0%] against 6.5% [3.8%, 10.8%]. A `sampling:` block (the adaptive stop) is refused on RTL; set `num_injections` instead.
 
 `faultlist_qemu.csv` (openC906) lists each row on an integer register (a `register` row, or a `flop` row on a flip-flop tagged with one in `targets.json`) as a fault on `xN`, and each `memory` row as a fault at its address (with `bit_positions` when it has several bits), at `instret` instructions from `fim_init`, with `instruction_count` empty and the RTL cycle and flip-flop beside it. A QEMU or gem5 campaign replays it with `faultlist_csv`: such a row lands at the golden's `fim_init_icount` + `instret`, the same instruction of the same ELF. The RTL backend refuses a row by `instret`. The registers are equal at that point only when no write of the register is in flight around the cycle (a load lands some cycles after it retires), so compare the rows where `original_value` agrees. On `mmult`, 20 rows of `gpr.yaml` (seed 7, hfim-sim-rtl 0.5.0) away from any write or read of their register, replayed this way on QEMU `c906fdv` (the nezha-c906-qemu template's QEMU, same ELF), read the same value before the flip on all 20 rows, and 18 end in the same class; the other two flip bit 40 or 44 of a pointer, which the C906 ignores (it has 40 physical address bits) and QEMU does not (`masked` here, `timeout` there). With 0.4.1 the same check gives 20 of 20 values as well (on those rows the instruction it misses writes no register in question), 18 of 20 classes.
 
-The families of hfim 1.23.0 change no fault of an existing campaign (hfim-sim-rtl 0.5.0, native form): `sum` with `fault: flop`, `target_elements: [all]` gives the rows of hfim 1.22.0 on 200 (seed 42, default draw and `include_pruned_targets: true`) and 1000 rows, and `mmult` (`register.yaml`) on 200 rows, every column equal but `target_type`, `flop` where it was `register`. `mmult` with `fault: register` on x1..x31 (`gpr.yaml`, seed 7) gives the 200 rows of hfim 1.22.0 with `target_name` `xN` in place of the flip-flop that holds it, every other column equal, and the same `faultlist_qemu.csv`.
+The families of hfim 1.23.0 change no fault of an existing campaign (hfim-sim-rtl 0.5.0, native form): `sum` with `fault: flop`, `target_elements: [all]` gives the rows of hfim 1.22.0 on 200 (seed 42, default draw and `include_pruned_targets: true`) and 1000 rows, and `mmult` (`flop.yaml`) on 200 rows, every column equal but `target_type`, `flop` where it was `register`. `mmult` with `fault: register` on x1..x31 (`gpr.yaml`, seed 7) gives the 200 rows of hfim 1.22.0 with `target_name` `xN` in place of the flip-flop that holds it, every other column equal, and the same `faultlist_qemu.csv`.
 
 | How the run ended | Outcome |
 |---|---|
@@ -262,11 +266,20 @@ The families of hfim 1.23.0 change no fault of an existing campaign (hfim-sim-rt
 | the cycle budget from `hang_icount_factor` ran out | `timeout` |
 | the testbench or its container did not start, died or printed no result; the image or the native install is missing; the fault never landed or its readback is wrong | `infrastructure_failure` |
 
+What `crash` and `timeout` mean on each backend, and how to merge them to compare RTL with QEMU: [Crash and timeout on each backend](../manual/fault-classification.md#crash-and-timeout-on-each-backend).
+
+Most results on this page are of 200 faults. 200 faults is a check of the setup, not a measurement to publish: at a rate near 50% the interval is about +/-7 points. `hfim sampling plan --margin` gives the number of faults for the margin you need ([Statistical sampling](../manual/statistical-sampling.md#planning-a-campaign)).
+
+Two more things to know before you read an RTL result:
+
+- `fault: flop` with `target_elements: [all]` covers the flip-flops only, not the memories of the design. On openC906 that is 30,128 flip-flop bits against 585,566 memory bits (the caches, the BHT, the JTLB), so `all` is about 5% of the state bits. The caches' data arrays are `fault: cache_l1i` and `cache_l1d` ([Caches](#caches)).
+- `section: .stack-live` on a simple `main()` (`sum`, `mmult`) gives 200 of 200 masked. `main` keeps only a few words on the stack and calls `fim_exit()` without returning, so the registers it saved are never loaded again. This is not a bug, but it says nothing about a program that returns.
+
 On PicoRV32, `sum` with 200 single-bit flips (seed 42) over every state element but the pruned ones gives 174 masked, 11 SDC, 11 crashes and 4 timeouts (87% of the 985 bits drawn from are masked; over all 1,802 bits 92.9%, 90.0% to 95.1%): 108 of the masked faults are in register-file words the program does read (a fault that lands after a word's last read, or that a write replaces before the next read, is masked), the rest mostly in operand and decoder registers reloaded on every instruction. With `include_pruned_targets: true` the same campaign gives 187 masked, 4 SDC, 5 crashes and 4 timeouts (93.5% masked, 89.2% to 96.2%, which agrees with the 92.9% above); 95 of its 200 faults are on pruned targets (22 dead by parameter, 73 never read), every one masked.
 
 ## Cost
 
-Measured with hfim 1.24.0 and hfim-sim-rtl 0.7.0, local, `register.yaml` of each template, 200 injections, build and golden included, one run each:
+Measured with hfim 1.24.0 and hfim-sim-rtl 0.7.0, local, `flop.yaml` of each template, 200 injections, build and golden included, one run each:
 
 | Campaign | Form, workers | Whole campaign | Per injection, wall (`Duration` / 200) | Per injection, rows (`Injection time` / 200, median) | Golden |
 |---|---|---|---|---|---|

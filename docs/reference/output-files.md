@@ -17,7 +17,7 @@ results/fibonacci_20260916_124622_491942/
 ├── marker_readback.csv     only with record_at_injection
 ├── infra_diagnostics/      only when a run never reached its injection point
 │   └── injection_0076.txt
-├── source/                 benchmark sources and the injected ELF
+├── source/                 only on a Server: benchmark sources and the injected ELF
 └── injections/
     ├── 0001/
     │   ├── output.txt
@@ -37,7 +37,7 @@ results/fibonacci_20260916_124622_491942/
 | `report.html` | by `hfim report [campaign_id]` | HTML report with charts |
 | `marker_readback.csv` | when an observable sets `record_at_injection: true` | the value of each observable at the injection point, before the fault. See [marker_readback.csv](#marker_readbackcsv) |
 | `infra_diagnostics/injection_NNNN.txt` | when a run timed out waiting for its injection point | whether it reached `fim_init`, the PC and registers of every hart, the end of the consoles |
-| `source/` | parallel and server campaigns <!-- VERIFY: whether a local single-process hfim run also writes source/ --> | the benchmark's `.c`, `.h`, `.S`, `.rs`, `.py`, `Makefile`, `Cargo.toml`, and the ELF under `source/build/` |
+| `source/` | Server campaigns (`hfim run --on`), when the job that records the last row merges the rows; a local `hfim run` does not write it, with any `num_workers` | the benchmark's `.c`, `.h`, `.S`, `.rs`, `.py`, `Makefile`, `Cargo.toml` and `fim.yaml`, and the ELF under `source/build/` |
 | `injections/NNNN/` | with `results.save_per_injection: true` (default) | per-injection files, see [Per-injection files](#per-injection-files) |
 | `faultlist.csv` | RTL, a seeded draw | the drawn faults as a fault list that `faultlist_csv` replays |
 | `rtl_targets.json` | RTL, a seeded draw | the package's target list and its SHA-256, the chosen targets and their bits, what was pruned and why, the bits drawn from and the window of cycles; with `cache_lines: valid` each row's line. See [RTL backend](../backends/rtl.md#results) |
@@ -230,6 +230,23 @@ With a `sampling:` block the campaign draws the whole cap and, when it stops, re
 | `target` | memory campaigns: the resolved address range and its size in bytes |
 | `expected_injections`, `partial` | parallel and server campaigns: the planned count, and whether rows are missing |
 | `sampling` | campaigns with a `sampling:` block: the same object as [sampling.json](#samplingjson). `num_injections` stays the cap; `statistics` counts the rows that ran |
+| `statistics_rescaled` | RTL campaigns whose seeded draw pruned targets (hfim 1.25.2). Each outcome's rate over the bits drawn from and over every chosen bit; `statistics` is unchanged. See [statistics_rescaled](#statistics_rescaled) |
+
+### statistics_rescaled
+
+Written only for an RTL campaign whose draw pruned targets ([Pruned targets](../backends/rtl.md#pruned-targets)); not for a replay of a fault list, a draw that pruned nothing or `cache_lines: valid`. The pruned faults are all masked, so a failure rate over every chosen bit is its rate over the bits drawn from times `scale`, and masked's is 1 - (1 - p) x `scale`. Rates are fractions, not percentages.
+
+| Key | Meaning |
+|---|---|
+| `population` | `drawn subset`: the rates of `statistics` are over the bits drawn from |
+| `bits`, `chosen_bits`, `pruned_bits` | the bits drawn from, the bits of the chosen targets, and the difference |
+| `scale` | `bits` / `chosen_bits` |
+| `valid`, `confidence`, `interval` | the valid rows, the confidence (0.95) and the interval, `wilson` |
+| `outcomes` | one entry each for `masked`, `sdc`, `detected`, `crash`, `timeout` and `failure` (every outcome but masked) |
+| `outcomes.<name>.count` | its rows |
+| `outcomes.<name>.drawn` | `estimate`, `lower`, `upper`: the rate and its interval over the bits drawn from |
+| `outcomes.<name>.rescaled` | `estimate`, `lower`, `upper`: the same over every chosen bit |
+| `outcomes.<name>.rule_of_three` | only for an outcome with no row: `drawn` and `rescaled`, the rule-of-three upper bound over each |
 
 ## provenance.json
 
