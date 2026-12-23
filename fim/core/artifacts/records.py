@@ -155,9 +155,10 @@ OVP_MEASUREMENT_VERSION = 6
 # 7: cache_lines: valid draws the (line, cycle) pair uniform over the lines
 #    valid at each cycle of the window; version 6 drew the cycle uniform
 #    and then a line valid at it, which weighted the cycles with few valid
-#    lines more. Its rows are not this version's for the same seed. The
-#    Golden, cache_lines: all, a replayed faultlist and every other family
-#    are unchanged (hfim 1.25.2).
+#    lines more. Its rows are not this version's for the same seed. What
+#    the Golden records, cache_lines: all, a replayed faultlist and every
+#    other family's rows are unchanged, but the version is in every RTL
+#    Golden's key, so a version 6 Golden is measured again (hfim 1.25.2).
 RTL_MEASUREMENT_VERSION = 7
 
 ABSENT = "absent"

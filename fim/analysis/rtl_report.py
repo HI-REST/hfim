@@ -81,7 +81,10 @@ def rescaled_rates(out_dir: str, counts: Mapping[str, int],
     report.html, report.tsv and the STATISTICAL SAMPLING block all take
     their rescaled numbers from here."""
     from fim.analysis.sampling import SILICON, interval, rule_of_three
-    pop = population(load_targets(out_dir))
+    targets = load_targets(out_dir)
+    if targets and targets.get("cache_lines") == "valid":
+        return None     # a conditioned population: nothing is masked by construction
+    pop = population(targets)
     if pop is None or pop["bits"] >= pop["chosen_bits"]:
         return None
     counts = {o: int(counts.get(o) or 0) for o in SILICON}
@@ -173,11 +176,11 @@ def section(out_dir: str, rows: Iterable[Any], confidence: float = 0.95) -> str:
                          + (f" ({pruned} pruned, masked by construction)" if pruned else ""))
         if targets.get("window"):
             lo, hi = targets["window"]
-            # cache_lines: valid draws the (line, cycle) pair (hfim 1.25.2):
-            # a cycle weighs as many valid lines as it has.
+            # cache_lines: valid draws the (line, cycle) pair (hfim 1.25.2,
+            # valid_draw): a cycle weighs as many valid lines as it has.
             lines.append(f"  Cycles:          {lo} to {hi}, "
                          + ("each (valid line, cycle) pair alike"
-                            if targets.get("cache_lines") == "valid" else "uniform"))
+                            if targets.get("valid_draw") == "line_cycle" else "uniform"))
         if targets.get("cache_lines") == "valid":
             # As gem5's cache_lines: valid: the rates are over the faults
             # that hit a line holding data at their cycle, not the array.

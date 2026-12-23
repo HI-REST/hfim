@@ -861,7 +861,11 @@ def draw_valid_lines(prng, n: int, lines: CacheLines, window: Tuple[int, int],
             f"cache_lines: valid: a stuck-at holds from the window's first cycle ({lo}), at "
             f"which no line of the {lines.key} cache is valid in the golden. Use cache_lines: all.")
     # Each line's spans in the window, in line order: the (line, cycle)
-    # pairs, one after the other.
+    # pairs, one after the other. Uniform over (bit, cycle) only if every
+    # line has as many bits, as the caches of these designs do.
+    if len({lines.line_bits(w) for w in range(lines.ways)}) > 1:
+        raise PlanRefused(f"cache_lines: valid: the ways of the {lines.key} cache have lines of "
+                          f"different widths; draw over every line with cache_lines: all.")
     segments = [(line, max(lo, a), min(hi, b), tag) for line, v in sorted(lines.valid.items())
                 for a, b, tag in sorted(v) if a <= hi and b >= lo]
     starts, total = [], 0

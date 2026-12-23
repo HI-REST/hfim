@@ -581,6 +581,15 @@ def test_a_valid_draw_weights_each_cycle_by_its_valid_lines():
         by_line[where["line"]] += 1
     assert _chi2(by_stretch, [n * (k + 1) * step / pairs for k in range(8)]) < 24.32
     assert _chi2(by_line, [n * (8 - i) * step / pairs for i in range(8)]) < 24.32
+    # The joint table: each (line, stretch) cell with the line valid holds
+    # step of the pairs (36 cells, 35 degrees of freedom, 66.62 at p = 0.001).
+    joint = {}
+    for _, _, cycle, where in drawn:
+        key = (where["line"], cycle // step)
+        joint[key] = joint.get(key, 0) + 1
+    cells = [(i, k) for k in range(8) for i in range(k + 1)]
+    assert set(joint) <= set(cells)
+    assert _chi2([joint.get(c, 0) for c in cells], [n * step / pairs] * len(cells)) < 66.62
     # hfim 1.25.1: the cycle uniform over the window, then a line valid at it.
     prng, old = SeededPRNG(seed=11), [0] * 8
     for _ in range(n):
@@ -590,6 +599,14 @@ def test_a_valid_draw_weights_each_cycle_by_its_valid_lines():
         prng.randint(0, 7)
         old[cycle // step] += 1
     assert _chi2(old, [n * (k + 1) * step / pairs for k in range(8)]) > 1000
+
+
+def test_a_valid_draw_refuses_ways_of_different_widths():
+    lines, end = _filling_cache()
+    lines = rtl_plan.CacheLines(key="l1d", sets=4, ways=2, tag_low_bit=12, line_bytes=1,
+                                valid=lines.valid, cells=((("d", 0, 8),), (("d", 0, 16),)))
+    with pytest.raises(rtl_plan.PlanRefused, match="different widths"):
+        rtl_plan.draw_valid_lines(SeededPRNG(seed=1), 5, lines, (0, end))
 
 
 def test_a_valid_draw_is_seeded_and_a_stuck_at_keeps_its_line_draw():

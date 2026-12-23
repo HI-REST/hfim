@@ -825,6 +825,9 @@ class RTLSimulatorController(SimulatorController):
                 # data at their cycle), as gem5's cache_lines: valid: no
                 # rescaling to the whole array.
                 line_bits = lines.line_bits(0)
+                # Each (valid line, cycle) pair alike (hfim 1.25.2): a
+                # record of hfim 1.25.1 has no valid_draw (the cycle first).
+                record["valid_draw"] = "line_cycle"
                 record.update(bits=chosen_bits, lines={
                     "sets": lines.sets, "ways": lines.ways, "line_bits": line_bits,
                     "valid_lines_in_golden": len(lines.valid),

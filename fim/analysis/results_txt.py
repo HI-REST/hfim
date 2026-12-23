@@ -265,11 +265,12 @@ def write_results_txt(out_dir: str, campaign_id: str, config: Optional[Mapping],
             failure = rescaled["outcomes"]["failure"]
             f.write(f"  {'FAILURE':<14s} {failure['count']:>6d} "
                     f"{100 * failure['drawn']['estimate']:>9.1f}%{all_bits('failure')}\n")
-            f.write(f"  Percentage: over the {rescaled['bits']} bits drawn from. All bits: over "
-                    f"the {rescaled['chosen_bits']} chosen bits, the\n"
-                    f"  {rescaled['pruned_bits']} pruned ones masked by construction "
-                    f"(exact rescaling), Wilson {rescaled['confidence']:.0%}. Compare\n"
-                    f"  campaigns with different pruning by the All bits column.\n")
+            f.write(f"  Percentage: over the {rescaled['bits']} bits drawn from.\n"
+                    f"  All bits: over the {rescaled['chosen_bits']} chosen bits, the "
+                    f"{rescaled['pruned_bits']} pruned ones\n"
+                    f"  masked by construction (exact rescaling), Wilson "
+                    f"{rescaled['confidence']:.0%}.\n"
+                    f"  Compare campaigns with different pruning by the All bits column.\n")
         f.write("\n")
 
         # DMR effectiveness

@@ -230,7 +230,13 @@ With `auto`, the limit is:
 timeout = max(timeout_floor, ceil(timeout_factor * golden_execution_time))
 ```
 
-The floor covers simulator and debugger start-up, which takes seconds whatever the benchmark length. Raise it on a loaded host. The resolved value is in the campaign log:
+The floor covers simulator and debugger start-up, which takes seconds whatever the benchmark length. Raise it on a loaded host. On RTL (hfim 1.25.2) a run that hangs goes on to the cycle budget, `hang_icount_factor` times the golden's cycles, so `auto` covers it, with a factor of 2 for a loaded host:
+
+```text
+timeout = max(timeout_floor, ceil(timeout_factor * hang_icount_factor * 2 * golden_execution_time))
+```
+
+QEMU, gem5, OVP and the boards keep the first formula. The resolved value is in the campaign log:
 
 ```text
 timeout=auto resolved to 30s (1.5x golden 3.048s, floor 30s)

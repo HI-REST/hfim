@@ -273,7 +273,9 @@ def test_results_txt_says_the_drawn_subset_and_puts_the_rate_over_all_bits_besid
     assert "  OUTCOME DISTRIBUTION (drawn subset: 1152 of 1984 bits)\n" in text
     assert "  SDC                28      14.0%      8.1%  [5.7%, 11.3%]\n" in text
     assert "  FAILURE            83      41.5%     24.1%  [20.3%, 28.1%]\n" in text
-    assert "the 1984 chosen bits, the\n  832 pruned ones masked by construction" in text
+    assert "  All bits: over the 1984 chosen bits, the 832 pruned ones\n  masked by construction" in text
+    table = text[text.index("OUTCOME DISTRIBUTION"):text.index("STATISTICAL CONFIDENCE")]
+    assert max(len(l) for l in table.splitlines()) <= 72
     # The STATISTICAL SAMPLING block says the same numbers.
     sdc = next(l for l in text.splitlines() if l.strip().startswith("sdc "))
     assert sdc.split()[5] == "0.08129"
@@ -316,7 +318,7 @@ def test_metadata_report_tsv_and_report_html_carry_the_rescaled_rates(tmp_path):
     assert "#   FAILURE     :    83 ( 41.5% of drawn)  24.1% of all bits [20.3%, 28.1%]" in tsv
     html = open(generate_report("c", str(tmp_path))).read()
     assert "Percentages over the drawn subset: 1152 of 1984 bits" in html
-    assert "8.1% of all bits" in html and "24.1% of all bits [20.3%, 28.1%]" in html
+    assert "8.1% of all bits [5.7%, 11.3%]" in html and "24.1% of all bits [20.3%, 28.1%]" in html
     # A campaign written before statistics_rescaled: report.html reads rtl_targets.json.
     del meta["statistics_rescaled"]
     (out / "metadata.json").write_text(json.dumps(meta))
@@ -333,8 +335,14 @@ def test_a_valid_cache_draw_says_how_its_cycles_are_weighted(tmp_path):
     data = {"chosen": ["m"], "chosen_bits": 4096, "bits": 4096, "window": [10, 99],
             "cache_lines": "valid", "lines": {"line_bits": 512, "valid_lines_in_golden": 8},
             "targets": []}
+    # A campaign of hfim 1.25.1 drew the cycle first and records no valid_draw.
     (tmp_path / "rtl_targets.json").write_text(json.dumps(data))
+    assert "  Cycles:          10 to 99, uniform" in rtl_report.section(str(tmp_path), _rows(["sdc"]))
+    (tmp_path / "rtl_targets.json").write_text(json.dumps(dict(data, valid_draw="line_cycle")))
     text = rtl_report.section(str(tmp_path), _rows(["masked", "sdc"]))
     assert "  Cycles:          10 to 99, each (valid line, cycle) pair alike" in text
+    # A conditioned population is never rescaled, whatever its bits say.
+    (tmp_path / "rtl_targets.json").write_text(json.dumps(dict(data, bits=100)))
+    assert rtl_report.rescaled_rates(str(tmp_path), {"masked": 1, "sdc": 1}) is None
     _targets(tmp_path)
     assert "  Cycles:          10 to 99, uniform" in rtl_report.section(str(tmp_path), _rows(["masked"]))

@@ -552,7 +552,7 @@ class CampaignReporter:
                 <div class="stat-card masked">
                     <div class="stat-value">{{ statistics.masked.count }}</div>
                     <div class="stat-label">Masked</div>
-                    <div class="stat-percentage">{{ "%.1f"|format(statistics.masked.percentage) }}%</div>{% if rescaled %}<div class="stat-percentage" style="font-size: 0.85em;">{{ "%.1f"|format(100 * rescaled.outcomes.masked.rescaled.estimate) }}% of all bits</div>{% endif %}
+                    <div class="stat-percentage">{{ "%.1f"|format(statistics.masked.percentage) }}%</div>{% if rescaled %}<div class="stat-percentage" style="font-size: 0.85em;">{{ "%.1f"|format(100 * rescaled.outcomes.masked.rescaled.estimate) }}% of all bits [{{ "%.1f"|format(100 * rescaled.outcomes.masked.rescaled.lower) }}%, {{ "%.1f"|format(100 * rescaled.outcomes.masked.rescaled.upper) }}%]</div>{% endif %}
                 </div>
                 {% endif %}
 
@@ -560,7 +560,7 @@ class CampaignReporter:
                 <div class="stat-card detected">
                     <div class="stat-value">{{ statistics.detected.count }}</div>
                     <div class="stat-label">Detected</div>
-                    <div class="stat-percentage">{{ "%.1f"|format(statistics.detected.percentage) }}%</div>{% if rescaled %}<div class="stat-percentage" style="font-size: 0.85em;">{{ "%.1f"|format(100 * rescaled.outcomes.detected.rescaled.estimate) }}% of all bits</div>{% endif %}
+                    <div class="stat-percentage">{{ "%.1f"|format(statistics.detected.percentage) }}%</div>{% if rescaled %}<div class="stat-percentage" style="font-size: 0.85em;">{{ "%.1f"|format(100 * rescaled.outcomes.detected.rescaled.estimate) }}% of all bits [{{ "%.1f"|format(100 * rescaled.outcomes.detected.rescaled.lower) }}%, {{ "%.1f"|format(100 * rescaled.outcomes.detected.rescaled.upper) }}%]</div>{% endif %}
                 </div>
                 {% endif %}
 
@@ -568,7 +568,7 @@ class CampaignReporter:
                 <div class="stat-card sdc">
                     <div class="stat-value">{{ statistics.sdc.count }}</div>
                     <div class="stat-label">SDC</div>
-                    <div class="stat-percentage">{{ "%.1f"|format(statistics.sdc.percentage) }}%</div>{% if rescaled %}<div class="stat-percentage" style="font-size: 0.85em;">{{ "%.1f"|format(100 * rescaled.outcomes.sdc.rescaled.estimate) }}% of all bits</div>{% endif %}
+                    <div class="stat-percentage">{{ "%.1f"|format(statistics.sdc.percentage) }}%</div>{% if rescaled %}<div class="stat-percentage" style="font-size: 0.85em;">{{ "%.1f"|format(100 * rescaled.outcomes.sdc.rescaled.estimate) }}% of all bits [{{ "%.1f"|format(100 * rescaled.outcomes.sdc.rescaled.lower) }}%, {{ "%.1f"|format(100 * rescaled.outcomes.sdc.rescaled.upper) }}%]</div>{% endif %}
                 </div>
                 {% endif %}
 
@@ -576,7 +576,7 @@ class CampaignReporter:
                 <div class="stat-card crash">
                     <div class="stat-value">{{ statistics.crash.count }}</div>
                     <div class="stat-label">Crash</div>
-                    <div class="stat-percentage">{{ "%.1f"|format(statistics.crash.percentage) }}%</div>{% if rescaled %}<div class="stat-percentage" style="font-size: 0.85em;">{{ "%.1f"|format(100 * rescaled.outcomes.crash.rescaled.estimate) }}% of all bits</div>{% endif %}
+                    <div class="stat-percentage">{{ "%.1f"|format(statistics.crash.percentage) }}%</div>{% if rescaled %}<div class="stat-percentage" style="font-size: 0.85em;">{{ "%.1f"|format(100 * rescaled.outcomes.crash.rescaled.estimate) }}% of all bits [{{ "%.1f"|format(100 * rescaled.outcomes.crash.rescaled.lower) }}%, {{ "%.1f"|format(100 * rescaled.outcomes.crash.rescaled.upper) }}%]</div>{% endif %}
                 </div>
                 {% endif %}
 
@@ -584,7 +584,7 @@ class CampaignReporter:
                 <div class="stat-card timeout">
                     <div class="stat-value">{{ statistics.timeout.count }}</div>
                     <div class="stat-label">Timeout</div>
-                    <div class="stat-percentage">{{ "%.1f"|format(statistics.timeout.percentage) }}%</div>{% if rescaled %}<div class="stat-percentage" style="font-size: 0.85em;">{{ "%.1f"|format(100 * rescaled.outcomes.timeout.rescaled.estimate) }}% of all bits</div>{% endif %}
+                    <div class="stat-percentage">{{ "%.1f"|format(statistics.timeout.percentage) }}%</div>{% if rescaled %}<div class="stat-percentage" style="font-size: 0.85em;">{{ "%.1f"|format(100 * rescaled.outcomes.timeout.rescaled.estimate) }}% of all bits [{{ "%.1f"|format(100 * rescaled.outcomes.timeout.rescaled.lower) }}%, {{ "%.1f"|format(100 * rescaled.outcomes.timeout.rescaled.upper) }}%]</div>{% endif %}
                 </div>
                 {% endif %}
             </div>
