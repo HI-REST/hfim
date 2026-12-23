@@ -158,8 +158,9 @@ def section(out_dir: str, rows: Iterable[Any], confidence: float = 0.95) -> str:
         shown = ", ".join(str(i) for i in incomplete[:20]) + (", ..." if len(incomplete) > 20 else "")
         lines += ["", f"  Warning:         {len(incomplete)} row{'s' if len(incomplete) != 1 else ''}"
                       f" with an incomplete result (stores pending at the end the testbench "
-                      f"could not apply, observed_pending): injection {shown}; each keeps its "
-                      f"class, rtl_evidence/ says how many stores"]
+                      f"could not apply, or on rocket4 a line of observed bytes on its way to "
+                      f"the DRAM, observed_pending): injection {shown}; each keeps its "
+                      f"class, rtl_evidence/ says what was pending"]
     split = _masked_split(rows)
     if split:
         lines += ["", f"  Masked by state at the end: {split['state_equal']} state equal to the "
