@@ -1165,7 +1165,8 @@ def _first_campaign(root: pathlib.Path) -> Optional[str]:
     """The campaign file `hfim init` names in its next step, relative to
     the repository. A file another one includes holds shared settings and
     a batch file runs many, so neither is it; of the rest, the shallowest,
-    a register campaign first (the shortest run), then by name."""
+    a register or flop campaign first (the shortest run; the RTL templates
+    name their flip-flop campaign flop.yaml), then by name."""
     import yaml
     from fim.core.configuration.sources import is_batch_file
     base = root / "campaigns"
@@ -1191,7 +1192,8 @@ def _first_campaign(root: pathlib.Path) -> Optional[str]:
     if not runnable:
         return None
     best = min(runnable, key=lambda f: (len(f.relative_to(base).parts),
-                                        "register" not in f.stem, f.name))
+                                        not ("register" in f.stem or "flop" in f.stem),
+                                        f.name))
     return best.relative_to(root).as_posix()
 
 
