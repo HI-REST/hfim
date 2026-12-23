@@ -28,8 +28,12 @@ VALID_BACKENDS = frozenset({"qemu", "gem5", "gem5-ruby", "hardware", "ovp", "rtl
 # or "injections" (one Job per --inject-index); a backend not listed takes
 # "injections". The one source: the Server's v1 API reads it
 # (job_granularity), with no simulator import. gem5 has no --inject-index.
-# OVP and RTL run every row from reset with --inject-index; RTL measured
-# faster as Injection Jobs (hfim 1.25.2: sum and mmult, 200 faults).
+# OVP and RTL run every row from reset with --inject-index. RTL as
+# Injection Jobs (hfim 1.25.2, native, 200 faults, 4 workers): openC906
+# mmult 363 s against 1,161 s as one Campaign Job, PicoRV32 sum 52.1 s
+# against 4.0 s (a job costs about 1 s however short its row). Injection
+# Jobs all the same: the long campaigns are the ones that matter, and only
+# they scale with the workers.
 JOB_GRANULARITY = {"gem5": "campaign", "gem5-ruby": "campaign", "ovp": "injections",
                    "rtl": "injections"}
 

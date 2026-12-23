@@ -52,7 +52,7 @@ timeout: auto
 output_dir: results
 ```
 
-The template's `hfim.yaml` (0.5.0) pins `simulator: hfim-sim-rtl@0.6.0` and `core: ">=1.23.0,<2"`. The repository's `board.yaml` must name the board the package simulates, or no board at all:
+The template's `hfim.yaml` (0.6.0) pins `simulator: hfim-sim-rtl@0.8.0` and `core: ">=1.25.0,<2"`. The repository's `board.yaml` must name the board the package simulates, or no board at all:
 
 ```yaml
 board:
