@@ -170,3 +170,9 @@ def test_the_runner_writes_results_txt_after_provenance_json():
     results.txt once provenance.json is saved."""
     source = inspect.getsource(CampaignRunner.run)
     assert source.index("self.provenance.save(") < source.index("self._save_results_txt(")
+
+
+def test_an_auto_timeout_is_written_without_a_unit(tmp_path):
+    # timeout: auto has no number of seconds, so no "s" after it.
+    text = _write(tmp_path, _rows(2))
+    assert _line(text, "Timeout:") == "Timeout:         auto"
