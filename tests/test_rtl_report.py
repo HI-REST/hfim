@@ -87,7 +87,8 @@ def test_the_section_lists_the_rows_with_an_incomplete_result(tmp_path):
         (ev / f"injection_{i:04d}.json").write_text(json.dumps(dict({"version": 1}, **flag)))
     text = rtl_report.section(str(tmp_path), _rows(["masked", "sdc", "masked"]))
     assert ("  Warning:         2 rows with an incomplete result (stores pending at the end the "
-            "testbench could not apply, observed_pending): injection 1, 3; each keeps its class")\
+            "testbench could not apply, or on rocket4 a line of observed bytes on its way to the "
+            "DRAM, observed_pending): injection 1, 3; each keeps its class")\
         in text
     assert rtl_report.incomplete_rows(str(tmp_path / "none")) == []
 
