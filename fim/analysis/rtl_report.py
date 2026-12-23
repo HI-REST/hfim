@@ -186,17 +186,20 @@ def breakpoint_population(targets: Mapping[str, Any]) -> List[str]:
            f"arrivals in the golden's window"
            + (f" (by core: {', '.join(f'{k}: {n}' for k, n in enumerate(per_core))})"
               if isinstance(per_core, list) else ""),
-           f"  Cores:           target_core {targets.get('target_core')}, drawn apart from the "
-           f"arriving core",
+           (f"  Cores:           target_core arriving: each fault on the core of its arrival"
+            if targets.get("target_core") == "arriving" else
+            f"  Cores:           target_core {targets.get('target_core')}, drawn apart from the "
+            f"arriving core"),
            f"  Registers:       {len(regs)} ({', '.join(regs)}), {targets.get('register_bits')} bits "
            f"each"]
     if targets.get("replayed"):
         out.append("  Population:      a replayed faultlist at these arrivals; the rows are a "
                    "sample only if the list was drawn at random")
     else:
-        out.append(f"  Population:      {targets.get('faults')} faults (arrival x core x register "
-                   f"x bit), each part uniform, drawn as QEMU and the hardware draw a "
-                   f"breakpoint campaign")
+        parts = ("arrival x register x bit" if targets.get("target_core") == "arriving"
+                 else "arrival x core x register x bit")
+        out.append(f"  Population:      {targets.get('faults')} faults ({parts}), each part "
+                   f"uniform, drawn as QEMU and the hardware draw a breakpoint campaign")
     return out
 
 

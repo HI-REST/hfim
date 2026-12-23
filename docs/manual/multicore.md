@@ -16,7 +16,7 @@ inject_at_symbol: work_step
 |---|---|---|
 | `num_cores` | number of harts | `1` |
 | `target_cluster` | cluster number, on a board with several clusters | `0` |
-| `target_core` | a hart (`2`), a list of harts (`[0, 2]`), or `random` | `random` when `num_cores` is above 1 |
+| `target_core` | a hart (`2`), a list of harts (`[0, 2]`), `random`, or `arriving` (QEMU, RTL) | `random` when `num_cores` is above 1 |
 | `memory_per_core` | `true`: split a memory target into one slice per hart | `false` |
 
 Harts are numbered within their cluster, from 0. On a single-cluster machine (QEMU `virt`) the harts are 0 to `num_cores - 1`. A `target_core` outside that range, a hart listed twice, or an empty list is rejected at load.
@@ -31,6 +31,12 @@ Harts are numbered within their cluster, from 0. On a single-cluster machine (QE
 | `2` | hart 2, always |
 | `[0, 2]` | hart 0 or hart 2, drawn with the campaign seed |
 | `random` or unset | any hart of `target_cluster`, drawn with the seed |
+| `arriving` | the hart whose arrival at the breakpoint is the stop; nothing is drawn |
+
+`target_core: arriving` puts each fault into the registers of the hart that reached the point, so the fault is in the thread that has just arrived there. It needs `injection_mode: breakpoint`, `num_cores` above 1 and a register campaign, on QEMU or RTL; anywhere else it is refused at load (`target_core: arriving: the gem5 backend does not say which hart arrived at the point (QEMU and RTL do)`, `... state injection_mode: breakpoint`, `... a single core has no other hart: it needs num_cores above 1`). The draw is the one of `random` without the hart, so every other part of a row is drawn as before. The row's `target_core` is the hart that arrived, equal to `arrival_core`. On QEMU, HFIM selects the GDB thread that stopped at the point (the lowest hart at the point when the stop left GDB on another), reads its pc before writing (`target_pc`, which must be the point, or nothing is injected and the row is an `infrastructure_failure`) and writes the fault there. On RTL the core is the one the golden recorded for that arrival.
+
+> [!NOTE]
+> A QEMU replay of an `arriving` row injects the hart that arrives in the replay, which need not be the one the row records: under MTTCG the hart that takes arrival K changes from run to run. On RTL the arrivals are the golden's, so a replay injects the same core, and a row whose `target_core` is not its arrival's core is refused.
 
 The drawn hart is part of the faultlist, like the instant and the bit. The same seed draws the same harts in the same order, and `faultlist.json` lists them. Over many injections each hart gets about the same share.
 

@@ -1092,7 +1092,7 @@ def check_replay(faults, targets: Sequence[Target], golden_cycles: Optional[int]
                  fam: str = FLOP, ram: Optional[Tuple[int, int]] = None,
                  size: int = 1, design_cores: int = 1,
                  candidates: Optional[Sequence[int]] = None,
-                 arrivals: Optional[Arrivals] = None) -> List[str]:
+                 arrivals: Optional[Arrivals] = None, arriving: bool = False) -> List[str]:
     """The problems of a faultlist on this design, one per row (empty: it
     runs). Each row is of the campaign's family `fam` and names a state
     element of the design (flop), an ISA register x1..x31 the package tags
@@ -1102,7 +1102,8 @@ def check_replay(faults, targets: Sequence[Target], golden_cycles: Optional[int]
     campaign's `candidates` (core_problem). With `arrivals`
     (injection_mode: breakpoint) a row holds the point's address and an
     arrival of the golden's window (hit_instance below their count), never
-    redrawn."""
+    redrawn; with `arriving` (target_core: arriving) a target_core it states
+    is that arrival's core."""
     by_name = {t.name: t for t in targets}
     first = cores_of(targets)[:1]
     by_reg = {t.arch_reg: t for t in targets if t.arch_reg
@@ -1172,6 +1173,11 @@ def check_replay(faults, targets: Sequence[Target], golden_cycles: Optional[int]
                                 f"0x{pc:x}{what}: it has {len(arrivals.window)} in the "
                                 f"injection window (0 to {len(arrivals.window) - 1}); a row "
                                 f"is never redrawn")
+            elif arriving and getattr(f, "target_core", None) is not None \
+                    and int(f.target_core) != arrivals.at(k)[1]:
+                problems.append(f"{where}: target_core {f.target_core} is not the core of "
+                                f"arrival {k} ({arrivals.at(k)[1]}), which target_core: "
+                                f"arriving injects")
             continue
         # The golden ends on the cycle of its exit write: a fault lands at
         # the latest on the cycle before.

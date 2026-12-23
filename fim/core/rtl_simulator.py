@@ -1100,11 +1100,13 @@ class RTLSimulatorController(SimulatorController):
                       "offset": int(str(self._view.inject_at_offset or 0), 0),
                       "address": hex(self._arrival_addr) if self._arrival_addr is not None else None},
             "arrivals": n, "arrivals_per_core": rec.get("per_core"),
-            "cores": self._cores, "target_core": list(self._candidates),
+            "cores": self._cores,
+            "target_core": "arriving" if self._arriving() else list(self._candidates),
             "registers": regs, "register_bits": width,
-            # Every fault the draw can make: an arrival, a core, a register
-            # and a bit, each uniform and drawn apart.
-            "faults": n * len(self._candidates) * len(regs) * width,
+            # Every fault the draw can make: an arrival, a core (none drawn
+            # with arriving: the arrival's), a register and a bit, each
+            # uniform and drawn apart.
+            "faults": n * (1 if self._arriving() else len(self._candidates)) * len(regs) * width,
             "targets": self._target_records()})
 
     def _mhcr_record(self) -> Dict[str, Any]:
@@ -1251,7 +1253,8 @@ class RTLSimulatorController(SimulatorController):
                                          self._ram, self._access_size(),
                                          design_cores=self._cores,
                                          candidates=self._candidates if self._cores > 1 else None,
-                                         arrivals=self._arrivals if self._breakpoint() else None)
+                                         arrivals=self._arrivals if self._breakpoint() else None,
+                                         arriving=self._arriving())
         if problems:
             raise rtl_plan.PlanRefused(
                 "the RTL backend cannot replay this faultlist:\n  - " + "\n  - ".join(problems))
@@ -1285,13 +1288,14 @@ class RTLSimulatorController(SimulatorController):
         index = getattr(self._spec, "index", None)
         name = str(reg_name)
         core = self._core
-        if self._cores > 1 and core is None:
+        if self._cores > 1 and (core is None or self._arriving()):
             core = self._row_core(self._spec)
         target = self._element(name, core)
         cycle, arrival = self._cycle(int(instruction_count), getattr(self._spec, "hit_instance", 0))
         self._pending = {"id": (index + 1) if index is not None else 0,
                          "index": index, "name": name, "target": target,
                          "cycle": cycle, "mask": mask, "core": core, "arrival": arrival,
+                         "arriving": self._arriving(),
                          "tb": self._tb_fault(target, mask.bit_length() - 1, cycle)}
         return 0, mask
 
@@ -1301,8 +1305,16 @@ class RTLSimulatorController(SimulatorController):
         base_campaign.injection_core picks it; None on one core."""
         if self._cores <= 1:
             return None
+        if self._arriving():
+            # target_core: arriving: the core of the row's arrival.
+            return self._cycle(int(f.instruction_count), getattr(f, "hit_instance", 0))[1][1]
         core = getattr(f, "target_core", None)
         return int(core) if core is not None else self._candidates[0]
+
+    def _arriving(self) -> bool:
+        """target_core: arriving (breakpoint mode): each fault on the core
+        whose arrival it is, known from the golden before the run."""
+        return self._view is not None and self._view.target_core == "arriving"
 
     def _cycle(self, instruction_count: int, hit) -> Tuple[int, Optional[Tuple]]:
         """The cycle a row's fault is written at, and in injection_mode:
@@ -1525,7 +1537,11 @@ class RTLSimulatorController(SimulatorController):
         if not arrival:
             return {}
         _, core, cores = arrival
-        return {"arrival_core": int(core), "harts_at_pc": ";".join(str(c) for c in cores)}
+        out = {"arrival_core": int(core), "harts_at_pc": ";".join(str(c) for c in cores)}
+        if pending.get("arriving"):
+            # target_core: arriving: the row's core is the arrival's.
+            out.update(target_core=int(pending["core"]))
+        return out
 
     @staticmethod
     def _stats(result, cycle: int, arrival: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:

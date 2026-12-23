@@ -604,6 +604,10 @@ class RegisterCampaign(BaseCampaign):
                     self._last_target_pc = self.gdb.get_pc()
                 except GDBError:
                     self._last_target_pc = None
+                # target_core: arriving: the selected hart must be the one at
+                # the point, read before anything is written.
+                if self._arriving():
+                    self._check_arriving_pc()
 
             # Read original register value
             self.logger.debug(f"Reading register: {target}")

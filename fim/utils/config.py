@@ -106,6 +106,33 @@ VALID_INJECTION_MODES: Set[str] = set(_schema.choices("injection_mode"))
 # turns every campaign with a countless golden into a hard failure.
 # Documentation steers a reproducible campaign to set icount explicitly.
 INJECTION_MODE_DEFAULT: str = _schema.setting("injection_mode").default
+# target_core: arriving: the fault goes into the registers of the hart
+# whose arrival at the breakpoint is the stop (QEMU, RTL).
+ARRIVING = "arriving"
+ARRIVING_BACKENDS = ("qemu", "rtl")
+
+
+def _check_arriving(config: Dict[str, Any], num_cores: Any) -> None:
+    """target_core: arriving names the hart that stops at a breakpoint, so
+    it needs a breakpoint, several harts, a register fault and a backend
+    that knows which hart stopped (QEMU, RTL)."""
+    backend = str(config.get("simulator_backend") or "qemu")
+    problems = []
+    if backend not in ARRIVING_BACKENDS:
+        problems.append(f"the {backend} backend does not say which hart arrived at the point "
+                        f"(QEMU and RTL do)")
+    if config.get("injection_mode", INJECTION_MODE_DEFAULT) != "breakpoint":
+        problems.append("it names the hart that arrives at a breakpoint: state injection_mode: "
+                        "breakpoint")
+    if not isinstance(num_cores, int) or num_cores <= 1:
+        problems.append("a single core has no other hart: it needs num_cores above 1")
+    types = config.get("target_types") or [config.get("fault") or "register"]
+    types = [types] if isinstance(types, str) else list(types)
+    if any(t != "register" for t in types) or config.get("memory_per_core"):
+        problems.append("it chooses whose registers take the fault: a register campaign only "
+                        "(memory is shared by every hart)")
+    if problems:
+        raise ConfigValidationError("target_core: arriving: " + "; ".join(problems) + ".")
 
 # Default values for optional fields
 # The Built-in Defaults, projected from the Key Schema.
@@ -1504,12 +1531,14 @@ def validate_config(config: Dict[str, Any]) -> None:
     # drawn from, or "random" (every hart of target_cluster, the default
     # with num_cores > 1). Harts are numbered within their cluster.
     target_core = config.get("target_core")
+    if target_core == ARRIVING:
+        _check_arriving(config, num_cores)
     if target_core is not None:
         if isinstance(target_core, str):
-            if target_core != "random":
+            if target_core not in ("random", ARRIVING):
                 raise ConfigValidationError(
-                    f"target_core must be a hart number, a list of them or "
-                    f"'random', got {target_core!r}")
+                    f"target_core must be a hart number, a list of them, "
+                    f"'random' or 'arriving', got {target_core!r}")
             harts = []
         elif isinstance(target_core, list):
             if not target_core:

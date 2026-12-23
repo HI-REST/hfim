@@ -444,6 +444,12 @@ class InjectionResult:
         }
 
 
+def _is_arriving(config: Dict[str, Any]) -> bool:
+    """target_core: arriving (QEMU, RTL breakpoint mode)."""
+    from fim.utils.board_view import board_settings
+    return board_settings(config).target_core == "arriving"
+
+
 def injection_core(config: Dict[str, Any], drawn: Optional[int]) -> int:
     """The hart an injection targets: the one its faultlist entry drew,
     else the first the config allows (a fixed target_core)."""
@@ -3021,7 +3027,7 @@ class BaseCampaign(ABC):
         # What only an RTL testbench reports (InjectionResult.cycle), and
         # in breakpoint mode on several cores the arrival the row's fault
         # was at (arrival_core, harts_at_pc).
-        for key in ("cycle", "instret", "arrival_core"):
+        for key in ("cycle", "instret", "arrival_core", "target_core"):
             if isinstance(report.get(key), int):
                 setattr(result, key, report[key])
         if isinstance(report.get("harts_at_pc"), str):
@@ -3413,8 +3419,11 @@ class BaseCampaign(ABC):
         num_cores = self.campaign_spec.num_cores
         if num_cores <= 1:
             return
-        target_core = injection_core(
-            self.config, getattr(self, '_spec_target_core', None))
+        if _is_arriving(self.config):
+            target_core = BaseCampaign._arriving_hart(self)
+        else:
+            target_core = injection_core(
+                self.config, getattr(self, '_spec_target_core', None))
         target_cluster = self.campaign_spec.target_cluster
         if self.gdb is None:
             return
@@ -3483,7 +3492,7 @@ class BaseCampaign(ABC):
         process = self.campaign_spec.target_cluster + 1
         members = []
         for t in table() or []:
-            m = self._GDB_THREAD.match(str(t.get("target_id") or ""))
+            m = BaseCampaign._GDB_THREAD.match(str(t.get("target_id") or ""))
             if m and int(m.group(1)) == process:
                 members.append((int(m.group(2)), t))
         members.sort(key=lambda m: m[0])
@@ -3493,6 +3502,44 @@ class BaseCampaign(ABC):
         current = next((i for i, (_, t) in enumerate(members) if t.get("current")), None)
         self._last_arrival = (current if current in at else at[0],
                               ";".join(str(i) for i in at))
+
+    def _arriving(self) -> bool:
+        """target_core: arriving: the fault goes into the registers of the
+        hart whose arrival at the breakpoint is the stop."""
+        return _is_arriving(self.config)
+
+    def _arriving_hart(self) -> int:
+        """The hart target_core: arriving selects: the one _record_arrival
+        found at the point (the stopped thread when it is there, else the
+        lowest hart there), which becomes the row's target_core. A row's
+        own target_core (a replay) does not choose it: on QEMU the hart that
+        arrives can change from run to run."""
+        arrival = getattr(self, '_last_arrival', None)
+        if arrival is None:
+            raise CampaignExecutionError(
+                f"infrastructure failure: target_core: arriving: GDB shows no hart of "
+                f"target_cluster {self.campaign_spec.target_cluster} at the point "
+                f"{hex(self._last_actual_pc) if getattr(self, '_last_actual_pc', None) is not None else '(unknown)'} "
+                f"at the stop; nothing was injected")
+        stated = getattr(self, '_spec_target_core', None)
+        if stated is not None and int(stated) != arrival[0]:
+            self.logger.warning(
+                "target_core: arriving: the row names hart %s, the hart that arrived is %d; "
+                "the fault goes to the arriving hart", stated, arrival[0])
+        self._spec_target_core = arrival[0]
+        return arrival[0]
+
+    def _check_arriving_pc(self) -> None:
+        """target_core: arriving: the selected hart's pc, read before the
+        write (target_pc), must be the point; otherwise the fault would land
+        on a hart that did not arrive, and nothing is written."""
+        pc, at = getattr(self, '_last_target_pc', None), getattr(self, '_last_actual_pc', None)
+        if pc is None or at is None or pc != at:
+            raise CampaignExecutionError(
+                f"infrastructure failure: target_core: arriving: the selected hart "
+                f"{getattr(self, '_spec_target_core', None)} is at "
+                f"{hex(pc) if pc is not None else '(unread)'}, not at the point "
+                f"{hex(at) if at is not None else '(unknown)'}; nothing was injected")
 
     def _stamp_target_core(self, result: "InjectionResult") -> "InjectionResult":
         """

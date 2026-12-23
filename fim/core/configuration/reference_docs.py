@@ -312,8 +312,8 @@ SECTIONS = (
     Section('Multicore', None, (
         Row(('num_cores',), 'integer >= 1', '`1`', 'QEMU, gem5-ruby, RTL (the design\'s cores: 4 on rocket4)',
             'harts started; above 1 on QEMU needs `breakpoint`; rejected on classic `gem5`; on RTL the design\'s core count, refused otherwise', '[Multicore](../manual/multicore.md)'),
-        Row(('target_core',), 'hart, list of harts, or `random`', '`random` with `num_cores` above 1', 'QEMU, hardware, RTL (rocket4)',
-            'hart whose registers take the fault', '[Multicore](../manual/multicore.md)'),
+        Row(('target_core',), 'hart, list of harts, `random`, or `arriving`', '`random` with `num_cores` above 1', 'QEMU, hardware, RTL (rocket4); `arriving`: QEMU and RTL, `breakpoint` only',
+            'hart whose registers take the fault; `arriving`: the hart whose arrival at the breakpoint is the stop', '[Multicore](../manual/multicore.md#choosing-the-hart)'),
         Row(('target_cluster',), "integer >= 0, below the board's `cpu.clusters`", '`0`', 'QEMU',
             'CPU cluster of `target_core`', '[Multicore](../manual/multicore.md)'),
         Row(('memory_per_core',), 'boolean', '`false`', 'QEMU',

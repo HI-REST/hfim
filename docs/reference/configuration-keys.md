@@ -207,7 +207,7 @@ With `sampling:`, `num_injections` is the cap: the campaign runs its faults in i
 | Key | Type / values | Default | Backends | Meaning | Manual |
 |---|---|---|---|---|---|
 | `num_cores` | integer >= 1 | `1` | QEMU, gem5-ruby, RTL (the design's cores: 4 on rocket4) | harts started; above 1 on QEMU needs `breakpoint`; rejected on classic `gem5`; on RTL the design's core count, refused otherwise | [Multicore](../manual/multicore.md) |
-| `target_core` | hart, list of harts, or `random` | `random` with `num_cores` above 1 | QEMU, hardware, RTL (rocket4) | hart whose registers take the fault | [Multicore](../manual/multicore.md) |
+| `target_core` | hart, list of harts, `random`, or `arriving` | `random` with `num_cores` above 1 | QEMU, hardware, RTL (rocket4); `arriving`: QEMU and RTL, `breakpoint` only | hart whose registers take the fault; `arriving`: the hart whose arrival at the breakpoint is the stop | [Multicore](../manual/multicore.md#choosing-the-hart) |
 | `target_cluster` | integer >= 0, below the board's `cpu.clusters` | `0` | QEMU | CPU cluster of `target_core` | [Multicore](../manual/multicore.md) |
 | `memory_per_core` | boolean | `false` | QEMU | split the memory target into one slice per hart | [Multicore](../manual/multicore.md) |
 

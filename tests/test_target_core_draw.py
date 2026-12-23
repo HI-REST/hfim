@@ -277,3 +277,106 @@ def test_the_identity_map_matches_the_default(tmp_path):
 def test_a_hart_the_program_does_not_run_on_stops_the_campaign(tmp_path):
     with pytest.raises(CampaignSetupError, match="runs none of the program's CPUs"):
         _mapped_faultlist(tmp_path, [1, 2, 3, 7])
+
+
+# -- target_core: arriving --------------------------------------------------
+
+@pytest.mark.parametrize("over, match", [
+    ({"injection_mode": "icount"}, "state injection_mode: breakpoint"),
+    ({"num_cores": 1}, "needs num_cores above 1"),
+    ({"simulator_backend": "gem5"}, "the gem5 backend does not say which hart arrived"),
+    ({"simulator_backend": "ovp", "simulator": "hfim-sim-ovp@1.0.0", "hang_icount_factor": 3},
+     "the ovp backend does not say which hart arrived"),
+    ({"simulator_backend": "hardware"}, "the hardware backend does not say which hart arrived"),
+    ({"target_types": ["memory"], "target_registers": None, "target_variable": "buf"},
+     "a register campaign only"),
+])
+def test_arriving_is_refused_where_no_hart_arrives(over, match):
+    cfg = _cfg(num_cores=4, target_core="arriving", injection_mode="breakpoint")
+    cfg.update(over)
+    cfg = {k: v for k, v in cfg.items() if v is not None}
+    with pytest.raises(ConfigValidationError, match="target_core: arriving: .*" + match):
+        validate_config(cfg)
+
+
+def test_arriving_is_accepted_on_qemu_with_a_breakpoint():
+    validate_config(_cfg(num_cores=4, target_core="arriving", injection_mode="breakpoint"))
+    assert board.core_candidates({"num_cores": 4, "target_core": "arriving"}) == [0, 1, 2, 3]
+
+
+def test_arriving_draws_no_hart():
+    single = _faultlist(_cfg(num_injections=20, injection_mode="breakpoint"))
+    arriving = _faultlist(_cfg(num_cores=4, target_core="arriving", num_injections=20,
+                               injection_mode="breakpoint"))
+    assert [(f.instruction_count, f.bit_position, f.hit_instance) for f in single] == \
+           [(f.instruction_count, f.bit_position, f.hit_instance) for f in arriving]
+    assert {f.target_core for f in arriving} == {None}
+
+
+class _Threads(_Gdb):
+    """GDB on QEMU's multiprocess gdbstub: the E51 (process 1) and four
+    U54 (process 2), `pcs` the U54s' pcs, `current` the stopped one."""
+
+    def __init__(self, pcs, current):
+        super().__init__()
+        self.table = [{"id": "1", "target_id": "Thread 1.1 (sifive-e51-riscv-cpu harts[0])",
+                       "pc": 0x1000, "current": False}]
+        self.table += [{"id": str(k + 2), "target_id": f"Thread 2.{k + 2} (harts[{k}])",
+                        "pc": pc, "current": k == current} for k, pc in enumerate(pcs)]
+        self.pc = None
+
+    def thread_table(self):
+        return self.table
+
+    def select_hart(self, hart, cluster=0):
+        super().select_hart(hart, cluster)
+        self.pc = self.table[hart + 1]["pc"]
+
+
+def _arriving_harness(pcs, current, stop=0x800002b4):
+    h = _Harness({"num_cores": 5, "target_cluster": 1, "target_core": "arriving",
+                  "injection_mode": "breakpoint"})
+    h.gdb = _Threads(pcs, current)
+    h._last_actual_pc = stop
+    return h
+
+
+def test_arriving_selects_the_hart_that_stopped_at_the_point():
+    h = _arriving_harness([0x80000020, 0x800002b4, 0x80001234, 0x800002b4], current=3)
+    BaseCampaign._record_arrival(h)
+    assert h._last_arrival == (3, "1;3")
+    BaseCampaign._select_target_hart(h)
+    assert h.gdb.calls == [(3, 1)] and h._spec_target_core == 3
+    h._last_target_pc = h.gdb.pc
+    BaseCampaign._check_arriving_pc(h)
+    r = InjectionResult(injection_id=1, instruction_count=0x800002b4, target_type="register",
+                        target_name="x10", original_value=0, faulty_value=8, bit_position=3)
+    BaseCampaign._stamp_target_core(h, r)
+    assert (r.target_core, r.arrival_core, r.harts_at_pc) == (3, 3, "1;3")
+
+
+def test_two_harts_at_the_point_and_the_stopped_one_elsewhere_take_the_lowest():
+    # The pause can leave GDB on a hart that is not at the point.
+    h = _arriving_harness([0x800002b4, 0x80001234, 0x800002b4, 0x80000020], current=1)
+    BaseCampaign._record_arrival(h)
+    assert h._last_arrival == (0, "0;2")
+    BaseCampaign._select_target_hart(h)
+    assert h.gdb.calls == [(0, 1)]
+
+
+def test_arriving_injects_nothing_when_no_hart_is_at_the_point():
+    h = _arriving_harness([0x80000020, 0x80001234, 0x80001238, 0x80000024], current=0)
+    BaseCampaign._record_arrival(h)
+    assert h._last_arrival is None
+    with pytest.raises(Exception, match="GDB shows no hart of target_cluster 1 at the point"):
+        BaseCampaign._select_target_hart(h)
+    assert h.gdb.calls == []
+
+
+def test_arriving_refuses_a_selected_hart_away_from_the_point():
+    h = _arriving_harness([0x800002b4, 0x80001234, 0x800002b4, 0x80000020], current=0)
+    BaseCampaign._record_arrival(h)
+    BaseCampaign._select_target_hart(h)
+    h._last_target_pc = 0x80001234      # GDB moved on: not the point
+    with pytest.raises(Exception, match="is at 0x80001234, not at the point 0x800002b4"):
+        BaseCampaign._check_arriving_pc(h)

@@ -368,7 +368,11 @@ class FaultlistBuilder:
             # memory fault lands in memory every hart shares, so it takes
             # the first hart and draws nothing.
             target_core = None
-            if multicore:
+            if multicore and self._plan_arriving():
+                # target_core: arriving: the hart is the one that arrives at
+                # the point, known at the stop; nothing is drawn.
+                pass
+            elif multicore:
                 per_core_memory = target_type == 'memory' and memory_slices
                 if len(cores) > 1 and (target_type != 'memory' or per_core_memory):
                     target_core = cores[self._prng.randint(0, len(cores) - 1)]
@@ -427,6 +431,11 @@ class FaultlistBuilder:
 
         self._logger.info(f"Faultlist generated: {len(faultlist)} entries")
         return faultlist
+
+    def _plan_arriving(self) -> bool:
+        """target_core: arriving (QEMU, RTL breakpoint mode)."""
+        from fim.utils.board_view import board_settings
+        return board_settings(self._config).target_core == "arriving"
 
     def _into_core_slice(self, target_name: str, core: int, slices: int) -> str:
         """Move a drawn memory address into the slice of `core`.

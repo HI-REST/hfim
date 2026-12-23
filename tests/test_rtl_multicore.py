@@ -544,3 +544,48 @@ def test_a_replayed_symbol_row_must_be_its_symbol(tmp_path, monkeypatch):
     text = r.stdout + r.stderr
     assert r.returncode != 0
     assert "is not test_thread" in text and "'no_such_symbol' is not in the ELF" in text
+
+
+# -- target_core: arriving ----------------------------------------------------
+
+def test_arriving_puts_each_fault_on_the_arriving_core(tmp_path, monkeypatch):
+    log = _package(tmp_path, monkeypatch)
+    c = _controller(_config(tmp_path, injection_mode="breakpoint",
+                            inject_at_symbol="test_thread", target_core="arriving"))
+    _golden(c, tmp_path)
+    point = _sym("test_thread")
+    # Arrival 3 is core 3 at cycle 1800 (core 1 arrives on that cycle too).
+    spec = FaultSpec(0, point, "register", "x9", 3, hit_instance=2)
+    c.check_replay([spec])
+    c.prepare_injection(spec)
+    c.select_injection_core(0)         # what injection_core picks; arriving overrides it
+    c.inject_register_fault("x9", 1 << 3, instruction_count=point)
+    run = c.continue_and_wait(timeout=60)
+    argv = _runs(log)[-1]
+    assert argv[argv.index("--fault") + 1] == f"{fake_rocket4._name(3, 9)}:3:1800:bitflip"
+    report = run.stats["injection_report"]
+    assert (report["target_core"], report["arrival_core"], report["harts_at_pc"]) == (3, 3, "1;3")
+    with pytest.raises(rtl_plan.PlanRefused, match="target_core 1 is not the core of arrival 2 "
+                                                   "\\(3\\), which target_core: arriving injects"):
+        c.check_replay([FaultSpec(0, point, "register", "x9", 3, hit_instance=2, target_core=1)])
+    c.check_replay([FaultSpec(0, point, "register", "x9", 3, hit_instance=2, target_core=3)])
+
+
+def test_an_arriving_campaign_records_the_arrival_as_target_core(tmp_path, monkeypatch):
+    _package(tmp_path, monkeypatch)
+    root, elf = _repo(tmp_path, injection_mode="breakpoint", inject_at_symbol="test_thread",
+                      target_core="arriving")
+    out, rows = _campaign(root, elf)
+    arrivals = [[1200, 0], [1800, 1], [1800, 3], [2600, 2], [3100, 0]]
+    for r in rows:
+        k = int(r["hit_instance"] or 0)
+        assert r["target_core"] == r["arrival_core"] == str(arrivals[k][1])
+    # No hart is drawn: register, bit and hit as the shared draw gives them.
+    from fim.utils.prng import SeededPRNG
+    prng = SeededPRNG(1234)
+    for r in rows:
+        assert (r["target_name"], int(r["bit_position"]), int(r["hit_instance"] or 0)) == \
+               (prng.choice(REGS), prng.randint(0, 63), prng.randint(0, 4))
+    text = (out / "results.txt").read_text()
+    assert "target_core arriving: each fault on the core of its arrival" in text
+    assert "Population:      3200 faults (arrival x register x bit)" in text
