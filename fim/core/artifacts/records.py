@@ -152,7 +152,13 @@ OVP_MEASUREMENT_VERSION = 6
 #    cache_lines: valid. A version 5 Golden has neither, so it is measured
 #    again. The draw of every family is unchanged for a given Golden
 #    (PicoRV32 records are byte for byte 0.7.0's).
-RTL_MEASUREMENT_VERSION = 6
+# 7: cache_lines: valid draws the (line, cycle) pair uniform over the lines
+#    valid at each cycle of the window; version 6 drew the cycle uniform
+#    and then a line valid at it, which weighted the cycles with few valid
+#    lines more. Its rows are not this version's for the same seed. The
+#    Golden, cache_lines: all, a replayed faultlist and every other family
+#    are unchanged (hfim 1.25.2).
+RTL_MEASUREMENT_VERSION = 7
 
 ABSENT = "absent"
 KEY_LENGTH = 16

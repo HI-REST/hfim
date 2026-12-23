@@ -545,3 +545,62 @@ def test_picorv32_has_no_cache(tmp_path, monkeypatch):
         with pytest.raises(RTLSetupError, match="PicoRV32 has no cache"):
             new_controller(rtl_config(tmp_path, rows=None, target_types=[family],
                                       target_elements=None))
+
+
+def _filling_cache(n_lines=8, step=1000):
+    """A cache that fills one line every `step` cycles: line i is valid
+    from cycle i x step to the end, so cycle c has c // step + 1 valid
+    lines, 1 at the start and n_lines at the end."""
+    end = n_lines * step - 1
+    valid = {i: ((i * step, end, 0x100 + i),) for i in range(n_lines)}
+    cells = ((("data", 0, 8),),)
+    return rtl_plan.CacheLines(key="l1d", sets=n_lines, ways=1, tag_low_bit=12, line_bytes=1,
+                               valid=valid, cells=cells), end
+
+
+def _chi2(observed, expected):
+    return sum((o - e) ** 2 / e for o, e in zip(observed, expected))
+
+
+def test_a_valid_draw_weights_each_cycle_by_its_valid_lines():
+    """Each (valid line, cycle) pair is equally likely (AUDIT 5.3): on a
+    cache that fills from 1 to 8 lines, a cycle with k valid lines is drawn
+    k times as often as one with a single line. Chi-square over the 8
+    stretches of the fill (7 degrees of freedom, 24.32 at p = 0.001) and
+    over the lines; hfim 1.25.1's draw (the cycle uniform, then a line
+    valid at it) fails the same test by far."""
+    lines, end = _filling_cache()
+    n, step = 40000, 1000
+    drawn = rtl_plan.draw_valid_lines(SeededPRNG(seed=11), n, lines, (0, end))
+    pairs = sum(8 - i for i in range(8)) * step          # line i is valid for (8 - i) x step cycles
+    by_stretch = [0] * 8
+    by_line = [0] * 8
+    for _, _, cycle, where in drawn:
+        assert where["line"] <= cycle // step            # the line is valid at its cycle
+        by_stretch[cycle // step] += 1
+        by_line[where["line"]] += 1
+    assert _chi2(by_stretch, [n * (k + 1) * step / pairs for k in range(8)]) < 24.32
+    assert _chi2(by_line, [n * (8 - i) * step / pairs for i in range(8)]) < 24.32
+    # hfim 1.25.1: the cycle uniform over the window, then a line valid at it.
+    prng, old = SeededPRNG(seed=11), [0] * 8
+    for _ in range(n):
+        cycle = prng.randint(0, end)
+        valid = lines.valid_at(cycle)
+        valid[prng.randint(0, len(valid) - 1)]
+        prng.randint(0, 7)
+        old[cycle // step] += 1
+    assert _chi2(old, [n * (k + 1) * step / pairs for k in range(8)]) > 1000
+
+
+def test_a_valid_draw_is_seeded_and_a_stuck_at_keeps_its_line_draw():
+    lines, end = _filling_cache()
+    assert rtl_plan.draw_valid_lines(SeededPRNG(seed=3), 50, lines, (0, end)) == \
+        rtl_plan.draw_valid_lines(SeededPRNG(seed=3), 50, lines, (0, end))
+    # A stuck-at: the window's first cycle, a line valid then, as before.
+    perm = rtl_plan.draw_valid_lines(SeededPRNG(seed=3), 30, lines, (2500, end), permanent=True)
+    assert {c for _, _, c, _ in perm} == {2500} and {w["line"] for *_, w in perm} == {0, 1, 2}
+    prng, want = SeededPRNG(seed=3), []
+    for _ in range(30):
+        line = [0, 1, 2][prng.randint(0, 2)]
+        want.append((line, prng.randint(0, 7)))
+    assert [(w["line"], b) for _, b, _, w in perm] == want
