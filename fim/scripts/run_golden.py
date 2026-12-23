@@ -45,7 +45,10 @@ DEFAULT_QEMU = "qemu-system-riscv64"
 DEFAULT_GDB = "gdb-multiarch"
 DEFAULT_GDB_PORT = 1234
 DEFAULT_QMP_PORT = 4444
-DEFAULT_TIMEOUT = 60  # seconds; a gem5 Golden takes its campaign's (_run_gem5_golden)
+DEFAULT_TIMEOUT = 60
+# An RTL Golden's wall cap when neither --timeout nor a numeric campaign
+# timeout gives one: a 4-core design runs zephyr_pi in five to seven minutes.
+RTL_GOLDEN_CAP_S = 7200  # seconds; a gem5 Golden takes its campaign's (_run_gem5_golden)
 DEFAULT_SP_PROBE_BUDGET = 1800  # seconds the sp probe pass may take
 TRACE_SAMPLE_INTERVAL = 100  # Sample trace every N instructions
 
@@ -2000,10 +2003,17 @@ def _run_rtl_golden(args, elf_path: str, logger) -> int:
     golden_dir = Path(args.output_dir) / args.benchmark
     golden_dir.mkdir(parents=True, exist_ok=True)
     cfg = dict(cfg, elf_path=elf_path, output_dir=str(golden_dir), golden_dir=str(golden_dir))
+    # The Golden's wall cap: --timeout when given, else the campaign's
+    # numeric timeout, else RTL_GOLDEN_CAP_S. The run's own limit is in
+    # cycles (max_instructions); a rocket4 golden takes minutes, so 60 s
+    # would end it as fatal.
+    timeout = (args.timeout if args.timeout is not None
+               else injection_clock(cfg).golden_cap(RTL_GOLDEN_CAP_S))
+    logger.info(f"Golden wall cap: {timeout:.0f}s")
     controller = RTLSimulatorController()
     try:
         controller.setup(cfg)
-        result = controller.run_golden(benchmark_elf=elf_path, timeout=args.timeout)
+        result = controller.run_golden(benchmark_elf=elf_path, timeout=timeout)
     except Exception as e:
         logger.error(f"RTL golden failed: {e}")
         return 1
@@ -2198,8 +2208,9 @@ def main() -> int:
     initialize_logging(level=args.log_level)
     logger = get_logger("fim.golden")
     # The Golden's wall cap when --timeout is not given: a gem5 Golden takes
-    # its campaign's (_run_gem5_golden); QEMU and hardware keep 60 s.
-    if args.timeout is None and args.backend != "gem5":
+    # its campaign's (_run_gem5_golden), and so does an RTL one
+    # (_run_rtl_golden); QEMU and hardware keep 60 s.
+    if args.timeout is None and args.backend not in ("gem5", "rtl"):
         args.timeout = DEFAULT_TIMEOUT
 
     # One resolution per run: the run's resolved.json is

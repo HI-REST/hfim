@@ -589,3 +589,17 @@ def test_an_arriving_campaign_records_the_arrival_as_target_core(tmp_path, monke
     text = (out / "results.txt").read_text()
     assert "target_core arriving: each fault on the core of its arrival" in text
     assert "Population:      3200 faults (arrival x register x bit)" in text
+
+
+def test_an_rtl_golden_gets_the_campaigns_wall_cap_not_60_s(tmp_path, monkeypatch):
+    # A rocket4 golden takes minutes: `hfim run` passes no --timeout, so the
+    # cap is the campaign's numeric timeout, else RTL_GOLDEN_CAP_S.
+    from fim.core.clock_view import injection_clock
+    from fim.scripts.run_golden import RTL_GOLDEN_CAP_S
+    assert injection_clock({"timeout": "auto"}).golden_cap(RTL_GOLDEN_CAP_S) == RTL_GOLDEN_CAP_S
+    assert injection_clock({"timeout": 900}).golden_cap(RTL_GOLDEN_CAP_S) == 900
+    _package(tmp_path, monkeypatch)
+    root, elf = _repo(tmp_path, timeout=900)
+    g = _run(root, "fim.scripts.run_golden", "zephyr_pi", "--backend", "rtl",
+             "--config", "campaigns/rtl.yaml", "--elf", str(elf))
+    assert g.returncode == 0 and "Golden wall cap: 900s" in g.stdout + g.stderr
