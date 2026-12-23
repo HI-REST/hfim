@@ -327,3 +327,14 @@ def test_metadata_report_tsv_and_report_html_carry_the_rescaled_rates(tmp_path):
     assert "statistics_rescaled" not in json.loads((out / "metadata.json").read_text())
     assert "of all bits" not in open(generate_report("c", str(tmp_path))).read()
     assert "Pruned draw" not in (out / "report.tsv").read_text()
+
+
+def test_a_valid_cache_draw_says_how_its_cycles_are_weighted(tmp_path):
+    data = {"chosen": ["m"], "chosen_bits": 4096, "bits": 4096, "window": [10, 99],
+            "cache_lines": "valid", "lines": {"line_bits": 512, "valid_lines_in_golden": 8},
+            "targets": []}
+    (tmp_path / "rtl_targets.json").write_text(json.dumps(data))
+    text = rtl_report.section(str(tmp_path), _rows(["masked", "sdc"]))
+    assert "  Cycles:          10 to 99, each (valid line, cycle) pair alike" in text
+    _targets(tmp_path)
+    assert "  Cycles:          10 to 99, uniform" in rtl_report.section(str(tmp_path), _rows(["masked"]))

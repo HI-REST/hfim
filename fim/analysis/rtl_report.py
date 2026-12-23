@@ -173,7 +173,11 @@ def section(out_dir: str, rows: Iterable[Any], confidence: float = 0.95) -> str:
                          + (f" ({pruned} pruned, masked by construction)" if pruned else ""))
         if targets.get("window"):
             lo, hi = targets["window"]
-            lines.append(f"  Cycles:          {lo} to {hi}, uniform")
+            # cache_lines: valid draws the (line, cycle) pair (hfim 1.25.2):
+            # a cycle weighs as many valid lines as it has.
+            lines.append(f"  Cycles:          {lo} to {hi}, "
+                         + ("each (valid line, cycle) pair alike"
+                            if targets.get("cache_lines") == "valid" else "uniform"))
         if targets.get("cache_lines") == "valid":
             # As gem5's cache_lines: valid: the rates are over the faults
             # that hit a line holding data at their cycle, not the array.
