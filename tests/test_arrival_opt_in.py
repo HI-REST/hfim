@@ -193,15 +193,24 @@ def test_arriving_writes_nothing_without_a_hart_at_the_point():
 
 def test_after_the_plugins_pause_gdbs_current_thread_does_not_choose():
     # After a QMP pause GDB's current thread is QEMU's choice: with one hart
-    # at the point it is that hart; with two the plugin's vCPU is unknown.
+    # at the point it is that hart, whatever GDB's current thread is.
     one = _Gdb([0x80001234, POINT, 0x80000020, 0x80000024], current=3)
     c = _campaign(one, pause=True)
     _inject(c)
     assert one.writes[0][0] == (1, 1)
-    two = _Gdb([POINT, 0x80001234, POINT, 0x80000024], current=2)
-    with pytest.raises(CampaignExecutionError, match="after the plugin's pause"):
-        _inject(_campaign(two, pause=True))
-    assert two.writes == []
+
+
+def test_after_the_pause_two_harts_at_the_point_inject_the_lowest():
+    # Harts 1 and 3 at the point, GDB's current thread on hart 3: the
+    # lowest-numbered hart at the point is injected, recorded as
+    # target_core, and harts_at_pc names both.
+    two = _Gdb([0x80000020, POINT, 0x80001234, POINT], current=3)
+    c = _campaign(two, pause=True)
+    _inject(c)
+    assert two.writes[0][0] == (1, 1) and c._last_target_pc == POINT
+    r = InjectionResult(1, POINT, "register", "x10", 0x10, 0x18, 3)
+    BaseCampaign._stamp_target_core(c, r)
+    assert (r.target_core, r.arrival_core, r.harts_at_pc) == (1, 1, "1;3")
 
 
 def test_a_thread_list_gdb_does_not_give_is_an_infrastructure_failure():

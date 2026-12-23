@@ -3510,10 +3510,12 @@ class BaseCampaign(ABC):
         threads. It need not be target_core. On a GDB breakpoint stop the
         arriving hart is the thread GDB stopped on (else the lowest hart at
         the point). After the plugin's pause (_stop_by_pause) GDB's current
-        thread is QEMU's own choice: the arriving hart is the only hart at
-        the point, and unknown (None) when several are there, since the
-        plugin does not say which vCPU it holds. A thread list GDB does not
-        give is an infrastructure failure (GDBController.thread_table)."""
+        thread is QEMU's own choice and does not decide: the arriving hart is
+        the only hart at the point, or with several there the lowest-numbered
+        of them (each read at the point, so each is a valid arrival; it need
+        not be the vCPU the plugin held, which the plugin does not report).
+        A thread list GDB does not give is an infrastructure failure
+        (GDBController.thread_table)."""
         self._last_arrival = None
         pc = getattr(self, '_last_actual_pc', None)
         table = getattr(self.gdb, 'thread_table', None)
@@ -3537,7 +3539,7 @@ class BaseCampaign(ABC):
             return
         harts = ";".join(str(i) for i in at)
         if getattr(self, '_stop_by_pause', False):
-            self._last_arrival = (at[0] if len(at) == 1 else None, harts)
+            self._last_arrival = (at[0], harts)
             return
         current = next((i for i, (_, t) in enumerate(members) if t.get("current")), None)
         self._last_arrival = (current if current in at else at[0], harts)
@@ -3554,11 +3556,6 @@ class BaseCampaign(ABC):
         own target_core (a replay) does not choose it: on QEMU the hart that
         arrives can change from run to run."""
         arrival = getattr(self, '_last_arrival', None)
-        if arrival is not None and arrival[0] is None:
-            raise CampaignExecutionError(
-                f"infrastructure failure: target_core: arriving: harts {arrival[1]} are at the "
-                f"point after the plugin's pause, and which of them the plugin holds is not "
-                f"known (it does not report its vCPU); nothing was injected")
         if arrival is None:
             raise CampaignExecutionError(
                 f"infrastructure failure: target_core: arriving: GDB shows no hart of "
