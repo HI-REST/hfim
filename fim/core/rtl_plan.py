@@ -1195,8 +1195,10 @@ def check_replay(faults, targets: Sequence[Target], golden_cycles: Optional[int]
                     f"{where}: the row records arrival_core {f.recorded_arrival_core} and no "
                     f"cycle: the list comes from another backend (QEMU), where arrival {k} "
                     f"can be another core's; this golden's arrival {k} is core "
-                    f"{arrivals.at(k)[1]}. Leave target_core and arrival_core blank to run "
-                    f"the row at this golden's arrival {k}")
+                    f"{arrivals.at(k)[1]}. Leave arrival_core blank"
+                    + (" (and target_core, which target_core: arriving takes from the "
+                       "arrival)" if arriving else "")
+                    + f" to run the row at this golden's arrival {k}")
             elif (getattr(f, "recorded_cycle", None) is not None
                   and int(f.recorded_cycle) != arrivals.at(k)[0]) or (
                     getattr(f, "recorded_arrival_core", None) is not None

@@ -267,8 +267,12 @@ def test_a_qemu_row_with_an_arrival_core_and_no_cycle_names_the_other_backend():
                                      arrivals=arrivals)
     assert len(problems) == 1
     assert "records arrival_core 0 and no cycle: the list comes from another backend" in problems[0]
-    assert "Leave target_core and arrival_core blank" in problems[0]
+    assert "Leave arrival_core blank to run" in problems[0]
     assert "cycle None" not in problems[0] and "another golden" not in problems[0]
+    # With target_core: arriving the row's target_core is its arrival's too.
+    problems = rtl_plan.check_replay([row], targets, 6000, rtl_plan.REGISTER, design_cores=4,
+                                     arrivals=arrivals, arriving=True)
+    assert "Leave arrival_core blank (and target_core, which target_core: arriving" in problems[0]
 
 
 # -- L7: one golden for one point ---------------------------------------------------
