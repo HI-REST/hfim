@@ -465,3 +465,59 @@ class TestProvenanceVerification:
         bad.write_text("{invalid json")
         with pytest.raises(ProvenanceError):
             CampaignProvenance.verify(str(bad))
+
+
+class TestKeyedGolden:
+    """A campaign is bound to golden/<benchmark>/<key>, not to the flat
+    golden/<benchmark> an older core left behind."""
+
+    KEY = '0123456789abcdef'
+    FILES = {
+        'trace_json': ('trace.json', '{"golden_execution_time": 1.5}'),
+        'expected_output_txt': ('expected_output.txt', 'keyed\n'),
+        'expected_output_streams_json': ('expected_output_streams.json', '{"uart0": "keyed"}'),
+        'observable_state_json': ('observable_state.json', '{"result": "2a"}'),
+    }
+
+    def _run(self, tmp_campaign, sample_config, monkeypatch):
+        monkeypatch.chdir(tmp_campaign['root'])
+        keyed = tmp_campaign['root'] / 'golden' / 'test_bench' / self.KEY
+        keyed.mkdir(exist_ok=True)
+        for name, text in self.FILES.values():
+            (keyed / name).write_text(text)
+        prov = CampaignProvenance('test_001', sample_config, tmp_campaign['config_path'],
+                                  tmp_campaign['elf_path'])
+        prov.record_artifacts({'records': {}, 'golden_key': self.KEY, 'golden_dir': str(keyed)})
+        prov.finalize(num_completed=1)
+        path = os.path.join(tmp_campaign['results_dir'], 'provenance.json')
+        prov.save(path)
+        return keyed, path, prov.manifest
+
+    def test_the_bound_golden_is_the_one_hashed(self, tmp_campaign, sample_config, monkeypatch):
+        keyed, _, manifest = self._run(tmp_campaign, sample_config, monkeypatch)
+        assert manifest['inputs']['golden_run'] == {
+            entry: _sha256_file(str(keyed / name)) for entry, (name, _) in self.FILES.items()}
+
+    def test_verify_reads_the_bound_golden(self, tmp_campaign, sample_config, monkeypatch):
+        keyed, path, _ = self._run(tmp_campaign, sample_config, monkeypatch)
+        checks = {c['name']: c['passed'] for c in CampaignProvenance.verify(path)['checks']}
+        for entry in self.FILES:
+            assert checks[f'golden_{entry}'] is True
+        (keyed / 'observable_state.json').write_text('{"result": "2b"}')
+        (tmp_campaign['root'] / 'golden' / 'test_bench' / 'trace.json').write_text('{}')
+        checks = {c['name']: c['passed'] for c in CampaignProvenance.verify(path)['checks']}
+        assert checks['golden_observable_state_json'] is False
+        assert checks['golden_trace_json'] is True, 'the flat golden is not the one it used'
+
+    def test_content_hash_ignores_how_long_the_golden_took(self, tmp_campaign, sample_config,
+                                                           monkeypatch):
+        """The same Golden measured again, elsewhere, is the same content."""
+        def content():
+            return self._run(tmp_campaign, sample_config,
+                             monkeypatch)[2]['integrity']['content_hash']
+        first = content()
+        monkeypatch.setitem(self.FILES, 'trace_json',
+                            ('trace.json', '{"golden_execution_time": 1.7}'))
+        assert content() == first
+        monkeypatch.setitem(self.FILES, 'expected_output_txt', ('expected_output.txt', 'other\n'))
+        assert content() != first

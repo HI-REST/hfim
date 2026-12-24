@@ -213,6 +213,10 @@ def test_provenance_names_the_keys(real, no_qemu, tmp_path):
     prov = CampaignProvenance("cid", config, str(real.path()), str(real.root / real.elf))
     prov.record_artifacts(binding.provenance())
     manifest = prov.finalize()
+    from fim.core.artifacts.hashing import hex_file
+    assert manifest["artifacts"]["golden_dir"] == str(binding.golden_dir)
+    assert manifest["inputs"]["golden_run"]["trace_json"] == hex_file(
+        str(binding.golden_dir / "trace.json"))
     k = real.keys()
     assert manifest["artifacts"]["build_key"] == k["build"]
     assert manifest["artifacts"]["golden_key"] == k["golden"]

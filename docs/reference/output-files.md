@@ -261,7 +261,7 @@ Binds the result to the exact inputs and tools that produced it. Two campaigns w
 | `schema_version` | `fim/provenance/v1` |
 | `campaign_id` | the campaign ID |
 | `inputs.benchmark` | `name`, `elf_path`, `elf_sha256`, `elf_size_bytes`, `section_hashes`, `entry_point`, `embedded_provenance` |
-| `inputs.golden_run` | SHA-256 of the golden run's `trace.json`, `expected_output.txt`, `observable_state.json` |
+| `inputs.golden_run` | SHA-256 of the `trace.json`, `expected_output.txt`, `expected_output_streams.json` and `observable_state.json` of the golden run the campaign compared against, each when it exists |
 | `inputs.config` | path and SHA-256 of the campaign file |
 | `inputs.included_files` | every file of the campaign's include chain, in the order it was read: path and SHA-256 of the content the run used |
 | `inputs.qemu_plugin` | `icount` mode: path and SHA-256 of the icount plugin |
@@ -273,7 +273,7 @@ Binds the result to the exact inputs and tools that produced it. Two campaigns w
 | `environment` | `platform`, `arch`, `kernel`, `hostname_sha256` |
 | `execution` | `started_at` (after the golden is bound, before it is loaded), `completed_at` (once the results are written), `injections_completed`, `injections_failed` |
 | `outputs` | path and SHA-256 of `injections.csv`, `report.tsv`, `faultlist.json` |
-| `artifacts` | the build, golden-run and campaign records the result was made from, with their keys |
+| `artifacts` | the build, golden-run and campaign records the result was made from, with their keys, and `golden_dir`, the directory of that golden run |
 | `campaign_machine` | server campaigns: `machine`, `core_identity`, `server_release`, `submission_id`, `snapshot_identity`, `transport` |
 | `fleet` | parallel and server campaigns: `indices_with_provenance`, `reference_index`, `consistent`, `differing_indices`, and when every index has its times `started_at` (the first index's start), `completed_at` (the last index's end) and `longest_idle_s` (the longest time no index ran) |
 | `integrity.manifest_hash` | SHA-256 over every field above |
