@@ -37,6 +37,13 @@ class HardwareView:
     # the campaign's own hardware: overrides, merged over board.yaml's
     hardware: Mapping[str, Any] = None
 
+    @property
+    def trigger(self) -> str:
+        """time, or pc when the campaign runs in breakpoint mode."""
+        if self.hardware_trigger:
+            return self.hardware_trigger
+        return "pc" if self.injection_mode == "breakpoint" else "time"
+
 
 def hardware_view(config: Mapping[str, Any]) -> HardwareView:
     g = config.get

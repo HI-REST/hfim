@@ -121,7 +121,7 @@ Golden runs are stored under `golden/<benchmark>/<record key>/`. The record key 
 | A change to | Repeats | Keys |
 |---|---|---|
 | the program | build, golden run, checkpoint | `benchmarks/<name>/` sources, `arch`, `build_optflag`, `build_runtime`, `build_toolchain`; `toolchain`, `build`, `build_inputs` in `hfim.yaml` |
-| the execution setup | golden run, checkpoint | `xlen`, `simulator`, `simulator_backend`, `board`, `num_cores`, `injection_mode`, `observable_outputs`, `detection_string`, `completion_patterns`, `serial_pty`, `serial_feeder_cmd`, `cpu_model`, `cache_config`, `mem_backend`, the `qemu_*` keys, and any key not listed in this table |
+| the execution setup | golden run, checkpoint | `xlen`, `simulator`, `simulator_backend`, `board`, `num_cores`, `injection_mode`, `observable_outputs`, `detection_string`, `completion_patterns`, `serial_pty`, `serial_feeder_cmd`, `cpu_model`, `cache_config`, `mem_backend`, the `qemu_*` keys, setting or removing `guest_uart_serial`, the content of the files `golden_config`, `inject_config`, `dramsim3_ini` and `nvmain_config` name, and any key not listed in this table |
 | the checkpoint settings | checkpoint | `checkpoint`, `checkpoint_locations` |
 | the injection plan | nothing; only the campaign result differs | `seed`, `num_injections`, `fault_model`, `target_registers`, `memory_start`, `memory_end`, `target_symbol`, `timeout`, `injection_timeout`, `crash_patterns`, and the other fault and timing keys |
 | a neutral key | nothing | `campaign_name`, `campaign_label`, `description`, `num_workers`, `output_dir`, `log_level`, ports and paths |

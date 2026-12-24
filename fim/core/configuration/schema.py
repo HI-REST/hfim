@@ -457,6 +457,9 @@ SETTINGS: Tuple[Setting, ...] = (
     _s("gdb_path", N, "machine_binding", default=None),
     _s("gdb_port", N, "campaign_view", type="int", default=1234, backends=QEMU),
     _s("golden_dir", N, "results_view"),
+    # The path is neutral; stated or not enters the Golden
+    # (staleness.PRESENCE_SETTINGS), because it decides which console the
+    # Golden records.
     _s("guest_uart_serial", N, "qemu_launch", boot="firmware",
        probe=("qemu_firmware", None, "guest-uart.txt", "chardev:fim_guest_uart"), backends=QEMU),
     _s("log_level", N, "campaign_view", default="INFO",
