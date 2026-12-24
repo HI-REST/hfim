@@ -52,6 +52,7 @@ class GoldenBinding:
                 out["records"][kind] = rec.to_dict()
                 out[f"{kind}_key"] = rec.key
         out["golden_key"] = self.golden_key
+        out["golden_dir"] = str(self.golden_dir)
         if self.allowed_stale:
             out["allowed_stale"] = self.allowed_stale
         if self.faultlist:

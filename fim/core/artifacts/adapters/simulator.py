@@ -9,11 +9,13 @@ image id, or in the native form the content of the QEMU binaries and
 plugins the manifest names. A campaign with no package is identified by the content of the binary
 the Simulator Machine Binding picks (fim.core.machine_binding: qemu_path or
 gem5_binary, the toolchain profile, FIM_GEM5_BINARY, the machine default),
-the one the golden and the campaign launch. The
+the one the golden and the campaign launch. A hardware campaign runs on no
+simulator: it is identified by its probe package. The
 value says the form (`image:` or `native:`), so the two forms of one
 package never share a Golden. Install locations never enter a
 value.
 """
+import json
 import subprocess
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional
@@ -50,6 +52,8 @@ class PackageSimulator:
 
     def _fingerprint(self, lc: LoadedCampaign) -> InputFingerprint:
         cfg = lc.config
+        if lc.campaign.backend == "hardware":
+            return self._hardware(cfg)
         if lc.campaign.simulator:
             return self._package(lc, cfg)
         if lc.campaign.backend in ("ovp", "rtl"):
@@ -66,6 +70,42 @@ class PackageSimulator:
         elf = RepoBuildOutputs().files(lc).get("program_elf")
         binary = qemu_binding(cfg, str(elf) if elf else None).binary
         return InputFingerprint("simulator", "qemu_path", self._binary(binary))
+
+    def _hardware(self, cfg: Mapping[str, Any]) -> InputFingerprint:
+        """A physical board: the probe package the campaign names, by the
+        content of its manifest and of the GDB server it starts. A campaign
+        may name none (hardware.probe.managed: false, a server already
+        running), or one that is not installed here (`unresolved`; a managed
+        probe is refused when the run starts it)."""
+        from fim.core.hardware_view import hardware_view
+        from fim.core.simulator_manifest import SimulatorManifestError, resolve_probe
+        parts: Dict[str, Any] = {"probe": None}
+        try:
+            resolved = resolve_probe(cfg, self.core_version)
+        except SimulatorManifestError:
+            resolved, parts["probe"] = None, "unresolved"
+        if resolved is not None:
+            manifest, root = resolved
+            data = json.dumps(manifest, sort_keys=True, default=str).encode()
+            parts["probe"] = {"manifest": sha256_bytes(data),
+                              "server": self._probe_server(manifest, root)}
+        # The pc trigger's golden counts the hits of its injection point
+        # (window_hits), so the point is in the key and a golden of another
+        # point, or of the time trigger, is never reused for it.
+        view = hardware_view(cfg)
+        if view.trigger == "pc":
+            parts["pc_hits"] = [view.inject_at_symbol, point_number(view.inject_at_addr),
+                                point_number(view.inject_at_offset)]
+        return InputFingerprint("simulator", "hardware",
+                                "hardware:" + sha256_bytes(canonical_json(parts)))
+
+    def _probe_server(self, manifest: Mapping[str, Any], root: str) -> str:
+        """The content of the server program, found as ProbeServer finds it."""
+        import os
+        command = str((manifest.get("server") or {}).get("command") or "")
+        command = os.path.expanduser(os.path.expandvars(command.replace("{root}", root)))
+        packaged = os.path.join(root, command)
+        return self._binary(packaged if os.path.isfile(packaged) else command)
 
     def _binary(self, binary: Optional[str]) -> str:
         if not binary:

@@ -222,7 +222,24 @@ _NOT_CONTENT_FIELDS = (
     ('artifacts', 'records', '*', 'created_by'),
     ('artifacts', 'records', '*', 'neutral'),
     ('artifacts', 'faultlist', 'source'),
+    ('artifacts', 'golden_dir'),
 )
+
+
+# The files of a Golden the record hashes, by the name of their entry in
+# inputs.golden_run.
+_GOLDEN_FILES = {
+    'trace_json': 'trace.json',
+    'expected_output_txt': 'expected_output.txt',
+    'expected_output_streams_json': 'expected_output_streams.json',
+    'observable_state_json': 'observable_state.json',
+}
+
+
+def _golden_hashes(golden_dir: str) -> Dict[str, str]:
+    return {entry: _sha256_file(os.path.join(golden_dir, name))
+            for entry, name in _GOLDEN_FILES.items()
+            if os.path.isfile(os.path.join(golden_dir, name))}
 
 
 def _drop_field(tree: Any, path: Tuple[str, ...]) -> None:
@@ -245,6 +262,10 @@ def content_view(manifest: Dict[str, Any]) -> Dict[str, Any]:
                           if k not in _NOT_CONTENT_SECTIONS})
     for path in _NOT_CONTENT_FIELDS:
         _drop_field(view, path)
+    # The trace.json of a keyed Golden holds how long its measurement took.
+    # Its Record, in artifacts, says what was measured.
+    if (manifest.get('artifacts') or {}).get('golden_dir'):
+        _drop_field(view, ('inputs', 'golden_run', 'trace_json'))
     return view
 
 
@@ -346,17 +367,12 @@ class CampaignProvenance:
             }
 
         # Golden run artifacts
-        # The golden the campaign actually compares against (golden_dir can
-        # point elsewhere, e.g. a per-campaign snapshot on the server).
+        # A campaign bound to a keyed Golden replaces these with the files of
+        # that one (record_artifacts); golden_dir can also point elsewhere,
+        # e.g. a per-campaign snapshot on the server.
         golden_dir = self._results.golden_dir_for()
         if os.path.isdir(golden_dir):
-            golden = {}
-            for name in ('trace.json', 'expected_output.txt', 'expected_output_streams.json',
-                         'observable_state.json'):
-                path = os.path.join(golden_dir, name)
-                if os.path.isfile(path):
-                    golden[name.replace('.', '_')] = _sha256_file(path)
-            inputs['golden_run'] = golden
+            inputs['golden_run'] = _golden_hashes(golden_dir)
 
         # Config file
         if os.path.isfile(self.config_path):
@@ -463,8 +479,12 @@ class CampaignProvenance:
     def record_artifacts(self, artifacts: Dict[str, Any]) -> None:
         """The Input Records of the Build, Golden, Checkpoint and Campaign
         Result this run was made from, with their keys, any verdict run
-        under --allow-stale, and the faultlist binding. A later comparison names the Inputs that differ."""
+        under --allow-stale, and the faultlist binding. A later comparison names the Inputs that differ.
+        The Golden is hashed from the directory the campaign is bound to."""
         self._artifacts = dict(artifacts)
+        golden_dir = self._artifacts.get('golden_dir')
+        if golden_dir:
+            self._input_hashes['golden_run'] = _golden_hashes(golden_dir)
 
     def record_simulator(self, resolved: Optional[Dict[str, Any]]) -> None:
         """Record the simulator the campaign actually resolved (binary,
@@ -756,10 +776,11 @@ class CampaignProvenance:
 
         # Golden run
         golden = inputs.get('golden_run', {})
+        # A record without the directory hashed the flat golden/<benchmark>.
+        golden_dir = ((manifest.get('artifacts') or {}).get('golden_dir')
+                      or os.path.join('golden', benchmark.get('name', '')))
         for artifact_key, recorded_hash in golden.items():
-            filename = artifact_key.replace('_', '.')
-            benchmark_name = manifest.get('inputs', {}).get('benchmark', {}).get('name', '')
-            golden_path = os.path.join('golden', benchmark_name, filename)
+            golden_path = os.path.join(golden_dir, _GOLDEN_FILES.get(artifact_key, artifact_key))
             if os.path.isfile(golden_path):
                 current_hash = _sha256_file(golden_path)
                 passed = current_hash == recorded_hash

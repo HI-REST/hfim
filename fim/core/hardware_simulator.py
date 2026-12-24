@@ -467,9 +467,7 @@ class HardwareSimulatorController(SimulatorController):
     @property
     def trigger(self) -> str:
         """time, or pc when the campaign runs in breakpoint mode."""
-        if self.view.hardware_trigger:
-            return self.view.hardware_trigger
-        return "pc" if self.view.injection_mode == "breakpoint" else "time"
+        return self.view.trigger
 
     def injection_pc(self) -> int:
         """The fixed PC of a breakpoint-mode campaign. A random PC per entry

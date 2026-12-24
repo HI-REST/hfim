@@ -106,6 +106,8 @@ The golden run executes the benchmark once with no fault. It records the instruc
 hfim golden fibonacci --config campaigns/fibonacci/register.yaml
 ```
 
+The golden run is stored for that campaign, so it runs on the campaign's backend with its program and its simulator. `--elf`, `--qemu`, `--backend` or `--checkpoint` naming another one is refused: change the campaign instead, or leave `--config` out to measure an ELF for a look. `--gem5-binary` and `--gem5-config` count as `gem5_binary` and `golden_config` of the campaign, so the golden run gets a record key of its own.
+
 The log names each file the campaign includes and the keys it gave:
 
 ```text
@@ -121,7 +123,7 @@ Golden runs are stored under `golden/<benchmark>/<record key>/`. The record key 
 | A change to | Repeats | Keys |
 |---|---|---|
 | the program | build, golden run, checkpoint | `benchmarks/<name>/` sources, `arch`, `build_optflag`, `build_runtime`, `build_toolchain`; `toolchain`, `build`, `build_inputs` in `hfim.yaml` |
-| the execution setup | golden run, checkpoint | `xlen`, `simulator`, `simulator_backend`, `board`, `num_cores`, `injection_mode`, `observable_outputs`, `detection_string`, `completion_patterns`, `serial_pty`, `serial_feeder_cmd`, `cpu_model`, `cache_config`, `mem_backend`, the `qemu_*` keys, and any key not listed in this table |
+| the execution setup | golden run, checkpoint | `xlen`, `simulator`, `simulator_backend`, `board`, `num_cores`, `injection_mode`, `observable_outputs`, `detection_string`, `completion_patterns`, `serial_pty`, `serial_feeder_cmd`, `cpu_model`, `cache_config`, `mem_backend`, the `qemu_*` keys, setting or removing `guest_uart_serial`, the content of the files `golden_config`, `inject_config`, `dramsim3_ini` and `nvmain_config` name, and any key not listed in this table |
 | the checkpoint settings | checkpoint | `checkpoint`, `checkpoint_locations` |
 | the injection plan | nothing; only the campaign result differs | `seed`, `num_injections`, `fault_model`, `target_registers`, `memory_start`, `memory_end`, `target_symbol`, `timeout`, `injection_timeout`, `crash_patterns`, and the other fault and timing keys |
 | a neutral key | nothing | `campaign_name`, `campaign_label`, `description`, `num_workers`, `output_dir`, `log_level`, ports and paths |
