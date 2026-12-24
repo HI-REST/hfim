@@ -46,14 +46,19 @@ class InjectionPointSelector:
     def _plan(self):
         """The campaign's fault plan View; built from its
         configuration for a campaign object that does not carry one."""
+        if self._plan_override is not None:
+            return self._plan_override
         plan = getattr(self._campaign, "fault_plan", None)
         if plan is None:
             from fim.campaigns.fault_plan import fault_plan
             plan = fault_plan(getattr(self._campaign, "config", None) or {})
         return plan
 
-    def __init__(self, campaign):
+    def __init__(self, campaign, plan=None):
         self._campaign = campaign
+        # A caller that already holds the plan (the sampling report) passes
+        # it, so both read the same configuration.
+        self._plan_override = plan
 
     @property
     def _config(self):
@@ -299,6 +304,101 @@ class InjectionPointSelector:
             ranges.append((lo, hi))
         c._pc_exclusions_cache = ranges
         return ranges
+
+    def describe_breakpoint_draw(self) -> dict:
+        """What select_address() draws from, without drawing.
+
+        Mirrors its precedence: a fixed inject_at_symbol / inject_at_addr,
+        then the executed fim_breakpoint marker, then the golden hit
+        histogram minus injection_pc_exclude, then a 2-byte aligned address
+        of [fim_init, fim_exit]. The faultlist builder then draws the hit
+        uniformly among the drawn PC's golden trips (hit 0 without any).
+        Returns {strategy, count, how, uniform, support}: `count` is the
+        number of (PC, hit) instants the draw is uniform over, None when the
+        draw is not uniform over executed instructions; `support` the PCs or
+        addresses it can return.
+        """
+        c = self._campaign
+        plan = self._plan
+        hits = getattr(c, 'window_hits', None) or {}
+
+        def fixed(addr, what, strategy):
+            # `how` is the draw's identity, so it names the resolved PC and
+            # its hits only: inject_at_addr 0x104 and inject_at_symbol
+            # kernel are the same draw when kernel is at 0x104. `source`
+            # says how the config named it.
+            trips = int(hits.get(addr, 0) or 0)
+            if trips > 1:
+                how = (f"breakpoint: the fixed PC 0x{addr:x}, then one of its "
+                       f"{trips} golden hits uniformly")
+            else:
+                how = f"breakpoint: the fixed PC 0x{addr:x}, its first hit"
+            return {"strategy": strategy, "count": max(trips, 1), "how": how,
+                    "source": what, "uniform": True, "support": [addr]}
+
+        def unknown(strategy, why):
+            return {"strategy": strategy, "count": None, "how": f"breakpoint: {why}",
+                    "uniform": False, "support": []}
+
+        if not c.elf_parser:
+            return unknown(None, "the ELF is not loaded, so the draw is not known")
+        offset = plan.inject_at_offset
+        if not isinstance(offset, int):
+            offset = int(str(offset), 0)
+        if plan.inject_at_symbol:
+            try:
+                addr = c.elf_parser.get_symbol_address(plan.inject_at_symbol) + offset
+            except Exception:
+                return unknown("fixed_pc", f"inject_at_symbol {plan.inject_at_symbol} "
+                                           f"does not resolve")
+            return fixed(addr, f"inject_at_symbol {plan.inject_at_symbol}+0x{offset:x}",
+                         "fixed_pc")
+        if plan.inject_at_addr is not None:
+            addr = plan.inject_at_addr
+            addr = (addr if isinstance(addr, int) else int(str(addr), 0)) + offset
+            return fixed(addr, "inject_at_addr", "fixed_pc")
+        try:
+            marker = c.elf_parser.get_symbol_address('fim_breakpoint')
+        except Exception:
+            marker = None
+        if marker is not None and marker in hits:
+            return fixed(marker, "the executed fim_breakpoint marker", "marker")
+        if hits:
+            exclusions = self.pc_exclusions()
+            kept = [pc for pc in hits if not any(lo <= pc <= hi for lo, hi in exclusions)]
+            count = sum(int(hits[pc]) for pc in kept)
+            how = (f"breakpoint: an executed instruction of the golden window uniformly "
+                   f"({count} executions of {len(kept)} PCs): a PC weighted by its golden "
+                   f"hit count, then one of its hits")
+            if exclusions:
+                gone = [pc for pc in hits if pc not in kept]
+                how += (f"; injection_pc_exclude "
+                        f"({', '.join(f'0x{lo:x}-0x{hi:x}' for lo, hi in exclusions)}) "
+                        f"removed {len(gone)} PCs, {sum(int(hits[pc]) for pc in gone)} "
+                        f"executions")
+            return {"strategy": "histogram", "count": count or None, "how": how,
+                    "uniform": bool(count), "support": kept}
+        try:
+            start = c.elf_parser.get_symbol_address('fim_init')
+        except Exception:
+            return unknown("aligned_address", "fim_init does not resolve")
+        try:
+            end = c.elf_parser.get_symbol_address('fim_exit')
+        except Exception:
+            try:
+                text_start, text_size = c.elf_parser.get_section_info('.text')
+                end = text_start + text_size
+            except Exception:
+                return unknown("aligned_address", "fim_exit and .text do not resolve")
+        if end <= start:
+            return unknown("aligned_address", "the window [fim_init, fim_exit] is empty")
+        last = (end - start) // 2 * 2
+        return {"strategy": "aligned_address", "count": None,
+                "how": (f"breakpoint: no golden hit counts, so a 2-byte aligned address of "
+                        f"[0x{start:x}, 0x{end:x}] is drawn and its first hit taken; an "
+                        f"address that is not an executed instruction never fires, so the "
+                        f"draw is not over executed instructions"),
+                "uniform": False, "support": range(start, start + last + 1, 2)}
 
     def select_address(self) -> int:
         """

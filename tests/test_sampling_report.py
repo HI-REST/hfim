@@ -96,7 +96,8 @@ def test_zero_counts_get_the_rule_of_three_and_framework_rows_leave_n():
 
 
 def test_without_replacement_the_report_gives_the_finite_size():
-    pop = {"zones": {"registers": {"space": 64, "population": 5000}}, "with_replacement": False}
+    pop = {"zones": {"registers": {"space": 64, "population": 5000,
+                                   "design_population": 5000}}, "with_replacement": False}
     rep = sampling_report(_record(), ["masked"] * 10, pop, ["a0"] * 10)
     assert rep["leveugle_n_p05_finite"] == S.leveugle_sample_size(0.05, population=5000)
     assert rep["leveugle_n_p05"] == 385
