@@ -634,16 +634,23 @@ class RTLSimulatorController(SimulatorController):
             self._crash_addr = parser.get_symbol_address(CRASH_SYMBOL)
         if self._breakpoint():
             v = self._view
-            try:
-                offset = int(str(v.inject_at_offset or 0), 0)
-                if v.inject_at_symbol:
+            def _number(key, value):
+                try:
+                    return int(str(value), 0)
+                except ValueError:
+                    raise RTLSetupError(
+                        f"injection_mode: breakpoint: {key} {value!r} is not a number "
+                        f"(decimal or 0x hex)") from None
+            offset = _number("inject_at_offset", v.inject_at_offset or 0)
+            if v.inject_at_symbol:
+                try:
                     base = parser.get_symbol_address(str(v.inject_at_symbol))
-                else:
-                    base = int(str(v.inject_at_addr), 0)
-            except Exception as ex:
-                raise RTLSetupError(
-                    f"injection_mode: breakpoint: inject_at_symbol {v.inject_at_symbol!r} is not "
-                    f"in {elf} ({ex})") from None
+                except Exception as ex:
+                    raise RTLSetupError(
+                        f"injection_mode: breakpoint: inject_at_symbol {v.inject_at_symbol!r} "
+                        f"is not in {elf} ({ex})") from None
+            else:
+                base = _number("inject_at_addr", v.inject_at_addr)
             self._arrival_addr = base + offset
         if parser.has_symbol(CPU_HARTS_SYMBOL):
             at = parser.get_symbol_address(CPU_HARTS_SYMBOL)

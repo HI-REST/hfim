@@ -254,9 +254,70 @@ def test_an_rtl_replay_row_of_another_golden_is_refused():
     assert "recorded_cycle" not in row.to_dict() and "cycle" not in row.to_dict()
 
 
+def test_a_qemu_row_with_an_arrival_core_and_no_cycle_names_the_other_backend():
+    # An injections.csv of a QEMU arriving campaign: arrival_core, no cycle.
+    from fim.core import rtl_plan
+    targets = [rtl_plan.Target(f"t{n}", 64, arch_reg=f"x{n}", core=0) for n in range(1, 32)]
+    arrivals = rtl_plan.Arrivals(POINT, ((1200, 0), (1800, 1), (1800, 3)), "test_thread")
+    row = FaultSpec.from_csv_row({"injection_id": "1", "instruction_count": str(POINT),
+                                  "target_type": "register", "target_name": "x1",
+                                  "bit_position": "3", "hit_instance": "1", "target_core": "0",
+                                  "arrival_core": "0"})
+    problems = rtl_plan.check_replay([row], targets, 6000, rtl_plan.REGISTER, design_cores=4,
+                                     arrivals=arrivals)
+    assert len(problems) == 1
+    assert "records arrival_core 0 and no cycle: the list comes from another backend" in problems[0]
+    assert "Leave target_core and arrival_core blank" in problems[0]
+    assert "cycle None" not in problems[0] and "another golden" not in problems[0]
+
+
 # -- L7: one golden for one point ---------------------------------------------------
 
 def test_the_point_in_the_golden_key_is_a_number():
     from fim.core.artifacts.adapters.simulator import point_number
     assert point_number(4) == point_number("4") == point_number("0x4") == 4
     assert point_number(None) is None and point_number("") is None
+
+
+# -- 029: a replayed row's miss says it is a replay -----------------------------
+
+def _firmware_miss(tmp_path, replay):
+    """A breakpoint fault on a firmware boot whose hit is not reached after
+    the plugin fired for it: with faultlist_csv the row was pinned from the
+    start, without it the plugin's firing pinned it."""
+    from fim.campaigns.register_campaign import RegisterCampaign
+    c = RegisterCampaign.__new__(RegisterCampaign)
+    c.config = {"seed": 1, "num_cores": 1, "injection_mode": "breakpoint",
+                "fault_model": "single_bit_flip", "target_types": ["register"],
+                "target_registers": ["x10"], "firmware_path": str(tmp_path / "hss.elf")}
+    if replay:
+        c.config["faultlist_csv"] = str(tmp_path / "f.csv")
+    c.logger = logging.getLogger("t")
+    c.lifecycle = c.prng = None
+    for name in ("_start_qemu_for_injection", "_connect_gdb_for_injection",
+                 "_restore_checkpoint", "_cleanup_injection", "_record_off_target"):
+        setattr(c, name, lambda *a, **k: None)
+    c._witness_fired = lambda: True
+
+    def run(pc, k):
+        c._pc_trigger_path = "plugin"
+        raise CampaignExecutionError("program exited without hitting breakpoint")
+    c._execute_to_injection_point = run
+    c._select_injection_address = lambda: pytest.fail("the fault was redrawn")
+    spec = FaultSpec(index=0, instruction_count=0x80000100, target_type="register",
+                     target_name="x10", bit_position=3, hit_instance=2)
+    with pytest.raises(CampaignExecutionError) as e:
+        c._run_single_injection_from_spec(spec)
+    return str(e.value)
+
+
+def test_a_replayed_rows_miss_names_the_replay(tmp_path):
+    text = _firmware_miss(tmp_path, replay=True)
+    assert "hit 2 of 0x80000100 was not reached in this run; a replayed row of " \
+           "faultlist_csv is pinned" in text and "not redrawn" in text
+    assert "plugin fired" not in text
+
+
+def test_a_drawn_rows_miss_after_the_plugin_fired_says_so(tmp_path):
+    text = _firmware_miss(tmp_path, replay=False)
+    assert "was not reached after the plugin fired for it or its stop was refused" in text

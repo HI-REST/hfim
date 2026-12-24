@@ -1186,6 +1186,17 @@ def check_replay(faults, targets: Sequence[Target], golden_cycles: Optional[int]
                                 f"0x{pc:x}{what}: it has {len(arrivals.window)} in the "
                                 f"injection window (0 to {len(arrivals.window) - 1}); a row "
                                 f"is never redrawn")
+            elif (getattr(f, "recorded_cycle", None) is None
+                  and getattr(f, "recorded_arrival_core", None) is not None
+                  and int(f.recorded_arrival_core) != arrivals.at(k)[1]):
+                # An arrival_core without a cycle: a list another backend
+                # ran (QEMU), whose arrival k need not be this core's.
+                problems.append(
+                    f"{where}: the row records arrival_core {f.recorded_arrival_core} and no "
+                    f"cycle: the list comes from another backend (QEMU), where arrival {k} "
+                    f"can be another core's; this golden's arrival {k} is core "
+                    f"{arrivals.at(k)[1]}. Leave target_core and arrival_core blank to run "
+                    f"the row at this golden's arrival {k}")
             elif (getattr(f, "recorded_cycle", None) is not None
                   and int(f.recorded_cycle) != arrivals.at(k)[0]) or (
                     getattr(f, "recorded_arrival_core", None) is not None

@@ -617,3 +617,11 @@ def test_a_read_trace_prunes_nothing_on_several_cores(tmp_path, monkeypatch, cap
     record = json.loads((tmp_path / "out" / "rtl_targets.json").read_text())
     assert record["pruned"] == [] and record["bits"] == record["chosen_bits"]
     assert "nothing is pruned as never read" in caplog.text
+
+
+def test_a_malformed_breakpoint_offset_names_its_key(tmp_path, monkeypatch):
+    _package(tmp_path, monkeypatch)
+    # Up to now the message named inject_at_symbol, which is in the ELF.
+    with pytest.raises(RTLSetupError, match=r"inject_at_offset '0x1g' is not a number"):
+        _controller(_config(tmp_path, injection_mode="breakpoint",
+                            inject_at_symbol="test_thread", inject_at_offset="0x1g"))

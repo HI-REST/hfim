@@ -4005,7 +4005,8 @@ class BaseCampaign(ABC):
         # is kept whatever happens, never redrawn. A breakpoint row of
         # faultlist_csv is pinned from the start: a replay runs the hit it
         # names or fails it, on every backend.
-        pinned = bool(self.fault_plan.faultlist_csv) and self.clock.injection_mode == "breakpoint"
+        replayed = bool(self.fault_plan.faultlist_csv) and self.clock.injection_mode == "breakpoint"
+        pinned = replayed
 
         while True:
             self._exact_stop = exact_stop
@@ -4172,10 +4173,12 @@ class BaseCampaign(ABC):
                     continue
 
                 if pinned and miss:
+                    why = ("in this run; a replayed row of faultlist_csv is pinned"
+                           if replayed else
+                           "after the plugin fired for it or its stop was refused")
                     raise CampaignExecutionError(
                         f"infrastructure failure: hit {hit_instance} of "
-                        f"0x{instruction_count:x} was not reached after the "
-                        f"plugin fired for it or its stop was refused "
+                        f"0x{instruction_count:x} was not reached {why} "
                         f"({error_str}); the fault is kept, not redrawn") from e
 
                 bp_attempt += 1
