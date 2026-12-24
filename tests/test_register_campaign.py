@@ -434,6 +434,47 @@ class TestRegisterAutodetect:
                 extract_used_registers("fake.elf", "/missing/objdump")
 
 
+def _used(text, arch, **include):
+    completed = Mock(stdout=text, stderr="")
+    with patch("fim.campaigns.register_campaign.subprocess.run", return_value=completed):
+        return extract_used_registers("fake.elf", "/fake/objdump", arch=arch, **include)
+
+
+_A64_OBJDUMP = """
+  400078:\ta9bf7bfd \tstp\tx29, x30, [sp, #-16]!
+  40007c:\t52800020 \tmov\tw0, #0x1
+  400080:\t8b130294 \tadd\tx20, x20, x19
+  400084:\t1e602800 \tfadd\td0, d0, d8
+  400088:\t4ea01c01 \tmov\tv1.16b, v0.16b
+"""
+
+_ARM_OBJDUMP = """
+    8000:\te92d4ff0 \tpush\t{r4, r5, sl, fp, lr}
+    8004:\te3a00001 \tmov\tr0, #1
+    8008:\te08cc003 \tadd\tip, ip, r3
+    800c:\tee300a01 \tvadd.f32\ts0, s0, s2
+"""
+
+
+def test_auto_registers_reads_the_registers_of_the_elfs_architecture():
+    """RISC-V names were searched for in any disassembly: AArch64 gave sp,
+    which is refused there, and arm only fp and sp."""
+    assert _used(_A64_OBJDUMP, "aarch64") == ["x0", "x19", "x20", "x29", "x30"]
+    assert _used(_A64_OBJDUMP, "aarch64", include_int=False, include_floats=True) == \
+        ["v0", "v1", "v8"]
+    assert _used(_ARM_OBJDUMP, "arm") == \
+        ["lr", "r0", "r3", "r4", "r5", "r10", "r11", "r12"]
+    with pytest.raises(CampaignSetupError, match="include_floats"):
+        _used(_ARM_OBJDUMP, "arm", include_floats=True)
+
+
+@pytest.mark.parametrize("arch, text", [("aarch64", _A64_OBJDUMP), ("arm", _ARM_OBJDUMP)])
+def test_every_autodetected_register_is_a_target_of_its_architecture(arch, text):
+    from fim.campaigns.register_campaign import canonical_register
+    for name in _used(text, arch):
+        assert canonical_register(name, arch) == name
+
+
 class TestTargetSelection:
     """Test random register target selection."""
 

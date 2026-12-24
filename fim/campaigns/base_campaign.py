@@ -33,7 +33,7 @@ from fim.core.gdb_controller import GDBController, GDBError
 from fim.core.checkpoint import CheckpointManager, CheckpointError
 from fim.core.fault_models import (
     FaultModel, FaultWidthError, SingleBitFlip, StuckAt, StuckAtType, check_fault_bits,
-    check_fault_mask, memory_fault_width,
+    memory_fault_width,
 )
 from fim.utils.prng import SeededPRNG
 from fim.utils.logger import get_logger
@@ -109,6 +109,15 @@ def _dram_seed(seed: int, injection_id: int) -> int:
     so a campaign replays and its injections draw apart. 32 bits, never 0
     (gem5 takes 0 as "not given")."""
     return int.from_bytes(_injection_seed(seed, "dram", injection_id)[:4], "big") or 1
+
+
+def _arriving_draw(seed: int, injection_id: int, harts: int) -> int:
+    """Which of `harts` harts at the point (in hart order) target_core:
+    arriving takes when several are there: a pure function of the campaign
+    seed and the injection id, drawn from no shared generator (its own
+    stream, not _retry_seed's), so every other draw of the row is unchanged
+    and 1 or N workers or a resume give the same pick."""
+    return int.from_bytes(_injection_seed(seed, "arriving-hart", injection_id)[:8], "big") % harts
 
 
 class InjectionResult:
@@ -188,6 +197,17 @@ class InjectionResult:
         # be read, or for a backend that does not report it.
         self.actual_pc: Optional[int] = None
         self.target_pc: Optional[int] = None
+        # Breakpoint mode on several harts: the hart whose arrival at the
+        # point was the stop (arrival_core; it need not be target_core) and
+        # every hart at the point at that stop (harts_at_pc, `;` between
+        # them). Blank, and pruned, where a backend does not record them.
+        self.arrival_core: Optional[int] = None
+        self.harts_at_pc: Optional[str] = None
+        # The symbol (and offset) the row's point was given by, a row of
+        # faultlist_csv with inject_symbol: instruction_count holds the
+        # address it resolves to in this campaign's ELF. Blank otherwise.
+        self.inject_symbol: Optional[str] = None
+        self.inject_offset: Optional[int] = None
         # True when exit_code was read from fim_exit's argument at its
         # breakpoint (QEMU still running), not from QEMU's own exit.
         self.exit_code_from_fim_exit: bool = False
@@ -342,6 +362,14 @@ class InjectionResult:
             # Cluster of the injected hart (0 single-cluster,
             # 1 = PolarFire U54 u-cluster). Blank for single-core.
             'target_cluster': self.target_cluster if self.target_cluster is not None else '',
+            # Breakpoint mode on several harts: the hart whose arrival was
+            # the stop, and the harts at the point then. Blank elsewhere.
+            'arrival_core': self.arrival_core if self.arrival_core is not None else '',
+            'harts_at_pc': self.harts_at_pc or '',
+            # A row given by symbol (faultlist_csv inject_symbol): the
+            # symbol and offset instruction_count was resolved from.
+            'inject_symbol': self.inject_symbol or '',
+            'inject_offset': self.inject_offset if self.inject_offset is not None else '',
             'outcome': self.outcome or 'unknown',
             'execution_time': f"{self.execution_time:.3f}",
             'error_message': self.error_message or '',
@@ -425,6 +453,26 @@ class InjectionResult:
         }
 
 
+def _reports_arrivals(campaign) -> bool:
+    """The campaign writes the 1.26.0 arrival columns (fim/campaigns/arrivals.py),
+    decided once per campaign object."""
+    cached = getattr(campaign, '_reports_arrivals_cached', None)
+    if cached is None:
+        from fim.campaigns.arrivals import reports_arrivals
+        cached = reports_arrivals(getattr(campaign, 'config', None) or {})
+        try:
+            campaign._reports_arrivals_cached = cached
+        except AttributeError:
+            pass
+    return cached
+
+
+def _is_arriving(config: Dict[str, Any]) -> bool:
+    """target_core: arriving (QEMU, RTL breakpoint mode)."""
+    from fim.utils.board_view import board_settings
+    return board_settings(config).target_core == "arriving"
+
+
 def injection_core(config: Dict[str, Any], drawn: Optional[int]) -> int:
     """The hart an injection targets: the one its faultlist entry drew,
     else the first the config allows (a fixed target_core)."""
@@ -484,6 +532,8 @@ class FaultSpec:
         cache_byte: Optional[int] = None,
         cache_valid_pick: Optional[int] = None,
         instret: Optional[int] = None,
+        inject_symbol: Optional[str] = None,
+        inject_offset: Optional[int] = None,
     ):
         """Initialize fault specification.
 
@@ -514,6 +564,13 @@ class FaultSpec:
         # of instruction_count; FaultlistBuilder.load_from_csv makes it the
         # golden's fim_init_icount + instret.
         self.instret = instret
+        # A row that names its breakpoint point by symbol (the
+        # `inject_symbol` and `inject_offset` columns), so one list runs
+        # on two ELFs that place the symbol at other addresses;
+        # FaultlistBuilder.load_from_csv resolves instruction_count from
+        # this campaign's ELF.
+        self.inject_symbol = inject_symbol
+        self.inject_offset = inject_offset
 
     @property
     def fault_mask(self) -> int:
@@ -542,6 +599,10 @@ class FaultSpec:
             d['target_core'] = self.target_core
         if self.instret is not None:
             d['instret'] = self.instret
+        if self.inject_symbol is not None:
+            d['inject_symbol'] = self.inject_symbol
+            if self.inject_offset:
+                d['inject_offset'] = self.inject_offset
         for key in CACHE_CELL_KEYS:
             if getattr(self, key) is not None:
                 d[key] = getattr(self, key)
@@ -561,6 +622,8 @@ class FaultSpec:
             target_core=data.get('target_core'),
             **{key: data.get(key) for key in CACHE_CELL_KEYS},
             instret=data.get('instret'),
+            inject_symbol=data.get('inject_symbol'),
+            inject_offset=data.get('inject_offset'),
         )
 
     # Columns a pre-generated faultlist CSV must carry. A strict subset of
@@ -597,6 +660,15 @@ class FaultSpec:
         by_instret = row.get('instruction_count') in (None, '') and raw_instret not in (None, '')
         if by_instret:
             blank_ok.add('instruction_count')
+        # A breakpoint row may name its point by symbol (inject_symbol, and
+        # inject_offset bytes after it) and leave instruction_count blank:
+        # the loader resolves it in the campaign's ELF, and checks an
+        # instruction_count given with it against that.
+        symbol = str(row.get('inject_symbol') or '').strip() or None
+        raw_offset = row.get('inject_offset')
+        by_symbol = symbol is not None and row.get('instruction_count') in (None, '')
+        if by_symbol:
+            blank_ok.add('instruction_count')
         missing = [c for c in cls.CSV_REQUIRED_COLUMNS
                    if c not in blank_ok and row.get(c) in (None, '')]
         if missing:
@@ -607,7 +679,10 @@ class FaultSpec:
 
         try:
             injection_id = int(row['injection_id'])
-            instruction_count = None if by_instret else int(row['instruction_count'])
+            instruction_count = (None if by_instret or by_symbol
+                                 else int(row['instruction_count']))
+            inject_offset = (int(str(raw_offset), 0) if symbol is not None
+                             and raw_offset not in (None, '') else None)
             instret = int(raw_instret) if by_instret else None
             bit_position = int(row['bit_position'])
         except (TypeError, ValueError) as e:
@@ -731,7 +806,7 @@ class FaultSpec:
                     f"non-integer target_core: {raw_core!r}"
                 )
 
-        return cls(
+        spec = cls(
             index=injection_id - 1,
             instruction_count=instruction_count,
             target_type=target_type,
@@ -742,7 +817,19 @@ class FaultSpec:
             target_core=target_core,
             **cache_cell,
             instret=instret,
+            inject_symbol=symbol,
+            inject_offset=inject_offset,
         )
+        # What a replayed injections.csv recorded of its instant (RTL: the
+        # cycle and the arriving core), for a backend that checks the row
+        # still means it; kept off faultlist.json.
+        for key in ("cycle", "arrival_core"):
+            raw = row.get(key)
+            try:
+                setattr(spec, f"recorded_{key}", int(raw) if raw not in (None, "") else None)
+            except (TypeError, ValueError):
+                setattr(spec, f"recorded_{key}", None)
+        return spec
 
 
 # Tier-3 (ultra) fault targets whose C++ injector applies
@@ -2572,139 +2659,7 @@ class BaseCampaign(ABC):
                     )
                 else:
                     # Stage the fault on the sim controller
-                    if fault_target in (
-                        # Ultra Injector tier-3 targets. The
-                        # C++ side dispatches on --fault-type= directly
-                        # so we just pass the type through verbatim.
-                        # cache_tag_parity rides the same path.
-                        # ruby_* coherence targets reach
-                        # FIMController::injectRubyControllerFault via the
-                        # same verbatim pass-through; the gem5 controller
-                        # picks fim_inject_ruby.py at setup() time when
-                        # the binary is the MESI_Two_Level build.
-                        "cache_tag", "cache_tag_parity",
-                        "coherence", "branch_pred", "tlb",
-                        "phys_reg", "rename_map", "rob", "lsq", "dram",
-                        "ruby_mshr", "ruby_tbe",
-                        "ruby_directory", "ruby_message_buffer",
-                        "nvm_tags", # NVM-resident tag store
-                    ):
-                        # Without fault_mask in this dict the launcher emits
-                        # --fault-mask=0, and the C++ mask-0 fallback draws
-                        # from gem5's default-seeded global RNG, i.e. the SAME
-                        # bit every fresh subprocess, while injections.csv
-                        # reports the faultlist's varied bit_positions.
-                        # Pass the real mask to every target whose C++
-                        # injector consumes faultMask as a bit mask. The sim
-                        # layer folds ruby_* masks to the byte domain; the
-                        # others take the faultlist's domain unchanged
-                        # (phys_reg/lsq are 64-bit; cache_tag* draw from the
-                        # bit_width<=8 cap above, inside any tag width).
-                        #
-                        # Deliberately NOT in the set: rob / rename_map /
-                        # coherence / branch_pred / tlb ignore faultMask
-                        # entirely; dram has its own error-model draw,
-                        # seeded per injection (dram_seed); nvm_tags
-                        # uses the mask's LSB as a MODE selector (arm-drop
-                        # vs statistical), so the faultlist's
-                        # bit_position must not drive it - it takes the
-                        # config's explicit fault_mask when present.
-                        _ultra_params = {
-                            'fault_model': self.campaign_spec.fault_model or 'bit_flip',
-                            'instruction_count': fault_spec.instruction_count,
-                        }
-                        if fault_target in MASK_CONSUMING_ULTRA_TARGETS:
-                            _ultra_params['fault_mask'] = fault_spec.fault_mask
-                        elif fault_target == 'nvm_tags' and self.campaign_spec.fault_mask is not None:
-                            _ultra_params['fault_mask'] = int(self.campaign_spec.fault_mask)
-                        if fault_target == 'dram':
-                            _ultra_params['dram_seed'] = _dram_seed(
-                                self.campaign_spec.seed or 0, injection_id)
-                        sim.inject_ultra_fault(fault_target, _ultra_params)
-                    elif (fault_target.startswith('cache_') or
-                          fault_target.startswith('ecc_parity_')):
-                        # When cache_level_sweep is set, each
-                        # faultspec's target_name carries its level (per
-                        # CacheCampaign._select_injection_target). Use that
-                        # over fault_target's static value.
-                        # ecc_parity_* dispatches identically;
-                        # fim_inject.py + base_campaign FaultSpec ctor
-                        # rewrite the type and set check_bit_fault=true on
-                        # the FIMController C++ Param.
-                        spec_level = getattr(fault_spec, 'target_name', None)
-                        if spec_level and spec_level in ('l1d', 'l1i', 'l2'):
-                            cache_level = spec_level
-                        else:
-                            # Strip whichever prefix matched.
-                            cache_level = fault_target.split('_')[-1]
-                        # Translate Python's single_bit_flip
-                        # to the C++ enum name bit_flip. Without this the
-                        # gem5 CLI rejects --fault-model=single_bit_flip
-                        # (only bit_flip / stuck_at_0 / stuck_at_1 are
-                        # valid) and every cache injection crashes
-                        # before writeReport can fire, leaving an empty
-                        # injection_report.json.
-                        py_cache_model = self.campaign_spec.fault_model or 'bit_flip'
-                        cpp_cache_model = 'bit_flip' if py_cache_model == 'single_bit_flip' else py_cache_model
-                        # Pass the faultlist-resolved mask
-                        # through to the C++ side. Without this the
-                        # C++ injectCacheFault falls back to its own
-                        # random PRNG bit pick (mask=0 -> random) and
-                        # the CSV's bit_position column documents a
-                        # different bit than the one actually flipped,
-                        # which breaks stuck_at_0 / stuck_at_1 semantics.
-                        cache_params = {
-                            'fault_model': cpp_cache_model,
-                            'fault_mask': fault_spec.fault_mask,
-                            'instruction_count': fault_spec.instruction_count,
-                        }
-                        # The cell the faultlist drew, when it drew one.
-                        for key in CACHE_CELL_KEYS:
-                            if getattr(fault_spec, key, None) is not None:
-                                cache_params[key] = getattr(fault_spec, key)
-                        sim.inject_cache_fault(cache_level, cache_params)
-                    elif fault_target == 'memory':
-                        # target_name is a hex address string from the faultlist
-                        # (e.g. "0x7de68"). Convert to int for the controller API.
-                        # When memory_random_fallback is
-                        # set the faultlist emits empty target_name; pass
-                        # random_fallback=True so the C++ side sees an empty
-                        # target_name and falls through to the random-DRAM
-                        # branch (fim_controller.cc:583+).
-                        target_name = fault_spec.target_name
-                        empty_target = not target_name or (
-                            isinstance(target_name, str) and not target_name.strip()
-                        )
-                        if empty_target:
-                            address = 0
-                        else:
-                            address = int(target_name, 0) if isinstance(target_name, str) else int(target_name)
-                        # Same explicit mask as the register
-                        # path below. Without it, mask=0 falls through to the
-                        # C++ random-bit fallback and the CSV's bit_position
-                        # disagrees with which bit actually flipped.
-                        # fault_mask is multi-bit-aware
-                        # (single-bit mask for backward compat).
-                        sim.inject_memory_fault(
-                            address,
-                            fault_spec.fault_mask,
-                            size=memory_word_bytes(self.config),
-                            instruction_count=fault_spec.instruction_count,
-                            random_fallback=empty_target,
-                        )
-                    else:
-                        # Pass the explicit bit-mask via
-                        # FaultSpec.fault_mask. On mask=0 the C++ side generates
-                        # its own random bit via gem5's internal PRNG, so the CSV's
-                        # Python-side bit_position would disagree with the bit
-                        # actually corrupted.
-                        # FaultSpec.fault_mask carries multi-bit
-                        # mask when multi_bit_count > 1.
-                        sim.inject_register_fault(
-                            fault_spec.target_name,
-                            fault_spec.fault_mask,
-                            instruction_count=fault_spec.instruction_count,
-                        )
+                    self._stage_gem5_fault(sim, fault_target, fault_spec, injection_id)
 
                     # Run gem5
                     injection_run = sim.continue_and_wait(timeout=timeout)
@@ -2972,10 +2927,16 @@ class BaseCampaign(ABC):
         result.hit_instance = int(getattr(fault_spec, "hit_instance", 0) or 0)
         if self.campaign_spec.num_cores > 1:
             self._stamp_target_core(result)
-        # What only an RTL testbench reports (InjectionResult.cycle).
-        for key in ("cycle", "instret"):
+        # What only an RTL testbench reports (InjectionResult.cycle), and
+        # in breakpoint mode on several cores the arrival the row's fault
+        # was at (arrival_core, harts_at_pc).
+        for key in ("cycle", "instret", "arrival_core", "target_core"):
             if isinstance(report.get(key), int):
                 setattr(result, key, report[key])
+        if isinstance(report.get("harts_at_pc"), str):
+            result.harts_at_pc = report["harts_at_pc"]
+        result.inject_symbol = getattr(fault_spec, "inject_symbol", None)
+        result.inject_offset = getattr(fault_spec, "inject_offset", None)
         if isinstance(report.get("state_equal_at_end"), bool):
             result.state_equal_at_end = report["state_equal_at_end"]
         result.uart_output = run.output
@@ -3034,6 +2995,146 @@ class BaseCampaign(ABC):
                     sampler.record(spec.index, self.results[-1])
             pos = end
 
+    def _stage_gem5_fault(self, sim, fault_target: str, fault_spec: "FaultSpec",
+                          injection_id: int) -> None:
+        """Stage one faultlist entry on the simulator controller: the one
+        translation from the campaign's fault to the simulator's. The
+        sequential loop runs what is staged; the parallel prerun takes it
+        (take_staged_fault) for the injection's worker."""
+        if fault_target in (
+            # Ultra Injector tier-3 targets. The
+            # C++ side dispatches on --fault-type= directly
+            # so we just pass the type through verbatim.
+            # cache_tag_parity rides the same path.
+            # ruby_* coherence targets reach
+            # FIMController::injectRubyControllerFault via the
+            # same verbatim pass-through; the gem5 controller
+            # picks fim_inject_ruby.py at setup() time when
+            # the binary is the MESI_Two_Level build.
+            "cache_tag", "cache_tag_parity",
+            "coherence", "branch_pred", "tlb",
+            "phys_reg", "rename_map", "rob", "lsq", "dram",
+            "ruby_mshr", "ruby_tbe",
+            "ruby_directory", "ruby_message_buffer",
+            "nvm_tags", # NVM-resident tag store
+        ):
+            # Without fault_mask in this dict the launcher emits
+            # --fault-mask=0, and the C++ mask-0 fallback draws
+            # from gem5's default-seeded global RNG, i.e. the SAME
+            # bit every fresh subprocess, while injections.csv
+            # reports the faultlist's varied bit_positions.
+            # Pass the real mask to every target whose C++
+            # injector consumes faultMask as a bit mask. The sim
+            # layer folds ruby_* masks to the byte domain; the
+            # others take the faultlist's domain unchanged
+            # (phys_reg/lsq are 64-bit; cache_tag* draw from the
+            # bit_width<=8 cap above, inside any tag width).
+            #
+            # Deliberately NOT in the set: rob / rename_map /
+            # coherence / branch_pred / tlb ignore faultMask
+            # entirely; dram has its own error-model draw,
+            # seeded per injection (dram_seed); nvm_tags
+            # uses the mask's LSB as a MODE selector (arm-drop
+            # vs statistical), so the faultlist's
+            # bit_position must not drive it - it takes the
+            # config's explicit fault_mask when present.
+            _ultra_params = {
+                'fault_model': self.campaign_spec.fault_model or 'bit_flip',
+                'instruction_count': fault_spec.instruction_count,
+            }
+            if fault_target in MASK_CONSUMING_ULTRA_TARGETS:
+                _ultra_params['fault_mask'] = fault_spec.fault_mask
+            elif fault_target == 'nvm_tags' and self.campaign_spec.fault_mask is not None:
+                _ultra_params['fault_mask'] = int(self.campaign_spec.fault_mask)
+            if fault_target == 'dram':
+                _ultra_params['dram_seed'] = _dram_seed(
+                    self.campaign_spec.seed or 0, injection_id)
+            sim.inject_ultra_fault(fault_target, _ultra_params)
+        elif (fault_target.startswith('cache_') or
+              fault_target.startswith('ecc_parity_')):
+            # When cache_level_sweep is set, each
+            # faultspec's target_name carries its level (per
+            # CacheCampaign._select_injection_target). Use that
+            # over fault_target's static value.
+            # ecc_parity_* dispatches identically;
+            # fim_inject.py + base_campaign FaultSpec ctor
+            # rewrite the type and set check_bit_fault=true on
+            # the FIMController C++ Param.
+            spec_level = getattr(fault_spec, 'target_name', None)
+            if spec_level and spec_level in ('l1d', 'l1i', 'l2'):
+                cache_level = spec_level
+            else:
+                # Strip whichever prefix matched.
+                cache_level = fault_target.split('_')[-1]
+            # Translate Python's single_bit_flip
+            # to the C++ enum name bit_flip. Without this the
+            # gem5 CLI rejects --fault-model=single_bit_flip
+            # (only bit_flip / stuck_at_0 / stuck_at_1 are
+            # valid) and every cache injection crashes
+            # before writeReport can fire, leaving an empty
+            # injection_report.json.
+            py_cache_model = self.campaign_spec.fault_model or 'bit_flip'
+            cpp_cache_model = 'bit_flip' if py_cache_model == 'single_bit_flip' else py_cache_model
+            # Pass the faultlist-resolved mask
+            # through to the C++ side. Without this the
+            # C++ injectCacheFault falls back to its own
+            # random PRNG bit pick (mask=0 -> random) and
+            # the CSV's bit_position column documents a
+            # different bit than the one actually flipped,
+            # which breaks stuck_at_0 / stuck_at_1 semantics.
+            cache_params = {
+                'fault_model': cpp_cache_model,
+                'fault_mask': fault_spec.fault_mask,
+                'instruction_count': fault_spec.instruction_count,
+            }
+            # The cell the faultlist drew, when it drew one.
+            for key in CACHE_CELL_KEYS:
+                if getattr(fault_spec, key, None) is not None:
+                    cache_params[key] = getattr(fault_spec, key)
+            sim.inject_cache_fault(cache_level, cache_params)
+        elif fault_target == 'memory':
+            # target_name is a hex address string from the faultlist
+            # (e.g. "0x7de68"). Convert to int for the controller API.
+            # When memory_random_fallback is
+            # set the faultlist emits empty target_name; pass
+            # random_fallback=True so the C++ side sees an empty
+            # target_name and falls through to the random-DRAM
+            # branch (fim_controller.cc:583+).
+            target_name = fault_spec.target_name
+            empty_target = not target_name or (
+                isinstance(target_name, str) and not target_name.strip()
+            )
+            if empty_target:
+                address = 0
+            else:
+                address = int(target_name, 0) if isinstance(target_name, str) else int(target_name)
+            # Same explicit mask as the register
+            # path below. Without it, mask=0 falls through to the
+            # C++ random-bit fallback and the CSV's bit_position
+            # disagrees with which bit actually flipped.
+            # fault_mask is multi-bit-aware
+            # (single-bit mask for backward compat).
+            sim.inject_memory_fault(
+                address,
+                fault_spec.fault_mask,
+                size=memory_word_bytes(self.config),
+                instruction_count=fault_spec.instruction_count,
+                random_fallback=empty_target,
+            )
+        else:
+            # Pass the explicit bit-mask via
+            # FaultSpec.fault_mask. On mask=0 the C++ side generates
+            # its own random bit via gem5's internal PRNG, so the CSV's
+            # Python-side bit_position would disagree with the bit
+            # actually corrupted.
+            # FaultSpec.fault_mask carries multi-bit
+            # mask when multi_bit_count > 1.
+            sim.inject_register_fault(
+                fault_spec.target_name,
+                fault_spec.fault_mask,
+                instruction_count=fault_spec.instruction_count,
+            )
+
     def _gem5_parallel_prerun(
         self,
         *,
@@ -3045,18 +3146,13 @@ class BaseCampaign(ABC):
         """Run all gem5 injections in parallel before the
         sequential consumer loop. Returns {injection_id: InjectionRun}.
 
-        The parallel runner is per-injection stateless: each worker
-        builds its own FaultSpec from the faultlist entry plus the
-        active fault_model + fault_target, constructs a fresh
-        GEM5Controller, and runs one injection. Same fault_model name
-        translation as gem5_simulator.inject_*_fault applies here
-        (single_bit_flip -> bit_flip).
+        The parallel runner is per-injection stateless: each worker gets
+        the fault the sequential loop would stage (_stage_gem5_fault),
+        constructs a fresh GEM5Controller, and runs one injection.
         """
         from fim.campaigns.gem5_parallel_runner import (
             GEM5ParallelExecutor, build_worker_spec,
         )
-        from fim.core.gem5_controller import FaultSpec
-        from fim.core.gem5_launch import ultra_fault_target
 
         sim = self._sim_controller
         # Workers launch gem5 from the setup's own launch
@@ -3073,92 +3169,20 @@ class BaseCampaign(ABC):
         fim_init_addr = int(getattr(sim, "_fim_init_addr", 0) or 0)
         fim_exit_addr = int(getattr(sim, "_fim_exit_addr", 0) or 0)
 
-        py_model = self.campaign_spec.fault_model or "single_bit_flip"
-        cpp_model = "bit_flip" if py_model == "single_bit_flip" else py_model
-
         campaign_root = self.output_dir
         # The injection settings the sequential path hands run_injection
         # (DRAM model, cache ECC, persistence, Ruby address): one source,
         # so a parallel campaign runs the same faults.
         settings = sim.injection_settings()
-        view = sim.view
 
         faults = self.faultlist if specs is None else specs
         specs = []
         for fs in faults:
             injection_id = fs.index + 1
-            # fault_mask carries multi-bit OR-mask when
-            # bit_positions is set, falls back to (1 << bit_position)
-            # for single-bit (the default).
-            mask = fs.fault_mask
-
-            if fault_target in (
-                # Ultra Injector tier-3 targets pass the
-                # type string through unchanged.
-                # cache_tag_parity follows the same
-                # pass-through pattern; the C++ side dispatches to
-                # UltraInjector::injectCacheTagShadow.
-                # ruby_* targets pass through verbatim;
-                # FIMController::injectRubyControllerFault keys on
-                # the fault_type string.
-                "cache_tag", "cache_tag_parity",
-                "coherence", "branch_pred", "tlb",
-                "phys_reg", "rename_map", "rob", "lsq", "dram",
-                "ruby_mshr", "ruby_tbe",
-                "ruby_directory", "ruby_message_buffer",
-            ):
-                target_type = fault_target
-                target_name = ultra_fault_target(fault_target)
-            elif fault_target.startswith("cache_"):
-                target_type = "cache"
-                target_name = fault_target.replace("cache_", "")
-            elif fault_target.startswith("ecc_parity_"):
-                # ECC check-bit (parity) injection. From the
-                # gem5 cmdline POV this is identical to a cache fault;
-                # fim_inject.py rewrites fault_type→cache + sets
-                # check_bit_fault=true on the FIMController Param.
-                target_type = "cache"
-                target_name = fault_target.replace("ecc_parity_", "")
-            elif fault_target == "memory":
-                target_type = "memory"
-                tn = fs.target_name
-                # FaultSpec expects target_name as the raw hex/decimal string;
-                # the C++ side parses it. Pass through as-is.
-                target_name = tn if isinstance(tn, str) else f"0x{int(tn):x}"
-                # The fault's width, as the sequential path stages it
-                # (Gem5SimulatorController.inject_memory_fault).
-                fault_size = memory_word_bytes(self.config)
-                check_fault_mask(mask, 8 * fault_size, memory_fault_width(fault_size))
-            else:
-                target_type = "register"
-                target_name = fs.target_name
-
-            if target_type != "memory":
-                fault_size = None
-            cell = {}
-            if target_type == "cache":
-                # cache_level_sweep: the faultlist entry names its level.
-                if fs.target_name in ("l1d", "l1i", "l2"):
-                    target_name = fs.target_name
-                cell = {key: getattr(fs, key, None) for key in CACHE_CELL_KEYS}
-                for key in ("cache_set", "cache_way"):
-                    if cell[key] is None:
-                        cell[key] = getattr(view, key)
-            fault_spec = FaultSpec(
-                target_type=target_type,
-                target_name=target_name,
-                fault_model=cpp_model,
-                fault_mask=mask,
-                instruction_count=fs.instruction_count,
-                warmup_instructions=view.warmup_instructions,
-                dram_seed=(_dram_seed(self.campaign_spec.seed or 0, injection_id)
-                           if fault_target == "dram" else None),
-                fault_size=fault_size,
-                **cell,
-            )
+            BaseCampaign._stage_gem5_fault(self, sim, fault_target, fs, injection_id)
             specs.append(build_worker_spec(
                 injection_id=injection_id,
-                fault_spec=fault_spec,
+                fault_spec=sim.take_staged_fault(),
                 launch=launch,
                 benchmark_elf=benchmark_elf,
                 checkpoint_dir=checkpoint_dir,
@@ -3361,8 +3385,11 @@ class BaseCampaign(ABC):
         num_cores = self.campaign_spec.num_cores
         if num_cores <= 1:
             return
-        target_core = injection_core(
-            self.config, getattr(self, '_spec_target_core', None))
+        if _is_arriving(self.config):
+            target_core = BaseCampaign._arriving_hart(self)
+        else:
+            target_core = injection_core(
+                self.config, getattr(self, '_spec_target_core', None))
         target_cluster = self.campaign_spec.target_cluster
         if self.gdb is None:
             return
@@ -3412,6 +3439,95 @@ class BaseCampaign(ABC):
             return None
         return self.elf_path
 
+    # A GDB thread's target-id on QEMU's multiprocess gdbstub: "Thread P.T"
+    # (P the cluster's process, cluster + 1; T the CPU, in hart order).
+    _GDB_THREAD = re.compile(r"Thread (\d+)\.(\d+)")
+
+    def _record_arrival(self) -> None:
+        """Breakpoint mode on several harts, at the stop and before
+        target_core is selected: which hart of target_cluster arrived at the
+        point and every hart of the cluster at it (harts_at_pc), from GDB's
+        threads. It need not be target_core. On a GDB breakpoint stop the
+        arriving hart is the thread GDB stopped on when it is at the point.
+        After the plugin's pause (_stop_by_pause) GDB's current thread is
+        QEMU's own choice and does not decide. Otherwise the arriving hart is
+        the only hart at the point, or with several there one of them drawn
+        by _arriving_draw from (seed, injection_id) (each read at the point,
+        so each is a valid arrival; it need not be the vCPU the plugin held,
+        which the plugin does not report).
+        A thread list GDB does not give is an infrastructure failure
+        (GDBController.thread_table)."""
+        self._last_arrival = None
+        pc = getattr(self, '_last_actual_pc', None)
+        table = getattr(self.gdb, 'thread_table', None)
+        if pc is None or not callable(table):
+            return
+        try:
+            threads = table() or []
+        except GDBError as e:
+            raise CampaignExecutionError(
+                f"infrastructure failure: GDB gave no thread list at the stop ({e}); "
+                f"nothing was injected") from e
+        process = self.campaign_spec.target_cluster + 1
+        members = []
+        for t in threads:
+            m = BaseCampaign._GDB_THREAD.match(str(t.get("target_id") or ""))
+            if m and int(m.group(1)) == process:
+                members.append((int(m.group(2)), t))
+        members.sort(key=lambda m: m[0])
+        at = [i for i, (_, t) in enumerate(members) if t.get("pc") == pc]
+        if not at:
+            return
+        harts = ";".join(str(i) for i in at)
+        if not getattr(self, '_stop_by_pause', False):
+            current = next((i for i, (_, t) in enumerate(members) if t.get("current")), None)
+            if current in at:
+                self._last_arrival = (current, harts)
+                return
+        # The campaign's seed is required (the one results record).
+        drawn = at[0] if len(at) == 1 else at[_arriving_draw(
+            self.campaign_spec.seed, self._row_injection_id, len(at))]
+        self._last_arrival = (drawn, harts)
+
+    def _arriving(self) -> bool:
+        """target_core: arriving: the fault goes into the registers of the
+        hart whose arrival at the breakpoint is the stop."""
+        return _is_arriving(self.config)
+
+    def _arriving_hart(self) -> int:
+        """The hart target_core: arriving selects: the one _record_arrival
+        found at the point (the stopped thread when it is there, else the
+        only hart there or one drawn from (seed, injection_id)), which
+        becomes the row's target_core. A row's
+        own target_core (a replay) does not choose it: on QEMU the hart that
+        arrives can change from run to run."""
+        arrival = getattr(self, '_last_arrival', None)
+        if arrival is None:
+            raise CampaignExecutionError(
+                f"infrastructure failure: target_core: arriving: GDB shows no hart of "
+                f"target_cluster {self.campaign_spec.target_cluster} at the point "
+                f"{hex(self._last_actual_pc) if getattr(self, '_last_actual_pc', None) is not None else '(unknown)'} "
+                f"at the stop; nothing was injected")
+        stated = getattr(self, '_spec_target_core', None)
+        if stated is not None and int(stated) != arrival[0]:
+            self.logger.warning(
+                "target_core: arriving: the row names hart %s, the hart that arrived is %d; "
+                "the fault goes to the arriving hart", stated, arrival[0])
+        self._spec_target_core = arrival[0]
+        return arrival[0]
+
+    def _check_arriving_pc(self) -> None:
+        """target_core: arriving: the selected hart's pc, read before the
+        write (target_pc), must be the point; otherwise the fault would land
+        on a hart that did not arrive, and nothing is written."""
+        pc, at = getattr(self, '_last_target_pc', None), getattr(self, '_last_actual_pc', None)
+        if pc is None or at is None or pc != at:
+            raise CampaignExecutionError(
+                f"infrastructure failure: target_core: arriving: the selected hart "
+                f"{getattr(self, '_spec_target_core', None)} is at "
+                f"{hex(pc) if pc is not None else '(unread)'}, not at the point "
+                f"{hex(at) if at is not None else '(unknown)'}; nothing was injected")
+
     def _stamp_target_core(self, result: "InjectionResult") -> "InjectionResult":
         """
         Record the injected hart (and cluster, for a heterogeneous SoC)
@@ -3431,6 +3547,10 @@ class BaseCampaign(ABC):
         self._last_actual_pc = None
         result.target_pc = getattr(self, '_last_target_pc', None)
         self._last_target_pc = None
+        arrival = getattr(self, '_last_arrival', None)
+        self._last_arrival = None
+        if arrival is not None and _reports_arrivals(self):
+            result.arrival_core, result.harts_at_pc = arrival
         return result
 
 
@@ -3793,6 +3913,8 @@ class BaseCampaign(ABC):
         hit_instance = fault_spec.hit_instance
         self._spec_target_core = getattr(fault_spec, 'target_core', None)
         self._diag_injection_id = injection_id
+        # The row's id, for target_core: arriving's draw among several harts.
+        self._row_injection_id = injection_id
 
         # Breakpoint mode retry logic: if the random address is in dead code
         # (never executed), pick a new address and retry. Max retries prevents
@@ -3811,8 +3933,11 @@ class BaseCampaign(ABC):
         stop_rung = "counted"
         # Set once a stop for this fault was refused or the plugin fired
         # early for it: from then on the fault (PC, K, hart, target, bit)
-        # is kept whatever happens, never redrawn.
-        pinned = False
+        # is kept whatever happens, never redrawn. A breakpoint row of
+        # faultlist_csv is pinned from the start: a replay runs the hit it
+        # names or fails it, on every backend.
+        replayed = bool(self.fault_plan.faultlist_csv) and self.clock.injection_mode == "breakpoint"
+        pinned = replayed
 
         while True:
             self._exact_stop = exact_stop
@@ -3979,10 +4104,12 @@ class BaseCampaign(ABC):
                     continue
 
                 if pinned and miss:
+                    why = ("in this run; a replayed row of faultlist_csv is pinned"
+                           if replayed else
+                           "after the plugin fired for it or its stop was refused")
                     raise CampaignExecutionError(
                         f"infrastructure failure: hit {hit_instance} of "
-                        f"0x{instruction_count:x} was not reached after the "
-                        f"plugin fired for it or its stop was refused "
+                        f"0x{instruction_count:x} was not reached {why} "
                         f"({error_str}); the fault is kept, not redrawn") from e
 
                 bp_attempt += 1
@@ -4065,6 +4192,10 @@ class BaseCampaign(ABC):
             hit_instance=hit_instance,
         )
         self._stamp_target_core(result)  # record injected hart
+        # The symbol the point was named by, while the point is the row's.
+        if instruction_count == fault_spec.instruction_count:
+            result.inject_symbol = getattr(fault_spec, 'inject_symbol', None)
+            result.inject_offset = getattr(fault_spec, 'inject_offset', None)
         if exact_stop:
             result.stop_path = self._EXACT_STOP_PATH
         elif getattr(self, '_pc_hit_count', None) is not None:
@@ -4731,6 +4862,10 @@ class BaseCampaign(ABC):
                                     hitting breakpoint (dead code path), or
                                     execution fails.
         """
+        # Set when the stop is the plugin's pause (QMP) with the hart on the
+        # point, where GDB's current thread is QEMU's own choice, not
+        # necessarily the hart the plugin holds (_record_arrival).
+        self._stop_by_pause = False
         drawn_hit = hit_instance
         self.logger.debug(
             f"Breakpoint mode: setting breakpoint at 0x{target_address:x} "
@@ -4853,6 +4988,7 @@ class BaseCampaign(ABC):
                     # The pause is the stop before hit K+1 itself.
                     self._certify_pc_hit_count(target_address, pc_now, what)
                     self._last_actual_pc = pc_now
+                    self._stop_by_pause = True
                     return
                 # gdb steps the thread it resumes over a breakpoint at its
                 # own PC without reporting it: that hit runs uncounted.
@@ -4872,6 +5008,7 @@ class BaseCampaign(ABC):
                     pc_now = None
                 if pc_now == target_address:
                     self._last_actual_pc = pc_now
+                    self._stop_by_pause = True
                     return
 
         # Set GDB breakpoint at random address. ignore_count=hit_instance makes

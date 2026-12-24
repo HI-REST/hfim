@@ -187,14 +187,18 @@ def test_M13_batch_entry_sampling_replaces_the_defaults_block():
     assert sampling_rule(c).cap == 5000
 
 
-def _fake_run(tmp_path, name, zone, space, counts, identity):
+def _fake_run(tmp_path, name, zone, space, counts, identity, instants=None,
+              with_replacement=True, seed=None, **zone_fields):
     d = tmp_path / name
     d.mkdir()
-    (d / "metadata.json").write_text(json.dumps({"fault_model": identity["fault_model"]}))
+    (d / "metadata.json").write_text(json.dumps({
+        "fault_model": identity["fault_model"], **({"seed": seed} if seed is not None else {})}))
     valid = sum(counts.values())
     (d / "sampling.json").write_text(json.dumps({
         "counts": counts, "valid": valid, "identity": identity,
-        "population": {"zones": {zone: {"space": space}}, "with_replacement": True}}))
+        "population": {"zones": {zone: {
+            "space": space, "population": space * instants if instants else None,
+            **zone_fields}}, "with_replacement": with_replacement}}))
     return str(d)
 
 
@@ -224,6 +228,24 @@ def test_M14_combine_weights_by_size_and_refuses_mismatches(tmp_path):
                                {**IDENT, "binary": None})])
 
 
+def test_M14_combine_corrects_for_bits_times_instants(tmp_path):
+    from fim.analysis.sampling_report import combine
+
+    def pair(tag, instants, second_with_replacement=False):
+        return [_fake_run(tmp_path, f"regs{tag}", "registers", 1792,
+                          {"sdc": 360, "masked": 1440}, IDENT, instants, False),
+                _fake_run(tmp_path, f"data{tag}", ".data", 256,
+                          {"sdc": 250, "masked": 4750}, IDENT, instants,
+                          second_with_replacement)]
+    w = combine(pair("a", 100_000))["weighted"]
+    assert w["effective_n"] == pytest.approx(2174.6, abs=0.1)
+    assert w["interval"]["half_width"] == pytest.approx(0.01619, abs=1e-5)
+    # Unknown instants, or one campaign with replacement: no correction.
+    unknown = combine(pair("b", None))["weighted"]
+    mixed = combine(pair("c", 100_000, True))["weighted"]
+    assert unknown["variance"] == mixed["variance"] > w["variance"]
+
+
 def test_M14_combine_groups_zones_and_allocates(tmp_path):
     from fim.analysis.sampling_report import combine
     r1 = _fake_run(tmp_path, "d", ".data", 1000, {"sdc": 10, "masked": 190}, IDENT)
@@ -235,6 +257,87 @@ def test_M14_combine_groups_zones_and_allocates(tmp_path):
     assert zones["data"]["space"] == 4000 and zones["data"]["n"] == 400
     a = out["allocation"]
     assert a["method"] == "neyman" and sum(a["per_zone"].values()) == a["total"]
+    # A follow-up campaign has one zone, so the allocation is per zone and
+    # is the one without groups.
+    assert set(a["per_zone"]) == {".data", ".bss", "registers"}
+    assert a == combine([r1, r2, r3], allocate="neyman", margin=0.01)["allocation"]
+
+
+def test_M14_groups_do_not_change_the_total(tmp_path):
+    from fim.analysis.sampling_report import combine
+    runs = [_fake_run(tmp_path, "r", "registers", 2000, {"sdc": 100, "masked": 900}, IDENT),
+            _fake_run(tmp_path, "d", ".data", 100, {"sdc": 500, "masked": 500}, IDENT),
+            _fake_run(tmp_path, "b", ".bss", 9900, {"sdc": 0, "masked": 1000}, IDENT)]
+    plain = combine(runs)
+    grouped = combine(runs, groups={".data": "data", ".bss": "data"})
+    assert grouped["weighted"] == plain["weighted"]
+    assert grouped["weighted"]["estimate"] == pytest.approx(250 / 12000)
+    rows = {z["zone"]: z for z in grouped["zones"]}
+    assert set(rows) == {"registers", "data"}
+    # 100 bits at 50 % and 9900 at 0 %: 0.5 % of the group, not 25 %.
+    assert rows["data"]["weighted"]["estimate"] == pytest.approx(0.005)
+    assert rows["data"]["weight"] == pytest.approx(10000 / 12000)
+    assert "weighted" not in rows["registers"]
+
+
+def test_M14_a_pilot_without_events_still_gets_injections(tmp_path):
+    from fim.analysis.sampling_report import combine
+    regs = _fake_run(tmp_path, "r", "registers", 384, {"masked": 237, "timeout": 163}, IDENT)
+    bss = _fake_run(tmp_path, "b", ".bss", 4096, {"masked": 100}, IDENT)
+    a = combine([regs, bss], outcome="masked", allocate="neyman", margin=0.03)["allocation"]
+    # .bss is planned at its rule-of-three bound (0.97), not at a certain 1.
+    assert a["pilot"][".bss"] == pytest.approx(1 - S.rule_of_three(100))
+    assert a["per_zone"][".bss"] > a["per_zone"]["registers"] > 0
+
+
+def test_M14_repeats_of_a_zone_are_one_stratum(tmp_path):
+    from fim.analysis.sampling_report import CombineRefused, combine
+    r1 = _fake_run(tmp_path, "d1", ".data", 1000, {"sdc": 10, "masked": 90}, IDENT, seed=1)
+    r2 = _fake_run(tmp_path, "d2", ".data", 1000, {"sdc": 40, "masked": 260}, IDENT, seed=2)
+    bss = _fake_run(tmp_path, "b", ".bss", 3000, {"sdc": 0, "masked": 400}, IDENT, seed=1)
+    out = combine([r1, r2, bss])
+    assert out["weighted"]["weights"] == {".data": 0.25, ".bss": 0.75}
+    assert out["weighted"]["estimate"] == pytest.approx(0.25 * 50 / 400)
+    data = out["zones"][0]
+    assert (data["space"], data["n"], data["successes"]) == (1000, 400, 50)
+    same_seed = _fake_run(tmp_path, "d3", ".data", 1000, {"sdc": 9, "masked": 80}, IDENT, seed=1)
+    for again in (same_seed, r1):
+        with pytest.raises(CombineRefused, match="same faults"):
+            combine([r1, bss, again])
+
+
+def test_M14_repeats_get_no_finite_correction(tmp_path):
+    from fim.analysis.sampling_report import combine
+    def run(name, zone, seed, with_replacement):
+        return _fake_run(tmp_path, f"{name}{with_replacement}", zone, 10,
+                         {"sdc": 100, "masked": 300}, IDENT, 100, with_replacement, seed)
+    variance = [combine([run("a", ".data", 1, r), run("b", ".data", 2, r),
+                         run("c", ".bss", 1, r)])["weighted"]["variance"]
+                for r in (False, True)]
+    assert variance[0] == variance[1]
+
+
+def test_M14_two_register_sets_are_two_zones(tmp_path):
+    from fim.analysis.sampling_report import combine
+    small = _fake_run(tmp_path, "s", "registers", 64, {"sdc": 50, "masked": 50}, IDENT,
+                      seed=1, what="x10")
+    large = _fake_run(tmp_path, "l", "registers", 576, {"sdc": 0, "masked": 100}, IDENT,
+                      seed=1, what="x11, x12, x13, x14, x15, x16, x17, x18, x19")
+    out = combine([small, large])
+    assert out["weighted"]["estimate"] == pytest.approx(0.05)
+    assert len(out["zones"]) == 2
+
+
+def test_M14_the_cli_prints_the_subtotal_of_a_group(tmp_path, capsys):
+    from fim.cli import main
+    d = _fake_run(tmp_path, "d", ".data", 100, {"sdc": 500, "masked": 500}, IDENT)
+    b = _fake_run(tmp_path, "b", ".bss", 9900, {"sdc": 0, "masked": 1000}, IDENT)
+    assert main(["sampling", "combine", d, b, "--group", ".data=data",
+                 "--group", ".bss=data"]) == 0
+    out = capsys.readouterr().out
+    assert "sdc weighted by zone size: 0.00500" in out
+    assert "data: 500/2000, size 10000 (weight 1.0000)" in out
+    assert ".data, .bss weighted by size: 0.00500" in out
 
 
 # -- M15-M28: targets ------------------------------------------------------
@@ -354,9 +457,59 @@ def test_M31_bit_width_sets_bits_per_site():
 def test_M32_injection_modes():
     supported(cfg(injection_mode="icount"))
     supported(cfg(injection_mode="timer"))
-    warned(cfg(injection_mode="breakpoint"), "per static instruction")
+    supported(cfg(injection_mode="breakpoint"))
     assert _population(injection_mode="icount")["instants"]["count"] == 1000
-    assert _population(injection_mode="breakpoint")["instants"]["count"] is None
+    # A golden without hit counts: a static address, and no known population.
+    static = _population(injection_mode="breakpoint")["instants"]
+    assert static["count"] is None and "per static address" in static["how"]
+
+
+def _breakpoint_instants(hits, symbols=None, exclusions=(), **plan_cfg):
+    from types import SimpleNamespace
+    from fim.analysis.sampling_report import campaign_population
+
+    def address(name):
+        return (symbols or {})[name]
+    camp = SimpleNamespace(
+        _target_registers=["a0"], window_hits=hits,
+        elf_parser=SimpleNamespace(get_symbol_address=address),
+        _get_point_selector=lambda: SimpleNamespace(pc_exclusions=lambda: list(exclusions)))
+    pop = campaign_population(camp, {**BASE, "injection_mode": "breakpoint", **plan_cfg})
+    assert pop["zones"]["registers"]["population"] == (
+        64 * pop["instants"]["count"] if pop["instants"]["count"] else None)
+    return pop["instants"]
+
+
+def test_M32_breakpoint_is_uniform_over_the_counted_executions():
+    hits = {0x1000: 1, 0x2000: 99, 0x3000: 900}
+    every = _breakpoint_instants(hits)
+    assert every["count"] == 1000
+    assert "1000 instruction executions" in every["how"] and "static" not in every["how"]
+    kept = _breakpoint_instants(hits, exclusions=[(0x2f00, 0x3000)], injection_pc_exclude=["x"])
+    assert kept["count"] == 100
+    # One address: its hits are the instants, as they are drawn.
+    assert _breakpoint_instants(hits, inject_at_addr="0x1ffc", inject_at_offset=4)["count"] == 99
+    assert _breakpoint_instants(hits, {"kernel": 0x2000}, inject_at_symbol="kernel")["count"] == 99
+    assert _breakpoint_instants(hits, inject_at_addr=0x5000)["count"] == 1
+    # The marker is the only PC when it ran, and nothing when it did not.
+    assert _breakpoint_instants(hits, {"fim_breakpoint": 0x1000})["count"] == 1
+    assert _breakpoint_instants(hits, {"fim_breakpoint": 0x9000})["count"] == 1000
+
+
+def test_M32_breakpoint_draw_is_weighted_by_hits():
+    # The property the description rests on, from the selector itself.
+    import logging
+    from types import SimpleNamespace
+    from fim.campaigns.fault_plan import fault_plan
+    from fim.campaigns.injection_point_selector import InjectionPointSelector
+    from fim.utils.prng import SeededPRNG
+    config = {**BASE, "injection_mode": "breakpoint"}
+    selector = InjectionPointSelector(SimpleNamespace(
+        config=config, fault_plan=fault_plan(config), logger=logging.getLogger("t"),
+        prng=SeededPRNG(seed=1), window_hits={0x1000: 1, 0x2000: 99},
+        elf_parser=SimpleNamespace()))
+    drawn = [selector.select_address() for _ in range(5000)]
+    assert drawn.count(0x1000) / 5000 == pytest.approx(0.01, abs=0.01)
 
 
 def test_M33_injection_icounts_refused():
@@ -368,6 +521,10 @@ def test_M33_injection_icounts_refused():
                                      ("inject_at_instruction", 5000)])
 def test_M34_fixed_instants_warned(key, val):
     warned(cfg(**{key: val}), "one fixed instant")
+
+
+def test_M34_a_named_address_icount_never_reads_is_not_warned_about():
+    supported(cfg(injection_mode="icount", inject_at_symbol="kernel"))
 
 
 def test_M35_pc_exclude_supported():

@@ -214,6 +214,76 @@ def test_stratified_variance_matches_simulation():
     assert abs(sum(vars_) / len(vars_) / emp_var - 1) < 0.1
 
 
+def _wilson_stratified_coverage(p, n, weights):
+    """Exact coverage of the stratified interval for two strata."""
+    truth = sum(w * q for w, q in zip(weights, p))
+    pmf = [[math.comb(m, k) * q ** k * (1 - q) ** (m - k) for k in range(m + 1)]
+           for m, q in zip(n, p)]
+    covered = 0.0
+    for i, a in enumerate(pmf[0]):
+        for j, b in enumerate(pmf[1]):
+            if a * b < 1e-9:
+                continue
+            ci = S.stratified_estimate(
+                [S.Stratum("a", weights[0], i, n[0]), S.Stratum("b", weights[1], j, n[1])],
+                finite_population=False).interval
+            covered += a * b if ci.lower <= truth <= ci.upper else 0.0
+    return covered
+
+
+def test_zero_events_keep_the_weight_of_each_stratum():
+    # 32 KB L1D and 256 KB L2, 150 injections each, no event: worth
+    # 150 / (8/9) injections of a simple sample, not 300.
+    l1, l2 = 262144, 2097152
+    est = S.stratified_estimate([S.Stratum("l1d", l1, 0, 150), S.Stratum("l2", l2, 0, 150)],
+                                finite_population=False)
+    assert est.effective_n == pytest.approx(168.75)
+    assert est.interval.upper == pytest.approx(S.wilson_interval(0, 168.75).upper)
+    # Every injection an event is the mirror image.
+    ones = S.stratified_estimate([S.Stratum("l1d", l1, 150, 150), S.Stratum("l2", l2, 150, 150)],
+                                 finite_population=False)
+    assert ones.interval.lower == pytest.approx(1 - est.interval.upper)
+
+
+def test_one_event_in_a_small_stratum_does_not_hide_the_large_one():
+    regs, l2 = 1792, 2097152
+    none = S.stratified_estimate([S.Stratum("r", regs, 0, 1000), S.Stratum("l2", l2, 0, 50)],
+                                 finite_population=False)
+    one = S.stratified_estimate([S.Stratum("r", regs, 1, 1000), S.Stratum("l2", l2, 0, 50)],
+                                finite_population=False)
+    assert none.interval.upper > 0.05 and one.interval.upper > 0.05
+
+
+def test_zero_variance_in_a_single_or_proportional_design_uses_every_injection():
+    single = S.stratified_estimate([S.Stratum("a", 100, 0, 300)], finite_population=False)
+    prop = S.stratified_estimate([S.Stratum("a", 100, 0, 100), S.Stratum("b", 200, 0, 200)],
+                                 finite_population=False)
+    assert single.effective_n == prop.effective_n == 300.0
+    assert single.interval == prop.interval == S.wilson_interval(0.0, 300.0)
+
+
+def test_a_large_quiet_stratum_keeps_the_coverage():
+    # Before the bound: 0.87 for 150 + 150 injections and 0.72 for 400 + 100.
+    for n in ((150, 150), (400, 100)):
+        assert _wilson_stratified_coverage((0.0, 0.015), n, (1 / 9, 8 / 9)) >= 0.93, n
+
+
+def test_a_fully_enumerated_stratum_has_no_uncertainty():
+    est = S.stratified_estimate([S.Stratum("a", 50, 0, 50), S.Stratum("b", 50, 10, 25)])
+    assert est.effective_n == 75.0
+
+
+def test_a_stratum_without_injections_leaves_its_weight_open():
+    est = S.stratified_estimate([S.Stratum("l1d", 1, 0, 300), S.Stratum("l2", 8, 0, 0)],
+                                finite_population=False)
+    assert est.interval.lower == 0.0
+    assert est.interval.upper == pytest.approx(
+        S.wilson_interval(0, 300).upper / 9 + 8 / 9)
+    assert any("l2" in n and "unknown" in n for n in est.notes)
+    empty = S.stratified_estimate([S.Stratum("a", 1, 0, 0), S.Stratum("b", 1, 0, 0)])
+    assert (empty.interval.lower, empty.interval.upper) == (0.0, 1.0)
+
+
 def test_allocations():
     assert S.proportional_allocation(1000, [1, 1, 2]) == [250, 250, 500]
     assert sum(S.proportional_allocation(1001, [3, 3, 3])) == 1001
@@ -252,6 +322,24 @@ def test_evaluate_stops_on_margin_and_on_cap():
     assert not d.stop and d.reason == "continue"
     d = S.evaluate(rule, ["sdc", "masked"] * 200)
     assert d.stop and d.reason == "cap_reached"
+
+
+def test_unequal_zones_without_events_do_not_stop_early():
+    sizes = {"l1d": 262144, "l2": 2097152}
+    rule = S.SamplingRule(margin=0.01, min_injections=300, batch=300, cap=2000)
+    zones = ["l1d", "l2"] * 300
+    assert S.evaluate(rule, ["masked"] * 300, zones[:300], sizes).reason == "continue"
+    assert S.evaluate(rule, ["masked"] * 600, zones, sizes).reason == "margin_reached"
+
+
+@pytest.mark.parametrize("weight", [8.0, 0.001])
+def test_a_zone_without_valid_rows_never_reaches_the_margin(weight):
+    rule = S.SamplingRule(margin=0.01, min_injections=300, batch=300, cap=900)
+    sizes = {"l1d": 1.0, "l2": weight}
+    zones = ["l1d", "l2"] * 450
+    outcomes = ["masked", "infrastructure_failure"] * 450
+    assert S.evaluate(rule, outcomes[:600], zones[:600], sizes).reason == "continue"
+    assert S.evaluate(rule, outcomes, zones, sizes).reason == "cap_reached"
 
 
 def test_framework_rows_leave_the_denominator():

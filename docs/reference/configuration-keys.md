@@ -63,7 +63,7 @@ Backends column: **all** = the key is tied to no backend: QEMU, gem5, OVP, RTL a
 | `stack_live_shared_reservation` | `{bottom: <symbol>, top: <symbol>, harts: [0, ..]}` | none | OVP | declares the one stack reservation every hart shares, required by a generated `.stack-live` campaign with several harts; checked against the ELF and each stop's sp | |
 | `bit_width` | `8`, `16`, `32`, `64` | registers 64, memory `memory_access_size * 8` | all | bits the draw may pick from; narrows a memory fault, and a value wider than the access is refused; on RTL `memory` only (the other families draw over the element's own width) | [Bits that can flip](../manual/fault-targets/README.md#bits-that-can-flip) |
 | `fault_mask` | integer | none | gem5 | explicit bit mask, used by `nvm_tags` <!-- VERIFY: fault_mask semantics; source reads it only for nvm_tags and the gem5 fault params --> | [gem5 backend](../backends/gem5.md) |
-| `faultlist_csv` | path | none | all | inject the rows of this faultlist or `injections.csv` instead of drawing; a row with `instret` and no `instruction_count` (an RTL campaign's `faultlist_qemu.csv`) lands at the golden's `fim_init_icount` + `instret` (not on RTL) | [Replaying](../manual/running-campaigns.md#replaying-exact-faults) |
+| `faultlist_csv` | path | none | all | inject the rows of this faultlist or `injections.csv` instead of drawing; a row with `instret` and no `instruction_count` (an RTL campaign's `faultlist_qemu.csv`) lands at the golden's `fim_init_icount` + `instret` (not on RTL); a breakpoint row with `inject_symbol` (and `inject_offset`) and no `instruction_count` lands at that symbol of the campaign's ELF; a breakpoint row is never redrawn, and one whose `hit_instance` the golden does not reach is refused | [Replaying](../manual/running-campaigns.md#replaying-exact-faults) |
 | `verify_injection` | boolean | `false` | QEMU, hardware | read the target back after the write; a mismatch is an infrastructure failure | |
 
 ## gem5 targets
@@ -88,10 +88,10 @@ Backends column: **all** = the key is tied to no backend: QEMU, gem5, OVP, RTL a
 
 | Key | Type / values | Default | Backends | Meaning | Manual |
 |---|---|---|---|---|---|
-| `injection_mode` | `icount`, `breakpoint`, `timer`, `stepi` | `icount` | QEMU, hardware (`breakpoint`), RTL (`icount` or unstated: a clock cycle) | how the injection instant is named | [When to inject](../manual/campaign-configuration.md#when-to-inject) |
-| `inject_at_symbol` | symbol name | none | QEMU, hardware | `breakpoint`: stop at this symbol on every injection | [breakpoint](../manual/campaign-configuration.md#breakpoint) |
+| `injection_mode` | `icount`, `breakpoint`, `timer`, `stepi` | `icount` | QEMU, hardware (`breakpoint`), RTL (`icount` or unstated: a clock cycle; `breakpoint` with `inject_at_symbol` on rocket4: an arrival of a core in the golden) | how the injection instant is named | [When to inject](../manual/campaign-configuration.md#when-to-inject) |
+| `inject_at_symbol` | symbol name | none | QEMU, hardware, RTL (rocket4) | `breakpoint`: stop at this symbol on every injection | [breakpoint](../manual/campaign-configuration.md#breakpoint) |
 | `inject_at_addr` | address | none | QEMU, hardware | `breakpoint`: stop at this address on every injection | [breakpoint](../manual/campaign-configuration.md#breakpoint) |
-| `inject_at_offset` | integer, bytes | `0` | QEMU, hardware | offset added to `inject_at_symbol` / `inject_at_addr` | [breakpoint](../manual/campaign-configuration.md#breakpoint) |
+| `inject_at_offset` | integer, bytes | `0` | QEMU, hardware, RTL (rocket4) | offset added to `inject_at_symbol` / `inject_at_addr` | [breakpoint](../manual/campaign-configuration.md#breakpoint) |
 | `injection_pc_exclude` | list of `"0xA-0xB"` or `{symbol, offset_start, offset_end}` | none | QEMU | PC ranges removed from the random `breakpoint` draw | [breakpoint](../manual/campaign-configuration.md#breakpoint) |
 | `breakpoint_kind` | `soft`, `hardware` | `soft` | QEMU | GDB breakpoint type; `hardware` is forced with `checkpoint` | |
 | `injection_icounts` | list of integers | none | QEMU | fixed instruction counts, used in order and cycled | [icount](../manual/campaign-configuration.md#icount) |
@@ -206,8 +206,8 @@ With `sampling:`, `num_injections` is the cap: the campaign runs its faults in i
 
 | Key | Type / values | Default | Backends | Meaning | Manual |
 |---|---|---|---|---|---|
-| `num_cores` | integer >= 1 | `1` | QEMU, gem5-ruby | harts started; above 1 on QEMU needs `breakpoint`; rejected on classic `gem5` | [Multicore](../manual/multicore.md) |
-| `target_core` | hart, list of harts, or `random` | `random` with `num_cores` above 1 | QEMU | hart whose registers take the fault | [Multicore](../manual/multicore.md) |
+| `num_cores` | integer >= 1 | `1` | QEMU, gem5-ruby, RTL (the design's cores: 4 on rocket4) | harts started; above 1 on QEMU needs `breakpoint`; rejected on classic `gem5`; on RTL the design's core count, refused otherwise | [Multicore](../manual/multicore.md) |
+| `target_core` | hart, list of harts, `random`, or `arriving` | `random` with `num_cores` above 1 | QEMU, hardware, RTL (rocket4); `arriving`: QEMU and RTL, `breakpoint` only | hart whose registers take the fault; `arriving`: the hart whose arrival at the breakpoint is the stop | [Multicore](../manual/multicore.md#choosing-the-hart) |
 | `target_cluster` | integer >= 0, below the board's `cpu.clusters` | `0` | QEMU | CPU cluster of `target_core` | [Multicore](../manual/multicore.md) |
 | `memory_per_core` | boolean | `false` | QEMU | split the memory target into one slice per hart | [Multicore](../manual/multicore.md) |
 

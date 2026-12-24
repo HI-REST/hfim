@@ -52,10 +52,15 @@ def _serve(conn, name):
             elif cmd == "query-chardev":
                 send({"return": []})
             elif cmd == "cont":
-                send({"return": {}})
+                # The console text first, then the answer: answering first
+                # let the test's stop() end this process between the two
+                # under load, and the text was never written, so the test
+                # failed on output that did not exist rather than on output
+                # lost (about 1 run in 3 alone at load 60).
                 text = os.environ.get("FAKE_QEMU_ON_CONT", "")
                 if text:
                     os.write(1, text.encode())
+                send({"return": {}})
             elif cmd == "quit":
                 send({"return": {}})
                 os._exit(0)

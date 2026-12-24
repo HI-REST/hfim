@@ -429,7 +429,7 @@ class InjectionPointSelector:
             )
 
         # Get window end from fim_exit symbol. fim_init/fim_exit bracket the
-        # code-under-test, so the random injection window is [fim_init, fim_exit].
+        # code-under-test, so the random injection window is [fim_init, fim_exit).
         # Fall back to the .text section end (with a warning) only when the
         # benchmark is not instrumented with fim_exit.
         try:
@@ -459,8 +459,9 @@ class InjectionPointSelector:
             )
 
         # Pick random 2-byte aligned address (RISC-V compressed instructions)
-        # Generate random offset then align to 2-byte boundary
-        max_offset = window_end - window_start
+        # Generate random offset then align to 2-byte boundary. window_end is
+        # outside the window: fim_exit's entry, or the first byte past .text.
+        max_offset = window_end - window_start - 1
         random_offset = self._prng.randint(0, max_offset)
         aligned_offset = (random_offset // 2) * 2  # Align to 2 bytes
         address = window_start + aligned_offset

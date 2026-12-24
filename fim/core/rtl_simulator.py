@@ -38,6 +38,17 @@ the first rising edge with resetn high). HFIM's instruction-count fields
 carry it: the golden's total_instructions is its cycles to the end of the
 program, fim_init_icount the cycle of the first fetch of fim_init, and the
 budget (hang_icount_factor x the golden, 10 by default) is in cycles.
+
+A design of several cores (the manifest's machines.<board> entry with
+`cores`, hfim-sim-rtl 0.9.0 rocket4: four Rocket cores on one clock) runs a
+campaign whose num_cores is its core count; each fault lands on the integer
+register xN of one core (target_core), drawn after the register, the bit
+and the cycle. With injection_mode: breakpoint and inject_at_symbol the
+golden records every arrival of a core at the symbol (its retirement of the
+symbol's first instruction), FaultlistBuilder draws the arrival and the
+core as for QEMU and the hardware, and the fault is written right after the
+clock edge of that arrival: the machine runs on, with the instructions in
+flight on every core (docs/backends/rtl.md).
 """
 from __future__ import annotations
 
@@ -72,6 +83,13 @@ CHECKPOINTS_FILE = "rtl_checkpoints.bin"
 # trace.json stack_sp_method of an RTL golden: sp (x2) read through the
 # register file at the end of every cycle from fim_init (--sp-min), exact.
 STACK_SP_METHOD = "rtl-x2-every-cycle"
+# rocket4 (hfim-sim-rtl 0.9.0): the program's fatal handler, whose
+# retirement is a crash (Zephyr's z_fatal_error), the program's CPU-to-hart
+# map (docs/manual/multicore.md) and the bytes at the reset address the
+# testbench's jump to an entry elsewhere takes (PROTOCOL.md).
+CRASH_SYMBOL = "z_fatal_error"
+CPU_HARTS_SYMBOL = "fim_cpu_hart"
+BOOT_JUMP_BYTES = 12
 # The checkpoints after a bit flip at which its state is compared with the
 # golden's; past them a fault that still differs runs to the end (latent).
 EARLY_STOP = 16
@@ -121,8 +139,6 @@ class RTLSimulatorController(SimulatorController):
     # rows num_workers at a time: a hang of openC906 took up to 14.4 golden
     # times with a budget of 10 (cache_l1i, load 45 to 50 on 64 cores).
     auto_timeout_load_margin = 2.0
-    # FaultlistBuilder.generate asks draw_faultlist for the seeded draw.
-    draws_own_faults = True
 
     def __init__(self) -> None:
         self._config: Dict[str, Any] = {}
@@ -191,6 +207,48 @@ class RTLSimulatorController(SimulatorController):
         self._last_state = None
         self._last_dir = ""
         self.identity: Dict[str, Any] = {}
+        # The machines.<board> entry the campaign runs (hfim-sim-rtl 0.9.0),
+        # None for an archs entry; the design's cores and the ones the
+        # campaign's target_core allows (core_candidates), in order.
+        self._machine: Optional[str] = None
+        self._entry: Dict[str, Any] = {}
+        self._design = ""
+        self._cores = 1
+        self._candidates: List[int] = [0]
+        # (core, xN) -> the register's state element, on a design of
+        # several cores; the core the staged fault is on (select_injection_core).
+        self._by_core_reg: Dict[Tuple[int, str], str] = {}
+        self._core: Optional[int] = None
+        # rocket4: the retirements that end a run (fim_exit, and the
+        # program's fatal handler, z_fatal_error) and, injection_mode:
+        # breakpoint, the point whose arrivals the golden records.
+        self._exit_addr: Optional[int] = None
+        self._crash_addr: Optional[int] = None
+        self._arrival_addr: Optional[int] = None
+        self._arrivals: Optional[rtl_plan.Arrivals] = None
+        self._arrivals_record: Optional[Dict[str, Any]] = None
+        # The program's CPU-to-hart map (fim_cpu_hart, docs/manual/multicore.md),
+        # read with the observed bytes on a design of several cores.
+        self._cpu_harts_at: Optional[Tuple[int, int]] = None
+
+    @property
+    def draws_own_faults(self) -> bool:
+        """FaultlistBuilder.generate asks draw_faultlist for the seeded draw,
+        except in injection_mode: breakpoint: there the builder draws the
+        arrival and the core as for every backend (FaultlistBuilder), from
+        the golden's arrivals (trace.json window_hits)."""
+        return not self._breakpoint()
+
+    def _breakpoint(self) -> bool:
+        return self._view is not None and self._view.injection_mode == rtl_plan.BREAKPOINT
+
+    @property
+    def honours_drawn_core(self) -> bool:
+        """A design of several cores writes each fault on its row's core."""
+        return self._cores > 1
+
+    def select_injection_core(self, core: Optional[int]) -> None:
+        self._core = int(core) if core is not None else None
 
     # -- setup -------------------------------------------------------------
 
@@ -229,25 +287,30 @@ class RTLSimulatorController(SimulatorController):
         self._checkpoints = rtl_protocol.checkpoints_capable(sim.raw)
         self._memory_faults = (sim.raw or {}).get("memory_faults") is True
         self._family = rtl_plan.family(self._view)
+        self._ck_path = None
+        self._machine, arch, binary_key = self._select_design(sim)
+        self._entry = arch
+        self._design = str(arch.get("design") or arch.get("cpu") or self._arch)
+        self._cores = max(1, int(arch.get("cores") or 1))
+        if self._machine is not None:
+            # A machines entry says what its design takes; the package's
+            # top-level keys are those of its archs designs.
+            self._read_trace = arch.get("read_trace") is True
+            self._memory_faults = arch.get("memory_faults") is True
         if self._family == rtl_plan.MEMORY and not self._memory_faults:
             raise RTLSetupError(
-                f"fault: memory: {sim.name}@{sim.version} writes no memory faults (its manifest "
-                f"has no memory_faults: true); hfim-sim-rtl 0.6.0 and newer do.")
-        self._ck_path = None
-        self._arch = rtl_plan.arch_of(self._view.arch, sim.archs)
-        if self._arch not in sim.archs:
-            raise RTLSetupError(
-                f"arch {self._arch}: {sim.name}@{sim.version} verilates no design for it "
-                f"(archs: {sorted(sim.archs)}); state the arch of the package's design "
-                f"(arch: {' or '.join(sorted(sim.archs))}).")
-        arch = sim.archs.get(self._arch) or {}
+                f"fault: memory: {sim.name}@{sim.version} writes no memory faults "
+                f"{'on the ' + self._design + ' design ' if self._machine else ''}(its "
+                f"manifest has no memory_faults: true); hfim-sim-rtl 0.6.0 and newer do on "
+                f"PicoRV32 and openC906.")
         # The design's golden traces its caches' lines (archs.<arch>.cache_trace).
         self._cache_trace = arch.get("cache_trace") is True
         self._dcache = arch.get("dcache") is True
         self._mhcr_trace = arch.get("mhcr_trace") is True
         self._check_board(sim, arch)
+        self._check_design(sim, arch)
         try:
-            self._binary = sim.binary(self._arch)
+            self._binary = sim.binary(binary_key)
         except SimulatorManifestError as e:
             raise RTLSetupError(str(e)) from None
         self._image_ref = sim.image if sim.form == "docker" else None
@@ -259,10 +322,18 @@ class RTLSimulatorController(SimulatorController):
         self._image = build if self._image_ref else None
         self._load_targets(self._targets_path(str(arch.get("targets") or "")))
         self._by_reg = {t.arch_reg: t.name for t in self._targets if t.arch_reg}
+        self._by_core_reg = {(t.core, t.arch_reg): t.name for t in self._targets
+                             if t.arch_reg and t.core is not None}
+        if self._cores > 1 and sorted({c for c, _ in self._by_core_reg}) != list(range(self._cores)):
+            raise RTLSetupError(
+                f"the target list of the {self._design} design names the registers of cores "
+                f"{sorted({c for c, _ in self._by_core_reg})}, not of its {self._cores} cores "
+                f"(targets.json core)")
         try:
             if self._family == rtl_plan.REGISTER:
-                self._chosen = rtl_plan.select_registers(self._targets,
-                                                         self._view.target_registers)
+                self._chosen = rtl_plan.select_registers(
+                    self._targets, self._view.target_registers,
+                    core=self._candidates[0] if self._cores > 1 else None)
             elif self._family == rtl_plan.FLOP:
                 self._chosen = rtl_plan.select(self._targets, self._view.target_elements)
             elif self._family in rtl_plan.CACHES:
@@ -305,6 +376,9 @@ class RTLSimulatorController(SimulatorController):
             "design": str(arch.get("design") or arch.get("cpu") or ""),
             "targets_sha256": self._targets_digest,
             "targets": len(self._targets),
+            # A design chosen by its board (machines, hfim-sim-rtl 0.9.0)
+            # and its cores; absent on a design chosen by its arch.
+            **({"machine": self._machine, "cores": self._cores} if self._machine else {}),
         }
         if self._image:
             logger.info("RTL: image %s runs as %s; containers %s%s_*, label %s=%s",
@@ -340,6 +414,83 @@ class RTLSimulatorController(SimulatorController):
             return limit
         return workers
 
+    def _select_design(self, sim) -> Tuple[Optional[str], Dict[str, Any], str]:
+        """The design a campaign runs (PROTOCOL.md, Design selection by
+        machine): the manifest's machines.<board> entry when the campaign's
+        board (board.yaml board.name) is one of its keys (hfim-sim-rtl
+        0.9.0), the campaign's arch, when stated, being the entry's; else
+        archs.<arch> as before. The board's name (None for an archs
+        entry), the entry and the key of its testbench binary."""
+        from fim.utils import board
+        spec = board.board(self._config)
+        name = str((spec.get("board") or {}).get("name") or "") if spec else ""
+        machines = (sim.raw or {}).get("machines")
+        entry = machines.get(name) if isinstance(machines, dict) and name else None
+        if isinstance(entry, dict):
+            stated = str(self._view.arch or "").strip()
+            self._arch = str(entry.get("arch") or stated or rtl_plan.ARCH)
+            if stated and stated != self._arch:
+                raise RTLSetupError(
+                    f"arch {stated}: board {name!r} is the {entry.get('design') or name} design of "
+                    f"{sim.name}@{sim.version}, which is {self._arch} (machines.{name}.arch); "
+                    f"state arch: {self._arch} or leave it unstated.")
+            return name, dict(entry), str(entry.get("binary") or entry.get("design") or name)
+        self._arch = rtl_plan.arch_of(self._view.arch, sim.archs)
+        if self._arch not in sim.archs:
+            raise RTLSetupError(
+                f"arch {self._arch}: {sim.name}@{sim.version} verilates no design for it "
+                f"(archs: {sorted(sim.archs)}); state the arch of the package's design "
+                f"(arch: {' or '.join(sorted(sim.archs))}).")
+        return None, dict(sim.archs.get(self._arch) or {}), self._arch
+
+    def _check_design(self, sim, arch: Dict[str, Any]) -> None:
+        """Refuse what the design does not take, before anything runs:
+        num_cores other than its cores, a target_core outside them, a family
+        or fault model its machines entry does not list (rocket4: bit flips
+        in x1..x31 only), and injection_mode: breakpoint on a design whose
+        golden records no arrivals (PicoRV32, openC906)."""
+        v = self._view
+        me = f"the {self._design} design of {sim.name}@{sim.version}"
+        stated = v.num_cores if isinstance(v.num_cores, int) and not isinstance(
+            v.num_cores, bool) else 1
+        if stated != self._cores:
+            if self._cores == 1:
+                raise RTLSetupError(f"num_cores: {stated}; {me} has one core.")
+            raise RTLSetupError(
+                f"num_cores: {stated}; {me} has {self._cores} cores, so a campaign on it states "
+                f"num_cores: {self._cores} (target_core chooses the core each fault lands on).")
+        if self._cores > 1:
+            from fim.utils.board import core_candidates
+            try:
+                self._candidates = list(core_candidates(self._config))
+            except ValueError as e:
+                raise RTLSetupError(str(e)) from None
+            bad = [c for c in self._candidates if not 0 <= c < self._cores]
+            if bad:
+                raise RTLSetupError(f"target_core {bad[0]} is not a core of {me} (0 to "
+                                    f"{self._cores - 1})")
+        else:
+            self._candidates = [0]
+        families = arch.get("families")
+        if isinstance(families, list) and self._family not in families:
+            raise RTLSetupError(
+                f"fault: {self._family}: {me} takes {', '.join(map(str, families))} faults only "
+                f"(the integer registers x1..x31 of each core); its flip-flops, the memory, the "
+                f"caches and the float registers are not targets in this version.")
+        models = arch.get("models")
+        model = rtl_protocol.TB_MODELS.get(v.fault_model.lower())
+        if isinstance(models, list) and model not in models:
+            raise RTLSetupError(
+                f"fault_model: {v.fault_model}: {me} takes "
+                f"{' and '.join('bit flips (single_bit_flip)' if m == 'bitflip' else str(m) for m in models)}"
+                f" only; stuck-at faults are not on it in this version.")
+        if self._breakpoint() and arch.get("arrivals") is not True:
+            raise RTLSetupError(
+                f"injection_mode: breakpoint: {me} records no arrivals at a symbol (its golden "
+                f"takes no --arrival-addr; hfim-sim-rtl 0.9.0 does on rocket4), so it has no "
+                f"breakpoint instant. Use injection_mode: icount, a clock cycle drawn uniformly "
+                f"in the window.")
+
     def _check_board(self, sim, arch: Dict[str, Any]) -> None:
         """The board.yaml's board.name must be one the package simulates and,
         when the package has more than one design, the arch's own (its
@@ -354,6 +505,8 @@ class RTLSimulatorController(SimulatorController):
                 f"(manifest boards: {sim.boards or '[]'}). Use a board.yaml whose "
                 f"board.name is one of those.")
         machine = str(arch.get("machine") or "")
+        if self._machine is not None:
+            return
         if name and machine and len(sim.archs) > 1 and name != machine:
             raise RTLSetupError(
                 f"board {name!r} is not the {self._arch} design of {sim.name}@{sim.version} "
@@ -447,6 +600,7 @@ class RTLSimulatorController(SimulatorController):
             raise RTLSetupError(
                 f"observable_outputs names no variable found in {elf}; the RTL backend "
                 f"classifies from the declared observables only.")
+        self._bind_cores(elf, parser)
         # __stack_top, the top of the live stack window (.stack-live): the
         # sp_min of the golden is its bottom.
         try:
@@ -459,9 +613,57 @@ class RTLSimulatorController(SimulatorController):
                 self._stack_top = None
         self._elf = elf
 
+    def _bind_cores(self, elf: str, parser) -> None:
+        """The addresses a design of several cores runs with (rocket4,
+        machines entry with exit_addr, crash_addr, arrivals): fim_exit,
+        whose retirement by any core ends a run (Zephyr's fim_exit is a
+        wfi loop and writes no device); the program's fatal handler
+        (z_fatal_error), whose retirement is a crash, when the ELF has
+        one; the point of injection_mode: breakpoint (inject_at_symbol +
+        inject_at_offset, or inject_at_addr), whose arrivals the golden
+        records; and fim_cpu_hart, the program's CPU-to-hart map, read with
+        the observed bytes when the ELF has it."""
+        self._exit_addr = self._crash_addr = self._arrival_addr = None
+        self._cpu_harts_at = None
+        if self._machine is None:
+            return
+        e = self._entry
+        if e.get("exit_addr") is True:
+            self._exit_addr = parser.get_symbol_address("fim_exit")
+        if e.get("crash_addr") is True and parser.has_symbol(CRASH_SYMBOL):
+            self._crash_addr = parser.get_symbol_address(CRASH_SYMBOL)
+        if self._breakpoint():
+            v = self._view
+            def _number(key, value):
+                try:
+                    return int(str(value), 0)
+                except ValueError:
+                    raise RTLSetupError(
+                        f"injection_mode: breakpoint: {key} {value!r} is not a number "
+                        f"(decimal or 0x hex)") from None
+            offset = _number("inject_at_offset", v.inject_at_offset or 0)
+            if v.inject_at_symbol:
+                try:
+                    base = parser.get_symbol_address(str(v.inject_at_symbol))
+                except Exception as ex:
+                    raise RTLSetupError(
+                        f"injection_mode: breakpoint: inject_at_symbol {v.inject_at_symbol!r} "
+                        f"is not in {elf} ({ex})") from None
+            else:
+                base = _number("inject_at_addr", v.inject_at_addr)
+            self._arrival_addr = base + offset
+        if parser.has_symbol(CPU_HARTS_SYMBOL):
+            at = parser.get_symbol_address(CPU_HARTS_SYMBOL)
+            self._cpu_harts_at = (at, 4 * self._cores)
+            if (at, 4 * self._cores) not in self._observe:
+                self._observe.append((at, 4 * self._cores))
+
     def _check_load_segments(self, elf: str) -> None:
         """Every loaded segment must lie in the board's RAM, and the entry
-        must be the design's reset address."""
+        must be the design's reset address. A design chosen by its board
+        (rocket4) takes an entry anywhere in its RAM: its testbench writes a
+        jump to it at the reset address when the ELF loads nothing there
+        (PROTOCOL.md, rocket4, The machine)."""
         from elftools.elf.elffile import ELFFile
         lo, size = self._ram
         outside = []
@@ -471,8 +673,10 @@ class RTLSimulatorController(SimulatorController):
             if ef.elfclass != bits or ef["e_machine"] != "EM_RISCV":
                 raise RTLSetupError(f"{elf} is not a {bits}-bit RISC-V ELF; the design is "
                                     f"RV{bits}.")
-            if ef["e_entry"] != lo:
-                raise RTLSetupError(f"{elf} enters at 0x{ef['e_entry']:x}; the design resets to "
+            entry = ef["e_entry"]
+            jump = self._machine is not None and entry != lo
+            if entry != lo and not (jump and lo <= entry < lo + size):
+                raise RTLSetupError(f"{elf} enters at 0x{entry:x}; the design resets to "
                                     f"0x{lo:x}. Link the startup code there.")
             for seg in ef.iter_segments():
                 if seg["p_type"] != "PT_LOAD" or not seg["p_memsz"]:
@@ -480,6 +684,11 @@ class RTLSimulatorController(SimulatorController):
                 start, end = seg["p_paddr"], seg["p_paddr"] + seg["p_memsz"]
                 if start < lo or end > lo + size:
                     outside.append(f"0x{start:x}-0x{end - 1:x}")
+                elif jump and start < lo + BOOT_JUMP_BYTES:
+                    raise RTLSetupError(
+                        f"{elf} enters at 0x{entry:x} but loads 0x{start:x}-0x{end - 1:x}, where "
+                        f"the design resets (0x{lo:x}): the testbench writes its jump to the entry "
+                        f"only when the ELF loads nothing in its first {BOOT_JUMP_BYTES} bytes.")
         if outside:
             raise RTLSetupError(f"{elf} loads {', '.join(outside)}, outside the board's RAM "
                                 f"0x{lo:x}-0x{lo + size - 1:x}.")
@@ -489,13 +698,18 @@ class RTLSimulatorController(SimulatorController):
     def _argv(self, max_cycles: int, fault=None, read_trace: bool = False,
               checkpoints_out: bool = False, memory_golden: bool = False,
               cache_golden: bool = False, mhcr_golden: bool = False) -> List[str]:
+        golden = fault is None
         return rtl_protocol.argv(self._image, self._binary, self._elf, max_cycles=max_cycles,
                                  init_addr=self._init_addr, observe=self._observe, fault=fault,
                                  read_trace=read_trace, checkpoints_out=checkpoints_out,
                                  checkpoints=self._ck_path if fault is not None else None,
                                  early_stop=EARLY_STOP, sp_min=memory_golden,
                                  ram_trace=memory_golden, cache_trace=cache_golden,
-                                 mhcr_trace=mhcr_golden)
+                                 mhcr_trace=mhcr_golden, exit_addr=self._exit_addr,
+                                 crash_addr=self._crash_addr,
+                                 arrival_addr=self._arrival_addr if golden else None,
+                                 dcache_check=golden and self._entry.get("dcache_check") is True
+                                 and self._machine is not None)
 
     def _cache_lines(self) -> str:
         """cache_lines of a cache campaign: valid (the default, as on gem5) or all."""
@@ -573,6 +787,7 @@ class RTLSimulatorController(SimulatorController):
         if incomplete:
             raise RTLSetupError(f"RTL golden: {incomplete}, so the golden's result is "
                                 f"incomplete and no row can be compared with it.")
+        cores = self._cores_trace(run)
         trace = {
             "total_instructions": run.cycles, "fim_init_icount": run.fim_init_cycle,
             "fim_exit_icount": run.cycles, "fim_exit_seen": True,
@@ -590,8 +805,15 @@ class RTLSimulatorController(SimulatorController):
                         **({"cache_trace": run.record.get("cache_trace")}
                            if self._cache_trace else {}),
                         # The MHCR the program ran with (RTL_MEASUREMENT_VERSION 6).
-                        **({"mhcr": mhcr} if self._mhcr_trace else {})),
+                        **({"mhcr": mhcr} if self._mhcr_trace else {}),
+                        # A design of several cores: each core's count, the
+                        # arrivals at the breakpoint's point and the proof
+                        # of the observed reading (RTL_MEASUREMENT_VERSION 8).
+                        **cores.pop("rtl", {})),
         }
+        # window_hits (the arrivals in the window, the count FaultlistBuilder
+        # draws a breakpoint's hit from) and cpu_harts (fim_cpu_hart).
+        trace.update(cores)
         trace.update(self._stack_envelope(run.record))
         # The bytes the program wrote to the UART (openC906; PicoRV32 has
         # none): the golden's output, as QEMU's console is.
@@ -599,6 +821,85 @@ class RTLSimulatorController(SimulatorController):
                             fim_init_icount=run.fim_init_cycle, checkpoint_dir="", trace=trace,
                             observable_state=state.to_dict() if state is not None else None,
                             fim_exit_icount=run.cycles, execution_time=run.wall_seconds)
+
+    def _cores_trace(self, run) -> Dict[str, Any]:
+        """What the golden of a design of several cores adds to trace.json
+        (empty on one core): under `rtl` each core's record (`cores`), the
+        cores of fim_init and of the end, the testbench's proof of the
+        observed reading (`dcache_check`, refused when it fails) and, with
+        injection_mode: breakpoint, the arrivals at the point in the
+        injection window (from the first retirement of fim_init by any core
+        to the end); beside it `window_hits`, their count at the point, and
+        `cpu_harts`, the program's CPU-to-hart map (fim_cpu_hart)."""
+        if self._machine is None:
+            return {}
+        record = run.record
+        sim = f"{self._sim.name}@{self._sim.version}"
+        cores = record.get("cores")
+        if not isinstance(cores, list) or len(cores) != self._cores:
+            raise RTLSetupError(f"RTL golden: {sim} reported no record of its {self._cores} "
+                                f"cores (cores)")
+        rtl: Dict[str, Any] = {"cores": cores, "fim_init_core": record.get("fim_init_core"),
+                               "exit_core": record.get("exit_core")}
+        if self._entry.get("dcache_check") is True:
+            check = record.get("dcache_check")
+            if not isinstance(check, dict):
+                raise RTLSetupError(f"RTL golden: {sim} declares dcache_check but its testbench "
+                                    f"reported none")
+            why = rtl_plan.check_problem(check)
+            if why:
+                raise RTLSetupError(
+                    f"RTL golden: the testbench's check of the observed reading fails ({why}, "
+                    f"dcache_check), so a result read through the D-caches may be wrong.")
+            rtl["dcache_check"] = check
+        out: Dict[str, Any] = {"rtl": rtl}
+        if self._arrival_addr is not None:
+            raw = record.get("arrivals")
+            where = (f"{self._view.inject_at_symbol}" if self._view.inject_at_symbol
+                     else f"0x{self._arrival_addr:x}")
+            if not isinstance(raw, list):
+                raise RTLSetupError(f"RTL golden: {sim} reported no arrivals at {where} "
+                                    f"(--arrival-addr)")
+            if record.get("arrivals_truncated"):
+                raise RTLSetupError(
+                    f"RTL golden: the cores reach {where} more than the {len(raw)} times the "
+                    f"testbench records (arrivals_truncated), so an arrival drawn could not be "
+                    f"placed. Choose a point the program reaches fewer times.")
+            lo, hi = int(run.fim_init_cycle), int(run.cycles)
+            window = [[int(c), int(k)] for c, k in raw if lo <= int(c) < hi]
+            if not window:
+                raise RTLSetupError(
+                    f"RTL golden: no core reaches {where} (0x{self._arrival_addr:x}) between "
+                    f"fim_init (cycle {lo}) and the end (cycle {hi}), so injection_mode: "
+                    f"breakpoint has no instant.")
+            rtl["arrivals"] = {"address": hex(self._arrival_addr),
+                               "symbol": self._view.inject_at_symbol,
+                               "offset": int(str(self._view.inject_at_offset or 0), 0),
+                               "window": window, "total": len(raw),
+                               "per_core": [sum(1 for _, k in window if k == c)
+                                            for c in range(self._cores)]}
+            out["window_hits"] = {hex(self._arrival_addr): len(window)}
+        harts = self._cpu_harts(run.observed)
+        if harts is not None:
+            out["cpu_harts"] = harts
+            if harts != list(range(self._cores)):
+                logger.warning(
+                    "RTL: the program's CPU-to-hart map (fim_cpu_hart) is %s: CPU i of the "
+                    "program is not core i, so target_core k is Zephyr's CPU %s", harts,
+                    ", ".join(f"{harts.index(k) if k in harts else '?'} for k={k}"
+                              for k in range(self._cores)))
+        return out
+
+    def _cpu_harts(self, observed: Dict[int, bytes]) -> Optional[List[int]]:
+        """fim_cpu_hart as the run left it (entry i: the hart CPU i runs
+        on), or None when the ELF has none."""
+        if self._cpu_harts_at is None:
+            return None
+        at, size = self._cpu_harts_at
+        data = observed.get(at)
+        if data is None or len(data) < size:
+            return None
+        return [int.from_bytes(data[i:i + 4], "little") for i in range(0, size, 4)]
 
     def _check_dcache(self, record: Dict[str, Any]) -> None:
         """Refuse a golden whose result this package cannot read. A package
@@ -671,6 +972,12 @@ class RTLSimulatorController(SimulatorController):
         except (OSError, ValueError):
             trace = {}
         rtl = trace.get("rtl") if isinstance(trace, dict) else None
+        # injection_mode: breakpoint: the golden's arrivals, which the rows'
+        # hits name (check_replay refuses a golden without them).
+        self._arrivals = (rtl_plan.arrivals_of((rtl or {}).get("arrivals"))
+                          if self._breakpoint() and isinstance(rtl, dict) else None)
+        self._arrivals_record = ((rtl or {}).get("arrivals")
+                                 if self._breakpoint() and isinstance(rtl, dict) else None)
         if self._family == rtl_plan.CACHE_L1D and golden_dir:
             note = rtl_plan.dcache_warning(rtl)
             if note:
@@ -735,19 +1042,32 @@ class RTLSimulatorController(SimulatorController):
             return self._draw_cache(prng, int(num), window, with_replacement, permanent)
         include = rtl_plan.include_pruned(self._view.include_pruned_targets)
         reads = self._golden_reads
+        if reads and self._cores > 1:
+            # The draw prunes one core's registers for every core: a read
+            # trace of one core would leave out a register another core
+            # reads. Nothing is pruned as never read on several cores.
+            logger.warning("RTL: the golden's read trace is not used on a design of several "
+                           "cores: nothing is pruned as never read")
+            reads = None
         kept, pruned = rtl_plan.prune(self._chosen, reads.get("never_read") if reads else None,
                                       include)
+        # A design of several cores: the core of each fault, drawn after its
+        # register, bit and cycle (rtl_plan.draw), among target_core's.
+        cores = self._candidates if self._cores > 1 else ()
         try:
             drawn = rtl_plan.draw(prng, int(num), kept, window, with_replacement,
-                                  permanent=permanent)
+                                  permanent=permanent, cores=cores)
         except rtl_plan.PlanRefused as e:
             raise RTLSetupError(str(e)) from None
+        on = [f[3] for f in drawn] if cores else None
+        drawn = [f[:3] for f in drawn]
         # A register row names the ISA register (xN), as QEMU's does; the
         # state element that holds it goes to the evidence.
         if self._family == rtl_plan.REGISTER:
             names = {t.name: t.arch_reg for t in self._chosen}
             drawn = [(names[name], bit, cycle) for name, bit, cycle in drawn]
-        rtl_plan.write_csv(os.path.join(self._output_dir, "faultlist.csv"), drawn, self._family)
+        rtl_plan.write_csv(os.path.join(self._output_dir, "faultlist.csv"), drawn, self._family,
+                           cores=on)
         self._write_json(os.path.join(self._output_dir, "rtl_targets.json"), {
             "sha256": self._targets_digest, "form": self._sim.form, "image": self._image_ref,
             "image_id": self._image,
@@ -755,21 +1075,62 @@ class RTLSimulatorController(SimulatorController):
             "chosen": [t.name for t in self._chosen],
             # Every bit of the chosen targets; `bits` is what the draw
             # picked from. The pruned difference is masked by construction,
-            # so results.txt rescales the rates by bits / chosen_bits.
-            "chosen_bits": sum(t.width * t.depth for t in self._chosen),
+            # so results.txt rescales the rates by bits / chosen_bits. On a
+            # design of several cores the population is the chosen
+            # registers of every core target_core allows: the bits of one
+            # core's (the draw picks the register and bit there) times the
+            # cores (the core is drawn after them, uniform).
+            "chosen_bits": sum(t.width * t.depth for t in self._chosen) * max(1, len(cores)),
             "include_pruned_targets": sorted(include),
             # The golden's read trace, or null: the package's testbench has
             # none (before hfim-sim-rtl 0.3.0) and nothing is pruned as never read.
             "read_trace": reads,
             "pruned": pruned,
             "drawn_from": [t.name for t in kept],
-            "bits": sum(t.bits for t in kept),
+            "bits": sum(t.bits for t in kept) * max(1, len(cores)),
             "window": list(window),
             **self._mhcr_record(),
+            # A design of several cores: its cores, the ones target_core
+            # allows (each fault's core is drawn among them), and the
+            # register targets of the first, which the draw picks from.
+            **({"cores": self._cores, "target_core": list(self._candidates),
+                "registers": sorted((t.arch_reg for t in self._chosen), key=lambda r: int(r[1:])),
+                "bits_per_core": sum(t.bits for t in kept)} if cores else {}),
             "targets": self._target_records()})
         return [FaultSpec(index=i, instruction_count=cycle, target_type=self._family,
-                          target_name=name, bit_position=bit)
+                          target_name=name, bit_position=bit,
+                          target_core=on[i] if on is not None else None)
                 for i, (name, bit, cycle) in enumerate(drawn)]
+
+    def _write_breakpoint_population(self) -> None:
+        """rtl_targets.json of injection_mode: breakpoint, where
+        FaultlistBuilder draws the rows (draw_faultlist does not run): the
+        population they are drawn from, every (arrival, core, register,
+        bit) uniform, from the golden's arrivals at the point, the cores
+        target_core allows and the chosen registers; or, for a replayed
+        faultlist, the population its rows name points of."""
+        a = self._arrivals
+        rec = self._arrivals_record if isinstance(self._arrivals_record, dict) else {}
+        regs = sorted((t.arch_reg for t in self._chosen), key=lambda r: int(r[1:]))
+        width = self._chosen[0].width if self._chosen else 0
+        n = len(a.window) if a is not None else 0
+        self._write_json(os.path.join(self._output_dir, "rtl_targets.json"), {
+            "sha256": self._targets_digest, "form": self._sim.form, "image": self._image_ref,
+            "image_id": self._image, "family": self._family,
+            "population": rtl_plan.BREAKPOINT,
+            "replayed": bool(self._view.faultlist_csv),
+            "point": {"symbol": self._view.inject_at_symbol,
+                      "offset": int(str(self._view.inject_at_offset or 0), 0),
+                      "address": hex(self._arrival_addr) if self._arrival_addr is not None else None},
+            "arrivals": n, "arrivals_per_core": rec.get("per_core"),
+            "cores": self._cores,
+            "target_core": "arriving" if self._arriving() else list(self._candidates),
+            "registers": regs, "register_bits": width,
+            # Every fault the draw can make: an arrival, a core (none drawn
+            # with arriving: the arrival's), a register and a bit, each
+            # uniform and drawn apart.
+            "faults": n * (1 if self._arriving() else len(self._candidates)) * len(regs) * width,
+            "targets": self._target_records()})
 
     def _mhcr_record(self) -> Dict[str, Any]:
         """rtl_targets.json's `mhcr`: the MHCR the golden ran with (its
@@ -783,6 +1144,7 @@ class RTLSimulatorController(SimulatorController):
         """rtl_targets.json's copy of the target list: name, width, kind and
         the arch_reg, depth and family a target has."""
         return [dict({"name": t.name, "width": t.width, "kind": t.element},
+                     **({"core": t.core} if t.core is not None else {}),
                      **({"arch_reg": t.arch_reg} if t.arch_reg else {}),
                      **({"depth": t.depth, "family": t.family} if t.memory else {}))
                 for t in self._targets]
@@ -898,9 +1260,27 @@ class RTLSimulatorController(SimulatorController):
 
     def check_replay(self, faults) -> List[str]:
         """Refuse a faultlist with any row the design cannot run, naming
-        every one, before the first injection."""
+        every one, before the first injection. In injection_mode:
+        breakpoint every row names an arrival the golden recorded at the
+        campaign's point."""
+        if self._breakpoint():
+            a = self._arrivals
+            if a is None or a.address != self._arrival_addr:
+                where = (f"{self._view.inject_at_symbol} (0x{self._arrival_addr:x})"
+                         if self._arrival_addr is not None else "the point")
+                raise rtl_plan.PlanRefused(
+                    f"injection_mode: breakpoint: the golden records no arrivals at {where} "
+                    f"(trace.json rtl.arrivals"
+                    f"{', it records them at ' + hex(a.address) if a is not None else ''}); run "
+                    f"the golden again with this campaign's inject_at_symbol.")
+        if self._breakpoint():
+            self._write_breakpoint_population()
         problems = rtl_plan.check_replay(faults, self._targets, self._golden_top, self._family,
-                                         self._ram, self._access_size())
+                                         self._ram, self._access_size(),
+                                         design_cores=self._cores,
+                                         candidates=self._candidates if self._cores > 1 else None,
+                                         arrivals=self._arrivals if self._breakpoint() else None,
+                                         arriving=self._arriving())
         if problems:
             raise rtl_plan.PlanRefused(
                 "the RTL backend cannot replay this faultlist:\n  - " + "\n  - ".join(problems))
@@ -916,6 +1296,7 @@ class RTLSimulatorController(SimulatorController):
 
     def prepare_injection(self, fault_spec) -> None:
         self._spec = fault_spec
+        self._core = None
 
     def _access_size(self) -> int:
         from fim.utils.config import memory_word_bytes
@@ -932,13 +1313,47 @@ class RTLSimulatorController(SimulatorController):
             raise RTLSetupError(f"the RTL testbench writes one bit per fault; mask {mask:#x}")
         index = getattr(self._spec, "index", None)
         name = str(reg_name)
-        target = self._element(name)
+        core = self._core
+        if self._cores > 1 and (core is None or self._arriving()):
+            core = self._row_core(self._spec)
+        target = self._element(name, core)
+        cycle, arrival = self._cycle(int(instruction_count), getattr(self._spec, "hit_instance", 0))
         self._pending = {"id": (index + 1) if index is not None else 0,
                          "index": index, "name": name, "target": target,
-                         "cycle": int(instruction_count), "mask": mask,
-                         "tb": self._tb_fault(target, mask.bit_length() - 1,
-                                              int(instruction_count))}
+                         "cycle": cycle, "mask": mask, "core": core, "arrival": arrival,
+                         "arriving": self._arriving(),
+                         "tb": self._tb_fault(target, mask.bit_length() - 1, cycle)}
         return 0, mask
+
+    def _row_core(self, f) -> Optional[int]:
+        """The core a row's fault lands on (a design of several cores): its
+        target_core, else the first the campaign's target_core allows, as
+        base_campaign.injection_core picks it; None on one core."""
+        if self._cores <= 1:
+            return None
+        if self._arriving():
+            # target_core: arriving: the core of the row's arrival.
+            return self._cycle(int(f.instruction_count), getattr(f, "hit_instance", 0))[1][1]
+        core = getattr(f, "target_core", None)
+        return int(core) if core is not None else self._candidates[0]
+
+    def _arriving(self) -> bool:
+        """target_core: arriving (breakpoint mode): each fault on the core
+        whose arrival it is, known from the golden before the run."""
+        return self._view is not None and self._view.target_core == "arriving"
+
+    def _cycle(self, instruction_count: int, hit) -> Tuple[int, Optional[Tuple]]:
+        """The cycle a row's fault is written at, and in injection_mode:
+        breakpoint the arrival it is (cycle, core, every core arriving on
+        that cycle): the golden's hit_instance-th arrival at the point,
+        whose address the row's instruction_count holds (check_replay)."""
+        if not self._breakpoint():
+            return int(instruction_count), None
+        if self._arrivals is None:
+            raise RTLSetupError("injection_mode: breakpoint: the golden's arrivals are not loaded "
+                                "(check_replay runs first)")
+        arrival = self._arrivals.at(int(hit or 0))
+        return arrival[0], arrival
 
     def inject_memory_fault(self, address: int, faulty_value: int, size: int,
                             instruction_count: int = 0) -> Tuple[int, int]:
@@ -960,9 +1375,16 @@ class RTLSimulatorController(SimulatorController):
                                                int(instruction_count))}
         return 0, mask
 
-    def _element(self, name: str) -> str:
+    def _element(self, name: str, core: Optional[int] = None) -> str:
         """The state element a row names: its path (flop), or the one
-        that holds xN (register)."""
+        that holds xN (register), of `core` on a design of several cores."""
+        if self._family == rtl_plan.REGISTER and self._cores > 1:
+            path = self._by_core_reg.get((int(core or 0), name))
+            if path is None:
+                raise RTLSetupError(f"register {name} of core {core}: no state element of the "
+                                    f"{self._design} design is tagged with it (targets.json core, "
+                                    f"arch_reg)")
+            return path
         if self._family == rtl_plan.REGISTER:
             path = self._by_reg.get(name)
             if path is None:
@@ -984,8 +1406,9 @@ class RTLSimulatorController(SimulatorController):
             bits = tuple(f.bit_positions or [f.bit_position])
             return self._tb_memory(int(str(f.target_name), 0), self._access_size(), bits,
                                    int(f.instruction_count))
-        return self._tb_fault(self._element(str(f.target_name)), int(f.bit_position),
-                              int(f.instruction_count))
+        cycle, _ = self._cycle(int(f.instruction_count), getattr(f, "hit_instance", 0))
+        return self._tb_fault(self._element(str(f.target_name), self._row_core(f)),
+                              int(f.bit_position), cycle)
 
     def _attempt(self, fault, timeout: float):
         """One run of the testbench fault `fault`, or the TestbenchError it
@@ -1010,7 +1433,7 @@ class RTLSimulatorController(SimulatorController):
         run with, so at most num_workers testbench processes (or containers)
         exist at a time."""
         key = (self._image, self._binary, self._elf, self._budget, self._init_addr,
-               tuple(self._observe), self._ck_path)
+               tuple(self._observe), self._ck_path, self._exit_addr, self._crash_addr)
         with self._batch_lock:
             if self._batch_key != key:
                 self._close_batches()
@@ -1018,7 +1441,8 @@ class RTLSimulatorController(SimulatorController):
                     rtl_protocol.Batch(self._image, self._binary, self._elf,
                                        max_cycles=self._budget, init_addr=self._init_addr,
                                        observe=self._observe, checkpoints=self._ck_path,
-                                       early_stop=EARLY_STOP)
+                                       early_stop=EARLY_STOP, exit_addr=self._exit_addr,
+                                       crash_addr=self._crash_addr)
                     for _ in range(self._workers)]
                 self._free = queue.Queue()
                 for b in self._batches:
@@ -1104,8 +1528,9 @@ class RTLSimulatorController(SimulatorController):
             hint = (f"; {WALL_CAP_HINT}" if str(result).startswith(rtl_protocol.WALL_TIMEOUT)
                     else "")
             return infra(f"RTL testbench: {result}{hint}",
-                         {"injection_report": {"cycle": pending["cycle"]}})
-        stats = self._stats(result, pending["cycle"])
+                         {"injection_report": dict({"cycle": pending["cycle"]},
+                                                   **self._arrival_report(pending))})
+        stats = self._stats(result, pending["cycle"], self._arrival_report(pending))
         if not (result.fault or {}).get("applied"):
             return infra(rtl_protocol.fault_problem(result, self._view.fault_model, pending["mask"],
                                                     pending["target"], pending["cycle"],
@@ -1131,21 +1556,42 @@ class RTLSimulatorController(SimulatorController):
                             crashed=False, execution_time=elapsed, stats=stats, completed=True)
 
     @staticmethod
-    def _stats(result, cycle: int) -> Dict[str, Any]:
+    def _arrival_report(pending: Dict[str, Any]) -> Dict[str, Any]:
+        """injection_mode: breakpoint: the arrival a row's fault is at, as
+        injections.csv records it: the core that arrived (arrival_core) and
+        every core that arrived on that cycle (harts_at_pc, `;` between
+        them); empty otherwise."""
+        arrival = pending.get("arrival")
+        if not arrival:
+            return {}
+        _, core, cores = arrival
+        out = {"arrival_core": int(core), "harts_at_pc": ";".join(str(c) for c in cores)}
+        if pending.get("arriving"):
+            # target_core: arriving: the row's core is the arrival's.
+            out.update(target_core=int(pending["core"]))
+        return out
+
+    @staticmethod
+    def _stats(result, cycle: int, arrival: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """The row's values (injection_report: before and after, the cycle,
         the instructions retired since fim_init when the testbench counts
         them, and whether the run's state at its end is the golden's) and
         the testbench's evidence."""
         f = result.fault or {}
-        report: Dict[str, Any] = {"cycle": int(cycle)}
+        report: Dict[str, Any] = {"cycle": int(cycle), **(arrival or {})}
         if f.get("applied"):
             report.update(original_value=f.get("before"), faulty_value=f.get("after"))
             # openC906 counts the instructions it retires (PROTOCOL.md):
             # fault.instret before the fault, fim_init_instret with the
             # first instruction of fim_init. Their difference places the
             # fault in the program, the same on any backend that counts
-            # instructions (faultlist_qemu.csv).
+            # instructions (faultlist_qemu.csv). rocket4 counts per core:
+            # fault.instret is its core's, from that core's own first
+            # retirement of fim_init (none when it never ran fim_init).
             init = result.record.get("fim_init_instret")
+            if isinstance(f.get("core"), int) and isinstance(result.record.get("cores"), list):
+                init = next((c.get("fim_init_instret") for c in result.record["cores"]
+                             if isinstance(c, dict) and c.get("core") == f["core"]), None)
             if isinstance(f.get("instret"), int) and isinstance(init, int) and init >= 0:
                 report["instret"] = f["instret"] - init
         # hfim-sim-rtl 0.5.0 (fault.state_equal_at_end): the run ended as the
@@ -1158,6 +1604,9 @@ class RTLSimulatorController(SimulatorController):
                         "crash_reason": result.crash_reason, "exit_code": result.exit_code,
                         "testbench_seconds": round(result.wall_seconds, 4),
                         "reapplied": f.get("reapplied"),
+                        # rocket4: the core that ended the run.
+                        **({"exit_core": result.record.get("exit_core")}
+                           if "exit_core" in result.record else {}),
                         # Where the row started and whether it ended early
                         # (rtl_checkpoints); absent from reset.
                         "checkpoint": result.checkpoint}}
@@ -1175,6 +1624,12 @@ class RTLSimulatorController(SimulatorController):
         else:
             requested["bit"] = pending["mask"].bit_length() - 1
         requested["family"] = self._family
+        if pending.get("core") is not None:
+            requested["core"] = pending["core"]
+        if pending.get("arrival"):
+            cycle, core, cores = pending["arrival"]
+            requested["arrival"] = {"hit_instance": getattr(self._spec, "hit_instance", None),
+                                    "cycle": cycle, "core": core, "cores": list(cores)}
         requested["model"] = self._view.fault_model
         requested["mask"] = hex(pending["mask"])
         requested["budget_cycles"] = self._budget

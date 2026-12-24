@@ -38,6 +38,16 @@ def compared_variables(observable_outputs: Optional[Mapping[str, Any]]) -> List[
             if v.get("compare") is not False]
 
 
+def declares_nested_array(config: Mapping[str, Any]) -> bool:
+    """Whether an observable is declared with more than one array dimension
+    (float[3][4])."""
+    outputs = config.get("observable_outputs")
+    if not isinstance(outputs, Mapping):
+        return False
+    return any(isinstance(v, Mapping) and str(v.get("type") or "").count("[") > 1
+               for v in outputs.get("variables") or [])
+
+
 def memory_regions(observable_outputs: Optional[Mapping[str, Any]]) -> List[Any]:
     return list((observable_outputs or {}).get("memory_regions") or [])
 

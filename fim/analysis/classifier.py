@@ -130,6 +130,18 @@ SILICON_OUTCOMES = frozenset(
     o.value for o in Outcome if o.value not in NON_SILICON_OUTCOMES
 )
 
+# The outcomes only some targets produce (cache ECC, tags, NVMain wear).
+EXTENDED_OUTCOMES = [o.value for o in Outcome if o.value not in CORE_OUTCOME_ORDER]
+
+# Every outcome, for a summary that prints the ones that occurred: the
+# classic five, the target-specific ones, then the framework rows. A summary
+# that walks CORE_OUTCOME_ORDER alone loses rows its VALID count includes.
+SUMMARY_OUTCOME_ORDER = [
+    *(o for o in CORE_OUTCOME_ORDER if o not in NON_SILICON_OUTCOMES),
+    *EXTENDED_OUTCOMES,
+    *(o for o in CORE_OUTCOME_ORDER if o in NON_SILICON_OUTCOMES),
+]
+
 # Module-level set for fast "is this a valid outcome class?" checks
 # Used by the outcome registration contract.
 OUTCOME_CLASSES = frozenset(o.value for o in Outcome)

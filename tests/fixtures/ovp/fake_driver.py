@@ -112,6 +112,10 @@ def _rewrites(sc, f, mem, count, size):
             emit("REWRITE", id=f["id"], target="reg", reg=f["reg"], n=stops, count=n_count,
                  pc="0x80000120", value=f"0x{v:016x}")
         if sc.get("watch_loop"):
+            # Take the host's answer first, as a driver waiting on it does:
+            # ending before it left the host writing into a closed pipe
+            # (BrokenPipeError) when the driver exited first.
+            sys.stdin.readline()
             emit("END", reason="watch_loop", count=n_count, pc="0x80000120", init_seen=1,
                  init_count=0, fault=1, landed=1, injected=1, watch_count=n_count,
                  watch_stops=stops, reapplied=0, kept=0)

@@ -2,6 +2,20 @@
 
 What changed on the RTL backend in each hfim release, newest first, with the hfim-sim-rtl release each one needs. What the backend does today is in the [RTL backend](rtl.md) guide and the [RTL backend reference](rtl-reference.md).
 
+## hfim 1.26.0 (hfim-sim-rtl 0.9.0)
+
+hfim-sim-rtl 0.9.0 requires hfim 1.26.0 or later; its PicoRV32 and openC906 records are 0.8.0's, byte for byte, and so are the rows of every single-core campaign.
+
+- **rocket4, four Rocket cores, chosen by the board.** The manifest's `machines.hfim-rtl-rocket4` entry; `num_cores` must be the design's cores, `target_core` chooses the core and is drawn after the register, the bit and the cycle, so a single-core draw is unchanged. Register faults (x1 to x31) only, bit flips only ([Several cores](rtl-reference.md#several-cores-rocket4)).
+- **`injection_mode: breakpoint` with `inject_at_symbol` on rocket4.** The golden records every arrival of a core at the symbol; FaultlistBuilder draws the arrival and the core as for QEMU and the hardware, and the fault is written at the arrival's cycle. `arrival_core`, `harts_at_pc` and `inject_symbol` in `injections.csv`; a breakpoint row of `faultlist_csv` is never redrawn and may name its point by symbol.
+- **`target_core: arriving`** (QEMU and RTL, breakpoint only): the fault goes to the hart that arrived. On QEMU, with several harts at the point and GDB not stopped on one of them (always after the plugin's pause), the hart is drawn from the campaign's `seed` and the `injection_id`, apart from every other draw; a replay under MTTCG can find other harts there and draw another ([Multicore](../manual/multicore.md)).
+- `RTL_MEASUREMENT_VERSION` 8: the golden of a design of several cores records its cores, arrivals, observed proof and CPU-to-hart map; the point of a breakpoint campaign is in the golden's key. A single-core golden records what it did and is measured again once.
+- An RTL golden's wall cap is the campaign's numeric `timeout`, else 7,200 s (`hfim run` gave it 60 s).
+- `faultlist_qemu.csv` is not written for a design of several cores, which counts instructions per core.
+- **On QEMU, hardware and OVP too: a replayed `breakpoint` row is pinned.** A row of `faultlist_csv` whose `hit_instance` the golden does not reach is refused at load, and a hit the run does not reach is an `infrastructure_failure`; up to hfim 1.25 a QEMU replay drew another point after a miss (a drawn campaign still does). On the hardware backend the golden's hits are capped at `hardware.debug.max_pc_hits`, so a row drawn under a larger cap is refused ([Replaying exact faults](../manual/running-campaigns.md#replaying-exact-faults)).
+- **Arrival columns only where they are asked for.** `arrival_core`, `harts_at_pc` and `inject_symbol` (in `injections.csv`, `report.tsv` and `faultlist.json`) are written only by a campaign with `target_core: arriving`, on a design of several cores on RTL, or replaying a `faultlist_csv` that names its points by `inject_symbol`; every other campaign writes the files of hfim 1.25.x.
+- An RTL breakpoint replay of an `injections.csv` refuses a row whose `cycle` or `arrival_core` is not the golden's arrival `hit_instance` (another golden: a rebuilt ELF or package).
+
 ## hfim 1.25.2
 
 Runs the same packages as hfim 1.25.0 (hfim-sim-rtl 0.8.0 for openC906's D-cache).

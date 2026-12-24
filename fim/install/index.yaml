@@ -32,6 +32,11 @@ entries:
   repo: https://github.com/HI-REST/hfim-template-polarfire-zephyr-qemu
   description: PolarFire SoC, Zephyr SMP on four U54s, on QEMU
   tier: official
+- kind: template
+  name: polarfire-zephyr-rtl
+  repo: https://github.com/HI-REST/hfim-template-polarfire-zephyr-rtl
+  description: PolarFire Zephyr SMP on four Rocket cores, RTL
+  tier: official
 - kind: simulator
   name: gem5
   repo: https://github.com/HI-REST/hfim-sim-gem5

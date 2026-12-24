@@ -13,7 +13,8 @@ import csv
 import json
 import os
 
-from fim.analysis.classifier import REPORT_OUTCOME_ORDER
+from fim.analysis.classifier import (EXTENDED_OUTCOMES, NON_SILICON_OUTCOMES,
+                                     REPORT_OUTCOME_ORDER)
 from fim.analysis.csv_io import ensure_injections_field_limit
 from datetime import datetime
 from pathlib import Path
@@ -184,8 +185,13 @@ class CampaignReporter:
         """
         Prepare outcome data for pie chart visualization.
 
+        The slices are the outcomes of the system under test, so they add up
+        to valid_total and each has the percentage of its stat card.
+        Framework rows (unknown, infrastructure_failure) are not a slice.
+
         Returns:
-            Dictionary with labels, values, and colors for chart (all as lists).
+            Dictionary with labels, values, percentages and colors for the
+            chart (all as lists).
         """
         # Outcome colors (matching standard severity levels)
         outcome_colors = {
@@ -194,15 +200,20 @@ class CampaignReporter:
             'sdc': '#dc3545',       # Red - critical (silent corruption)
             'crash': '#fd7e14',     # Orange - serious (system failure)
             'timeout': '#6c757d',   # Gray - inconclusive
-            'unknown': '#e9ecef',   # Light gray - unclassified
         }
+        # The target-specific outcomes, in shades of blue and violet.
+        extended_colors = ['#17a2b8', '#007bff', '#6f42c1', '#6610f2', '#20c997',
+                           '#0c5460', '#b19cd9']
+        outcome_colors.update(zip(EXTENDED_OUTCOMES, extended_colors))
 
         labels: List[str] = []
         values: List[int] = []
+        percentages: List[str] = []
         colors: List[str] = []
 
         # Order outcomes by criticality
-        outcome_order = list(REPORT_OUTCOME_ORDER)
+        outcome_order = [o for o in REPORT_OUTCOME_ORDER if o not in NON_SILICON_OUTCOMES]
+        outcome_order += EXTENDED_OUTCOMES
 
         for outcome in outcome_order:
             outcome_stats = self.statistics.get(outcome, {})
@@ -210,13 +221,26 @@ class CampaignReporter:
             if count > 0:  # Only include outcomes that occurred
                 labels.append(outcome.upper())
                 values.append(count)
+                percentages.append(f"{outcome_stats.get('percentage', 0.0):.1f}")
                 colors.append(outcome_colors.get(outcome, '#6c757d'))
 
         return {
             'labels': labels,
             'values': values,
+            'percentages': percentages,
             'colors': colors,
         }
+
+    def _get_extended_outcomes(self) -> List[Dict[str, Any]]:
+        """The target-specific outcomes that occurred, for their stat cards."""
+        return [{'label': o.replace('_', ' '), **self.statistics[o]}
+                for o in EXTENDED_OUTCOMES
+                if (self.statistics.get(o) or {}).get('count', 0) > 0]
+
+    def _get_excluded_rows(self) -> Dict[str, int]:
+        """The framework rows left out of the percentages, per outcome."""
+        return {o: self.statistics[o]['count'] for o in sorted(NON_SILICON_OUTCOMES)
+                if (self.statistics.get(o) or {}).get('count', 0) > 0}
 
     def _render_html(self) -> str:
         """
@@ -253,6 +277,7 @@ class CampaignReporter:
         import json
         chart_labels_json = json.dumps(chart_data['labels'])
         chart_values_json = json.dumps(chart_data['values'])
+        chart_percentages_json = json.dumps(chart_data['percentages'])
         chart_colors_json = json.dumps(chart_data['colors'])
 
         # Render template
@@ -270,7 +295,10 @@ class CampaignReporter:
             statistics=stats_dict,
             chart_labels_json=chart_labels_json,
             chart_values_json=chart_values_json,
+            chart_percentages_json=chart_percentages_json,
             chart_colors_json=chart_colors_json,
+            extended_outcomes=self._get_extended_outcomes(),
+            excluded_rows=self._get_excluded_rows(),
             top_sdc=top_sdc,
             dmr_effectiveness=dmr_effectiveness,
             rescaled=self._rescaled(),
@@ -587,7 +615,19 @@ class CampaignReporter:
                     <div class="stat-percentage">{{ "%.1f"|format(statistics.timeout.percentage) }}%</div>{% if rescaled %}<div class="stat-percentage" style="font-size: 0.85em;">{{ "%.1f"|format(100 * rescaled.outcomes.timeout.rescaled.estimate) }}% of all bits [{{ "%.1f"|format(100 * rescaled.outcomes.timeout.rescaled.lower) }}%, {{ "%.1f"|format(100 * rescaled.outcomes.timeout.rescaled.upper) }}%]</div>{% endif %}
                 </div>
                 {% endif %}
+
+                {% for o in extended_outcomes %}
+                <div class="stat-card">
+                    <div class="stat-value">{{ o.count }}</div>
+                    <div class="stat-label">{{ o.label }}</div>
+                    <div class="stat-percentage">{{ "%.1f"|format(o.percentage) }}%</div>
+                </div>
+                {% endfor %}
             </div>
+
+            {% if excluded_rows %}
+            <p>Not in the percentages or the chart, because they say nothing about the system under test:{% for name, count in excluded_rows.items() %} {{ count }} {{ name }}{{ "," if not loop.last else "." }}{% endfor %}</p>
+            {% endif %}
 
             {% if dmr_effectiveness > 0 %}
             <div class="dmr-effectiveness">
@@ -640,7 +680,7 @@ class CampaignReporter:
                         <td class="code">{{ inj.original_value }}</td>
                         <td class="code">{{ inj.faulty_value }}</td>
                         <td>{{ inj.bit_position }}</td>
-                        <td>{% if inj.state_match is not none %}{{ 'Yes' if inj.state_match else 'No' }}{% else %}-{% endif %}</td>
+                        <td>{{ {'true': 'Yes', 'false': 'No'}.get(inj.state_match|string|lower, '-') }}</td>
                     </tr>
                     {% endfor %}
                 </tbody>
@@ -660,6 +700,7 @@ class CampaignReporter:
         const ctx = document.getElementById('outcomeChart').getContext('2d');
         const chartLabels = {{ chart_labels_json | safe }};
         const chartValues = {{ chart_values_json | safe }};
+        const chartPercentages = {{ chart_percentages_json | safe }};
         const chartColors = {{ chart_colors_json | safe }};
 
         new Chart(ctx, {
@@ -691,9 +732,7 @@ class CampaignReporter:
                             label: function(context) {
                                 const label = context.label || '';
                                 const value = context.parsed || 0;
-                                const total = context.dataset.data.reduce((a, b) => a + b, 0);
-                                const percentage = ((value / total) * 100).toFixed(1);
-                                return label + ': ' + value + ' (' + percentage + '%)';
+                                return label + ': ' + value + ' (' + chartPercentages[context.dataIndex] + '%)';
                             }
                         }
                     }

@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
 
 from fim.core.classifier_view import uses_gem5_state_dump
 from fim.core.configuration.groups import grouped
+from fim.core.golden_view import declares_nested_array
 
 from .classification import PATH_SETTINGS, Group, classify
 from .hashing import ContentHasher
@@ -34,6 +35,16 @@ BUILD_OUTPUTS = ("program_elf", "firmware", "boot_image")
 # Boot Image is a disk image and keeps its whole-file hash, as does
 # any of these that does not parse as ELF.
 ELF_OUTPUTS = frozenset({"program_elf", "firmware"})
+
+# Execution Setup settings that name a file a simulator reads. The path enters
+# the Golden as any setting's value; the content enters beside it, so an edit
+# to the file measures again. A path that is no file on this machine (one
+# inside a simulator image) enters as its path only.
+EXECUTION_SETUP_FILES = ("dramsim3_ini", "golden_config", "inject_config", "nvmain_config")
+
+# Neutral settings whose presence, never their value, changes what a Golden
+# Run records: with guest_uart_serial the console it keeps is the second UART.
+PRESENCE_SETTINGS = ("guest_uart_serial",)
 
 # Provenance entries that are not campaign settings. Recorded under
 # `neutral`, never part of a Record Key.
@@ -248,6 +259,17 @@ class StalenessService:
         self._env(c, Group.PROGRAM)
         return InputRecord("build", tuple(c.fps), None), c
 
+    def _setup_file(self, c: _Collector, lc: LoadedCampaign, key: str, value: Any) -> None:
+        """The content of a file an Execution Setup setting names. It is an
+        Input file of the campaign only inside the repository: one of the
+        machine's own (a gem5 checkout) is not the campaign's to send."""
+        path = self._path(lc, value)
+        if not path.is_file():
+            return
+        c.add("execution_setup_file", key, self.hasher.hash_file(path))
+        if path.resolve().is_relative_to(lc.root.resolve()):
+            c.files.add(path)
+
     def _golden(self, lc: LoadedCampaign, build_key: str) -> Tuple[InputRecord, _Collector]:
         c = _Collector(self.hasher, lc.root)
         files = self.outputs.files(lc)
@@ -258,6 +280,10 @@ class StalenessService:
             if (value is not None and key not in PATH_SETTINGS
                     and group is Group.EXECUTION_SETUP):
                 c.add("execution_setup", key, setting_value(value))
+                if key in EXECUTION_SETUP_FILES:
+                    self._setup_file(c, lc, key, value)
+            elif key in PRESENCE_SETTINGS and value:
+                c.add("execution_setup", key, "on")
         for prop, value in self.board.properties(lc).items():
             if classify(prop, "board") is Group.EXECUTION_SETUP:
                 c.add("board", prop, setting_value(value))
@@ -266,6 +292,10 @@ class StalenessService:
         c.add("measurement", "measurement_version", str(self.measurement_version))
         if uses_gem5_state_dump(lc.config):
             c.add("measurement", "gem5_observable_version", str(GEM5_OBSERVABLE_VERSION))
+        elif declares_nested_array(lc.config):
+            # A Golden measured when only the first dimension counted can hold
+            # part of the array. gem5 always read all of them.
+            c.add("measurement", "array_dimensions", "all")
         # The stack envelope is not part of the Golden: every campaign of one
         # binary shares one Golden, and a .stack-live campaign adds an
         # Envelope under it (_envelope).

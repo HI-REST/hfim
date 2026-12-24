@@ -48,6 +48,11 @@ def test_vocabulary_derives_from_enum():
             assert o.value in SILICON_OUTCOMES, o
 
 
+def test_the_summary_order_has_every_outcome_once():
+    from fim.analysis.classifier import SUMMARY_OUTCOME_ORDER
+    assert sorted(SUMMARY_OUTCOME_ORDER) == sorted(o.value for o in Outcome)
+
+
 def test_no_hand_typed_outcome_lists_outside_classifier():
     offenders = []
     for path in FIM.rglob("*.py"):

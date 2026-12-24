@@ -13,7 +13,7 @@
   <a href="https://hi-rest.github.io/hfim/backends/index.html"><img src="https://img.shields.io/badge/backends-QEMU%20%C2%B7%20gem5%20%C2%B7%20OVP%20%C2%B7%20RTL%20%C2%B7%20boards-e0a21b" alt="Backends: QEMU, gem5, OVP, RTL, boards"></a>
 </p>
 
-HFIM (Fault-Injection Manager) is an automated framework for early reliability assessment of embedded microprocessors, both single-core and multicore. It runs a program, flips bits in registers, memory, caches or deeper hardware structures at chosen instants, and classifies what each fault did to the result. Campaigns run on QEMU, gem5 and OVP, on the RTL of a CPU design compiled by Verilator (PicoRV32, openC906), or on a real board, and are reproducible from a seed.
+HFIM (Fault-Injection Manager) is an automated framework for early reliability assessment of embedded microprocessors, both single-core and multicore. It runs a program, flips bits in registers, memory, caches or deeper hardware structures at chosen instants, and classifies what each fault did to the result. Campaigns run on QEMU, gem5 and OVP, on the RTL of a CPU design compiled by Verilator (PicoRV32, openC906, four Rocket cores), or on a real board, and are reproducible from a seed.
 
 <p align="center">
   <picture>
@@ -57,7 +57,7 @@ hfim report                              # HTML report of the latest campaign
 
 | | QEMU | gem5 | OVP | RTL | Board |
 |---|:---:|:---:|:---:|:---:|:---:|
-| Registers, integer and float | ✓ | ✓ | ✓ | integer | ✓ |
+| Registers, integer and float | ✓ | ✓ | ✓ | integer (also of each of rocket4's four cores) | ✓ |
 | Memory: variable, section, address range, stack | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Caches: L1D, L1I, L2 data and tags, ECC check bits | | ✓ | | L1D and L1I data (openC906) | |
 | DRAM error models, DRAM ECC, NVM tag store | | ✓ | | | |

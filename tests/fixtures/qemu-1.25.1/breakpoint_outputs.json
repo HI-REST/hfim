@@ -1,0 +1,151 @@
+{
+ "cores1": {
+  "faultlist": [
+   {
+    "bit_position": 41,
+    "hit_instance": 1,
+    "index": 0,
+    "instruction_count": 2147483904,
+    "target_name": "x10",
+    "target_type": "register"
+   },
+   {
+    "bit_position": 50,
+    "hit_instance": 0,
+    "index": 1,
+    "instruction_count": 2147483904,
+    "target_name": "x10",
+    "target_type": "register"
+   },
+   {
+    "bit_position": 9,
+    "hit_instance": 4,
+    "index": 2,
+    "instruction_count": 2147483904,
+    "target_name": "x10",
+    "target_type": "register"
+   },
+   {
+    "bit_position": 12,
+    "hit_instance": 2,
+    "index": 3,
+    "instruction_count": 2147483904,
+    "target_name": "x10",
+    "target_type": "register"
+   }
+  ],
+  "injections_columns": [
+   "injection_id",
+   "timestamp",
+   "instruction_count",
+   "target_type",
+   "target_name",
+   "original_value",
+   "faulty_value",
+   "bit_position",
+   "hit_instance",
+   "outcome",
+   "execution_time",
+   "exit_code",
+   "timed_out",
+   "hang_cutoff",
+   "sdc_details",
+   "state_match"
+  ],
+  "report_columns": [
+   "index",
+   "target_type",
+   "target_name",
+   "instruction_count",
+   "bit_position",
+   "original_value",
+   "faulty_value",
+   "outcome",
+   "exit_code",
+   "execution_time",
+   "timed_out",
+   "state_match",
+   "error_message"
+  ]
+ },
+ "cores4": {
+  "faultlist": [
+   {
+    "bit_position": 41,
+    "hit_instance": 1,
+    "index": 0,
+    "instruction_count": 2147483904,
+    "target_core": 3,
+    "target_name": "x10",
+    "target_type": "register"
+   },
+   {
+    "bit_position": 6,
+    "hit_instance": 0,
+    "index": 1,
+    "instruction_count": 2147483904,
+    "target_core": 0,
+    "target_name": "x10",
+    "target_type": "register"
+   },
+   {
+    "bit_position": 46,
+    "hit_instance": 4,
+    "index": 2,
+    "instruction_count": 2147483904,
+    "target_core": 0,
+    "target_name": "x10",
+    "target_type": "register"
+   },
+   {
+    "bit_position": 27,
+    "hit_instance": 0,
+    "index": 3,
+    "instruction_count": 2147483904,
+    "target_core": 0,
+    "target_name": "x10",
+    "target_type": "register"
+   }
+  ],
+  "injections_columns": [
+   "injection_id",
+   "timestamp",
+   "instruction_count",
+   "target_type",
+   "target_name",
+   "original_value",
+   "faulty_value",
+   "bit_position",
+   "hit_instance",
+   "actual_pc",
+   "target_pc",
+   "target_core",
+   "target_cluster",
+   "outcome",
+   "execution_time",
+   "exit_code",
+   "timed_out",
+   "hang_cutoff",
+   "sdc_details",
+   "state_match"
+  ],
+  "report_columns": [
+   "index",
+   "target_type",
+   "target_name",
+   "instruction_count",
+   "bit_position",
+   "original_value",
+   "faulty_value",
+   "outcome",
+   "exit_code",
+   "execution_time",
+   "timed_out",
+   "state_match",
+   "error_message",
+   "target_core",
+   "target_cluster",
+   "target_pc"
+  ]
+ }
+}

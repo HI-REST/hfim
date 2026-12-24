@@ -39,7 +39,7 @@ def test_the_built_in_copy_lists_every_official_entry():
         ("template", "polarfire-zephyr-qemu"), ("template", "polarfire-zephyr-hardware"),
         ("simulator", "qemu"), ("simulator", "qemu-xuantie"), ("simulator", "gem5"),
         ("simulator", "ovp"), ("simulator", "rtl"), ("template", "picorv32-baremetal-rtl"),
-        ("template", "c906-baremetal-rtl"),
+        ("template", "c906-baremetal-rtl"), ("template", "polarfire-zephyr-rtl"),
         ("probe", "openocd"), ("probe", "openocd-esp32"),
         ("sdk", "sdk")}
     assert all(e.tier == "official" and e.repo.startswith("https://github.com/HI-REST/")

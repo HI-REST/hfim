@@ -34,7 +34,7 @@ results/fibonacci_20260916_124622_491942/
 | `report.tsv` | always | the main columns of `injections.csv`, tab-separated. See [report.tsv](#reporttsv) |
 | `results.txt` | always | outcome table, per-register and per-hart breakdown, error margin. See [results.txt](#resultstxt) |
 | `sampling.json` | campaigns with a `sampling:` block | the stop rule, where and why the campaign stopped, each outcome's rate with its interval, the size of each zone, the campaign identity. See [sampling.json](#samplingjson) |
-| `report.html` | by `hfim report [campaign_id]` | HTML report with charts |
+| `report.html` | by `hfim report [campaign_id]` | HTML report with charts. Cards and chart show every outcome of the system under test that occurred, as a share of the valid rows; `unknown` and `infrastructure_failure` are counted in a line below the cards |
 | `marker_readback.csv` | when an observable sets `record_at_injection: true` | the value of each observable at the injection point, before the fault. See [marker_readback.csv](#marker_readbackcsv) |
 | `infra_diagnostics/injection_NNNN.txt` | when a run timed out waiting for its injection point | whether it reached `fim_init`, the PC and registers of every hart, the end of the consoles |
 | `source/` | Server campaigns (`hfim run --on`), when the job that records the last row merges the rows; a local `hfim run` does not write it, with any `num_workers` | the benchmark's `.c`, `.h`, `.S`, `.rs`, `.py`, `Makefile`, `Cargo.toml` and `fim.yaml`, and the ELF under `source/build/` |
@@ -66,7 +66,7 @@ One row per injection, sorted by `injection_id`. The header is the union of ever
 |---|---|---|
 | `injection_id` | all | 1-based index; equals the faultlist `index` plus 1 |
 | `timestamp` | all | ISO 8601 time the row was recorded |
-| `instruction_count` | all | `icount` mode: the retired-instruction count at which the fault was applied. `breakpoint` mode: the drawn program counter, in decimal. gem5: committed-instruction count. RTL: the clock cycle (as `cycle`), so a replay and older readers find it here |
+| `instruction_count` | all | `icount` mode: the retired-instruction count at which the fault was applied. `breakpoint` mode: the drawn program counter, in decimal. gem5: committed-instruction count. RTL: the clock cycle (as `cycle`), so a replay and older readers find it here; in `breakpoint` mode (rocket4) the point's address, as on QEMU, and `cycle` the arrival's cycle |
 | `cycle` | RTL | the clock cycle from the release of reset at which the fault was written |
 | `instret` | RTL (openC906) | the instructions the core retired from the first one of `fim_init` to the fault: the same point of the program on a backend that counts instructions (`faultlist_qemu.csv`). Empty on PicoRV32 |
 | `target_type` | all | `register`, `memory`, a gem5 target such as `cache`, `dram`, `phys_reg`, or on RTL `flop`, `cache_l1i`, `cache_l1d` |
@@ -122,9 +122,12 @@ count.
 | Column | Filled by | Meaning |
 |---|---|---|
 | `bit_positions` | all | `;`-separated bits of a multi-bit fault (`multi_bit_count` above 1) |
-| `target_core` | QEMU, gem5 | multicore: the hart whose registers took the fault, numbered within `target_cluster` |
-| `target_cluster` | QEMU, gem5 | multicore: the cluster of that hart |
+| `target_core` | QEMU, gem5, hardware, RTL | multicore: the hart whose registers took the fault, numbered within `target_cluster` |
+| `target_cluster` | QEMU, gem5, hardware, RTL | multicore: the cluster of that hart |
 | `target_pc` | QEMU | multicore register fault: where the targeted hart was when the fault landed; can differ from `actual_pc`, the hart that reached the injection point |
+| `arrival_core` | QEMU, RTL | multicore `breakpoint` register fault of a campaign that opts in (`target_core: arriving`, a design of several cores on RTL, or a `faultlist_csv` with `inject_symbol`): the hart whose arrival at the point was the stop (QEMU: the thread GDB stopped on when it is at the point; else, and always after the plugin's pause, the only hart at the point, or with several there one drawn from `seed` and `injection_id`, which may not be the vCPU the plugin paused on, and a replay under MTTCG can find other harts there; RTL: the core of the golden's arrival `hit_instance`). It need not be `target_core` |
+| `harts_at_pc` | QEMU, RTL | multicore `breakpoint` register fault of a campaign that opts in (as `arrival_core`): every hart of `target_cluster` at the point at that stop, `;` between them (RTL: the cores that arrive on that cycle) |
+| `inject_symbol`, `inject_offset` | all | `breakpoint` mode with `inject_at_symbol` in a campaign that opts in (as `arrival_core`), or a `faultlist_csv` row given by symbol: the symbol (and offset) `instruction_count` was resolved from, so the row replays on another ELF with `instruction_count` blank |
 | `error_message` | all | reason for `crash`, `infrastructure_failure` or `unknown` |
 | `cache_level` | gem5 | `l1d`, `l1i` or `l2` |
 | `set` | gem5 | cache set index |
@@ -213,6 +216,7 @@ Written before the first injection. It is a pure function of the seed, the ELF a
 | `hit_instance` | which execution of the address, 0 = first |
 | `bit_positions` | multi-bit faults only |
 | `target_core` | multicore only: the drawn hart |
+| `inject_symbol`, `inject_offset` | `breakpoint` mode with `inject_at_symbol`, in a campaign that opts in (`target_core: arriving`, or a design of several cores on RTL): the symbol the address is |
 
 With a `sampling:` block the campaign draws the whole cap and, when it stops, rewrites this file with the entries that ran: `faults` holds indices 0 to k - 1 and `num_injections` is k, the stop index. The entries after them are the ones the same seed draws, so they are not stored.
 
@@ -225,7 +229,7 @@ With a `sampling:` block the campaign draws the whole cap and, when it stops, re
 | `num_workers` | injections run at once |
 | `multi_bit_count` | bits per fault |
 | `detection_string` | the console line that ends a run as `detected`, if set |
-| `statistics` | `total`, `valid_total`, and per outcome `count` and `percentage` |
+| `statistics` | `total`, `valid_total`, `dmr_effectiveness`, and `count` and `percentage` for every outcome; the same for a local and a server campaign |
 | `completed_at` | end time |
 | `target` | memory campaigns: the resolved address range and its size in bytes |
 | `expected_injections`, `partial` | parallel and server campaigns: the planned count, and whether rows are missing |
@@ -257,7 +261,7 @@ Binds the result to the exact inputs and tools that produced it. Two campaigns w
 | `schema_version` | `fim/provenance/v1` |
 | `campaign_id` | the campaign ID |
 | `inputs.benchmark` | `name`, `elf_path`, `elf_sha256`, `elf_size_bytes`, `section_hashes`, `entry_point`, `embedded_provenance` |
-| `inputs.golden_run` | SHA-256 of the golden run's `trace.json`, `expected_output.txt`, `observable_state.json` |
+| `inputs.golden_run` | SHA-256 of the `trace.json`, `expected_output.txt`, `expected_output_streams.json` and `observable_state.json` of the golden run the campaign compared against, each when it exists |
 | `inputs.config` | path and SHA-256 of the campaign file |
 | `inputs.included_files` | every file of the campaign's include chain, in the order it was read: path and SHA-256 of the content the run used |
 | `inputs.qemu_plugin` | `icount` mode: path and SHA-256 of the icount plugin |
@@ -269,7 +273,7 @@ Binds the result to the exact inputs and tools that produced it. Two campaigns w
 | `environment` | `platform`, `arch`, `kernel`, `hostname_sha256` |
 | `execution` | `started_at` (after the golden is bound, before it is loaded), `completed_at` (once the results are written), `injections_completed`, `injections_failed` |
 | `outputs` | path and SHA-256 of `injections.csv`, `report.tsv`, `faultlist.json` |
-| `artifacts` | the build, golden-run and campaign records the result was made from, with their keys |
+| `artifacts` | the build, golden-run and campaign records the result was made from, with their keys, and `golden_dir`, the directory of that golden run |
 | `campaign_machine` | server campaigns: `machine`, `core_identity`, `server_release`, `submission_id`, `snapshot_identity`, `transport` |
 | `fleet` | parallel and server campaigns: `indices_with_provenance`, `reference_index`, `consistent`, `differing_indices`, and when every index has its times `started_at` (the first index's start), `completed_at` (the last index's end) and `longest_idle_s` (the longest time no index ran) |
 | `integrity.manifest_hash` | SHA-256 over every field above |
@@ -287,7 +291,7 @@ One line per injection, tab-separated, for `grep` and `awk`.
 index	target_type	target_name	instruction_count	bit_position	original_value	faulty_value	outcome	exit_code	execution_time	timed_out	state_match	error_message
 ```
 
-Multicore campaigns append `target_core`, `target_cluster`, `target_pc`. `index` is `injection_id`. `timed_out` is lowercase `true` or `false`.
+Multicore campaigns append `target_core`, `target_cluster`, `target_pc`, and in `breakpoint` mode, when the campaign opts in (as for `arrival_core` in `injections.csv`), `arrival_core` and `harts_at_pc` after them. `index` is `injection_id`. `timed_out` is lowercase `true` or `false`. After the rows, lines starting with `#` give the total, the valid injections and the count and percentage of every outcome that occurred.
 
 ## results.txt
 
@@ -296,9 +300,9 @@ Sections, in order:
 | Section | Contents |
 |---|---|
 | header | benchmark, architecture, fault model, injection mode, seed, total, duration, injection time, average time per injection. See [Duration](#duration) |
-| `OUTCOME DISTRIBUTION` | count and percentage per outcome, `VALID` and `TOTAL`; `VALID` shows `n/a` instead of a percentage when no row is valid |
+| `OUTCOME DISTRIBUTION` | count and percentage of every outcome that occurred, including the [target-specific ones](#other-outcome-values), `VALID` and `TOTAL`; `VALID` shows `n/a` instead of a percentage when no row is valid |
 | DMR effectiveness | when the campaign has `detected` rows: `detected / (detected + sdc + crash)` |
-| `PER-REGISTER BREAKDOWN` | outcome counts per `target_name` |
+| `PER-REGISTER BREAKDOWN` | outcome counts per `target_name`; when the campaign has target-specific outcomes, their sum is in the column `OTHER` (also in the per-hart table) |
 | `PER-HART BREAKDOWN (target_core)` | multicore: outcome counts per hart, named as in `board.yaml` |
 | `STATISTICAL CONFIDENCE` | sample size, error margin at 95 % and 99 %, injections needed for ±1 % |
 | `PROVENANCE` | campaign ID, date, benchmark, the ELF the campaign resolved (also when a Build or the benchmark directory supplied it), seed, fault model, targets; what ran: the simulator package with its form and image, the QEMU binary with its machine and CPU (on the hardware backend, the probe), and the GDB; injection mode and timeout |
@@ -381,7 +385,7 @@ Written by a campaign with a `sampling:` block, in the campaign directory and as
 | `population.with_replacement` | `sampling_with_replacement` |
 | `leveugle_n_p05` | the Leveugle sample size for this margin and confidence at p = 0.5 |
 | `leveugle_n_p05_finite` | without replacement, one zone of known size: the same with the finite-population correction |
-| `stratified` | several zones of known size with `strata: by_size`: per outcome, the size-weighted estimate, its variance, effective n and interval |
+| `stratified` | several zones of known size with `strata: by_size`: per outcome, the size-weighted estimate, its variance, effective n and interval, and `notes`, which names a zone with no valid injection |
 | `notes` | what the estimate refers to, for example a `cache_lines: valid` conditioned population |
 | `identity` | what two campaigns must share for [`hfim sampling combine`](../manual/statistical-sampling.md#combining-campaigns-into-one-total): ELF image hash, golden record key, fault model, backend, `multi_bit_count`, injection window |
 
@@ -446,7 +450,7 @@ One `injection_NNNN.json` per injection, numbered by `injection_id`.
 | Field | Contents |
 |---|---|
 | `version` | `1` |
-| `requested` | the row's `name` (`xN`, an element, an address), the `target` the testbench was asked to write, the `cycle`, the `bit` (or the memory `address`, `size` and `bits`), the `family`, the `model`, the `mask` and `budget_cycles` |
+| `requested` | the row's `name` (`xN`, an element, an address), the `target` the testbench was asked to write, the `cycle`, the `bit` (or the memory `address`, `size` and `bits`), the `family`, the `model`, the `mask` and `budget_cycles`; on a design of several cores the `core`, and in `breakpoint` mode the `arrival` (`hit_instance`, its `cycle`, its `core`, the `cores` arriving on that cycle) |
 | `observed` | the testbench's JSON line for the run, or `{"error": ...}` when it gave none |
 | `error` | the row's error message, if any |
 

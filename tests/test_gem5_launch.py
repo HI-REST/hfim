@@ -219,3 +219,75 @@ def test_the_prerun_hands_every_worker_the_setup_launch(tmp_path, no_gem5_env, m
     assert all(spec.launch is sim.launch for spec in seen)
     assert all(spec.launch.cpu_model == "TimingSimpleCPU" for spec in seen)
     assert all(spec.launch.docker_image == "hfim-sim-gem5:23.0.2" for spec in seen)
+
+
+# (fault, mask the faultlist drew) -> what a worker's gem5 is told:
+# --fault-type, --fault-target, --fault-mask. The sequential loop stages the
+# same, from the same function.
+STAGED = {
+    "register": ("register", "x10", 1 << 19),
+    "memory": ("memory", "0x7de68", 1 << 19),
+    "cache_l1d": ("cache", "l1d", 1 << 19),
+    "ecc_parity_l2": ("cache", "l2", 1 << 19),
+    "cache_tag": ("cache_tag", "cache_tag", 1 << 19),
+    "phys_reg": ("phys_reg", "phys_reg", 1 << 19),
+    "lsq": ("lsq", "lsq", 1 << 19),
+    # one byte at the address: the mask folds into it
+    "ruby_mshr": ("ruby_mshr", "ruby_mshr", 1 << 3),
+    "ruby_tbe": ("ruby_tbe", "ruby_tbe", 1 << 3),
+    "ruby_directory": ("ruby_directory", "ruby_directory", 1 << 3),
+    "ruby_message_buffer": ("ruby_message_buffer", "ruby_message_buffer", 1 << 3),
+    # these flip no drawn bit, so none is asked for
+    "coherence": ("coherence", "l1d", 0),
+    "rob": ("rob", "rob", 0),
+    "rename_map": ("rename_map", "rename_map", 0),
+    "branch_pred": ("branch_pred", "branch_pred", 0),
+    "tlb": ("tlb", "tlb", 0),
+    "dram": ("dram", "dram", 0),
+    "nvm_tags": ("nvm_tags", "nvm_tags", 0),
+}
+
+
+@pytest.mark.parametrize("target", sorted(STAGED))
+def test_a_worker_runs_the_fault_the_sequential_loop_stages(
+        tmp_path, no_gem5_env, monkeypatch, target):
+    from fim.campaigns.campaign_view import campaign_spec
+    config = _legacy(tmp_path, fault_target=target, target_types=[target], seed=7,
+                     fault_model="single_bit_flip", memory_access_size=4)
+    sim = Gem5SimulatorController()
+    sim.setup(config)
+    seen = []
+
+    class Recorder:
+        def __init__(self, num_workers):
+            pass
+
+        def run(self, specs):
+            seen.extend(specs)
+            return []
+
+    monkeypatch.setattr(gem5_parallel_runner, "GEM5ParallelExecutor", Recorder)
+    kind, name, mask = STAGED[target]
+    fault = SimpleNamespace(index=0, fault_mask=1 << 19, target_name=name, instruction_count=5)
+    campaign = SimpleNamespace(
+        _sim_controller=sim, config=config, campaign_spec=campaign_spec(config),
+        faultlist=[fault], output_dir=str(tmp_path / "out"),
+        logger=SimpleNamespace(info=lambda *a, **k: None))
+    BaseCampaign._gem5_parallel_prerun(campaign, fault_target=target, num_workers=2, timeout=600)
+    worker = seen[0].fault_spec
+    assert (worker.target_type, worker.target_name, worker.fault_mask) == (kind, name, mask)
+    assert (worker.dram_seed is not None) == (target == "dram")
+
+    BaseCampaign._stage_gem5_fault(campaign, sim, target, fault, 1)
+    assert sim.take_staged_fault() == worker
+
+
+def test_nvm_tags_takes_the_campaigns_own_mask_in_a_worker(tmp_path, no_gem5_env):
+    from fim.campaigns.campaign_view import campaign_spec
+    config = _legacy(tmp_path, fault_target="nvm_tags", target_types=["nvm_tags"], fault_mask=1)
+    sim = Gem5SimulatorController()
+    sim.setup(config)
+    campaign = SimpleNamespace(config=config, campaign_spec=campaign_spec(config))
+    fault = SimpleNamespace(index=0, fault_mask=1 << 6, target_name="x", instruction_count=5)
+    BaseCampaign._stage_gem5_fault(campaign, sim, "nvm_tags", fault, 1)
+    assert sim.take_staged_fault().fault_mask == 1

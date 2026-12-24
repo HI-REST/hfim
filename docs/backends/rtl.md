@@ -2,7 +2,7 @@
 
 On the RTL backend HFIM runs your program on the CPU design itself: the Verilog of the core, compiled to a cycle-accurate model by [Verilator](https://www.veripool.org/verilator/). A fault is one bit of one state element of the design (a flip-flop, or a word of the register file), or bits of a word of the RAM the testbench gives the core, at one clock cycle. As on every backend, each run applies one fault and HFIM compares the run with a fault-free golden run of the same program, so every fault gets its own verdict.
 
-The simulator package `hfim-sim-rtl` has two designs: [PicoRV32](https://github.com/YosysHQ/picorv32), a small RV32I core, and [openC906](https://github.com/T-Head-Semi/openc906), T-Head's RV64GC C906 ([openC906](#openc906)). A campaign's `arch` picks the design: `riscv32` (also when the campaign states no `arch`) is PicoRV32, `riscv64` is openC906; its board must be the one the package names for that arch. The package has two forms with the same testbenches and the same target lists: a Docker image with the verilated core and HFIM's testbench, and a native install that builds Verilator and the testbench on the host, without root. A Server account runs the native form.
+The simulator package `hfim-sim-rtl` has [PicoRV32](https://github.com/YosysHQ/picorv32), a small RV32I core, [openC906](https://github.com/T-Head-Semi/openc906), T-Head's RV64GC C906 ([openC906](#openc906)), and from 0.9.0 `rocket4`, four [Rocket](https://github.com/chipsalliance/rocket-chip) cores on one clock ([rocket4](#rocket4-four-cores)), which its board picks (`hfim-rtl-rocket4`). A campaign's `arch` picks the design: `riscv32` (also when the campaign states no `arch`) is PicoRV32, `riscv64` is openC906; its board must be the one the package names for that arch. The package has two forms with the same testbenches and the same target lists: a Docker image with the verilated core and HFIM's testbench, and a native install that builds Verilator and the testbench on the host, without root. A Server account runs the native form.
 
 This page gets you to a first campaign and tells you how to read it. Every detail (how a fault is injected, every key, the caches, the memory, the measurements, the cost, the Server) is in the [RTL backend reference](rtl-reference.md). What changed in each release is in the [RTL changelog](rtl-changelog.md).
 
@@ -77,6 +77,10 @@ hfim run campaigns/mmult/gpr.yaml         # 200 flips in x1..x31
 
 Its board has the memory map of QEMU virt, its startup turns the caches on, a run ends as `crash` at the first exception, and a hang runs to the cycle budget, which `timeout: auto` covers. All of it, and what these two campaigns measure: [openC906](rtl-reference.md#openc906).
 
+### rocket4 (four cores)
+
+From hfim 1.26.0 with hfim-sim-rtl 0.9.0 a campaign whose `board.yaml` names `hfim-rtl-rocket4` runs four Rocket cores on one clock. It states `num_cores: 4` and `target_core` (a core, a list, `random`, or with a breakpoint `arriving`), and injects bit flips into x1 to x31 of a core, at a clock cycle (`injection_mode: icount`) or at an arrival of a core at a symbol (`injection_mode: breakpoint`, `inject_at_symbol`), drawn as QEMU draws it. Nothing stops at the arrival: the fault is written with every core's instructions in flight, where GDB stops every hart between two instructions. State `hang_icount_factor: 2` and a `timeout` of about 1,800 s: a row of `zephyr_pi` takes one to eleven minutes. Everything else: [Several cores](rtl-reference.md#several-cores-rocket4).
+
 ## Fault families and targets
 
 A campaign's `fault` picks what a fault corrupts:
@@ -119,13 +123,13 @@ Two more things to know before you read an RTL result:
 
 ## Limits and warnings
 
-- Two designs, one per arch: PicoRV32 with its default parameters and openC906 in its default configuration.
+- Three designs: PicoRV32 with its default parameters, openC906 in its default configuration, and rocket4 (its integer registers, bit flips only).
 - No transient faults on combinational nets; one bit per fault of a state element (a memory fault can take several).
 - `fault: flop` with `target_elements: [all]` is the flip-flops alone, about 5% of openC906's state bits.
 - Pruned rates are over the drawn subset; compare campaigns by the All bits column.
 - Pruning is coarse in time: a target read only before the window is still drawn.
 - `sampling:` (the adaptive stop) is refused on RTL; set `num_injections` instead.
-- A transient stuck-at, a permanent bit flip, and `injection_mode` `breakpoint`, `stepi` and `timer` are refused.
+- A transient stuck-at, a permanent bit flip, and `injection_mode` `stepi` and `timer` are refused; `breakpoint` only on rocket4.
 - On openC906 a run ends as `crash` at the first exception; on QEMU the same program loops until the campaign's timeout, so the same fault can be `crash` on RTL and `timeout` on QEMU.
 - A row the wall-clock cap stops before its cycle budget is `infrastructure_failure` and may be a hang: raise `timeout`.
 - A run is judged by the observables the testbench reads; PicoRV32's testbench has no UART output.

@@ -15,7 +15,7 @@ import os
 import time
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
-from fim.analysis.classifier import CORE_OUTCOME_ORDER
+from fim.analysis.classifier import EXTENDED_OUTCOMES, SUMMARY_OUTCOME_ORDER
 
 
 def _field(row: Any, name: str) -> Any:
@@ -166,7 +166,7 @@ def write_results_txt(out_dir: str, campaign_id: str, config: Optional[Mapping],
     for r in rows:
         name = _field(r, 'target_name') or 'none'
         if name not in reg_outcomes:
-            reg_outcomes[name] = {o: 0 for o in CORE_OUTCOME_ORDER}
+            reg_outcomes[name] = {o: 0 for o in SUMMARY_OUTCOME_ORDER}
         outcome = _outcome(r)
         if outcome in reg_outcomes[name]:
             reg_outcomes[name][outcome] += 1
@@ -185,7 +185,7 @@ def write_results_txt(out_dir: str, campaign_id: str, config: Optional[Mapping],
                 kind == 'register' or (kind == 'memory' and per_core_memory)):
             continue
         key = (int(_field(r, 'target_cluster') or 0), int(core))
-        counts = hart_outcomes.setdefault(key, {o: 0 for o in CORE_OUTCOME_ORDER})
+        counts = hart_outcomes.setdefault(key, {o: 0 for o in SUMMARY_OUTCOME_ORDER})
         outcome = _outcome(r)
         if outcome in counts:
             counts[outcome] += 1
@@ -197,6 +197,15 @@ def write_results_txt(out_dir: str, campaign_id: str, config: Optional[Mapping],
     wall = campaign_wall_seconds(out_dir, len(rows))
     # A fleet runs one job per injection whatever num_workers says.
     workers = 1 if "fleet" in _manifest(out_dir) else spec.num_workers
+
+    # One more column in the breakdowns, when a row has an outcome they have
+    # none for, so that the counts of a target or a hart add up.
+    has_other = any(o[e] for o in reg_outcomes.values() for e in EXTENDED_OUTCOMES)
+    other_head = f" {'OTHER':>6s}" if has_other else ""
+    other_rule = f" {'─'*6}" if has_other else ""
+
+    def other(counts: Mapping[str, int]) -> str:
+        return f" {sum(counts[e] for e in EXTENDED_OUTCOMES):>6d}" if has_other else ""
 
     with open(txt_path, 'w') as f:
         f.write("=" * 72 + "\n")
@@ -247,7 +256,7 @@ def write_results_txt(out_dir: str, campaign_id: str, config: Optional[Mapping],
             return (f"  {100 * r['estimate']:>7.1f}%  "
                     f"[{100 * r['lower']:.1f}%, {100 * r['upper']:.1f}%]")
 
-        for outcome_name in CORE_OUTCOME_ORDER:
+        for outcome_name in SUMMARY_OUTCOME_ORDER:
             if outcome_name in stats:
                 count = stats[outcome_name]['count']
                 pct = stats[outcome_name]['percentage']
@@ -283,12 +292,12 @@ def write_results_txt(out_dir: str, campaign_id: str, config: Optional[Mapping],
             f.write("-" * 72 + "\n")
             f.write("  PER-REGISTER BREAKDOWN\n")
             f.write("-" * 72 + "\n")
-            f.write(f"  {'Register':<10s} {'MASKED':>7s} {'SDC':>5s} {'DET':>5s} {'CRASH':>6s} {'T/O':>5s} {'Total':>6s}\n")
-            f.write(f"  {'─'*10} {'─'*7} {'─'*5} {'─'*5} {'─'*6} {'─'*5} {'─'*6}\n")
+            f.write(f"  {'Register':<10s} {'MASKED':>7s} {'SDC':>5s} {'DET':>5s} {'CRASH':>6s} {'T/O':>5s}{other_head} {'Total':>6s}\n")
+            f.write(f"  {'─'*10} {'─'*7} {'─'*5} {'─'*5} {'─'*6} {'─'*5}{other_rule} {'─'*6}\n")
             for reg in sorted(reg_outcomes.keys()):
                 o = reg_outcomes[reg]
                 total = sum(o.values())
-                f.write(f"  {reg:<10s} {o['masked']:>7d} {o['sdc']:>5d} {o['detected']:>5d} {o['crash']:>6d} {o['timeout']:>5d} {total:>6d}\n")
+                f.write(f"  {reg:<10s} {o['masked']:>7d} {o['sdc']:>5d} {o['detected']:>5d} {o['crash']:>6d} {o['timeout']:>5d}{other(o)} {total:>6d}\n")
             f.write("\n")
 
         if hart_outcomes:
@@ -299,20 +308,20 @@ def write_results_txt(out_dir: str, campaign_id: str, config: Optional[Mapping],
                 cluster = spec.target_cluster
                 for core in core_candidates(config):
                     hart_outcomes.setdefault(
-                        (cluster, core), {o: 0 for o in CORE_OUTCOME_ORDER})
+                        (cluster, core), {o: 0 for o in SUMMARY_OUTCOME_ORDER})
             except (ValueError, TypeError):
                 pass
             f.write("-" * 72 + "\n")
             f.write("  PER-HART BREAKDOWN (target_core)\n")
             f.write("-" * 72 + "\n")
-            f.write(f"  {'Hart':<18s} {'MASKED':>7s} {'SDC':>5s} {'DET':>5s} {'CRASH':>6s} {'T/O':>5s} {'Total':>6s}\n")
-            f.write(f"  {'─'*18} {'─'*7} {'─'*5} {'─'*5} {'─'*6} {'─'*5} {'─'*6}\n")
+            f.write(f"  {'Hart':<18s} {'MASKED':>7s} {'SDC':>5s} {'DET':>5s} {'CRASH':>6s} {'T/O':>5s}{other_head} {'Total':>6s}\n")
+            f.write(f"  {'─'*18} {'─'*7} {'─'*5} {'─'*5} {'─'*6} {'─'*5}{other_rule} {'─'*6}\n")
             for (cluster, core) in sorted(hart_outcomes):
                 o = hart_outcomes[(cluster, core)]
                 name = hart_name(config, cluster, core)
                 label = f"{name} ({cluster}/{core})" if name else f"cluster {cluster} hart {core}"
                 f.write(f"  {label:<18s} {o['masked']:>7d} {o['sdc']:>5d} {o['detected']:>5d} "
-                        f"{o['crash']:>6d} {o['timeout']:>5d} {sum(o.values()):>6d}\n")
+                        f"{o['crash']:>6d} {o['timeout']:>5d}{other(o)} {sum(o.values()):>6d}\n")
             f.write("\n")
 
         # Statistical confidence: over the rows that measured the chip
@@ -358,7 +367,7 @@ def write_results_txt(out_dir: str, campaign_id: str, config: Optional[Mapping],
         for line in what_ran(spec, ran):
             f.write(f"  {line}\n")
         f.write(f"  Injection mode:  {clock.injection_mode}\n")
-        f.write(f"  Timeout:         {clock.timeout or 'auto'}s\n")
+        f.write(f"  Timeout:         {f'{clock.timeout}s' if clock.timeout else 'auto'}\n")
         f.write("=" * 72 + "\n")
 
     return txt_path

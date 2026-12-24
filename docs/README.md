@@ -301,9 +301,10 @@ HFIM's original software and this manual use the [MIT License](https://github.co
 | [hfim-template-nezha-c906-gem5](https://github.com/HI-REST/hfim-template-nezha-c906-gem5) | the same board on gem5: caches, coherence, non-volatile memory |
 | [hfim-template-polarfire-zephyr-qemu](https://github.com/HI-REST/hfim-template-polarfire-zephyr-qemu) | PolarFire SoC running Zephyr SMP on four U54 cores, on QEMU |
 | [hfim-template-polarfire-zephyr-hardware](https://github.com/HI-REST/hfim-template-polarfire-zephyr-hardware) | the same software on a PolarFire SoC Discovery Kit board |
-| [hfim-sim-rtl](https://github.com/HI-REST/hfim-sim-rtl) | PicoRV32 and openC906 compiled by Verilator, with HFIM's testbenches, as a Docker image or a native install |
+| [hfim-sim-rtl](https://github.com/HI-REST/hfim-sim-rtl) | PicoRV32, openC906 and four Rocket cores compiled by Verilator, with HFIM's testbenches, as a Docker image or a native install |
 | [hfim-template-picorv32-baremetal-rtl](https://github.com/HI-REST/hfim-template-picorv32-baremetal-rtl) | bare-metal benchmarks on the PicoRV32 design, on RTL |
 | [hfim-template-c906-baremetal-rtl](https://github.com/HI-REST/hfim-template-c906-baremetal-rtl) | the nezha-c906-qemu program on the openC906 design, on RTL |
+| [hfim-template-polarfire-zephyr-rtl](https://github.com/HI-REST/hfim-template-polarfire-zephyr-rtl) | the PolarFire template's Zephyr SMP on four Rocket cores, on RTL |
 | [hfim-sim-ovp](https://github.com/HI-REST/hfim-sim-ovp) | HFIM's driver for the OVP RISC-V model, built against your own OVP/Imperas SDK |
 | [hfim-probe-openocd](https://github.com/HI-REST/hfim-probe-openocd) | OpenOCD, packaged as the debug probe for real boards |
 | [hfim-probe-openocd-esp32](https://github.com/HI-REST/hfim-probe-openocd-esp32) | Espressif's OpenOCD for ESP32 boards |

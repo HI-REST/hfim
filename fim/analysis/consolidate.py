@@ -24,8 +24,7 @@ import os
 import shutil
 import time
 
-from fim.analysis.classifier import (CORE_OUTCOME_ORDER, NON_SILICON_OUTCOMES,
-                                     outcome_statistics)
+from fim.analysis.classifier import SUMMARY_OUTCOME_ORDER, outcome_statistics
 from fim.analysis.csv_io import ensure_injections_field_limit
 from fim.analysis.results_txt import fleet_span, write_results_txt
 from typing import Optional, Tuple
@@ -399,9 +398,10 @@ def _snapshot_source(out_dir: str, config: Optional[dict]) -> None:
         pass
 
 
-# Outcome ordering shared by the TSV footer and metadata stats so both files
-# agree on which outcomes exist and in what order.
-_OUTCOME_ORDER = list(CORE_OUTCOME_ORDER)
+def _statistics(tally: dict) -> dict:
+    """The distribution of a tally, as the sequential runner computes it:
+    the TSV footer, metadata.json and results.txt share its denominators."""
+    return outcome_statistics(o for o, n in tally.items() for _ in range(n))
 
 
 def _write_report_tsv(out_dir: str, rows: list, tally: dict,
@@ -425,6 +425,11 @@ def _write_report_tsv(out_dir: str, rows: list, tally: dict,
     multicore = cfg.num_cores > 1
     if multicore:
         header += ["target_core", "target_cluster", "target_pc"]
+    from fim.campaigns.arrivals import reports_arrivals
+    arrivals = (multicore and _plan(config).injection_mode == "breakpoint"
+                and reports_arrivals(config))
+    if arrivals:
+        header += ["arrival_core", "harts_at_pc"]
     with open(tsv_path, "w") as f:
         f.write("\t".join(header) + "\n")
         for r in rows:
@@ -454,6 +459,9 @@ def _write_report_tsv(out_dir: str, rows: list, tally: dict,
             if multicore:
                 fields += ["" if r.get(k) is None else str(r.get(k)) for k in
                            ("target_core", "target_cluster", "target_pc")]
+            if arrivals:
+                fields += ["" if r.get(k) is None else str(r.get(k)) for k in
+                           ("arrival_core", "harts_at_pc")]
             f.write("\t".join(fields) + "\n")
 
         total = len(rows)
@@ -465,19 +473,15 @@ def _write_report_tsv(out_dir: str, rows: list, tally: dict,
         f.write(f"# Seed:\t{_text(cfg.seed)}\n")
         f.write(f"# Fault Model:\t{_text(cfg.fault_model)}\n")
         f.write(f"# Total Injections:\t{total}\n")
-        # Same denominators as metadata.json and the inline report: silicon
-        # outcomes over valid rows, framework rows over everything.
-        invalid = sum(tally.get(o, 0) for o in NON_SILICON_OUTCOMES)
-        valid_total = total - invalid
-        f.write(f"# Valid Injections:\t{valid_total}\n")
+        stats = _statistics(tally)
+        f.write(f"# Valid Injections:\t{stats['valid_total']}\n")
         f.write("#\n")
         f.write("# Outcome Distribution:\n")
-        for name in _OUTCOME_ORDER:
-            count = tally.get(name, 0)
-            if count > 0:
-                base = total if name in NON_SILICON_OUTCOMES else valid_total
-                pct = (count / base * 100.0) if base else 0.0
-                f.write(f"#   {name.upper():12s}:\t{count:5d}\t({pct:5.1f}%)\n")
+        for name in SUMMARY_OUTCOME_ORDER:
+            data = stats.get(name)
+            if data and data["count"] > 0:
+                f.write(f"#   {name.upper():12s}:\t{data['count']:5d}\t"
+                        f"({data['percentage']:5.1f}%)\n")
         rescaled = _rescaled(out_dir, cfg, tally)
         if rescaled is not None:
             from fim.analysis.rtl_report import summary_lines
@@ -606,19 +610,6 @@ def _write_metadata(out_dir: str, rows: list, tally: dict,
     spec = _campaign(config)
     cfg = config or {}
     total = len(rows)
-    # Same denominators as OutcomeClassifier.get_statistics: silicon rates
-    # over the valid rows, framework rows as a share of everything.
-    invalid = sum(tally.get(o, 0) for o in NON_SILICON_OUTCOMES)
-    valid_total = total - invalid
-    statistics = {"total": total, "valid_total": valid_total}
-    for name in _OUTCOME_ORDER:
-        count = tally.get(name, 0)
-        base = total if name in NON_SILICON_OUTCOMES else valid_total
-        statistics[name] = {
-            "count": count,
-            "percentage": (count / base * 100.0) if base else 0.0,
-        }
-
     metadata = {
         "campaign_id": campaign_id or "",
         "benchmark": _text(spec.benchmark),
@@ -626,7 +617,7 @@ def _write_metadata(out_dir: str, rows: list, tally: dict,
         "num_injections": total if spec.num_injections is None else spec.num_injections,
         "fault_model": _text(spec.fault_model),
         "target_types": spec.target_types if spec.target_types is not None else [],
-        "statistics": statistics,
+        "statistics": _statistics(tally),
         "completed_at": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
 

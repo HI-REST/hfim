@@ -305,6 +305,8 @@ def core_candidates(config: Dict[str, Any]) -> List[int]:
     """
     s = board_settings(config)
     value = s.target_core
+    # arriving (QEMU, RTL breakpoint mode): any hart of the cluster can be
+    # the one that arrives, as for random; nothing is drawn.
     if isinstance(value, int) and not isinstance(value, bool):
         return [value]
     if isinstance(value, (list, tuple)):

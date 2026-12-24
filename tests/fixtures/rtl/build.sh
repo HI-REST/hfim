@@ -37,3 +37,9 @@ for v in "" _dcache; do
         -T "$OLDPWD/src/link_rv64.ld" start.o sum.o fim_instrumentation.o c_string.o \
         -o "$OLDPWD/sum${v}_riscv64.elf" -lgcc)
 done
+# rocket4_stub_riscv64.elf: the symbols a rocket4 campaign resolves, linked at
+# 0x81200000 as zephyr_pi is (the unit tests answer for the testbench).
+riscv64-unknown-elf-gcc -march=rv64imac -mabi=lp64 -c src/rocket4_stub.S -o "$obj/rocket4_stub.o"
+(cd "$obj" && riscv64-unknown-elf-gcc -march=rv64imac -mabi=lp64 -nostdlib -static \
+    -Wl,--build-id=none -Wl,--no-warn-rwx-segments -T "$OLDPWD/src/link_rocket4.ld" rocket4_stub.o \
+    -o "$OLDPWD/rocket4_stub_riscv64.elf")

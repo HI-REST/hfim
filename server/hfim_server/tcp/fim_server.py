@@ -429,9 +429,8 @@ def list_results() -> list:
                 stats = meta.get("statistics", {})
                 entry["total"] = stats.get("total", 0)
                 # Vocabulary comes from the classifier enum.
-                from fim.analysis.classifier import CORE_OUTCOME_ORDER, Outcome
-                _keys = [k for k in CORE_OUTCOME_ORDER if k != Outcome.UNKNOWN.value]
-                _keys.append(Outcome.INFRASTRUCTURE_FAILURE.value)
+                from fim.analysis.classifier import SUMMARY_OUTCOME_ORDER, Outcome
+                _keys = [k for k in SUMMARY_OUTCOME_ORDER if k != Outcome.UNKNOWN.value]
                 for k in _keys:
                     c = stats.get(k, {})
                     cnt = c.get("count", 0) if isinstance(c, dict) else 0

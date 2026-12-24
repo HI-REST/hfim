@@ -48,6 +48,15 @@ class RTLView:
     prune_unread_memory: Any = None
     # fault: cache_l1i, cache_l1d: valid (the default) or all.
     cache_lines: Any = None
+    # Several cores (a design with `cores` above 1, hfim-sim-rtl 0.9.0):
+    # the hart a fault lands on (a number, a list or random) and its cluster.
+    target_core: Any = None
+    target_cluster: Any = None
+    # injection_mode: breakpoint: the symbol (and byte offset) whose
+    # arrivals in the golden are the instants a fault is drawn from.
+    inject_at_symbol: Optional[str] = None
+    inject_at_offset: Any = None
+    inject_at_addr: Any = None
 
 
 def rtl_view(config: Mapping[str, Any]) -> RTLView:
@@ -91,4 +100,9 @@ def rtl_view(config: Mapping[str, Any]) -> RTLView:
         target_elements=tuple(str(e) for e in elements),
         prune_unread_memory=g("prune_unread_memory"),
         cache_lines=g("cache_lines"),
+        target_core=g("target_core"),
+        target_cluster=g("target_cluster"),
+        inject_at_symbol=g("inject_at_symbol") or None,
+        inject_at_offset=g("inject_at_offset"),
+        inject_at_addr=g("inject_at_addr"),
     )

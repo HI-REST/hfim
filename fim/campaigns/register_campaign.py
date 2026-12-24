@@ -37,6 +37,37 @@ _GPR_REGEX = re.compile(
     r"\b(a[0-7]|s[0-9]|s1[01]|t[0-6]|ra|sp|gp|tp|fp)\b"
 )
 _FLOAT_REG_REGEX = re.compile(r"\b(fa[0-7]|fs[0-9]|fs1[01]|ft[0-9]|ft1[01])\b")
+# The Arm files, as GNU objdump prints them. An AArch64 w register is the low
+# half of its x register, and b/h/s/d/q name parts of one v register. No xzr
+# (it holds nothing) and no AArch64 sp (not a target there, see ARCH_REGISTERS).
+_A64_GPR_REGEX = re.compile(r"\b[xw]([0-9]|[12][0-9]|30)\b")
+_A64_FLOAT_REGEX = re.compile(r"\b[vbhsdq]([0-9]|[12][0-9]|3[01])\b")
+_ARM_GPR_REGEX = re.compile(r"\b(r[0-9]|r1[0-2]|sl|fp|ip|sp|lr)\b")
+_ARM_GPR_NAMES = {"sl": "r10", "fp": "r11", "ip": "r12"}
+
+
+def _registers_in(text: str, arch: str, include_int: bool, include_floats: bool) -> set[str]:
+    """The register names of `arch` a disassembly uses."""
+    from fim.campaigns.base_campaign import CampaignSetupError
+    found: set[str] = set()
+    if arch == "aarch64":
+        if include_int:
+            found.update(f"x{n}" for n in _A64_GPR_REGEX.findall(text))
+        if include_floats:
+            found.update(f"v{n}" for n in _A64_FLOAT_REGEX.findall(text))
+    elif arch == "arm":
+        if include_floats:
+            raise CampaignSetupError(
+                "include_floats: true: floating-point registers are not a target on arm. "
+                "Remove it.")
+        if include_int:
+            found.update(_ARM_GPR_NAMES.get(n, n) for n in _ARM_GPR_REGEX.findall(text))
+    else:
+        if include_int:
+            found.update(_GPR_REGEX.findall(text))
+        if include_floats:
+            found.update(_FLOAT_REG_REGEX.findall(text))
+    return found
 
 
 def _effective_fault_width(config_width: int, controller_bits: Optional[int]) -> int:
@@ -82,8 +113,9 @@ def extract_used_registers(
     include_int: bool = True,
     include_floats: bool = False,
     docker_image: Optional[str] = None,
+    arch: str = "riscv64",
 ) -> list[str]:
-    """Return the distinct ABI register names used in an ELF's disassembly.
+    """Return the distinct register names used in an ELF's disassembly.
 
     SOFIA-equivalent of `objdump -d ELF | grep -oE REGEX | sort -u`. Returns
     ABI names (a0, fa0, ...) which the campaign normalizer maps to canonical
@@ -120,11 +152,7 @@ def extract_used_registers(
             f"objdump failed on {elf_path}: {exc.stderr.strip() or exc}"
         )
 
-    found: set[str] = set()
-    if include_int:
-        found.update(_GPR_REGEX.findall(proc.stdout))
-    if include_floats:
-        found.update(_FLOAT_REG_REGEX.findall(proc.stdout))
+    found = _registers_in(proc.stdout, arch, include_int, include_floats)
 
     if not found:
         raise CampaignSetupError(
@@ -332,7 +360,7 @@ class RegisterCampaign(BaseCampaign):
         regs = extract_used_registers(
             elf_path, objdump_path,
             include_int=include_int, include_floats=include_floats,
-            docker_image=docker_image,
+            docker_image=docker_image, arch=arch,
         )
         self.logger.info(
             f"Autodetected {len(regs)} registers from {elf_path} "
@@ -380,7 +408,17 @@ class RegisterCampaign(BaseCampaign):
             if caches:
                 return caches
             regs = self.fault_plan.target_registers
-            return [regs] if isinstance(regs, str) else list(regs or [])
+            regs = [regs] if isinstance(regs, str) else list(regs or [])
+            # As xN, once each and in order, as the list QEMU draws from:
+            # injection_mode: breakpoint draws the register here
+            # (FaultlistBuilder), so one seed names the same registers on
+            # both backends. The RTL controller checks the names.
+            from fim.core.rtl_plan import register_name
+            out = []
+            for r in (register_name(str(r)) or str(r) for r in regs):
+                if r not in out:
+                    out.append(r)
+            return out
 
         arch = self._detect_arch()
         arch_regs = ARCH_REGISTERS.get(arch, ARCH_REGISTERS['riscv64'])
@@ -579,6 +617,14 @@ class RegisterCampaign(BaseCampaign):
                 raise CampaignExecutionError(
                     f"Register fault at {target} not injected (infrastructure failure): {e}")
         try:
+            # Breakpoint mode on several harts: which hart arrived, before
+            # the selection below moves GDB to target_core.
+            # Only a campaign that opts into the arrival columns asks GDB
+            # (fim/campaigns/arrivals.py): any other runs as in 1.25.x.
+            from fim.campaigns.base_campaign import _reports_arrivals
+            if (self.fault_plan.num_cores > 1 and self.clock.injection_mode == "breakpoint"
+                    and _reports_arrivals(self)):
+                self._record_arrival()
             # On a multicore campaign, scope the injection to
             # target_core before reading/writing (no-op single-core).
             self._select_target_hart()
@@ -590,6 +636,10 @@ class RegisterCampaign(BaseCampaign):
                     self._last_target_pc = self.gdb.get_pc()
                 except GDBError:
                     self._last_target_pc = None
+                # target_core: arriving: the selected hart must be the one at
+                # the point, read before anything is written.
+                if self._arriving():
+                    self._check_arriving_pc()
 
             # Read original register value
             self.logger.debug(f"Reading register: {target}")

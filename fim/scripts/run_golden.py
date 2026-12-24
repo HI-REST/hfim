@@ -46,6 +46,9 @@ DEFAULT_GDB = "gdb-multiarch"
 DEFAULT_GDB_PORT = 1234
 DEFAULT_QMP_PORT = 4444
 DEFAULT_TIMEOUT = 60  # seconds; a gem5 Golden takes its campaign's (_run_gem5_golden)
+# An RTL Golden's wall cap when neither --timeout nor a numeric campaign
+# timeout gives one: a 4-core design runs zephyr_pi in five to seven minutes.
+RTL_GOLDEN_CAP_S = 7200
 DEFAULT_SP_PROBE_BUDGET = 1800  # seconds the sp probe pass may take
 TRACE_SAMPLE_INTERVAL = 100  # Sample trace every N instructions
 
@@ -1868,8 +1871,8 @@ Examples:
     parser.add_argument(
         "--backend",
         choices=["qemu", "gem5", "hardware", "ovp", "rtl"],
-        default="qemu",
-        help="Simulator backend (default: qemu)",
+        default=None,
+        help="Simulator backend (default: the campaign's with --config, else qemu)",
     )
     parser.add_argument(
         "--gem5-binary",
@@ -2000,10 +2003,17 @@ def _run_rtl_golden(args, elf_path: str, logger) -> int:
     golden_dir = Path(args.output_dir) / args.benchmark
     golden_dir.mkdir(parents=True, exist_ok=True)
     cfg = dict(cfg, elf_path=elf_path, output_dir=str(golden_dir), golden_dir=str(golden_dir))
+    # The Golden's wall cap: --timeout when given, else the campaign's
+    # numeric timeout, else RTL_GOLDEN_CAP_S. The run's own limit is in
+    # cycles (max_instructions); a rocket4 golden takes minutes, so 60 s
+    # would end it as fatal.
+    timeout = (args.timeout if args.timeout is not None
+               else injection_clock(cfg).golden_cap(RTL_GOLDEN_CAP_S))
+    logger.info(f"Golden wall cap: {timeout:.0f}s")
     controller = RTLSimulatorController()
     try:
         controller.setup(cfg)
-        result = controller.run_golden(benchmark_elf=elf_path, timeout=args.timeout)
+        result = controller.run_golden(benchmark_elf=elf_path, timeout=timeout)
     except Exception as e:
         logger.error(f"RTL golden failed: {e}")
         return 1
@@ -2190,6 +2200,19 @@ def _run_gem5_golden(args, elf_path: str, logger) -> int:
     return 0
 
 
+def _campaign_backend(config_path: Optional[str]) -> Optional[str]:
+    """The --backend a campaign runs on (gem5-ruby is gem5's), or None
+    without a campaign that resolves."""
+    if not config_path:
+        return None
+    from fim.campaigns.campaign_view import campaign_spec
+    try:
+        backend = campaign_spec(load_config(config_path)).backend
+    except ConfigError:
+        return None
+    return "gem5" if backend.startswith("gem5") else backend
+
+
 def main() -> int:
     """Main entry point."""
     args = parse_args()
@@ -2197,11 +2220,6 @@ def main() -> int:
     # Initialize logging
     initialize_logging(level=args.log_level)
     logger = get_logger("fim.golden")
-    # The Golden's wall cap when --timeout is not given: a gem5 Golden takes
-    # its campaign's (_run_gem5_golden); QEMU and hardware keep 60 s.
-    if args.timeout is None and args.backend != "gem5":
-        args.timeout = DEFAULT_TIMEOUT
-
     # One resolution per run: the run's resolved.json is
     # pinned for --config, so every load below returns it.
     if args.resolved_path and args.config_path:
@@ -2211,6 +2229,30 @@ def main() -> int:
         except ResolvedFileError as e:
             logger.error(str(e))
             return 1
+
+    # --gem5-binary and --gem5-config are settings of the campaign (Command
+    # Options), so they are resolved and pinned before the Golden is keyed:
+    # the Record then names the binary and the script the run uses.
+    options = {k: v for k, v in (("gem5_binary", args.gem5_binary),
+                                 ("golden_config", args.gem5_config)) if v}
+    if options and args.config_path:
+        from fim.core.configuration.resolver import pin
+        try:
+            pin(args.config_path, load_config(args.config_path, options))
+        except ConfigError as e:
+            logger.error(f"golden: {e}")
+            return 1
+        args.gem5_binary = args.gem5_config = None
+        logger.warning("this Golden is keyed with %s: only a campaign that states the same "
+                       "uses it", ", ".join(f"{k}={v}" for k, v in options.items()))
+
+    if args.backend is None:
+        args.backend = _campaign_backend(args.config_path) or "qemu"
+    # The Golden's wall cap when --timeout is not given: a gem5 Golden takes
+    # its campaign's (_run_gem5_golden), and so does an RTL one
+    # (_run_rtl_golden); QEMU and hardware keep 60 s.
+    if args.timeout is None and args.backend not in ("gem5", "rtl"):
+        args.timeout = DEFAULT_TIMEOUT
 
     # Determine ELF path. Same precedence as the campaign
     # (base_campaign._resolve_elf_path): --elf, then the config's own
@@ -2421,6 +2463,48 @@ def _move_checkpoint(source: pathlib.Path, ckpt_dir: pathlib.Path, record=None) 
         (ckpt_dir / RECORD_FILE).write_bytes(record.to_json())
 
 
+def _not_the_campaigns(args, elf_path: str, svc, req) -> Optional[str]:
+    """Why this run would not measure the Golden its Record describes, or
+    None. The Record is computed from the campaign, so a program, simulator
+    or checkpoint given on the command line has to be the campaign's own."""
+    import shutil
+    from fim.core.artifacts.records import ABSENT
+    lc = svc.loader.load(req.campaign)
+    campaign = args.config_path
+
+    backend = _campaign_backend(campaign)
+    if args.backend != backend:
+        return (f"--backend {args.backend}: {campaign} runs on {backend}. "
+                f"Leave --backend out")
+
+    def same(a, b, digest) -> bool:
+        return digest(pathlib.Path(a)) == digest(pathlib.Path(b)) != ABSENT
+
+    own = svc.outputs.files(lc).get("program_elf")
+    if own is None or not same(elf_path, own, svc.hasher.hash_elf_image):
+        return (f"{elf_path} is not the program of {campaign} ({own}). Set elf_path in the "
+                f"campaign, or leave --config out to measure without a key")
+
+    # A `simulator:` package replaces --qemu, so what runs is the campaign's.
+    if (args.backend == "qemu" and args.qemu_binary != DEFAULT_QEMU
+            and not lc.campaign.simulator):
+        from fim.core.machine_binding import qemu_binding
+        bound = qemu_binding(lc.config, str(own)).binary
+        given, bound_file = (shutil.which(str(b)) or str(b) for b in (args.qemu_binary, bound))
+        if not same(given, bound_file, svc.hasher.hash_file):
+            return (f"--qemu {args.qemu_binary} is not the QEMU of {campaign} ({bound}). "
+                    f"Set qemu_path in the campaign, or leave --config out to measure "
+                    f"without a key")
+
+    spec = golden_spec(lc.config)
+    if (args.checkpoints and spec.checkpoint_locations and not spec.checkpoint_stated
+            and list(args.checkpoints) != list(spec.checkpoint_locations)):
+        return (f"--checkpoint {' '.join(args.checkpoints)}: {campaign} takes its checkpoint "
+                f"at {', '.join(map(str, spec.checkpoint_locations))}. Set "
+                f"checkpoint_locations in the campaign")
+    return None
+
+
 def _measure_keyed(args, elf_path: str, logger) -> int:
     """Measure the Golden of a campaign and publish it under
     golden/<benchmark>/<record key>/ with its Input Record.
@@ -2443,6 +2527,10 @@ def _measure_keyed(args, elf_path: str, logger) -> int:
         logger.warning("%s is not a complete campaign (%s): measuring without an "
                        "Input Record", args.config_path, e)
         return _measure(args, elf_path, logger)
+    refusal = _not_the_campaigns(args, elf_path, svc, req)
+    if refusal:
+        logger.error("Golden %s was not measured: %s", golden.key, refusal)
+        return 1
     try:
         checkpoint = svc.record("checkpoint", req)
     except ValueError:

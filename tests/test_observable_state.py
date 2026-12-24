@@ -958,3 +958,25 @@ def test_split_array_type_basic():
     assert ObservableState._split_array_type('unsigned long[]') == (
         'unsigned long', [None]
     )
+
+
+@pytest.mark.parametrize("declared, size", [
+    ("int", 4), ("int[8192]", 32768), ("char[100]", 100), ("double *", 8),
+    ("int[3][4]", 48), ("double[2][3][4]", 192), ("uint8_t[16][ 16 ]", 256),
+    ("int[]", 0), ("int[3][]", 0), ("struct s[2][3]", 0),
+])
+def test_the_size_of_a_declared_type_counts_every_dimension(declared, size):
+    assert ObservableState._compute_size_from_type(declared) == size
+
+
+def test_a_declared_array_of_arrays_agrees_with_its_symbol():
+    """float m[3][4] is 48 bytes in the ELF; read as float[3], the declared
+    type was 12 and the capture refused a correct campaign."""
+    elf = Mock()
+    elf.get_object_symbol.return_value = (0x80001000, 48, True)
+    elf.get_variable_info.side_effect = KeyError("no DWARF")
+    gdb = Mock()
+    gdb.read_memory.return_value = bytes(48)
+    state = ObservableState.capture(gdb, elf, [{"name": "m", "type": "float[3][4]"}])
+    gdb.read_memory.assert_called_once_with(0x80001000, 48)
+    assert state.variables["m"].size == 48

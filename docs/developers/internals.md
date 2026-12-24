@@ -34,7 +34,7 @@ flowchart LR
 | hfim-sim-gem5 | 23.2.0 | `gem5.opt` (classic and Ruby), DRAMsim3, config scripts | hfim `>=1.1,<2` |
 | hfim-sim-rtl | 0.8.0 | Verilator 5.030, PicoRV32 and openC906 verilated with HFIM's testbenches, their `targets.json`; a Docker image or a native install | hfim `>=1.25.0,<2` |
 | hfim-sdk | 1.6.0 | build script (`--arch riscv32` from 1.6.0) and the `fim_init`/`fim_exit` contract | hfim `>=1.1,<2` |
-| hfim-server | 1.7.16 | Gateway, workers, Redis ACL, systemd units | hfim `>=1.25.2,<1.26` |
+| hfim-server | 1.7.17 | Gateway, workers, Redis ACL, systemd units | hfim `>=1.26.0,<1.27` |
 | hfim-template-nezha-c906-qemu | 1.1.2 | board, startup code, benchmarks, campaigns | `simulator: hfim-sim-qemu-xuantie@9.0.2`, `sdk: "hfim-sdk>=1.3,<2"` |
 | hfim-template-nezha-c906-gem5 | 1.2.0 | board, benchmarks, campaigns | `simulator: hfim-sim-gem5@23.2.0`, `sdk: "hfim-sdk>=1.5,<2"` |
 | hfim-template-picorv32-baremetal-rtl | 0.6.0 | board, startup code, benchmarks, campaigns | `simulator: hfim-sim-rtl@0.8.0`, `sdk: "hfim-sdk>=1.6,<2"` |
@@ -290,7 +290,7 @@ Each artifact has an Input Record: a list of fingerprints (category, name, value
 | Record | Fingerprints | Parent |
 |---|---|---|
 | Build | benchmark sources, shared sources, toolchain identity, build command, build target, `program` settings, `OPTFLAG` | none |
-| Golden | ELF and firmware content, `execution_setup` settings, board properties, simulator install, measurement version (`MEASUREMENT_VERSION` in `fim/core/artifacts/records.py`, 5 since gem5 golden runs record the bytes of each guest output stream) | Build key |
+| Golden | ELF and firmware content, `execution_setup` settings, the content of the files `golden_config`, `inject_config`, `dramsim3_ini` and `nvmain_config` name, whether `guest_uart_serial` is set, board properties, simulator install (on hardware, the probe package and the injection point of a pc trigger), measurement version (`MEASUREMENT_VERSION` in `fim/core/artifacts/records.py`, 5 since gem5 golden runs record the bytes of each guest output stream) | Build key |
 | Checkpoint | `checkpoint` settings | Golden key |
 | Envelope | the stack envelope method and `ENVELOPE_VERSION` | Golden key |
 

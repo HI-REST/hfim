@@ -145,6 +145,71 @@ def test_outcome_statistics_is_what_the_classifier_reports():
     assert outcome_statistics(outcomes)["unknown"]["count"] == 1
 
 
+# -- outcomes only some targets produce ---------------------------------------
+
+LATENT = [{"injection_id": str(i + 1), "target_type": "cache", "target_name": f"cache_l{i % 2 + 1}",
+           "outcome": o, "execution_time": "1.0"}
+          for i, o in enumerate(["masked"] * 3 + ["sdc"] + ["latent_clean"] * 4
+                                + ["latent_dirty"] * 2 + ["infrastructure_failure"])]
+
+
+def _shares(text, prefix=""):
+    """{outcome: (count, percentage)} of a printed distribution."""
+    found = re.findall(rf"^{prefix}\s*([A-Z_]+)\s*:?\s+(\d+)\s+\(?\s*([\d.]+)%", text, re.M)
+    return {name.lower(): (int(n), float(p)) for name, n, p in found}
+
+
+def _adds_up(shares):
+    chip = {k: v for k, v in shares.items() if k not in ("infrastructure_failure", "valid")}
+    assert chip["latent_clean"] == (4, 40.0) and chip["latent_dirty"] == (2, 20.0)
+    assert sum(n for n, _ in chip.values()) == 10
+    assert sum(p for _, p in chip.values()) == pytest.approx(100.0)
+    assert shares["infrastructure_failure"][0] == 1
+
+
+def test_every_fleet_summary_lists_the_target_specific_outcomes(tmp_path):
+    _tree(tmp_path, LATENT)
+    consolidate(str(tmp_path), config=CONFIG, campaign_id="cid")
+    text = (tmp_path / "results.txt").read_text()
+    _adds_up(_shares(text.split("OUTCOME DISTRIBUTION")[1].split("TOTAL")[0]))
+    # The breakdown's columns add up to its total.
+    row = next(l for l in text.splitlines() if l.split()[:1] == ["cache_l1"])
+    assert "OTHER" in text and row.split()[1:] == ["2", "0", "0", "0", "0", "3", "6"]
+    _adds_up(_shares((tmp_path / "report.tsv").read_text(), "#"))
+    metadata = json.loads((tmp_path / "metadata.json").read_text())
+    assert metadata["statistics"] == outcome_statistics(r["outcome"] for r in LATENT)
+
+
+def test_the_sequential_summaries_list_the_target_specific_outcomes(tmp_path, caplog):
+    from fim.campaigns.base_campaign import InjectionResult
+    rows = []
+    for r in LATENT:
+        row = InjectionResult(injection_id=int(r["injection_id"]), instruction_count=1,
+                              target_type="cache", target_name=r["target_name"],
+                              original_value=0, faulty_value=1, bit_position=0)
+        row.outcome = r["outcome"]
+        rows.append(row)
+    runner = object.__new__(CampaignRunner)
+    runner.output_dir, runner.campaign_id, runner.config = str(tmp_path), "cid", CONFIG
+    runner.logger = logging.getLogger("t")
+    runner.classifier = OutcomeClassifier(detection_string="X")
+    runner.campaign = SimpleNamespace(resolved_simulator=None)
+    runner._save_tsv_report(rows)
+    footer = (tmp_path / "report.tsv").read_text()
+    assert "# Valid Injections:\t10\n" in footer
+    _adds_up(_shares(footer, "#"))
+    with caplog.at_level(logging.INFO, logger="t"):
+        runner._print_summary(rows)
+    _adds_up(_shares("\n".join(r.getMessage() for r in caplog.records)))
+
+
+def test_a_campaign_without_them_has_no_extra_column(tmp_path):
+    _tree(tmp_path)
+    consolidate(str(tmp_path), config=CONFIG, campaign_id="cid")
+    text = (tmp_path / "results.txt").read_text()
+    assert "OTHER" not in text and "LATENT" not in text
+
+
 # -- faultlist.json -----------------------------------------------------------
 
 def _builder(tmp_path):

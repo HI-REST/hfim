@@ -83,11 +83,16 @@ NOT_CONFIGURATION = {
     # a sampled campaign's metadata.json and provenance inputs, read to
     # combine campaigns, and the metadata it writes
     ("fim/analysis/sampling_report.py", "meta"),
+    ("fim/analysis/sampling_report.py", "r['meta']"),
     ("fim/analysis/sampling_report.py", "provenance_inputs or {}"),
     ("fim/scripts/run_campaign.py", "metadata"),
     ("fim/analysis/consolidate.py", "inputs"), ("fim/analysis/consolidate.py", "bench"),
     ("fim/utils/provenance.py", "inputs"),
-    ("fim/utils/provenance.py", "manifest.get('inputs', {})"),
+    # the artifacts section of provenance.json: the Golden a campaign is bound to
+    ("fim/campaigns/golden_gate.py", "out"), ("fim/utils/provenance.py", "self._artifacts"),
+    ("fim/utils/provenance.py", "manifest.get('artifacts') or {}"),
+    # the parts of a simulator's or a probe's fingerprint
+    ("fim/core/artifacts/adapters/simulator.py", "parts"),
     ("fim/utils/provenance.py", "benchmark"), ("fim/utils/provenance.py", "parameters"),
     ("fim/scripts/run_golden.py", "trace_data"), ("fim/core/injection_integrity.py", "report"),
     ("fim/core/artifacts/staleness.py", "plan.records"),
@@ -103,6 +108,8 @@ NOT_CONFIGURATION = {
     ("fim/campaigns/base_campaign.py", "_qsim.raw"), ("fim/campaigns/base_campaign.py", "arch"),
     ("fim/campaigns/register_campaign.py", "profile"), ("fim/cli.py", "data"),
     ("fim/core/simulator_manifest.py", "data"),
+    # ... and an RTL package's machines.<board> entry (hfim-sim-rtl 0.9.0)
+    ("fim/core/rtl_simulator.py", "entry"),
     # ... and the manifest of a package being installed, or of the
     # release a Server installs, read for the compilers it declares
     ("fim/install/simulators.py", "data"), ("fim/install/simulators.py", "manifest_data(path)"),

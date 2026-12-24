@@ -16,6 +16,7 @@ repository of tests/artifacts/conftest.py.
 import pytest
 
 from fim.core.artifacts.classification import PATH_SETTINGS
+from fim.core.artifacts.staleness import PRESENCE_SETTINGS
 from fim.core.configuration import schema
 from fim.core.configuration.schema import Group
 from tests.artifacts.conftest import keys
@@ -85,7 +86,16 @@ def test_an_injection_plan_setting_moves_the_campaign_only(repo, svc, key):
 
 @pytest.mark.parametrize("key", _settings(Group.NEUTRAL))
 def test_a_neutral_setting_moves_nothing(repo, svc, key):
-    assert _moved(repo, svc, key) == set()
+    stated = {key: "a value"} if key in PRESENCE_SETTINGS else None
+    assert _moved(repo, svc, key, stated) == set()
+
+
+@pytest.mark.parametrize("key", PRESENCE_SETTINGS)
+def test_stating_a_presence_setting_moves_the_golden(repo, svc, key):
+    """guest_uart_serial decides which console the Golden records: stated or
+    not is in the key, the path is not (test above)."""
+    assert key not in repo.configs["c"]
+    assert _moved(repo, svc, key) == {"golden", "campaign"}
 
 
 def test_every_setting_is_covered():

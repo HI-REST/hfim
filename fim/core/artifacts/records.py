@@ -159,7 +159,19 @@ OVP_MEASUREMENT_VERSION = 6
 #    the Golden records, cache_lines: all, a replayed faultlist and every
 #    other family's rows are unchanged, but the version is in every RTL
 #    Golden's key, so a version 6 Golden is measured again (hfim 1.25.2).
-RTL_MEASUREMENT_VERSION = 7
+# 8: designs of several cores (hfim-sim-rtl 0.9.0, rocket4), chosen by the
+#    campaign's board (machines). Their Golden records each core's counts,
+#    the cores of fim_init and of the end, the proof of the observed reading
+#    (rtl.dcache_check) and, for injection_mode: breakpoint, every arrival of
+#    a core at the point in the window (rtl.arrivals, window_hits; the point
+#    is in the simulator key, rtl_arrivals), and the program's CPU-to-hart
+#    map (cpu_harts); a run ends at the retirement of fim_exit, and is a
+#    crash at that of z_fatal_error. The draw gives each fault a core,
+#    after its register, bit and cycle. A single-core Golden records what a
+#    version 7 one records, and its draw is unchanged (PicoRV32 and
+#    openC906 rows are those of 1.25.2); it is measured again only because
+#    the version is in its key (hfim 1.26.0).
+RTL_MEASUREMENT_VERSION = 8
 
 ABSENT = "absent"
 KEY_LENGTH = 16

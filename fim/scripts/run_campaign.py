@@ -33,7 +33,7 @@ from fim.campaigns import RegisterCampaign, MemoryCampaign
 from fim.campaigns.base_campaign import BaseCampaign, CampaignExecutionError, CampaignSetupError
 from fim.campaigns.campaign_view import campaign_spec
 from fim.analysis import OutcomeClassifier, GoldenComparator, StateComparator
-from fim.analysis.classifier import CORE_OUTCOME_ORDER
+from fim.analysis.classifier import SUMMARY_OUTCOME_ORDER
 from fim.utils import get_logger, initialize_logging
 from fim.core.configuration.run_context import RunContext
 from fim.core.clock_view import injection_clock
@@ -785,15 +785,18 @@ class CampaignRunner:
         rule = sampling_rule(self.config)
         if rule is None:
             return None
-        from fim.analysis.sampling_report import campaign_population
+        from fim.analysis.sampling_report import campaign_population, stratum_sizes
         from fim.campaigns.sampling_runner import SamplingController, classify_copy
         population = campaign_population(self.campaign, self.config)
         self._sampling_population = population
+        instants = population["instants"]
+        if self.fault_plan.injection_mode == "breakpoint" and not instants["count"]:
+            self.logger.warning("sampling: %s", instants["how"])
         from fim.analysis.sampling_report import zone_name
         zones = population.get("zones") or {}
         faultlist = self.campaign.faultlist
         zone_of = None
-        sizes = {k: v.get("space") for k, v in zones.items()}
+        sizes, finite = stratum_sizes(zones, self.fault_plan.sampling_with_replacement)
         if len(zones) > 1 and rule.strata == "by_size":
             if all(sizes.values()):
                 names = list(zones)
@@ -804,8 +807,6 @@ class CampaignRunner:
                 self.logger.warning(
                     "sampling: the size of a zone is not known (%s); the stop check "
                     "pools the zones", {k: v for k, v in sizes.items() if not v})
-        finite = (self.fault_plan.sampling_with_replacement is False
-                  and all(z.get("population") for z in zones.values()))
         self.logger.info(describe(rule))
         return SamplingController(
             rule, classify_copy(self._apply_classification), zone_of,
@@ -1220,6 +1221,13 @@ class CampaignRunner:
                 multicore = self.campaign_spec.num_cores > 1
                 if multicore:
                     header_fields += ['target_core', 'target_cluster', 'target_pc']
+                # Breakpoint mode on several harts: the hart whose arrival
+                # was the stop and the harts at the point, after those.
+                from fim.campaigns.arrivals import reports_arrivals
+                arrivals = (multicore and self.fault_plan.injection_mode == "breakpoint"
+                            and reports_arrivals(self.config))
+                if arrivals:
+                    header_fields += ['arrival_core', 'harts_at_pc']
                 f.write('\t'.join(header_fields) + '\n')
 
                 # Write one line per injection
@@ -1263,6 +1271,10 @@ class CampaignRunner:
                             '' if getattr(result, 'target_cluster', None) is None else str(result.target_cluster),
                             f"0x{pc:x}" if isinstance(pc, int) else (pc or ''),
                         ]
+                    if arrivals:
+                        core = getattr(result, 'arrival_core', None)
+                        fields += ['' if core is None else str(core),
+                                   getattr(result, 'harts_at_pc', None) or '']
 
                     f.write('\t'.join(fields) + '\n')
 
@@ -1277,11 +1289,12 @@ class CampaignRunner:
                 f.write(f"# Seed:\t{self.campaign_spec.seed}\n")
                 f.write(f"# Fault Model:\t{self.campaign_spec.fault_model}\n")
                 f.write(f"# Total Injections:\t{stats['total']}\n")
+                f.write(f"# Valid Injections:\t{stats.get('valid_total', stats['total'])}\n")
                 f.write('#\n')
 
                 # Outcome distribution
                 f.write('# Outcome Distribution:\n')
-                for outcome_name in CORE_OUTCOME_ORDER:
+                for outcome_name in SUMMARY_OUTCOME_ORDER:
                     if outcome_name in stats:
                         outcome_data = stats[outcome_name]
                         count = outcome_data['count']
@@ -1393,7 +1406,7 @@ class CampaignRunner:
         self.logger.info("Outcome distribution:")
 
         # Print outcome categories
-        for outcome_name in CORE_OUTCOME_ORDER:
+        for outcome_name in SUMMARY_OUTCOME_ORDER:
             if outcome_name in stats:
                 outcome_data = stats[outcome_name]
                 count = outcome_data['count']
