@@ -523,6 +523,10 @@ def test_M34_fixed_instants_warned(key, val):
     warned(cfg(**{key: val}), "one fixed instant")
 
 
+def test_M34_a_named_address_icount_never_reads_is_not_warned_about():
+    supported(cfg(injection_mode="icount", inject_at_symbol="kernel"))
+
+
 def test_M35_pc_exclude_supported():
     supported(cfg(injection_mode="icount", injection_pc_exclude=["0x80000000-0x80000100"]))
     assert any("injection_pc_exclude" in n for n in _population(

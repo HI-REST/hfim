@@ -91,12 +91,32 @@ def _breakpoint_instants(campaign: Any, plan: Any) -> Dict[str, Any]:
                    "not per executed instruction"}
 
 
-def _instants(campaign: Any, plan: Any) -> Dict[str, Any]:
+def _drawn_harts(config: Mapping[str, Any], num_cores: int) -> int:
+    """How many harts the faultlist draws from: the ones target_core names."""
+    from fim.utils.board import core_candidates
+    try:
+        return len(set(core_candidates(config)))
+    except ValueError:      # the faultlist refuses this campaign, with the reason
+        return num_cores
+
+
+def _cluster_harts(config: Mapping[str, Any], num_cores: int) -> int:
+    """How many slices memory_per_core splits its target into: every hart of
+    the cluster, as FaultlistBuilder._memory_slice_count counts them."""
+    from dataclasses import replace
+    from fim.utils.board_view import board_settings
+    return _drawn_harts(replace(board_settings(config), target_core=None), num_cores)
+
+
+def _instants(campaign: Any, plan: Any, backend: str = "qemu") -> Dict[str, Any]:
     """How many instants the injection point is drawn from, and how."""
     mode = plan.injection_mode
     if mode == "breakpoint":
         return _breakpoint_instants(campaign, plan)
-    if plan.inject_at_addr is not None or plan.inject_at_symbol is not None:
+    # A named address fixes the instant of a probe's pc trigger only: in every
+    # other case the draw is over the instruction count and never reads it.
+    if backend == "hardware" and (plan.inject_at_addr is not None
+                                  or plan.inject_at_symbol is not None):
         return {"count": 1, "how": "one fixed instant (inject_at_addr / inject_at_symbol)"}
     lo = int(getattr(campaign, "fim_init_icount", 0) or 0)
     hi = int(getattr(campaign, "total_instructions", 0) or 0)
@@ -136,13 +156,13 @@ def campaign_population(campaign: Any, config: Mapping[str, Any]) -> Dict[str, A
     plan = fault_plan(config)
     targets = plan.target_types if isinstance(plan.target_types, list) else [plan.target_types]
     target = plan.fault_target or (targets[0] if targets else None)
-    instants = _instants(campaign, plan)
+    instants = _instants(campaign, plan, str(config.get("simulator_backend") or "qemu"))
     k = max(1, int(plan.multi_bit_count or 1))
     zones: Dict[str, Dict[str, Any]] = {}
     notes: List[str] = []
     harts = 1
     if plan.num_cores > 1 and target != "memory":
-        harts = len(getattr(campaign, "_drawn_cores", None) or []) or plan.num_cores
+        harts = _drawn_harts(config, plan.num_cores)
         notes.append(f"the hart is drawn among {harts}; every hart's copy of the target is a site")
 
     if target == "register":
@@ -162,7 +182,15 @@ def campaign_population(campaign: Any, config: Mapping[str, Any]) -> Dict[str, A
             access = int(plan.memory_access_size or 1)
             a0 = (start + access - 1) // access * access
             a1 = end // access * access
-            zones[str(name)] = {"sites": max(0, (a1 - a0) // access), "bits_per_site": width,
+            sites = max(0, (a1 - a0) // access)
+            if plan.memory_per_core and plan.num_cores > 1:
+                # One equal slice per hart; the draw stays in the slices of
+                # the harts target_core names.
+                slices = _cluster_harts(config, plan.num_cores)
+                drawn = _drawn_harts(config, plan.num_cores)
+                sites = sites // slices * drawn
+                notes.append(f"memory_per_core: {drawn} of {slices} slices can be hit")
+            zones[str(name)] = {"sites": sites, "bits_per_site": width,
                                 "what": f"0x{start:x}..0x{end:x}, {access}-byte words"}
             if plan.section == ".stack-live":
                 notes.append(".stack-live: the size is the deepest stack the golden saw; "

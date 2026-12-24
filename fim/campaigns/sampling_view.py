@@ -211,7 +211,11 @@ def check_sampling(config: Mapping[str, Any],
         warn("sampling with a fixed cache_set or cache_way estimates the rate of that "
              "slot only; the report names the restriction")
     for key in ("inject_at_addr", "inject_at_symbol", "inject_at_instruction"):
-        if config.get(key) is not None:
+        # Over the instruction count, a named address is not read
+        # (gem5's inject_at_instruction is).
+        unread = (key != "inject_at_instruction" and backend != "hardware"
+                  and config.get("injection_mode") not in (None, "breakpoint"))
+        if config.get(key) is not None and not unread:
             warn(f"sampling with {key}: every fault is at one fixed instant (in "
                  f"breakpoint mode, one address, any of its hits), so the estimate is "
                  f"the rate there only, not over the run")

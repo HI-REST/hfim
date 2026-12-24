@@ -204,3 +204,36 @@ def test_identity_reads_the_golden_artifact_record():
                               "qemu", 1, {"how": "icount"}, arts)
     assert ident["golden"] == "sha256:466bea"
     assert campaign_identity({}, "m", "qemu", 1, {}, {"golden_key": "k"})["golden"] == "k"
+
+
+def _registers(**kw):
+    pop = campaign_population(camp(_target_registers=["a0", "a1"]), {
+        **BASE, "target_types": ["register"], "fault_target": "register", **kw})
+    return pop["zones"]["registers"]["sites"]
+
+
+def test_a_register_zone_counts_only_the_harts_the_draw_uses():
+    assert _registers() == 2
+    assert _registers(num_cores=4) == 2 * 4
+    assert _registers(num_cores=4, target_core="random") == 2 * 4
+    assert _registers(num_cores=4, target_core=0) == 2
+    assert _registers(num_cores=4, target_core=[1, 3]) == 2 * 2
+
+
+def test_a_per_core_memory_zone_counts_only_the_slices_the_draw_uses():
+    def sites(**kw):
+        pop = campaign_population(camp(_memory_start=0x1000, _memory_end=0x1400), {
+            **BASE, "target_types": ["memory"], "fault_target": "memory",
+            "target_variable": "stacks", "memory_access_size": 4, "num_cores": 4, **kw})
+        return pop["zones"]["stacks"]["sites"]
+    assert sites() == 256
+    assert sites(target_core=0) == 256                          # memory every hart shares
+    assert sites(memory_per_core=True) == 256
+    assert sites(memory_per_core=True, target_core=0) == 64
+
+
+def test_icount_never_reads_a_named_address():
+    c = {**BASE, "target_types": ["register"], "fault_target": "register"}
+    plain = campaign_population(camp(_target_registers=["a0"]), c)
+    named = campaign_population(camp(_target_registers=["a0"]), {**c, "inject_at_symbol": "f"})
+    assert named["instants"]["count"] == plain["instants"]["count"] > 1
