@@ -33,7 +33,7 @@ from fim.campaigns import RegisterCampaign, MemoryCampaign
 from fim.campaigns.base_campaign import BaseCampaign, CampaignExecutionError, CampaignSetupError
 from fim.campaigns.campaign_view import campaign_spec
 from fim.analysis import OutcomeClassifier, GoldenComparator, StateComparator
-from fim.analysis.classifier import CORE_OUTCOME_ORDER
+from fim.analysis.classifier import SUMMARY_OUTCOME_ORDER
 from fim.utils import get_logger, initialize_logging
 from fim.core.configuration.run_context import RunContext
 from fim.core.clock_view import injection_clock
@@ -1289,11 +1289,12 @@ class CampaignRunner:
                 f.write(f"# Seed:\t{self.campaign_spec.seed}\n")
                 f.write(f"# Fault Model:\t{self.campaign_spec.fault_model}\n")
                 f.write(f"# Total Injections:\t{stats['total']}\n")
+                f.write(f"# Valid Injections:\t{stats.get('valid_total', stats['total'])}\n")
                 f.write('#\n')
 
                 # Outcome distribution
                 f.write('# Outcome Distribution:\n')
-                for outcome_name in CORE_OUTCOME_ORDER:
+                for outcome_name in SUMMARY_OUTCOME_ORDER:
                     if outcome_name in stats:
                         outcome_data = stats[outcome_name]
                         count = outcome_data['count']
@@ -1405,7 +1406,7 @@ class CampaignRunner:
         self.logger.info("Outcome distribution:")
 
         # Print outcome categories
-        for outcome_name in CORE_OUTCOME_ORDER:
+        for outcome_name in SUMMARY_OUTCOME_ORDER:
             if outcome_name in stats:
                 outcome_data = stats[outcome_name]
                 count = outcome_data['count']

@@ -229,7 +229,7 @@ With a `sampling:` block the campaign draws the whole cap and, when it stops, re
 | `num_workers` | injections run at once |
 | `multi_bit_count` | bits per fault |
 | `detection_string` | the console line that ends a run as `detected`, if set |
-| `statistics` | `total`, `valid_total`, and per outcome `count` and `percentage` |
+| `statistics` | `total`, `valid_total`, `dmr_effectiveness`, and `count` and `percentage` for every outcome; the same for a local and a server campaign |
 | `completed_at` | end time |
 | `target` | memory campaigns: the resolved address range and its size in bytes |
 | `expected_injections`, `partial` | parallel and server campaigns: the planned count, and whether rows are missing |
@@ -291,7 +291,7 @@ One line per injection, tab-separated, for `grep` and `awk`.
 index	target_type	target_name	instruction_count	bit_position	original_value	faulty_value	outcome	exit_code	execution_time	timed_out	state_match	error_message
 ```
 
-Multicore campaigns append `target_core`, `target_cluster`, `target_pc`, and in `breakpoint` mode, when the campaign opts in (as for `arrival_core` in `injections.csv`), `arrival_core` and `harts_at_pc` after them. `index` is `injection_id`. `timed_out` is lowercase `true` or `false`.
+Multicore campaigns append `target_core`, `target_cluster`, `target_pc`, and in `breakpoint` mode, when the campaign opts in (as for `arrival_core` in `injections.csv`), `arrival_core` and `harts_at_pc` after them. `index` is `injection_id`. `timed_out` is lowercase `true` or `false`. After the rows, lines starting with `#` give the total, the valid injections and the count and percentage of every outcome that occurred.
 
 ## results.txt
 
@@ -300,9 +300,9 @@ Sections, in order:
 | Section | Contents |
 |---|---|
 | header | benchmark, architecture, fault model, injection mode, seed, total, duration, injection time, average time per injection. See [Duration](#duration) |
-| `OUTCOME DISTRIBUTION` | count and percentage per outcome, `VALID` and `TOTAL`; `VALID` shows `n/a` instead of a percentage when no row is valid |
+| `OUTCOME DISTRIBUTION` | count and percentage of every outcome that occurred, including the [target-specific ones](#other-outcome-values), `VALID` and `TOTAL`; `VALID` shows `n/a` instead of a percentage when no row is valid |
 | DMR effectiveness | when the campaign has `detected` rows: `detected / (detected + sdc + crash)` |
-| `PER-REGISTER BREAKDOWN` | outcome counts per `target_name` |
+| `PER-REGISTER BREAKDOWN` | outcome counts per `target_name`; when the campaign has target-specific outcomes, their sum is in the column `OTHER` (also in the per-hart table) |
 | `PER-HART BREAKDOWN (target_core)` | multicore: outcome counts per hart, named as in `board.yaml` |
 | `STATISTICAL CONFIDENCE` | sample size, error margin at 95 % and 99 %, injections needed for ±1 % |
 | `PROVENANCE` | campaign ID, date, benchmark, the ELF the campaign resolved (also when a Build or the benchmark directory supplied it), seed, fault model, targets; what ran: the simulator package with its form and image, the QEMU binary with its machine and CPU (on the hardware backend, the probe), and the GDB; injection mode and timeout |
