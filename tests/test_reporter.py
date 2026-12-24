@@ -96,6 +96,48 @@ def mock_campaign_data(temp_results_dir):
     }
 
 
+def _campaign(results_dir, outcomes, state_match=None):
+    """A campaign directory with these outcomes, as the runner writes one."""
+    from fim.analysis.classifier import outcome_statistics
+    out = Path(results_dir) / "cid"
+    out.mkdir()
+    (out / "metadata.json").write_text(json.dumps(
+        {"campaign_id": "cid", "statistics": outcome_statistics(outcomes)}))
+    with open(out / "injections.csv", "w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["injection_id", "instruction_count", "outcome", "state_match"])
+        for i, o in enumerate(outcomes):
+            writer.writerow([i + 1, i, o, (state_match or {}).get(i, "")])
+    return CampaignReporter("cid", results_dir)
+
+
+def test_chart_and_cards_share_the_valid_rows(temp_results_dir):
+    outcomes = (["masked"] * 40 + ["sdc"] * 10 + ["latent_clean"] * 40 + ["unknown"] * 7
+                + ["infrastructure_failure"] * 3)
+    reporter = _campaign(temp_results_dir, outcomes)
+    html = Path(reporter.generate_report()).read_text()
+    chart = reporter._get_outcome_data_for_chart()
+    slices = dict(zip(chart["labels"], zip(chart["values"], chart["percentages"])))
+    # 10 of 90 valid rows, not 10 of the 60 the chart used to draw.
+    assert slices == {"SDC": (10, "11.1"), "MASKED": (40, "44.4"), "LATENT_CLEAN": (40, "44.4")}
+    assert sum(chart["values"]) == reporter.statistics["valid_total"]
+    assert len(set(chart["colors"])) == 3
+    assert "chartPercentages[context.dataIndex]" in html
+    # The same figures on the cards, one of them for latent_clean.
+    assert html.count('<div class="stat-percentage">44.4%</div>') == 2
+    assert '<div class="stat-percentage">11.1%</div>' in html
+    assert '<div class="stat-label">latent clean</div>' in html
+    assert "3 infrastructure_failure, 7 unknown." in html
+
+
+def test_state_match_column_reads_the_csv_text(temp_results_dir):
+    reporter = _campaign(temp_results_dir, ["sdc"] * 3, {0: "False", 1: "True"})
+    html = Path(reporter.generate_report()).read_text()
+    rows = html.split("<tbody>")[1].split("</tbody>")[0].split("</tr>")[:3]
+    cells = [r.split("<td>")[-1].split("</td>")[0] for r in rows]
+    assert cells == ["No", "Yes", "-"]
+
+
 class TestCampaignReporter:
     """Tests for CampaignReporter class."""
 

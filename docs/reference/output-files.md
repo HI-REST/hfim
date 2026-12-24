@@ -34,7 +34,7 @@ results/fibonacci_20260916_124622_491942/
 | `report.tsv` | always | the main columns of `injections.csv`, tab-separated. See [report.tsv](#reporttsv) |
 | `results.txt` | always | outcome table, per-register and per-hart breakdown, error margin. See [results.txt](#resultstxt) |
 | `sampling.json` | campaigns with a `sampling:` block | the stop rule, where and why the campaign stopped, each outcome's rate with its interval, the size of each zone, the campaign identity. See [sampling.json](#samplingjson) |
-| `report.html` | by `hfim report [campaign_id]` | HTML report with charts |
+| `report.html` | by `hfim report [campaign_id]` | HTML report with charts. Cards and chart show every outcome of the system under test that occurred, as a share of the valid rows; `unknown` and `infrastructure_failure` are counted in a line below the cards |
 | `marker_readback.csv` | when an observable sets `record_at_injection: true` | the value of each observable at the injection point, before the fault. See [marker_readback.csv](#marker_readbackcsv) |
 | `infra_diagnostics/injection_NNNN.txt` | when a run timed out waiting for its injection point | whether it reached `fim_init`, the PC and registers of every hart, the end of the consoles |
 | `source/` | Server campaigns (`hfim run --on`), when the job that records the last row merges the rows; a local `hfim run` does not write it, with any `num_workers` | the benchmark's `.c`, `.h`, `.S`, `.rs`, `.py`, `Makefile`, `Cargo.toml` and `fim.yaml`, and the ELF under `source/build/` |
