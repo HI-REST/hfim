@@ -385,7 +385,7 @@ Written by a campaign with a `sampling:` block, in the campaign directory and as
 | `population.with_replacement` | `sampling_with_replacement` |
 | `leveugle_n_p05` | the Leveugle sample size for this margin and confidence at p = 0.5 |
 | `leveugle_n_p05_finite` | without replacement, one zone of known size: the same with the finite-population correction |
-| `stratified` | several zones of known size with `strata: by_size`: per outcome, the size-weighted estimate, its variance, effective n and interval |
+| `stratified` | several zones of known size with `strata: by_size`: per outcome, the size-weighted estimate, its variance, effective n and interval, and `notes`, which names a zone with no valid injection |
 | `notes` | what the estimate refers to, for example a `cache_lines: valid` conditioned population |
 | `identity` | what two campaigns must share for [`hfim sampling combine`](../manual/statistical-sampling.md#combining-campaigns-into-one-total): ELF image hash, golden record key, fault model, backend, `multi_bit_count`, injection window |
 

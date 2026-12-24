@@ -88,6 +88,15 @@ def test_a_sweep_report_weights_levels_by_size():
     assert any("strata: none" in n for n in none["notes"])
 
 
+def test_a_level_without_valid_rows_is_named_in_the_notes():
+    pop = _sweep_population()
+    rep = sampling_report(_record(), ["masked", "infrastructure_failure"] * 200, pop,
+                          ["l1d", "l1i"] * 200)
+    weight = rep["stratified"]["sdc"]["weights"]["cache_l1i"]
+    assert rep["stratified"]["sdc"]["interval"]["upper"] > weight
+    assert any("cache_l1i has no valid injections" in n for n in rep["notes"])
+
+
 def test_zero_counts_get_the_rule_of_three_and_framework_rows_leave_n():
     pop = {"zones": {"registers": {"space": 64}}, "with_replacement": True}
     rep = sampling_report(_record(), ["masked"] * 100 + ["error"] * 3, pop, ["a0"] * 103)

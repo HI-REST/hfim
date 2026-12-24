@@ -341,6 +341,27 @@ def stratified_estimate(strata: Sequence[Stratum], confidence: float = 0.95,
     stratum was drawn with replacement. A stratum with n_h = 1 has no
     variance estimate; it contributes p_h q_h / n_h (zero for p_h in {0, 1})
     and the result carries a note.
+
+    A stratum observed at 0 or 1 adds nothing to v, but its rate is not
+    known exactly, so p q / v alone would hide its weight. It bounds n_eff:
+
+        n_eff <= n_h / W_h   for every such stratum.
+
+    Derivation, for a sample with no event at all. Its probability is
+    prod (1 - p_h)^n_h <= exp(-sum n_h p_h), and with m = min n_h / W_h,
+    sum n_h p_h >= m sum W_h p_h = m p_st. So it is at most exp(-m p_st),
+    the bound that gives a simple random sample of m injections its rule
+    of three [HL83], whatever the rates of the strata are: m injections is
+    what the sample is worth. All events is the same with q for p. When
+    only some strata are at 0 or 1 the bound is applied to those, a
+    conservative choice, not a theorem. The [KG98] / Kish size
+    1 / sum(W_h^2 / n_h) is larger, but holds only if every stratum has the
+    same rate, which is what a stratified campaign does not assume. For one
+    stratum, and for proportional allocation (n_h = n W_h), m = n.
+
+    A stratum with n_h = 0 can have any rate in [0, 1]. The interval of the
+    covered part, whose weight is c, is [l, u]; the interval of the whole is
+    [c l, c u + (1 - c)], and the estimate is the covered part's share.
     """
     if not strata:
         raise ValueError("no strata")
@@ -353,33 +374,41 @@ def stratified_estimate(strata: Sequence[Stratum], confidence: float = 0.95,
     p_st = 0.0
     var = 0.0
     n_total = 0
+    covered = float(sum(s.population for s in strata if s.n > 0))
+    n_max = math.inf
     for s in strata:
         if s.population <= 0:
             raise ValueError(f"stratum {s.name}: population must be positive")
-        w = s.population / total
-        weights[s.name] = w
+        weights[s.name] = s.population / total
         per[s.name] = interval(s.successes, s.n, confidence, method)
         n_total += s.n
         if s.n == 0:
-            notes.append(f"stratum {s.name} has no injections; its p is unknown "
-                         "and the estimate does not cover it")
+            notes.append(f"stratum {s.name} has no valid injections; its rate is unknown, "
+                         "so the estimate does not cover it and the interval allows it "
+                         "any rate from 0 to 1")
             continue
+        w = s.population / covered
         p_h = s.successes / s.n
         p_st += w * p_h
         f_h = (s.n / s.population) if finite_population else 0.0
         f_h = min(f_h, 1.0)
+        if s.successes in (0, s.n) and f_h < 1.0:
+            n_max = min(n_max, s.n * covered / s.population)
         if s.n >= 2:
             var += w * w * (1.0 - f_h) * p_h * (1.0 - p_h) / (s.n - 1)
         else:
             notes.append(f"stratum {s.name} has one injection: no variance estimate")
             var += w * w * p_h * (1.0 - p_h) / s.n
+    p_st = min(p_st, 1.0)   # the weights can add up to a hair over 1
+    n_eff = min(float(n_total), n_max)
     if var > 0:
-        n_eff = min(p_st * (1.0 - p_st) / var, float(n_total))
-    else:
-        # Every stratum at 0 or 1: the design effect is undefined, so the
-        # interval uses the actual number of injections [KG98].
-        n_eff = float(n_total)
+        n_eff = min(p_st * (1.0 - p_st) / var, n_eff)
     ci = interval(p_st * n_eff, n_eff, confidence, method)
+    if covered < total:
+        c = covered / total
+        p_st, var = c * p_st, c * c * var
+        ci = Interval(p_st, c * ci.lower, c * ci.upper + (1.0 - c), method,
+                      n_eff, ci.successes)
     return StratifiedEstimate(p_st, var, n_eff, ci, weights, per, tuple(notes))
 
 
@@ -539,11 +568,14 @@ def evaluate(rule: SamplingRule, outcomes: Sequence[str],
 
     With `strata_of` (the zone of each entry) and the zone populations, the
     interval is the stratified one [C77, KG98]; otherwise the simple one.
-    The rule stops when every monitored outcome's half-width <= margin.
+    The rule stops when every monitored outcome's half-width <= margin, and
+    never on the margin while a zone has no valid injection: nothing is
+    known about that zone, whatever its weight.
     """
     k = len(outcomes)
     counts, valid, excluded = outcome_counts(outcomes)
     intervals: Dict[str, Interval] = {}
+    untested = False
     use_strata = (strata_of is not None and stratum_populations
                   and rule.strata == "by_size" and len(stratum_populations) > 1)
     for o in rule.monitored():
@@ -553,13 +585,14 @@ def evaluate(rule: SamplingRule, outcomes: Sequence[str],
                 sub = [out for out, z in zip(outcomes, strata_of) if z == name]
                 c, v, _ = outcome_counts(sub)
                 strata.append(Stratum(name, pop, _successes(c, o, v), v))
+                untested = untested or v == 0
             intervals[o] = stratified_estimate(
                 strata, rule.confidence, rule.interval, finite_population).interval
         else:
             intervals[o] = interval(_successes(counts, o, valid), valid,
                                     rule.confidence, rule.interval)
     binding = max(intervals, key=lambda o: intervals[o].half_width) if intervals else None
-    enough = k >= rule.min_injections and valid > 0
+    enough = k >= rule.min_injections and valid > 0 and not untested
     if enough and binding is not None and intervals[binding].half_width <= rule.margin:
         return StopDecision(True, "margin_reached", k, valid, excluded, intervals, binding)
     if k >= rule.cap:

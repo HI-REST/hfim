@@ -36,7 +36,7 @@ Zone sizes are never written in the campaign file. HFIM measures them: register 
 
 1. The fault list is drawn up front from the seed, `num_injections` entries long, exactly as a fixed campaign draws it.
 2. The injections run in index order. With several workers they run concurrently, but the decision only ever looks at the longest run of completed injections that starts at index 0 (the [contiguous prefix](../reference/glossary.md)).
-3. At fixed checkpoints, `min_injections`, then every `batch` injections, then the cap, the campaign computes the interval of the monitored outcome over the prefix. The first checkpoint where the half-width is at most [`margin`](../reference/glossary.md) is the [stop index](../reference/glossary.md) `k`.
+3. At fixed checkpoints, `min_injections`, then every `batch` injections, then the cap, the campaign computes the interval of the monitored outcome over the prefix. The first checkpoint where the half-width is at most [`margin`](../reference/glossary.md) is the [stop index](../reference/glossary.md) `k`. With several zones weighted by size, the campaign does not stop on the margin while a zone has no valid injection.
 4. Injections past `k` that workers had already started are discarded. The results hold exactly the first `k` entries of the fault list.
 
 ![Sixteen injections run by several workers. Injections 1 to 9, 11, 12 and 14 have finished; 10 is still running. The contiguous prefix is 1 to 9, so the checkpoint at 10 is not evaluated yet.](../assets/figures/sampling-prefix-light.svg#only-light)
@@ -168,7 +168,7 @@ A second campaign on the same binary, golden run and window targeted 512 bytes o
 ```console
 $ hfim sampling combine results/sfi-sampled-masked-20261209 results/sfi-bss-20261209 \
       --outcome masked --allocate neyman --margin 0.03
-masked weighted by zone size: 0.96507 [0.94511, 0.97794] (+/-0.01642, wilson, n_eff 500)
+masked weighted by zone size: 0.96507 [0.91197, 0.98661] (+/-0.03732, wilson, n_eff 109)
 masked weighted by injections (not a population estimate): 0.67400
   registers: 237/400, size 384 (weight 0.0857)
   memory: 100/100, size 4096 (weight 0.9143)
@@ -177,7 +177,7 @@ neyman allocation for +/-0.03: 8 injections
   memory: 0
 ```
 
-The `.bss` zone is about eleven times larger in bits than the registers, so the size-weighted rate, 0.965, is close to the `.bss` rate. Pooling the 500 rows as one sample would give 0.674, because the registers received four times as many injections as `.bss`. The Neyman allocation gives 0 to `.bss` because its pilot has no variance: 100 of 100 masked. A pilot with no failure in a zone says little about that zone's rate, so give each zone at least `min_injections` before trusting the allocation.
+The `.bss` zone is about eleven times larger in bits than the registers, so the size-weighted rate, 0.965, is close to the `.bss` rate. Pooling the 500 rows as one sample would give 0.674, because the registers received four times as many injections as `.bss`. The interval counts as 109 injections, not 500: with every `.bss` run masked, what is known about 91% of the bits is 100 injections. The Neyman allocation gives 0 to `.bss` because its pilot has no variance: 100 of 100 masked. A pilot with no failure in a zone says little about that zone's rate, so give each zone at least `min_injections` before trusting the allocation.
 
 ## Decision matrix
 
@@ -264,7 +264,8 @@ Every option that can meet `sampling:` has one of three decisions:
 - **Exact quantile.** HFIM uses the exact normal quantile and rounds up. At 99% that gives 16588 where the paper, with t = 2.5758, gives 16587.
 - **Half-width.** The stop compares (upper - lower) / 2 with the margin. Wilson and Clopper-Pearson intervals are not symmetric around p.
 - **Checkpoints.** The sequential rule looks only at fixed checkpoints, not after every injection. The tests measure the coverage of the stopped interval by simulation (at least 0.93 at a nominal 0.95 for margin 0.02).
-- **Stratified variance.** Cochran's unbiased estimator with n_h - 1; the interval of the total uses the effective sample size (Korn and Graubard).
+- **Stratified variance.** Cochran's unbiased estimator with n_h - 1; the interval of the total uses the effective sample size (Korn and Graubard). A zone where every run had the outcome, or none did, shows no variance although its rate is not known exactly, so the effective size is at most n_h / W_h of each such zone (n_h its injections, W_h its share of the bits). With no event in any zone this keeps the rule-of-three bound valid whatever the zones' rates are: the probability of seeing none is at most exp(-n_eff p). It changes nothing for one zone, or when each zone gets injections in proportion to its size.
+- **A zone with no valid injection.** Its rate can be anything from 0 to 1, so the interval of the total is widened by the zone's whole weight.
 - **Neyman allocation** runs only across completed campaigns (`hfim sampling combine`), which serve as the pilot. A single campaign cannot allocate by an unknown variance.
 - **Breakpoint mode** draws a static instruction, then a hit of it, so its population is per static instruction, not per executed one.
 - **Queue dispatch.** With `sampling:`, parallel workers take injections one at a time from a shared queue so the prefix fills in order. Without it, the static split across workers is unchanged.

@@ -228,6 +228,8 @@ def sampling_report(record: Mapping[str, Any], outcomes: Sequence[str],
                     strata, conf, method, finite_population=not with_repl).as_dict()
             notes.append("zones weighted by size in bits (strata: by_size); the totals "
                          "under `stratified` are the population estimates")
+            # The same for every outcome: they come from the zones' valid rows.
+            notes += report["stratified"]["failure"]["notes"]
         else:
             notes.append("strata: none: the pooled rate weights every zone by the "
                          "injections it got, not by its size")
