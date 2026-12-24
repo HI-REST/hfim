@@ -608,7 +608,11 @@ def _cmd_sampling_combine(args: argparse.Namespace) -> int:
           f"{iw['estimate']:.5f}")
     for z in out["zones"]:
         print(f"  {z['zone']}: {z['successes']}/{z['n']}, size {z['space']} "
-              f"(weight {w['weights'][z['zone']]:.4f})")
+              f"(weight {z['weight']:.4f})")
+        if "weighted" in z:
+            sub = z["weighted"]["interval"]
+            print(f"    {', '.join(z['members'])} weighted by size: "
+                  f"{z['weighted']['estimate']:.5f} [{sub['lower']:.5f}, {sub['upper']:.5f}]")
     if "allocation" in out:
         a = out["allocation"]
         print(f"{a['method']} allocation for +/-{a['margin']}: {a['total']} injections")

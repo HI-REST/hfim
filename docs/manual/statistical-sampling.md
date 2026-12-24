@@ -77,7 +77,11 @@ $ hfim sampling combine results/* --group .data=data --group .bss=data
 $ hfim sampling combine results/* --allocate neyman --margin 0.005
 ```
 
-The combination is refused unless every campaign has the same binary hash, the same golden run, the same fault model, the same backend, the same `multi_bit_count` and the same injection window. Each campaign must be a single zone of known size. `--group` merges zones for the report only. `--allocate neyman` uses the combined campaigns as a pilot and prints how many injections each zone needs for the margin (Neyman allocation); `--allocate proportional` allocates by size alone.
+The combination is refused unless every campaign has the same binary hash, the same golden run, the same fault model, the same backend, the same `multi_bit_count` and the same injection window. Each campaign must be a single zone of known size. `--group` merges zones for the report only: the group gets one row with its own size-weighted subtotal, and the total is the one without groups. Zones must not overlap (`.data` and a variable inside it); HFIM does not check this.
+
+Two campaigns over the same zone with different seeds are one sample of that zone: their injections are added and its size counts once. With the same seed they drew the same faults, so the combination is refused. Two register campaigns over different registers are two zones; the second is listed with its directory after the name.
+
+`--allocate neyman` uses the combined campaigns as a pilot and prints how many injections each zone needs for the margin (Neyman allocation); `--allocate proportional` allocates by size alone. The allocation is always per zone, also with `--group`.
 
 ## Example output
 

@@ -257,6 +257,77 @@ def test_M14_combine_groups_zones_and_allocates(tmp_path):
     assert zones["data"]["space"] == 4000 and zones["data"]["n"] == 400
     a = out["allocation"]
     assert a["method"] == "neyman" and sum(a["per_zone"].values()) == a["total"]
+    # A follow-up campaign has one zone, so the allocation is per zone and
+    # is the one without groups.
+    assert set(a["per_zone"]) == {".data", ".bss", "registers"}
+    assert a == combine([r1, r2, r3], allocate="neyman", margin=0.01)["allocation"]
+
+
+def test_M14_groups_do_not_change_the_total(tmp_path):
+    from fim.analysis.sampling_report import combine
+    runs = [_fake_run(tmp_path, "r", "registers", 2000, {"sdc": 100, "masked": 900}, IDENT),
+            _fake_run(tmp_path, "d", ".data", 100, {"sdc": 500, "masked": 500}, IDENT),
+            _fake_run(tmp_path, "b", ".bss", 9900, {"sdc": 0, "masked": 1000}, IDENT)]
+    plain = combine(runs)
+    grouped = combine(runs, groups={".data": "data", ".bss": "data"})
+    assert grouped["weighted"] == plain["weighted"]
+    assert grouped["weighted"]["estimate"] == pytest.approx(250 / 12000)
+    rows = {z["zone"]: z for z in grouped["zones"]}
+    assert set(rows) == {"registers", "data"}
+    # 100 bits at 50 % and 9900 at 0 %: 0.5 % of the group, not 25 %.
+    assert rows["data"]["weighted"]["estimate"] == pytest.approx(0.005)
+    assert rows["data"]["weight"] == pytest.approx(10000 / 12000)
+    assert "weighted" not in rows["registers"]
+
+
+def test_M14_repeats_of_a_zone_are_one_stratum(tmp_path):
+    from fim.analysis.sampling_report import CombineRefused, combine
+    r1 = _fake_run(tmp_path, "d1", ".data", 1000, {"sdc": 10, "masked": 90}, IDENT, seed=1)
+    r2 = _fake_run(tmp_path, "d2", ".data", 1000, {"sdc": 40, "masked": 260}, IDENT, seed=2)
+    bss = _fake_run(tmp_path, "b", ".bss", 3000, {"sdc": 0, "masked": 400}, IDENT, seed=1)
+    out = combine([r1, r2, bss])
+    assert out["weighted"]["weights"] == {".data": 0.25, ".bss": 0.75}
+    assert out["weighted"]["estimate"] == pytest.approx(0.25 * 50 / 400)
+    data = out["zones"][0]
+    assert (data["space"], data["n"], data["successes"]) == (1000, 400, 50)
+    same_seed = _fake_run(tmp_path, "d3", ".data", 1000, {"sdc": 9, "masked": 80}, IDENT, seed=1)
+    for again in (same_seed, r1):
+        with pytest.raises(CombineRefused, match="same faults"):
+            combine([r1, bss, again])
+
+
+def test_M14_repeats_get_no_finite_correction(tmp_path):
+    from fim.analysis.sampling_report import combine
+    def run(name, zone, seed, with_replacement):
+        return _fake_run(tmp_path, f"{name}{with_replacement}", zone, 10,
+                         {"sdc": 100, "masked": 300}, IDENT, 100, with_replacement, seed)
+    variance = [combine([run("a", ".data", 1, r), run("b", ".data", 2, r),
+                         run("c", ".bss", 1, r)])["weighted"]["variance"]
+                for r in (False, True)]
+    assert variance[0] == variance[1]
+
+
+def test_M14_two_register_sets_are_two_zones(tmp_path):
+    from fim.analysis.sampling_report import combine
+    small = _fake_run(tmp_path, "s", "registers", 64, {"sdc": 50, "masked": 50}, IDENT,
+                      seed=1, what="x10")
+    large = _fake_run(tmp_path, "l", "registers", 576, {"sdc": 0, "masked": 100}, IDENT,
+                      seed=1, what="x11, x12, x13, x14, x15, x16, x17, x18, x19")
+    out = combine([small, large])
+    assert out["weighted"]["estimate"] == pytest.approx(0.05)
+    assert len(out["zones"]) == 2
+
+
+def test_M14_the_cli_prints_the_subtotal_of_a_group(tmp_path, capsys):
+    from fim.cli import main
+    d = _fake_run(tmp_path, "d", ".data", 100, {"sdc": 500, "masked": 500}, IDENT)
+    b = _fake_run(tmp_path, "b", ".bss", 9900, {"sdc": 0, "masked": 1000}, IDENT)
+    assert main(["sampling", "combine", d, b, "--group", ".data=data",
+                 "--group", ".bss=data"]) == 0
+    out = capsys.readouterr().out
+    assert "sdc weighted by zone size: 0.00500" in out
+    assert "data: 500/2000, size 10000 (weight 1.0000)" in out
+    assert ".data, .bss weighted by size: 0.00500" in out
 
 
 # -- M15-M28: targets ------------------------------------------------------

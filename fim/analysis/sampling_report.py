@@ -365,8 +365,16 @@ def combine(run_dirs: Sequence[str], outcome: str = "sdc", confidence: float = 0
     Refuses unless every campaign has the same binary hash, golden, fault
     model, backend, multi_bit_count and injection window: only then are the
     zones strata of one population and their sizes comparable weights.
-    `groups` maps a zone name to a report group (.data and .bss as "data");
-    it groups, it never sizes. `allocate` (proportional or neyman) with
+    Zones that overlap (.data and a variable in it) are not checked.
+    `groups` maps a zone name to a report group (.data and .bss as "data"):
+    `zones` then has one row per group, with its own size-weighted subtotal
+    (`weighted`). The total does not change, and neither does `allocate`,
+    whose injections are per zone, since a follow-up campaign has one zone.
+
+    Campaigns that drew from the same zone (the same bits, not only the same
+    name) with different seeds are one stratum: their injections are pooled
+    and the zone's size counts once. The same zone with the same seed is the
+    same sample twice, and is refused. `allocate` (proportional or neyman) with
     `margin` prints the injections per zone a follow-up needs, Neyman with
     these campaigns as the pilot [C77 5.5, R23].
     """
@@ -387,11 +395,12 @@ def combine(run_dirs: Sequence[str], outcome: str = "sdc", confidence: float = 0
                 f"cannot combine: the campaigns differ in {key} "
                 f"({sorted(values)}). Zones are strata of one population only with the "
                 f"same binary, golden, fault model, backend and injection window")
-    strata: List[Stratum] = []
-    zones = []
+    by_zone: Dict[str, Dict[str, Any]] = {}
+    keys: Dict[str, str] = {}       # what the zone is -> its name in by_zone
     for r in runs:
         samp = r["record"]
-        pzones = (samp.get("population") or {}).get("zones") or {}
+        pop = samp.get("population") or {}
+        pzones = pop.get("zones") or {}
         if len(pzones) != 1:
             raise CombineRefused(f"{r['dir']}: combine takes campaigns of one zone each; "
                                  f"this one has {len(pzones)}")
@@ -399,32 +408,56 @@ def combine(run_dirs: Sequence[str], outcome: str = "sdc", confidence: float = 0
         if not z.get("space"):
             raise CombineRefused(f"{r['dir']}: zone {name} has no known size; it cannot be "
                                  f"weighted")
-        name = (groups or {}).get(name, name)
         counts = samp.get("counts") or {}
         valid = int(samp.get("valid") or 0)
         x = valid - counts.get("masked", 0) if outcome == "failure" else int(counts.get(outcome, 0))
-        zones.append({"zone": name, "dir": r["dir"], "space": z["space"],
-                      "population": z.get("population"), "n": valid, "successes": x})
-    by_zone: Dict[str, Dict[str, Any]] = {}
-    for z in zones:
-        m = by_zone.setdefault(z["zone"], {"zone": z["zone"], "dirs": [], "space": 0,
-                                          "population": 0, "n": 0, "successes": 0})
-        m["dirs"].append(z["dir"])
-        m["space"] += z["space"]
-        m["population"] = (m["population"] + z["population"]
-                           if m["population"] is not None and z["population"] else None)
-        m["n"] += z["n"]
-        m["successes"] += z["successes"]
-    # The correction needs every campaign drawn without replacement.
-    with_repl = any((r["record"].get("population") or {}).get("with_replacement", True)
-                    for r in runs)
+        # Two campaigns repeat a zone when they drew from the same bits. The
+        # name does not say it: every register campaign is `registers`.
+        key = json.dumps([name, z.get("what"), z["space"], pop.get("notes")], default=str)
+        if key not in keys:
+            keys[key] = f"{name} [{r['dir']}]" if name in by_zone else name
+            by_zone[keys[key]] = {"zone": keys[key], "group": (groups or {}).get(name, keys[key]),
+                                  "dirs": [], "seeds": [], "space": z["space"],
+                                  "population": z.get("population"), "n": 0, "successes": 0}
+        m = by_zone[keys[key]]
+        seed = r["meta"].get("seed")
+        if seed is not None and seed in m["seeds"] or \
+                os.path.realpath(r["dir"]) in map(os.path.realpath, m["dirs"]):
+            raise CombineRefused(
+                f"cannot combine: {r['dir']} repeats zone {name} with the seed of another "
+                f"campaign ({seed}), so it drew the same faults and adds no information. "
+                f"Leave one out, or run it again with another seed")
+        m["dirs"].append(r["dir"])
+        m["seeds"].append(seed)
+        m["n"] += valid
+        m["successes"] += x
+    # The correction needs every campaign drawn without replacement, and one
+    # draw per zone: two draws can repeat each other's faults.
+    with_repl = len(by_zone) < len(runs) or any(
+        (r["record"].get("population") or {}).get("with_replacement", True) for r in runs)
     sizes, finite = stratum_sizes(by_zone, with_repl)
     strata = [Stratum(name, sizes[name], m["successes"], m["n"])
               for name, m in by_zone.items()]
     est = stratified_estimate(strata, confidence, method, finite_population=finite)
     injection_weighted = interval(sum(s.successes for s in strata),
                                   sum(s.n for s in strata), confidence, method)
-    out = {"outcome": outcome, "zones": list(by_zone.values()),
+    # The report rows: one per group. The total above never sees them.
+    rows: Dict[str, Dict[str, Any]] = {}
+    for s, m in zip(strata, by_zone.values()):
+        row = rows.setdefault(m["group"], {"zone": m["group"], "dirs": [], "space": 0,
+                                           "n": 0, "successes": 0, "weight": 0.0,
+                                           "members": []})
+        row["dirs"] += m["dirs"]
+        row["members"].append(s.name)
+        row["weight"] += est.weights[s.name]
+        for k in ("space", "n", "successes"):
+            row[k] += m[k]
+    for row in rows.values():
+        if len(row["members"]) > 1:
+            row["weighted"] = stratified_estimate(
+                [s for s in strata if s.name in row["members"]], confidence, method,
+                finite_population=finite).as_dict()
+    out = {"outcome": outcome, "zones": list(rows.values()),
            "weighted": est.as_dict(),
            "injection_weighted": injection_weighted.as_dict(),
            "identity": ids[0]}
