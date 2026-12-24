@@ -187,14 +187,18 @@ def test_M13_batch_entry_sampling_replaces_the_defaults_block():
     assert sampling_rule(c).cap == 5000
 
 
-def _fake_run(tmp_path, name, zone, space, counts, identity):
+def _fake_run(tmp_path, name, zone, space, counts, identity, instants=None,
+              with_replacement=True, seed=None, **zone_fields):
     d = tmp_path / name
     d.mkdir()
-    (d / "metadata.json").write_text(json.dumps({"fault_model": identity["fault_model"]}))
+    (d / "metadata.json").write_text(json.dumps({
+        "fault_model": identity["fault_model"], **({"seed": seed} if seed is not None else {})}))
     valid = sum(counts.values())
     (d / "sampling.json").write_text(json.dumps({
         "counts": counts, "valid": valid, "identity": identity,
-        "population": {"zones": {zone: {"space": space}}, "with_replacement": True}}))
+        "population": {"zones": {zone: {
+            "space": space, "population": space * instants if instants else None,
+            **zone_fields}}, "with_replacement": with_replacement}}))
     return str(d)
 
 
@@ -222,6 +226,24 @@ def test_M14_combine_weights_by_size_and_refuses_mismatches(tmp_path):
     with pytest.raises(CombineRefused, match="not recorded"):
         combine([r1, _fake_run(tmp_path, "nobin", ".bss", 100, {"masked": 9},
                                {**IDENT, "binary": None})])
+
+
+def test_M14_combine_corrects_for_bits_times_instants(tmp_path):
+    from fim.analysis.sampling_report import combine
+
+    def pair(tag, instants, second_with_replacement=False):
+        return [_fake_run(tmp_path, f"regs{tag}", "registers", 1792,
+                          {"sdc": 360, "masked": 1440}, IDENT, instants, False),
+                _fake_run(tmp_path, f"data{tag}", ".data", 256,
+                          {"sdc": 250, "masked": 4750}, IDENT, instants,
+                          second_with_replacement)]
+    w = combine(pair("a", 100_000))["weighted"]
+    assert w["effective_n"] == pytest.approx(2174.6, abs=0.1)
+    assert w["interval"]["half_width"] == pytest.approx(0.01619, abs=1e-5)
+    # Unknown instants, or one campaign with replacement: no correction.
+    unknown = combine(pair("b", None))["weighted"]
+    mixed = combine(pair("c", 100_000, True))["weighted"]
+    assert unknown["variance"] == mixed["variance"] > w["variance"]
 
 
 def test_M14_combine_groups_zones_and_allocates(tmp_path):

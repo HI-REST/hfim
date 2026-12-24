@@ -785,7 +785,7 @@ class CampaignRunner:
         rule = sampling_rule(self.config)
         if rule is None:
             return None
-        from fim.analysis.sampling_report import campaign_population
+        from fim.analysis.sampling_report import campaign_population, stratum_sizes
         from fim.campaigns.sampling_runner import SamplingController, classify_copy
         population = campaign_population(self.campaign, self.config)
         self._sampling_population = population
@@ -793,7 +793,7 @@ class CampaignRunner:
         zones = population.get("zones") or {}
         faultlist = self.campaign.faultlist
         zone_of = None
-        sizes = {k: v.get("space") for k, v in zones.items()}
+        sizes, finite = stratum_sizes(zones, self.fault_plan.sampling_with_replacement)
         if len(zones) > 1 and rule.strata == "by_size":
             if all(sizes.values()):
                 names = list(zones)
@@ -804,8 +804,6 @@ class CampaignRunner:
                 self.logger.warning(
                     "sampling: the size of a zone is not known (%s); the stop check "
                     "pools the zones", {k: v for k, v in sizes.items() if not v})
-        finite = (self.fault_plan.sampling_with_replacement is False
-                  and all(z.get("population") for z in zones.values()))
         self.logger.info(describe(rule))
         return SamplingController(
             rule, classify_copy(self._apply_classification), zone_of,

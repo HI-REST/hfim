@@ -4,6 +4,7 @@
 """Zone sizes, the per-campaign report and the results.txt section."""
 
 import json
+import logging
 import pathlib
 import subprocess
 import sys
@@ -95,6 +96,57 @@ def test_a_level_without_valid_rows_is_named_in_the_notes():
     weight = rep["stratified"]["sdc"]["weights"]["cache_l1i"]
     assert rep["stratified"]["sdc"]["interval"]["upper"] > weight
     assert any("cache_l1i has no valid injections" in n for n in rep["notes"])
+
+
+def _two_zones(instants, with_replacement=False):
+    zones = {n: {"space": bits, "population": bits * instants if instants else None}
+             for n, bits in (("registers", 1792), (".data", 256))}
+    return {"zones": zones, "with_replacement": with_replacement}
+
+
+def _two_zone_report(pop):
+    outcomes = ["sdc"] * 360 + ["masked"] * 1440 + ["sdc"] * 250 + ["masked"] * 4750
+    return sampling_report(_record(), outcomes, pop,
+                           ["registers"] * 1800 + [".data"] * 5000)["stratified"]["sdc"]
+
+
+def test_the_finite_correction_is_over_bits_times_instants():
+    # 1792 and 256 bits over 100000 instants, more injections than bits: the
+    # sampling fraction is n / (bits x instants), about 1e-5, not 1.
+    est = _two_zone_report(_two_zones(100_000))
+    assert est["effective_n"] == pytest.approx(2174.6, abs=0.1)
+    assert est["interval"]["half_width"] == pytest.approx(0.01619, abs=1e-5)
+    assert est["weights"]["registers"] == pytest.approx(1792 / 2048)
+    # A small population is corrected: 5000 of the 256 x 40 faults of .data.
+    small, big = _two_zone_report(_two_zones(40)), _two_zone_report(_two_zones(100_000))
+    assert small["variance"] < big["variance"]
+
+
+def test_the_stop_check_gets_the_population_and_not_the_bits():
+    from fim.analysis.sampling_report import stratum_sizes
+    from fim.scripts.run_campaign import CampaignRunner
+    pop = _sweep_population()
+    bits = {n: z["space"] for n, z in pop["zones"].items()}
+    faults = {n: z["population"] for n, z in pop["zones"].items()}
+    assert all(faults[n] == bits[n] * pop["instants"]["count"] for n in bits)
+    assert stratum_sizes(pop["zones"], False) == (faults, True)
+    assert stratum_sizes(pop["zones"], True) == (bits, False)
+    runner = CampaignRunner.__new__(CampaignRunner)
+    runner.config = {**BASE, "target_types": ["cache_l1d", "cache_l1i"],
+                     "fault_target": "cache_l1d", "cache_level_sweep": ["l1d", "l1i"],
+                     "cache_lines": "all", "simulator_backend": "gem5",
+                     "sampling_with_replacement": False, "sampling": {"margin": 0.05}}
+    runner.campaign = camp(faultlist=[])
+    runner.logger = logging.getLogger("t")
+    controller = runner._make_sampler()
+    assert controller._zones == faults and controller._finite is True
+
+
+def test_no_finite_correction_without_a_population_or_with_replacement():
+    plain = _two_zone_report(_two_zones(100_000, with_replacement=True))
+    unknown = _two_zone_report(_two_zones(None))
+    assert unknown["variance"] == plain["variance"] > 0
+    assert unknown["weights"] == plain["weights"]
 
 
 def test_zero_counts_get_the_rule_of_three_and_framework_rows_leave_n():

@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import math
 import os
-from typing import Any, Dict, List, Mapping, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from fim.analysis.sampling import (SILICON, Stratum, interval, leveugle_sample_size,
                                    neyman_allocation, outcome_counts,
@@ -164,6 +164,22 @@ def campaign_population(campaign: Any, config: Mapping[str, Any]) -> Dict[str, A
             "with_replacement": bool(plan.sampling_with_replacement)}
 
 
+def stratum_sizes(zones: Mapping[str, Mapping[str, Any]],
+                  with_replacement: bool) -> Tuple[Dict[str, Any], bool]:
+    """({zone: size}, finite_population) for stratified_estimate.
+
+    A draw without replacement does not repeat a complete fault, which has
+    an instant, so the sampling fraction is n_h over bits x instants
+    (`population`), never over bits (`space`). Every zone shares the
+    instants, so both give the same weights. With replacement, or when a
+    population is not known, the bits weight the zones and there is no
+    finite population correction."""
+    populations = {n: z.get("population") for n, z in zones.items()}
+    if not with_replacement and populations and all(populations.values()):
+        return populations, True
+    return {n: z.get("space") for n, z in zones.items()}, False
+
+
 def zone_name(target_name: str, zones: Sequence[str]) -> str:
     """The zone a faultlist entry belongs to: its target_name, or for a
     cache level sweep the cache_<level> zone it names."""
@@ -213,7 +229,7 @@ def sampling_report(record: Mapping[str, Any], outcomes: Sequence[str],
     notes = list(population.get("notes") or [])
     if len(zones) > 1:
         names = list(zones)
-        sizes = {n: zones[n].get("space") for n in names}
+        sizes, finite = stratum_sizes(zones, with_repl)
         if rule["strata"] == "by_size" and all(sizes.values()):
             report["stratified"] = {}
             for o in _reported(counts, rule["outcome"]):
@@ -225,7 +241,7 @@ def sampling_report(record: Mapping[str, Any], outcomes: Sequence[str],
                     x = v - c["masked"] if o == "failure" else c[o]
                     strata.append(Stratum(n, sizes[n], x, v))
                 report["stratified"][o] = stratified_estimate(
-                    strata, conf, method, finite_population=not with_repl).as_dict()
+                    strata, conf, method, finite_population=finite).as_dict()
             notes.append("zones weighted by size in bits (strata: by_size); the totals "
                          "under `stratified` are the population estimates")
             # The same for every outcome: they come from the zones' valid rows.
@@ -388,19 +404,24 @@ def combine(run_dirs: Sequence[str], outcome: str = "sdc", confidence: float = 0
         valid = int(samp.get("valid") or 0)
         x = valid - counts.get("masked", 0) if outcome == "failure" else int(counts.get(outcome, 0))
         zones.append({"zone": name, "dir": r["dir"], "space": z["space"],
-                      "n": valid, "successes": x})
+                      "population": z.get("population"), "n": valid, "successes": x})
     by_zone: Dict[str, Dict[str, Any]] = {}
     for z in zones:
         m = by_zone.setdefault(z["zone"], {"zone": z["zone"], "dirs": [], "space": 0,
-                                          "n": 0, "successes": 0})
+                                          "population": 0, "n": 0, "successes": 0})
         m["dirs"].append(z["dir"])
         m["space"] += z["space"]
+        m["population"] = (m["population"] + z["population"]
+                           if m["population"] is not None and z["population"] else None)
         m["n"] += z["n"]
         m["successes"] += z["successes"]
-    strata = [Stratum(m["zone"], m["space"], m["successes"], m["n"]) for m in by_zone.values()]
-    with_repl = all(((r["record"].get("population") or {}).get("with_replacement", True))
+    # The correction needs every campaign drawn without replacement.
+    with_repl = any((r["record"].get("population") or {}).get("with_replacement", True)
                     for r in runs)
-    est = stratified_estimate(strata, confidence, method, finite_population=not with_repl)
+    sizes, finite = stratum_sizes(by_zone, with_repl)
+    strata = [Stratum(name, sizes[name], m["successes"], m["n"])
+              for name, m in by_zone.items()]
+    est = stratified_estimate(strata, confidence, method, finite_population=finite)
     injection_weighted = interval(sum(s.successes for s in strata),
                                   sum(s.n for s in strata), confidence, method)
     out = {"outcome": outcome, "zones": list(by_zone.values()),

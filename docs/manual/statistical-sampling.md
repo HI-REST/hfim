@@ -237,7 +237,7 @@ Every option that can meet `sampling:` has one of three decisions:
 | M44 | rerun with the same seed | supported | draws the same list and stops at the same index; there is no resume |
 | M45 | golden reuse | supported | `sampling` does not enter the golden or checkpoint keys |
 | M46 | `sampling_with_replacement: true` | supported | Leveugle's size without the finite-population correction |
-| M46 | `sampling_with_replacement: false` | supported | the finite-population correction applies |
+| M46 | `sampling_with_replacement: false` | supported | the finite-population correction applies, over bits x instants; none when the number of instants is not known |
 | M47 | one zone with `strata: by_size` | supported | the estimate is the simple random sample's |
 | M48 | `hooks` | supported | |
 | M49 | `checkpoint` | supported | |
