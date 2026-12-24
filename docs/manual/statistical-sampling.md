@@ -77,7 +77,7 @@ $ hfim sampling combine results/* --group .data=data --group .bss=data
 $ hfim sampling combine results/* --allocate neyman --margin 0.005
 ```
 
-The combination is refused unless every campaign has the same binary hash, the same golden run, the same fault model, the same backend, the same `multi_bit_count` and the same injection window. Each campaign must be a single zone of known size. `--group` merges zones for the report only: the group gets one row with its own size-weighted subtotal, and the total is the one without groups. Zones must not overlap (`.data` and a variable inside it); HFIM does not check this.
+The combination is refused unless every campaign has the same binary hash, the same golden run, the same fault model, the same backend, the same `multi_bit_count` and the same injection window (a breakpoint campaign sampled with hfim before 1.26.0 records its window differently, so it combines only with others from before). Each campaign must be a single zone of known size. `--group` merges zones for the report only: the group gets one row with its own size-weighted subtotal, and the total is the one without groups. Zones must not overlap (`.data` and a variable inside it); HFIM does not check this.
 
 Two campaigns over the same zone with different seeds are one sample of that zone: their injections are added and its size counts once. With the same seed they drew the same faults, so the combination is refused. Two register campaigns over different registers are two zones; the second is listed with its directory after the name.
 
@@ -226,9 +226,9 @@ Every option that can meet `sampling:` has one of three decisions:
 | M30 | `multi_bit_count` | supported | a site holds C(bits, k) faults |
 | M31 | `bit_width` | supported | bits per site |
 | M32 | `injection_mode: icount`, `timer` | supported | instants = the injection window |
-| M32 | `injection_mode: breakpoint` | warned | a static instruction is drawn uniformly, then a hit: the estimate is per static instruction |
+| M32 | `injection_mode: breakpoint` | supported; warned at the start of the run when the golden has no hit counts | instants = the instruction executions the golden counted in the window: an address is drawn weighted by its hits, then one of its hits, so every execution has the same probability. With an address named in the campaign or the `fim_breakpoint` marker, the hits of that address. Without hit counts a static address is drawn at its first hit: the estimate is per static address and the number of instants is not known |
 | M33 | `injection_icounts` | refused | a fixed list of instants is not a random draw |
-| M34 | `inject_at_addr`, `inject_at_symbol`, `inject_at_instruction` | warned | one fixed instant: the estimate holds for that instant only |
+| M34 | `inject_at_addr`, `inject_at_symbol`, `inject_at_instruction` | warned | one fixed instant (in breakpoint mode, any hit of one address): the estimate holds there only |
 | M35 | `injection_pc_exclude` | supported | the excluded PCs leave the population |
 | M36 | multicore | supported; warned on QEMU breakpoint SMP | every hart's copy of the target is a site; QEMU SMP runs are not bit-exact |
 | M37 | `num_workers` | supported | the stop index does not depend on it |
@@ -271,5 +271,5 @@ Every option that can meet `sampling:` has one of three decisions:
 - **Stratified variance.** Cochran's unbiased estimator with n_h - 1; the interval of the total uses the effective sample size (Korn and Graubard). A zone where every run had the outcome, or none did, shows no variance although its rate is not known exactly, so the effective size is at most n_h / W_h of each such zone (n_h its injections, W_h its share of the bits). With no event in any zone this keeps the rule-of-three bound valid whatever the zones' rates are: the probability of seeing none is at most exp(-n_eff p). It changes nothing for one zone, or when each zone gets injections in proportion to its size.
 - **A zone with no valid injection.** Its rate can be anything from 0 to 1, so the interval of the total is widened by the zone's whole weight.
 - **Neyman allocation** runs only across completed campaigns (`hfim sampling combine`), which serve as the pilot. A single campaign cannot allocate by an unknown variance.
-- **Breakpoint mode** draws a static instruction, then a hit of it, so its population is per static instruction, not per executed one.
+- **Breakpoint mode** draws an address weighted by its hits in the golden run, then one of its hits, so its population is the instruction executions the golden counted, as in `icount` mode.
 - **Queue dispatch.** With `sampling:`, parallel workers take injections one at a time from a shared queue so the prefix fills in order. Without it, the static split across workers is unchanged.

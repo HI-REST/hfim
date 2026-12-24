@@ -789,6 +789,9 @@ class CampaignRunner:
         from fim.campaigns.sampling_runner import SamplingController, classify_copy
         population = campaign_population(self.campaign, self.config)
         self._sampling_population = population
+        instants = population["instants"]
+        if self.fault_plan.injection_mode == "breakpoint" and not instants["count"]:
+            self.logger.warning("sampling: %s", instants["how"])
         from fim.analysis.sampling_report import zone_name
         zones = population.get("zones") or {}
         faultlist = self.campaign.faultlist

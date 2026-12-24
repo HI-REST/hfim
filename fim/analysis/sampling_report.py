@@ -43,16 +43,61 @@ def _reported(counts: Mapping[str, int], rule_outcome: Optional[str] = None) -> 
 # Population
 # ---------------------------------------------------------------------------
 
+def _breakpoint_instants(campaign: Any, plan: Any) -> Dict[str, Any]:
+    """The instants of a breakpoint draw, a (PC, hit) pair, by the rules of
+    InjectionPointSelector.select_address and FaultlistBuilder.generate: the
+    PC is drawn weighted by the hits the golden counted, then one of its
+    hits uniformly, so every counted execution has the same probability
+    (hits / total x 1 / hits). A point named in the configuration, or the
+    fim_breakpoint marker when it ran, is the only PC."""
+    hits = getattr(campaign, "window_hits", None) or {}
+    symbol_address = getattr(getattr(campaign, "elf_parser", None), "get_symbol_address", None)
+
+    def address_of(symbol: Any) -> Optional[int]:
+        try:
+            return int(symbol_address(symbol))
+        except Exception:   # no ELF here, or no such symbol
+            return None
+
+    def one_point(pc: int, what: str) -> Dict[str, Any]:
+        # A PC the golden did not count fires on its first hit.
+        n = max(1, int(hits.get(pc) or 0))
+        return {"count": n, "how": f"breakpoint: one fixed address 0x{pc:x} ({what}), "
+                                   f"uniform over its {n} hit(s) in the golden"}
+
+    if plan.inject_at_symbol or plan.inject_at_addr is not None:
+        base = (address_of(plan.inject_at_symbol) if plan.inject_at_symbol
+                else int(str(plan.inject_at_addr), 0))
+        if base is None:
+            return {"count": None, "how": f"breakpoint: one fixed address "
+                                          f"({plan.inject_at_symbol}), not resolved"}
+        return one_point(base + int(str(plan.inject_at_offset or 0), 0),
+                         "inject_at_symbol" if plan.inject_at_symbol else "inject_at_addr")
+    marker = address_of("fim_breakpoint")
+    if marker is not None and marker in hits:
+        return one_point(marker, "the fim_breakpoint marker")
+    if hits:
+        excluded = (campaign._get_point_selector().pc_exclusions()
+                    if plan.injection_pc_exclude else [])
+        kept = [n for pc, n in hits.items()
+                if not any(lo <= pc <= hi for lo, hi in excluded)]
+        return {"count": sum(kept) or None,
+                "how": f"breakpoint: uniform over the {sum(kept)} instruction executions the "
+                       f"golden counted in the window (a PC weighted by its hits, then one "
+                       f"of them)"}
+    return {"count": None,
+            "how": "breakpoint: the golden has no hit counts, so a static address of the "
+                   "window uniformly, at its first hit; the estimate is per static address, "
+                   "not per executed instruction"}
+
+
 def _instants(campaign: Any, plan: Any) -> Dict[str, Any]:
     """How many instants the injection point is drawn from, and how."""
     mode = plan.injection_mode
+    if mode == "breakpoint":
+        return _breakpoint_instants(campaign, plan)
     if plan.inject_at_addr is not None or plan.inject_at_symbol is not None:
         return {"count": 1, "how": "one fixed instant (inject_at_addr / inject_at_symbol)"}
-    if mode == "breakpoint":
-        return {"count": None,
-                "how": "breakpoint: a static PC of the window uniformly, then one of its "
-                       "hits uniformly; each PC weighs the same whatever its hit count, "
-                       "so the population is not sites x executed instructions"}
     lo = int(getattr(campaign, "fim_init_icount", 0) or 0)
     hi = int(getattr(campaign, "total_instructions", 0) or 0)
     if mode != "icount":

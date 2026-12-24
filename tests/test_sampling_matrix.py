@@ -457,9 +457,59 @@ def test_M31_bit_width_sets_bits_per_site():
 def test_M32_injection_modes():
     supported(cfg(injection_mode="icount"))
     supported(cfg(injection_mode="timer"))
-    warned(cfg(injection_mode="breakpoint"), "per static instruction")
+    supported(cfg(injection_mode="breakpoint"))
     assert _population(injection_mode="icount")["instants"]["count"] == 1000
-    assert _population(injection_mode="breakpoint")["instants"]["count"] is None
+    # A golden without hit counts: a static address, and no known population.
+    static = _population(injection_mode="breakpoint")["instants"]
+    assert static["count"] is None and "per static address" in static["how"]
+
+
+def _breakpoint_instants(hits, symbols=None, exclusions=(), **plan_cfg):
+    from types import SimpleNamespace
+    from fim.analysis.sampling_report import campaign_population
+
+    def address(name):
+        return (symbols or {})[name]
+    camp = SimpleNamespace(
+        _target_registers=["a0"], window_hits=hits,
+        elf_parser=SimpleNamespace(get_symbol_address=address),
+        _get_point_selector=lambda: SimpleNamespace(pc_exclusions=lambda: list(exclusions)))
+    pop = campaign_population(camp, {**BASE, "injection_mode": "breakpoint", **plan_cfg})
+    assert pop["zones"]["registers"]["population"] == (
+        64 * pop["instants"]["count"] if pop["instants"]["count"] else None)
+    return pop["instants"]
+
+
+def test_M32_breakpoint_is_uniform_over_the_counted_executions():
+    hits = {0x1000: 1, 0x2000: 99, 0x3000: 900}
+    every = _breakpoint_instants(hits)
+    assert every["count"] == 1000
+    assert "1000 instruction executions" in every["how"] and "static" not in every["how"]
+    kept = _breakpoint_instants(hits, exclusions=[(0x2f00, 0x3000)], injection_pc_exclude=["x"])
+    assert kept["count"] == 100
+    # One address: its hits are the instants, as they are drawn.
+    assert _breakpoint_instants(hits, inject_at_addr="0x1ffc", inject_at_offset=4)["count"] == 99
+    assert _breakpoint_instants(hits, {"kernel": 0x2000}, inject_at_symbol="kernel")["count"] == 99
+    assert _breakpoint_instants(hits, inject_at_addr=0x5000)["count"] == 1
+    # The marker is the only PC when it ran, and nothing when it did not.
+    assert _breakpoint_instants(hits, {"fim_breakpoint": 0x1000})["count"] == 1
+    assert _breakpoint_instants(hits, {"fim_breakpoint": 0x9000})["count"] == 1000
+
+
+def test_M32_breakpoint_draw_is_weighted_by_hits():
+    # The property the description rests on, from the selector itself.
+    import logging
+    from types import SimpleNamespace
+    from fim.campaigns.fault_plan import fault_plan
+    from fim.campaigns.injection_point_selector import InjectionPointSelector
+    from fim.utils.prng import SeededPRNG
+    config = {**BASE, "injection_mode": "breakpoint"}
+    selector = InjectionPointSelector(SimpleNamespace(
+        config=config, fault_plan=fault_plan(config), logger=logging.getLogger("t"),
+        prng=SeededPRNG(seed=1), window_hits={0x1000: 1, 0x2000: 99},
+        elf_parser=SimpleNamespace()))
+    drawn = [selector.select_address() for _ in range(5000)]
+    assert drawn.count(0x1000) / 5000 == pytest.approx(0.01, abs=0.01)
 
 
 def test_M33_injection_icounts_refused():

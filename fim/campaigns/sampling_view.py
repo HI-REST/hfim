@@ -212,8 +212,9 @@ def check_sampling(config: Mapping[str, Any],
              "slot only; the report names the restriction")
     for key in ("inject_at_addr", "inject_at_symbol", "inject_at_instruction"):
         if config.get(key) is not None:
-            warn(f"sampling with {key}: every fault is at one fixed instant, so the "
-                 f"estimate is the rate at that instant only, not over the run")
+            warn(f"sampling with {key}: every fault is at one fixed instant (in "
+                 f"breakpoint mode, one address, any of its hits), so the estimate is "
+                 f"the rate there only, not over the run")
     if config.get("memory_random_fallback") is True:
         warn("sampling with memory_random_fallback: gem5 draws the address, so the "
              "population is all of DRAM as gem5 sees it and the address of entry i "
@@ -226,11 +227,6 @@ def check_sampling(config: Mapping[str, Any],
              "redrawn inside the live stack when the fault fires, so entry i's address "
              "is not fixed by the seed; the stopped prefix still matches a fixed run "
              "in every faultlist field")
-    if mode == "breakpoint" and not live_stack:
-        warn("sampling in breakpoint mode: the instant is a static PC of the window drawn "
-             "uniformly, then one of its hits; each PC weighs the same whatever its hit "
-             "count, so the estimate is per static instruction, not per executed one. "
-             "Use injection_mode: icount for a rate over the executed instructions")
     num_cores = int(config.get("num_cores") or 1)
     if num_cores > 1 and backend == "qemu":
         warn("sampling on multicore QEMU: QEMU SMP is not bit-exact across runs, so a "
