@@ -334,7 +334,7 @@ class _Threads(_Gdb):
 
 
 def _arriving_harness(pcs, current, stop=0x800002b4):
-    h = _Harness({"num_cores": 5, "target_cluster": 1, "target_core": "arriving",
+    h = _Harness({"seed": 1234, "num_cores": 5, "target_cluster": 1, "target_core": "arriving",
                   "injection_mode": "breakpoint"})
     h.gdb = _Threads(pcs, current)
     h._last_actual_pc = stop
@@ -355,13 +355,18 @@ def test_arriving_selects_the_hart_that_stopped_at_the_point():
     assert (r.target_core, r.arrival_core, r.harts_at_pc) == (3, 3, "1;3")
 
 
-def test_two_harts_at_the_point_and_the_stopped_one_elsewhere_take_the_lowest():
-    # The pause can leave GDB on a hart that is not at the point.
+@pytest.mark.parametrize("injection_id, hart", [(1, 0), (4, 2)])
+def test_two_harts_at_the_point_and_the_stopped_one_elsewhere_take_the_drawn_one(
+        injection_id, hart):
+    # GDB stopped on a hart that is not at the point: one of the two at it,
+    # drawn from (seed, injection_id) (seed 1234: id 1 draws the first,
+    # id 4 the second).
     h = _arriving_harness([0x800002b4, 0x80001234, 0x800002b4, 0x80000020], current=1)
+    h._row_injection_id = injection_id
     BaseCampaign._record_arrival(h)
-    assert h._last_arrival == (0, "0;2")
+    assert h._last_arrival == (hart, "0;2")
     BaseCampaign._select_target_hart(h)
-    assert h.gdb.calls == [(0, 1)]
+    assert h.gdb.calls == [(hart, 1)]
 
 
 def test_arriving_injects_nothing_when_no_hart_is_at_the_point():

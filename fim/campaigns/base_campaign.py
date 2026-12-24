@@ -111,6 +111,15 @@ def _dram_seed(seed: int, injection_id: int) -> int:
     return int.from_bytes(_injection_seed(seed, "dram", injection_id)[:4], "big") or 1
 
 
+def _arriving_draw(seed: int, injection_id: int, harts: int) -> int:
+    """Which of `harts` harts at the point (in hart order) target_core:
+    arriving takes when several are there: a pure function of the campaign
+    seed and the injection id, drawn from no shared generator (its own
+    stream, not _retry_seed's), so every other draw of the row is unchanged
+    and 1 or N workers or a resume give the same pick."""
+    return int.from_bytes(_injection_seed(seed, "arriving-hart", injection_id)[:8], "big") % harts
+
+
 class InjectionResult:
     """
     Encapsulates the result of a single fault injection.
@@ -3508,12 +3517,13 @@ class BaseCampaign(ABC):
         target_core is selected: which hart of target_cluster arrived at the
         point and every hart of the cluster at it (harts_at_pc), from GDB's
         threads. It need not be target_core. On a GDB breakpoint stop the
-        arriving hart is the thread GDB stopped on (else the lowest hart at
-        the point). After the plugin's pause (_stop_by_pause) GDB's current
-        thread is QEMU's own choice and does not decide: the arriving hart is
-        the only hart at the point, or with several there the lowest-numbered
-        of them (each read at the point, so each is a valid arrival; it need
-        not be the vCPU the plugin held, which the plugin does not report).
+        arriving hart is the thread GDB stopped on when it is at the point.
+        After the plugin's pause (_stop_by_pause) GDB's current thread is
+        QEMU's own choice and does not decide. Otherwise the arriving hart is
+        the only hart at the point, or with several there one of them drawn
+        by _arriving_draw from (seed, injection_id) (each read at the point,
+        so each is a valid arrival; it need not be the vCPU the plugin held,
+        which the plugin does not report).
         A thread list GDB does not give is an infrastructure failure
         (GDBController.thread_table)."""
         self._last_arrival = None
@@ -3538,11 +3548,15 @@ class BaseCampaign(ABC):
         if not at:
             return
         harts = ";".join(str(i) for i in at)
-        if getattr(self, '_stop_by_pause', False):
-            self._last_arrival = (at[0], harts)
-            return
-        current = next((i for i, (_, t) in enumerate(members) if t.get("current")), None)
-        self._last_arrival = (current if current in at else at[0], harts)
+        if not getattr(self, '_stop_by_pause', False):
+            current = next((i for i, (_, t) in enumerate(members) if t.get("current")), None)
+            if current in at:
+                self._last_arrival = (current, harts)
+                return
+        # The campaign's seed is required (the one results record).
+        drawn = at[0] if len(at) == 1 else at[_arriving_draw(
+            self.campaign_spec.seed, self._row_injection_id, len(at))]
+        self._last_arrival = (drawn, harts)
 
     def _arriving(self) -> bool:
         """target_core: arriving: the fault goes into the registers of the
@@ -3552,7 +3566,8 @@ class BaseCampaign(ABC):
     def _arriving_hart(self) -> int:
         """The hart target_core: arriving selects: the one _record_arrival
         found at the point (the stopped thread when it is there, else the
-        lowest hart there), which becomes the row's target_core. A row's
+        only hart there or one drawn from (seed, injection_id)), which
+        becomes the row's target_core. A row's
         own target_core (a replay) does not choose it: on QEMU the hart that
         arrives can change from run to run."""
         arrival = getattr(self, '_last_arrival', None)
@@ -3967,6 +3982,8 @@ class BaseCampaign(ABC):
         hit_instance = fault_spec.hit_instance
         self._spec_target_core = getattr(fault_spec, 'target_core', None)
         self._diag_injection_id = injection_id
+        # The row's id, for target_core: arriving's draw among several harts.
+        self._row_injection_id = injection_id
 
         # Breakpoint mode retry logic: if the random address is in dead code
         # (never executed), pick a new address and retry. Max retries prevents

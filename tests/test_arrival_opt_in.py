@@ -150,7 +150,7 @@ class _Gdb:
 def _campaign(gdb, pause=False):
     from fim.campaigns.register_campaign import RegisterCampaign
     c = RegisterCampaign.__new__(RegisterCampaign)
-    c.config = {"num_cores": 5, "target_cluster": 1, "target_core": "arriving",
+    c.config = {"seed": 1234, "num_cores": 5, "target_cluster": 1, "target_core": "arriving",
                 "injection_mode": "breakpoint", "fault_model": "single_bit_flip",
                 "target_types": ["register"], "target_registers": ["x10"]}
     c.logger = logging.getLogger("t")
@@ -200,17 +200,20 @@ def test_after_the_plugins_pause_gdbs_current_thread_does_not_choose():
     assert one.writes[0][0] == (1, 1)
 
 
-def test_after_the_pause_two_harts_at_the_point_inject_the_lowest():
-    # Harts 1 and 3 at the point, GDB's current thread on hart 3: the
-    # lowest-numbered hart at the point is injected, recorded as
-    # target_core, and harts_at_pc names both.
+@pytest.mark.parametrize("injection_id, hart", [(1, 1), (4, 3)])
+def test_after_the_pause_two_harts_at_the_point_inject_the_drawn_one(injection_id, hart):
+    # Harts 1 and 3 at the point, GDB's current thread on hart 3: the hart
+    # drawn from (seed, injection_id) is injected (seed 1234: id 1 draws the
+    # first, id 4 the second), recorded as target_core, and harts_at_pc
+    # names both.
     two = _Gdb([0x80000020, POINT, 0x80001234, POINT], current=3)
     c = _campaign(two, pause=True)
+    c._row_injection_id = injection_id
     _inject(c)
-    assert two.writes[0][0] == (1, 1) and c._last_target_pc == POINT
-    r = InjectionResult(1, POINT, "register", "x10", 0x10, 0x18, 3)
+    assert two.writes[0][0] == (hart, 1) and c._last_target_pc == POINT
+    r = InjectionResult(injection_id, POINT, "register", "x10", 0x10, 0x18, 3)
     BaseCampaign._stamp_target_core(c, r)
-    assert (r.target_core, r.arrival_core, r.harts_at_pc) == (1, 1, "1;3")
+    assert (r.target_core, r.arrival_core, r.harts_at_pc) == (hart, hart, "1;3")
 
 
 def test_a_thread_list_gdb_does_not_give_is_an_infrastructure_failure():
