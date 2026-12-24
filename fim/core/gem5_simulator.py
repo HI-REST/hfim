@@ -567,6 +567,14 @@ class Gem5SimulatorController(SimulatorController):
         golden checkpoint on a full-system platform)."""
         self._instruction_budget = int(budget or 0)
 
+    def take_staged_fault(self) -> FaultSpec:
+        """The staged fault, for a worker that runs it in its own gem5. It
+        is staged no more here."""
+        fault, self._pending_fault = self._pending_fault, None
+        if fault is None:
+            raise RuntimeError("No fault spec configured: call inject_*_fault() first")
+        return fault
+
     def continue_and_wait(self, timeout: float) -> InjectionRun:
         """Launch gem5 subprocess with the stored FaultSpec and wait.
 
