@@ -20,6 +20,7 @@ no GDB, no network.
 """
 
 import csv
+from collections import Counter
 from typing import Tuple
 
 import pytest
@@ -128,15 +129,25 @@ _TEXT_SIZE = 0x7000  # .text end = 0x8000, far past fim_exit
 # ---------------------------------------------------------------------------
 
 def test_window_end_is_fim_exit(campaign_factory):
-    """Random breakpoint address must fall in [fim_init, fim_exit], NOT
+    """Random breakpoint address must fall in [fim_init, fim_exit), NOT
     [fim_init, .text-end]. Draw many; every one stays under fim_exit."""
     elf = _FakeELF(_SYMS, _TEXT_START, _TEXT_SIZE)
     c = campaign_factory(extra="injection_mode: breakpoint", elf=elf)
     for _ in range(200):
         addr = c._select_injection_address()
-        assert _SYMS["fim_init"] <= addr <= _SYMS["fim_exit"], (
+        assert _SYMS["fim_init"] <= addr < _SYMS["fim_exit"], (
             f"address 0x{addr:x} escaped the fim_init..fim_exit window"
         )
+
+
+def test_every_address_of_the_window_weighs_the_same(campaign_factory):
+    """A 10-byte window has five 2-byte slots. The end is not one of them:
+    it is fim_exit's entry, and was drawn half as often as the others."""
+    elf = _FakeELF({"fim_init": 0x1000, "fim_exit": 0x100A}, _TEXT_START, _TEXT_SIZE)
+    c = campaign_factory(extra="injection_mode: breakpoint", elf=elf)
+    drawn = Counter(c._select_injection_address() for _ in range(5000))
+    assert sorted(drawn) == [0x1000, 0x1002, 0x1004, 0x1006, 0x1008]
+    assert min(drawn.values()) > 850 and max(drawn.values()) < 1150
 
 
 def test_window_end_falls_back_to_text_end(campaign_factory):
@@ -148,7 +159,7 @@ def test_window_end_falls_back_to_text_end(campaign_factory):
     saw_above_fim_exit = False
     for _ in range(200):
         addr = c._select_injection_address()
-        assert _SYMS["fim_init"] <= addr <= text_end
+        assert _SYMS["fim_init"] <= addr < text_end
         if addr > _SYMS["fim_exit"]:
             saw_above_fim_exit = True
     # The whole point of the fallback: the window is wider than fim_exit.
