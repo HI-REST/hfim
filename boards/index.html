@@ -2739,6 +2739,14 @@
 <td><code>hfim-sim-rtl@0.8.0</code></td>
 <td><a href="../backends/rtl.html#openc906">rtl.md</a></td>
 </tr>
+<tr>
+<td><code>hfim-template-polarfire-zephyr-rtl</code></td>
+<td><code>polarfire-zephyr-rtl</code></td>
+<td><code>hfim-rtl-rocket4</code>, four Rocket cores on one clock, no L2</td>
+<td>Rocket RTL (a relative of the U54, not the U54), RV64GC, 4 harts, Zephyr SMP</td>
+<td><code>hfim-sim-rtl@0.9.0</code></td>
+<td><a href="../backends/rtl.html#rocket4-four-cores">rtl.md</a></td>
+</tr>
 </tbody>
 </table>
 <p>A template's name ends in the backend that runs it: <code>-qemu</code>, <code>-gem5</code>, <code>-rtl</code>, or <code>-hardware</code> for a template on a real board. The Simulator column is the package the template pins in <code>hfim.yaml</code> (a <code>-hardware</code> template pins a probe package instead); a campaign takes it unless it states its own (<a href="../manual/another-simulator.html">Use another simulator</a>). A pin may also use the short name, <code>qemu-xuantie@9.0.2</code> for <code>hfim-sim-qemu-xuantie@9.0.2</code>; both name the same package.</p>

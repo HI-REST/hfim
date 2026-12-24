@@ -2807,7 +2807,7 @@
 </tr>
 <tr>
 <td><code>target_core</code></td>
-<td>a hart (<code>2</code>), a list of harts (<code>[0, 2]</code>), or <code>random</code></td>
+<td>a hart (<code>2</code>), a list of harts (<code>[0, 2]</code>), <code>random</code>, or <code>arriving</code> (QEMU, RTL)</td>
 <td><code>random</code> when <code>num_cores</code> is above 1</td>
 </tr>
 <tr>
@@ -2843,10 +2843,20 @@
 <td><code>random</code> or unset</td>
 <td>any hart of <code>target_cluster</code>, drawn with the seed</td>
 </tr>
+<tr>
+<td><code>arriving</code></td>
+<td>the hart whose arrival at the breakpoint is the stop; no hart is drawn into the faultlist (on QEMU, one of several at the point is drawn at the stop)</td>
+</tr>
 </tbody>
 </table>
+<p><code>target_core: arriving</code> puts each fault into the registers of the hart that reached the point, so the fault is in the thread that has just arrived there. It needs <code>injection_mode: breakpoint</code>, <code>num_cores</code> above 1 and a register campaign, on QEMU or RTL; anywhere else it is refused at load (<code>target_core: arriving: the gem5 backend does not say which hart arrived at the point (QEMU and RTL do)</code>, <code>... state injection_mode: breakpoint</code>, <code>... a single core has no other hart: it needs num_cores above 1</code>). The draw is the one of <code>random</code> without the hart, so every other part of a row is drawn as before. The row's <code>target_core</code> is the hart that arrived, equal to <code>arrival_core</code>. On QEMU, HFIM selects the GDB thread that stopped at the point. When the stop left GDB on another thread, and always after the plugin's pause, it takes the only hart at the point, or with several there one of them drawn from the campaign's <code>seed</code> and the <code>injection_id</code> (the same hart for the same seed and row, with 1 or N workers and on a resume; the draw takes nothing from the campaign's generator, so the rest of the row is unchanged). That hart is recorded as <code>target_core</code>, with every hart at the point in <code>harts_at_pc</code>: each is at the point, but it may not be the vCPU the plugin paused on, which the plugin does not report. HFIM reads its pc before writing (<code>target_pc</code>, which must be the point, or nothing is injected and the row is an <code>infrastructure_failure</code>) and writes the fault there. On RTL the core is the one the golden recorded for that arrival.</p>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>A QEMU replay of an <code>arriving</code> row injects the hart that arrives in the replay, which need not be the one the row records: under MTTCG the hart that takes arrival K changes from run to run, and a replay can find another set of harts at the point and so draw another of them. The draw uses the replaying campaign's <code>seed</code>, so a replay under another seed can draw another hart even among the same ones. On RTL the arrivals are the golden's, so a replay injects the same core, and a row whose <code>target_core</code> is not its arrival's core is refused.</p>
+</div>
 <p>The drawn hart is part of the faultlist, like the instant and the bit. The same seed draws the same harts in the same order, and <code>faultlist.json</code> lists them. Over many injections each hart gets about the same share.</p>
-<p><code>target_core</code> chooses whose registers take the fault. It does not choose where the machine stops. In <code>breakpoint</code> mode the injection point is an address drawn from the golden run, and the machine stops when any hart reaches it. The fault then goes into the registers of the chosen hart, whatever that hart is executing. The <code>target_pc</code> column records where the chosen hart was; <code>actual_pc</code> records where the machine stopped.</p>
+<p><code>target_core</code> chooses whose registers take the fault. It does not choose where the machine stops. In <code>breakpoint</code> mode the injection point is an address drawn from the golden run (or <code>inject_at_symbol</code>), and the machine stops when any hart reaches it. The fault then goes into the registers of the chosen hart, whatever that hart is executing. The <code>target_pc</code> column records where the chosen hart was; <code>actual_pc</code> records where the machine stopped. A campaign that opts in (<code>target_core: arriving</code>, a design of several cores on RTL, or a <code>faultlist_csv</code> with <code>inject_symbol</code>) also records <code>arrival_core</code>, the hart whose arrival the stop was, and <code>harts_at_pc</code>, every hart of <code>target_cluster</code> at the point then (QEMU and RTL); every other campaign writes the columns of hfim 1.25. With four harts and <code>target_core: random</code> the fault's hart is the arriving one in about one row of four.</p>
+<p>In <code>breakpoint</code> mode the draw is, for each fault: the point, the register, the bit, the hit <code>hit_instance</code> (uniform over the golden's hits of the point, counted over every hart of the cluster from <code>fim_init</code>), and the hart last. QEMU, the hardware backend and RTL draw it the same way, so one seed names the same faults on each when their goldens count the same hits.</p>
 <p>A memory fault does not depend on the hart: memory is shared, and a flipped bit is the same for every hart that reads it. Memory campaigns draw no hart, and their rows record the first hart of the selection. The exception is <a href="#memory-per-core">memory per core</a>.</p>
 <h2 id="clusters">Clusters<a class="headerlink" href="#clusters" title="Permanent link">&para;</a></h2>
 <p>A heterogeneous SoC exposes each cluster as its own GDB inferior. The board's <code>board.yaml</code>, in the template, declares which hart belongs to which cluster. The Microchip PolarFire SoC has two clusters: cluster 0 is the E51 monitor core, cluster 1 the four U54 application cores.</p>
@@ -2934,11 +2944,11 @@
 <tbody>
 <tr>
 <td><code>injections.csv</code></td>
-<td><code>target_core</code> and <code>target_cluster</code>: the hart that took the fault; <code>target_pc</code>: where that hart was; <code>actual_pc</code>: where the machine stopped</td>
+<td><code>target_core</code> and <code>target_cluster</code>: the hart that took the fault; <code>target_pc</code>: where that hart was; <code>actual_pc</code>: where the machine stopped; in <code>breakpoint</code> mode <code>arrival_core</code> and <code>harts_at_pc</code> (QEMU, RTL) and <code>inject_symbol</code></td>
 </tr>
 <tr>
 <td><code>report.tsv</code></td>
-<td><code>target_core</code>, <code>target_cluster</code> and <code>target_pc</code> as the last three columns</td>
+<td><code>target_core</code>, <code>target_cluster</code> and <code>target_pc</code> as the last three columns; in <code>breakpoint</code> mode <code>arrival_core</code> and <code>harts_at_pc</code> after them</td>
 </tr>
 <tr>
 <td><code>results.txt</code></td>
@@ -2956,7 +2966,11 @@
   U54_2 (1/1)              1     0     0      2     0      3
 </code></pre></div>
 <p>The per-hart table counts register faults, and memory faults when <code>memory_per_core</code> is set. A single-core campaign's <code>report.tsv</code> has the same columns, empty, and its <code>results.txt</code> has no per-hart table. Column definitions: <a href="../reference/output-files.html#injectionscsv">Output files</a>.</p>
-<p>A faultlist CSV can carry a <code>target_core</code> column, so a previous run's <code>injections.csv</code> replays on the same harts. A row with the column blank takes the first hart of the campaign's <code>target_core</code>.</p>
+<p>A faultlist CSV can carry a <code>target_core</code> column, so a previous run's <code>injections.csv</code> replays on the same harts. A row with the column blank takes the first hart of the campaign's <code>target_core</code>. On RTL a row's <code>target_core</code> must be a core of the design and one the campaign's <code>target_core</code> allows, or the replay is refused before it runs.</p>
+<p>A <code>breakpoint</code> row can name its point by symbol: <code>inject_symbol</code> (and <code>inject_offset</code>, bytes after it) with <code>instruction_count</code> blank. The loader resolves it in the campaign's ELF, so one list runs at the same point of two builds that link the program at other addresses (a QEMU and an RTL template). A row whose symbol the ELF lacks, or whose <code>instruction_count</code> is another address than its symbol's, is refused. A replayed <code>breakpoint</code> row is never redrawn: a <code>hit_instance</code> the golden does not reach is refused at load, and a hit the run does not reach is an <code>infrastructure_failure</code> (a drawn QEMU campaign still draws another point after a miss).</p>
+<div class="highlight"><pre><span></span><code>injection_id,inject_symbol,instruction_count,target_type,target_name,bit_position,hit_instance,target_core
+1,test_thread,,register,x13,14,0,0
+</code></pre></div>
 <details>
 <summary>One result directory per hart</summary>
 
@@ -2982,6 +2996,7 @@ Run a [batch](running-campaigns.md#batches) with one entry per hart:
 <th>gem5 (classic)</th>
 <th>gem5-ruby</th>
 <th>Hardware</th>
+<th>RTL</th>
 </tr>
 </thead>
 <tbody>
@@ -2991,6 +3006,7 @@ Run a [batch](running-campaigns.md#batches) with one entry per hart:
 <td>rejected at load</td>
 <td>yes</td>
 <td>yes, the harts of <code>target_cluster</code></td>
+<td>the design's cores (rocket4: 4)</td>
 </tr>
 <tr>
 <td><code>injection_mode</code></td>
@@ -2998,12 +3014,14 @@ Run a [batch](running-campaigns.md#batches) with one entry per hart:
 <td></td>
 <td>committed-instruction count</td>
 <td><code>breakpoint</code> or <code>timer</code></td>
+<td><code>icount</code> (a clock cycle) or <code>breakpoint</code> with <code>inject_at_symbol</code></td>
 </tr>
 <tr>
 <td>Fault on the drawn hart</td>
 <td>yes</td>
 <td></td>
 <td>no: faults go to CPU 0; <code>ruby_*</code> targets select a line, not a hart</td>
+<td>yes</td>
 <td>yes</td>
 </tr>
 <tr>
@@ -3012,6 +3030,7 @@ Run a [batch](running-campaigns.md#batches) with one entry per hart:
 <td></td>
 <td>unverified</td>
 <td>no</td>
+<td>yes</td>
 </tr>
 <tr>
 <td>Fault targets</td>
@@ -3019,13 +3038,14 @@ Run a [batch](running-campaigns.md#batches) with one entry per hart:
 <td></td>
 <td><code>ruby_*</code>, <code>register</code>, <code>memory</code>, caches <!-- VERIFY: cache targets on the Ruby binary taken from the old gem5-builds table --></td>
 <td><code>register</code>, <code>memory</code></td>
+<td><code>register</code> (x1 to x31)</td>
 </tr>
 </tbody>
 </table>
 <p><strong>QEMU.</strong> QEMU runs the harts as parallel host threads (MTTCG). How their instructions interleave depends on the host, so the same seed draws the same faults but the run around them can differ. The campaign warns and runs. A board can declare <code>emulation.timing: icount</code> in <code>board.yaml</code>: QEMU then derives the guest clock from instructions, which keeps timed firmware handshakes from failing on a loaded host. It does not make an SMP run reproducible: QEMU then runs the harts one at a time and switches between them on a host timer, which also changes how an operating system spreads work across harts.</p>
 <p><strong>gem5.</strong> The classic backend rejects <code>num_cores</code> above 1: it has no multicore coherence model. <code>simulator_backend: gem5-ruby</code> runs <code>num_cores</code> CPUs under the MESI_Two_Level protocol and models coherence explicitly. Cache ECC (<code>cache_ecc_enabled</code>) is single-core only. Coherence targets: <a href="fault-targets/ruby-controllers.html">Ruby controllers</a> and, for classic caches on one core, <a href="fault-targets/coherence.html">Coherence state</a>. Backend setup: <a href="../backends/gem5.html#ruby">gem5 backend</a>.</p>
 <p><strong>Hardware.</strong> The harts of <code>target_cluster</code> run on the board's own cores. At the injection point every one of them halts, and the fault goes to the hart <code>target_core</code> names; harts outside the cluster keep running. A seed draws the same faults, but the board's timing around them varies from run to run. Backend setup: <a href="../backends/hardware.html">Hardware backend</a>.</p>
-<p><strong>RTL.</strong> Each design has one core, so a campaign with <code>num_cores</code> above 1 is refused at load: <code>num_cores: 2; the RTL design has one core.</code> Backend setup: <a href="../backends/rtl.html">RTL backend</a>.</p>
+<p><strong>RTL.</strong> PicoRV32 and openC906 have one core: a campaign with <code>num_cores</code> above 1 is refused at setup (<code>num_cores: 2; the picorv32 design of hfim-sim-rtl@0.9.0 has one core.</code>). rocket4 (hfim-sim-rtl 0.9.0, board <code>hfim-rtl-rocket4</code>) has four cores on one clock and takes <code>num_cores: 4</code>, <code>target_core</code> by the rules above, register faults on x1 to x31 of a core, at a clock cycle (<code>icount</code>) or at an arrival of a core at <code>inject_at_symbol</code> (<code>breakpoint</code>), drawn as on QEMU. Nothing stops at the arrival: the fault is written right after the clock edge on which the arriving core retires the symbol's first instruction, with every core's instructions in flight, where GDB stops every hart between two instructions; a run is deterministic, so a seed replays bit for bit. Backend setup: <a href="../backends/rtl-reference.html#several-cores-rocket4">RTL backend</a>.</p>
 
 
 

@@ -3240,7 +3240,7 @@
 <tr>
 <td><code>report.html</code></td>
 <td>by <code>hfim report [campaign_id]</code></td>
-<td>HTML report with charts</td>
+<td>HTML report with charts. Cards and chart show every outcome of the system under test that occurred, as a share of the valid rows; <code>unknown</code> and <code>infrastructure_failure</code> are counted in a line below the cards</td>
 </tr>
 <tr>
 <td><code>marker_readback.csv</code></td>
@@ -3347,7 +3347,7 @@
 <tr>
 <td><code>instruction_count</code></td>
 <td>all</td>
-<td><code>icount</code> mode: the retired-instruction count at which the fault was applied. <code>breakpoint</code> mode: the drawn program counter, in decimal. gem5: committed-instruction count. RTL: the clock cycle (as <code>cycle</code>), so a replay and older readers find it here</td>
+<td><code>icount</code> mode: the retired-instruction count at which the fault was applied. <code>breakpoint</code> mode: the drawn program counter, in decimal. gem5: committed-instruction count. RTL: the clock cycle (as <code>cycle</code>), so a replay and older readers find it here; in <code>breakpoint</code> mode (rocket4) the point's address, as on QEMU, and <code>cycle</code> the arrival's cycle</td>
 </tr>
 <tr>
 <td><code>cycle</code></td>
@@ -3483,18 +3483,33 @@ count.</p>
 </tr>
 <tr>
 <td><code>target_core</code></td>
-<td>QEMU, gem5</td>
+<td>QEMU, gem5, hardware, RTL</td>
 <td>multicore: the hart whose registers took the fault, numbered within <code>target_cluster</code></td>
 </tr>
 <tr>
 <td><code>target_cluster</code></td>
-<td>QEMU, gem5</td>
+<td>QEMU, gem5, hardware, RTL</td>
 <td>multicore: the cluster of that hart</td>
 </tr>
 <tr>
 <td><code>target_pc</code></td>
 <td>QEMU</td>
 <td>multicore register fault: where the targeted hart was when the fault landed; can differ from <code>actual_pc</code>, the hart that reached the injection point</td>
+</tr>
+<tr>
+<td><code>arrival_core</code></td>
+<td>QEMU, RTL</td>
+<td>multicore <code>breakpoint</code> register fault of a campaign that opts in (<code>target_core: arriving</code>, a design of several cores on RTL, or a <code>faultlist_csv</code> with <code>inject_symbol</code>): the hart whose arrival at the point was the stop (QEMU: the thread GDB stopped on when it is at the point; else, and always after the plugin's pause, the only hart at the point, or with several there one drawn from <code>seed</code> and <code>injection_id</code>, which may not be the vCPU the plugin paused on, and a replay under MTTCG can find other harts there; RTL: the core of the golden's arrival <code>hit_instance</code>). It need not be <code>target_core</code></td>
+</tr>
+<tr>
+<td><code>harts_at_pc</code></td>
+<td>QEMU, RTL</td>
+<td>multicore <code>breakpoint</code> register fault of a campaign that opts in (as <code>arrival_core</code>): every hart of <code>target_cluster</code> at the point at that stop, <code>;</code> between them (RTL: the cores that arrive on that cycle)</td>
+</tr>
+<tr>
+<td><code>inject_symbol</code>, <code>inject_offset</code></td>
+<td>all</td>
+<td><code>breakpoint</code> mode with <code>inject_at_symbol</code> in a campaign that opts in (as <code>arrival_core</code>), or a <code>faultlist_csv</code> row given by symbol: the symbol (and offset) <code>instruction_count</code> was resolved from, so the row replays on another ELF with <code>instruction_count</code> blank</td>
 </tr>
 <tr>
 <td><code>error_message</code></td>
@@ -3747,6 +3762,10 @@ count.</p>
 <td><code>target_core</code></td>
 <td>multicore only: the drawn hart</td>
 </tr>
+<tr>
+<td><code>inject_symbol</code>, <code>inject_offset</code></td>
+<td><code>breakpoint</code> mode with <code>inject_at_symbol</code>, in a campaign that opts in (<code>target_core: arriving</code>, or a design of several cores on RTL): the symbol the address is</td>
+</tr>
 </tbody>
 </table>
 <p>With a <code>sampling:</code> block the campaign draws the whole cap and, when it stops, rewrites this file with the entries that ran: <code>faults</code> holds indices 0 to k - 1 and <code>num_injections</code> is k, the stop index. The entries after them are the ones the same seed draws, so they are not stored.</p>
@@ -3781,7 +3800,7 @@ count.</p>
 </tr>
 <tr>
 <td><code>statistics</code></td>
-<td><code>total</code>, <code>valid_total</code>, and per outcome <code>count</code> and <code>percentage</code></td>
+<td><code>total</code>, <code>valid_total</code>, <code>dmr_effectiveness</code>, and <code>count</code> and <code>percentage</code> for every outcome; the same for a local and a server campaign</td>
 </tr>
 <tr>
 <td><code>completed_at</code></td>
@@ -3877,7 +3896,7 @@ count.</p>
 </tr>
 <tr>
 <td><code>inputs.golden_run</code></td>
-<td>SHA-256 of the golden run's <code>trace.json</code>, <code>expected_output.txt</code>, <code>observable_state.json</code></td>
+<td>SHA-256 of the <code>trace.json</code>, <code>expected_output.txt</code>, <code>expected_output_streams.json</code> and <code>observable_state.json</code> of the golden run the campaign compared against, each when it exists</td>
 </tr>
 <tr>
 <td><code>inputs.config</code></td>
@@ -3925,7 +3944,7 @@ count.</p>
 </tr>
 <tr>
 <td><code>artifacts</code></td>
-<td>the build, golden-run and campaign records the result was made from, with their keys</td>
+<td>the build, golden-run and campaign records the result was made from, with their keys, and <code>golden_dir</code>, the directory of that golden run</td>
 </tr>
 <tr>
 <td><code>campaign_machine</code></td>
@@ -3951,7 +3970,7 @@ count.</p>
 <p>One line per injection, tab-separated, for <code>grep</code> and <code>awk</code>.</p>
 <div class="highlight"><pre><span></span><code>index   target_type target_name instruction_count   bit_position    original_value  faulty_value    outcome exit_code   execution_time  timed_out   state_match error_message
 </code></pre></div>
-<p>Multicore campaigns append <code>target_core</code>, <code>target_cluster</code>, <code>target_pc</code>. <code>index</code> is <code>injection_id</code>. <code>timed_out</code> is lowercase <code>true</code> or <code>false</code>.</p>
+<p>Multicore campaigns append <code>target_core</code>, <code>target_cluster</code>, <code>target_pc</code>, and in <code>breakpoint</code> mode, when the campaign opts in (as for <code>arrival_core</code> in <code>injections.csv</code>), <code>arrival_core</code> and <code>harts_at_pc</code> after them. <code>index</code> is <code>injection_id</code>. <code>timed_out</code> is lowercase <code>true</code> or <code>false</code>. After the rows, lines starting with <code>#</code> give the total, the valid injections and the count and percentage of every outcome that occurred.</p>
 <h2 id="resultstxt">results.txt<a class="headerlink" href="#resultstxt" title="Permanent link">&para;</a></h2>
 <p>Sections, in order:</p>
 <table>
@@ -3968,7 +3987,7 @@ count.</p>
 </tr>
 <tr>
 <td><code>OUTCOME DISTRIBUTION</code></td>
-<td>count and percentage per outcome, <code>VALID</code> and <code>TOTAL</code>; <code>VALID</code> shows <code>n/a</code> instead of a percentage when no row is valid</td>
+<td>count and percentage of every outcome that occurred, including the <a href="#other-outcome-values">target-specific ones</a>, <code>VALID</code> and <code>TOTAL</code>; <code>VALID</code> shows <code>n/a</code> instead of a percentage when no row is valid</td>
 </tr>
 <tr>
 <td>DMR effectiveness</td>
@@ -3976,7 +3995,7 @@ count.</p>
 </tr>
 <tr>
 <td><code>PER-REGISTER BREAKDOWN</code></td>
-<td>outcome counts per <code>target_name</code></td>
+<td>outcome counts per <code>target_name</code>; when the campaign has target-specific outcomes, their sum is in the column <code>OTHER</code> (also in the per-hart table)</td>
 </tr>
 <tr>
 <td><code>PER-HART BREAKDOWN (target_core)</code></td>
@@ -4122,7 +4141,7 @@ count.</p>
 </tr>
 <tr>
 <td><code>stratified</code></td>
-<td>several zones of known size with <code>strata: by_size</code>: per outcome, the size-weighted estimate, its variance, effective n and interval</td>
+<td>several zones of known size with <code>strata: by_size</code>: per outcome, the size-weighted estimate, its variance, effective n and interval, and <code>notes</code>, which names a zone with no valid injection</td>
 </tr>
 <tr>
 <td><code>notes</code></td>
@@ -4279,7 +4298,7 @@ count.</p>
 </tr>
 <tr>
 <td><code>requested</code></td>
-<td>the row's <code>name</code> (<code>xN</code>, an element, an address), the <code>target</code> the testbench was asked to write, the <code>cycle</code>, the <code>bit</code> (or the memory <code>address</code>, <code>size</code> and <code>bits</code>), the <code>family</code>, the <code>model</code>, the <code>mask</code> and <code>budget_cycles</code></td>
+<td>the row's <code>name</code> (<code>xN</code>, an element, an address), the <code>target</code> the testbench was asked to write, the <code>cycle</code>, the <code>bit</code> (or the memory <code>address</code>, <code>size</code> and <code>bits</code>), the <code>family</code>, the <code>model</code>, the <code>mask</code> and <code>budget_cycles</code>; on a design of several cores the <code>core</code>, and in <code>breakpoint</code> mode the <code>arrival</code> (<code>hit_instance</code>, its <code>cycle</code>, its <code>core</code>, the <code>cores</code> arriving on that cycle)</td>
 </tr>
 <tr>
 <td><code>observed</code></td>

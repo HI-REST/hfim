@@ -3324,6 +3324,7 @@ Run `hfim doctor`. It reports the tool version, whether Docker is running, which
 <p>The golden run executes the benchmark once with no fault. It records the instruction count, the execution time and the values of the observable variables the campaign names (<code>observable_outputs</code>). Every injection is classified against it. The execution time sets <code>timeout: auto</code> (1.5 times the golden time, with a 30 s floor that covers simulator and debugger start-up; <code>timeout_factor</code> and <code>timeout_floor</code> change both).</p>
 <div class="highlight"><pre><span></span><code>hfim<span class="w"> </span>golden<span class="w"> </span>fibonacci<span class="w"> </span>--config<span class="w"> </span>campaigns/fibonacci/register.yaml
 </code></pre></div>
+<p>The golden run is stored for that campaign, so it runs on the campaign's backend with its program and its simulator. <code>--elf</code>, <code>--qemu</code>, <code>--backend</code> or <code>--checkpoint</code> naming another one is refused: change the campaign instead, or leave <code>--config</code> out to measure an ELF for a look. <code>--gem5-binary</code> and <code>--gem5-config</code> count as <code>gem5_binary</code> and <code>golden_config</code> of the campaign, so the golden run gets a record key of its own.</p>
 <p>The log names each file the campaign includes and the keys it gave:</p>
 <div class="highlight"><pre><span></span><code>Using included file campaigns/fibonacci/fibonacci.yaml: benchmark, observable_outputs
 </code></pre></div>
@@ -3347,7 +3348,7 @@ Run `hfim doctor`. It reports the tool version, whether Docker is running, which
 <tr>
 <td>the execution setup</td>
 <td>golden run, checkpoint</td>
-<td><code>xlen</code>, <code>simulator</code>, <code>simulator_backend</code>, <code>board</code>, <code>num_cores</code>, <code>injection_mode</code>, <code>observable_outputs</code>, <code>detection_string</code>, <code>completion_patterns</code>, <code>serial_pty</code>, <code>serial_feeder_cmd</code>, <code>cpu_model</code>, <code>cache_config</code>, <code>mem_backend</code>, the <code>qemu_*</code> keys, and any key not listed in this table</td>
+<td><code>xlen</code>, <code>simulator</code>, <code>simulator_backend</code>, <code>board</code>, <code>num_cores</code>, <code>injection_mode</code>, <code>observable_outputs</code>, <code>detection_string</code>, <code>completion_patterns</code>, <code>serial_pty</code>, <code>serial_feeder_cmd</code>, <code>cpu_model</code>, <code>cache_config</code>, <code>mem_backend</code>, the <code>qemu_*</code> keys, setting or removing <code>guest_uart_serial</code>, the content of the files <code>golden_config</code>, <code>inject_config</code>, <code>dramsim3_ini</code> and <code>nvmain_config</code> name, and any key not listed in this table</td>
 </tr>
 <tr>
 <td>the checkpoint settings</td>
@@ -3832,6 +3833,10 @@ hfim<span class="w"> </span>report<span class="w"> </span>&lt;campaign_id&gt;<sp
 <h2 id="replaying-exact-faults">Replaying exact faults<a class="headerlink" href="#replaying-exact-faults" title="Permanent link">&para;</a></h2>
 <p>A campaign normally draws its faults from <code>seed</code>: for each injection, the seed picks the instant, the target and the bit. With <code>faultlist_csv</code>, the campaign draws nothing. It injects the faults listed in a CSV (comma-separated values) file instead, one run per row, in the order of their <code>injection_id</code>.</p>
 <p>Replay is how you run the same faults twice. For example, you inject the faults of an earlier campaign into a hardened build of the program, or you inject a fault list that another tool produced, so that both tools see the same faults.</p>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>From hfim 1.26.0 a replayed <code>breakpoint</code> row is pinned on every backend (QEMU, hardware, OVP, RTL): a row whose <code>hit_instance</code> the golden does not reach is refused at load, and a hit the run does not reach is an <code>infrastructure_failure</code>. Up to hfim 1.25 a QEMU replay drew another point after a miss. A drawn campaign still does. On the hardware backend the golden's hits are capped at <code>hardware.debug.max_pc_hits</code>, so a row drawn under a larger cap is refused.</p>
+</div>
 <h3 id="replay-an-earlier-campaign">Replay an earlier campaign<a class="headerlink" href="#replay-an-earlier-campaign" title="Permanent link">&para;</a></h3>
 <p>The <code>injections.csv</code> of any campaign is a valid fault list. This campaign file replays one campaign's faults with the settings of <code>register.yaml</code>:</p>
 <div class="highlight"><pre><span></span><code><span class="c1"># campaigns/fibonacci/replay.yaml</span>

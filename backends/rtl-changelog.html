@@ -1875,6 +1875,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#hfim-1260-hfim-sim-rtl-090" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        hfim 1.26.0 (hfim-sim-rtl 0.9.0)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#hfim-1252" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2703,6 +2714,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#hfim-1260-hfim-sim-rtl-090" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        hfim 1.26.0 (hfim-sim-rtl 0.9.0)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#hfim-1252" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2817,6 +2839,19 @@
 
 <h1 id="rtl-changelog">RTL changelog<a class="headerlink" href="#rtl-changelog" title="Permanent link">&para;</a></h1>
 <p>What changed on the RTL backend in each hfim release, newest first, with the hfim-sim-rtl release each one needs. What the backend does today is in the <a href="rtl.html">RTL backend</a> guide and the <a href="rtl-reference.html">RTL backend reference</a>.</p>
+<h2 id="hfim-1260-hfim-sim-rtl-090">hfim 1.26.0 (hfim-sim-rtl 0.9.0)<a class="headerlink" href="#hfim-1260-hfim-sim-rtl-090" title="Permanent link">&para;</a></h2>
+<p>hfim-sim-rtl 0.9.0 requires hfim 1.26.0 or later; its PicoRV32 and openC906 records are 0.8.0's, byte for byte, and so are the rows of every single-core campaign.</p>
+<ul>
+<li><strong>rocket4, four Rocket cores, chosen by the board.</strong> The manifest's <code>machines.hfim-rtl-rocket4</code> entry; <code>num_cores</code> must be the design's cores, <code>target_core</code> chooses the core and is drawn after the register, the bit and the cycle, so a single-core draw is unchanged. Register faults (x1 to x31) only, bit flips only (<a href="rtl-reference.html#several-cores-rocket4">Several cores</a>).</li>
+<li><strong><code>injection_mode: breakpoint</code> with <code>inject_at_symbol</code> on rocket4.</strong> The golden records every arrival of a core at the symbol; FaultlistBuilder draws the arrival and the core as for QEMU and the hardware, and the fault is written at the arrival's cycle. <code>arrival_core</code>, <code>harts_at_pc</code> and <code>inject_symbol</code> in <code>injections.csv</code>; a breakpoint row of <code>faultlist_csv</code> is never redrawn and may name its point by symbol.</li>
+<li><strong><code>target_core: arriving</code></strong> (QEMU and RTL, breakpoint only): the fault goes to the hart that arrived. On QEMU, with several harts at the point and GDB not stopped on one of them (always after the plugin's pause), the hart is drawn from the campaign's <code>seed</code> and the <code>injection_id</code>, apart from every other draw; a replay under MTTCG can find other harts there and draw another (<a href="../manual/multicore.html">Multicore</a>).</li>
+<li><code>RTL_MEASUREMENT_VERSION</code> 8: the golden of a design of several cores records its cores, arrivals, observed proof and CPU-to-hart map; the point of a breakpoint campaign is in the golden's key. A single-core golden records what it did and is measured again once.</li>
+<li>An RTL golden's wall cap is the campaign's numeric <code>timeout</code>, else 7,200 s (<code>hfim run</code> gave it 60 s).</li>
+<li><code>faultlist_qemu.csv</code> is not written for a design of several cores, which counts instructions per core.</li>
+<li><strong>On QEMU, hardware and OVP too: a replayed <code>breakpoint</code> row is pinned.</strong> A row of <code>faultlist_csv</code> whose <code>hit_instance</code> the golden does not reach is refused at load, and a hit the run does not reach is an <code>infrastructure_failure</code>; up to hfim 1.25 a QEMU replay drew another point after a miss (a drawn campaign still does). On the hardware backend the golden's hits are capped at <code>hardware.debug.max_pc_hits</code>, so a row drawn under a larger cap is refused (<a href="../manual/running-campaigns.html#replaying-exact-faults">Replaying exact faults</a>).</li>
+<li><strong>Arrival columns only where they are asked for.</strong> <code>arrival_core</code>, <code>harts_at_pc</code> and <code>inject_symbol</code> (in <code>injections.csv</code>, <code>report.tsv</code> and <code>faultlist.json</code>) are written only by a campaign with <code>target_core: arriving</code>, on a design of several cores on RTL, or replaying a <code>faultlist_csv</code> that names its points by <code>inject_symbol</code>; every other campaign writes the files of hfim 1.25.x.</li>
+<li>An RTL breakpoint replay of an <code>injections.csv</code> refuses a row whose <code>cycle</code> or <code>arrival_core</code> is not the golden's arrival <code>hit_instance</code> (another golden: a rebuilt ELF or package).</li>
+</ul>
 <h2 id="hfim-1252">hfim 1.25.2<a class="headerlink" href="#hfim-1252" title="Permanent link">&para;</a></h2>
 <p>Runs the same packages as hfim 1.25.0 (hfim-sim-rtl 0.8.0 for openC906's D-cache).</p>
 <ul>

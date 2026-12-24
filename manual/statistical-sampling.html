@@ -2987,7 +2987,7 @@
 <ol>
 <li>The fault list is drawn up front from the seed, <code>num_injections</code> entries long, exactly as a fixed campaign draws it.</li>
 <li>The injections run in index order. With several workers they run concurrently, but the decision only ever looks at the longest run of completed injections that starts at index 0 (the <a href="../reference/glossary.html">contiguous prefix</a>).</li>
-<li>At fixed checkpoints, <code>min_injections</code>, then every <code>batch</code> injections, then the cap, the campaign computes the interval of the monitored outcome over the prefix. The first checkpoint where the half-width is at most <a href="../reference/glossary.html"><code>margin</code></a> is the <a href="../reference/glossary.html">stop index</a> <code>k</code>.</li>
+<li>At fixed checkpoints, <code>min_injections</code>, then every <code>batch</code> injections, then the cap, the campaign computes the interval of the monitored outcome over the prefix. The first checkpoint where the half-width is at most <a href="../reference/glossary.html"><code>margin</code></a> is the <a href="../reference/glossary.html">stop index</a> <code>k</code>. With several zones weighted by size, the campaign does not stop on the margin while a zone has no valid injection.</li>
 <li>Injections past <code>k</code> that workers had already started are discarded. The results hold exactly the first <code>k</code> entries of the fault list.</li>
 </ol>
 <p><img alt="Sixteen injections run by several workers. Injections 1 to 9, 11, 12 and 14 have finished; 10 is still running. The contiguous prefix is 1 to 9, so the checkpoint at 10 is not evaluated yet." src="../assets/figures/sampling-prefix-light.svg#only-light" />
@@ -3011,7 +3011,9 @@
 <span class="gp">$ </span>hfim<span class="w"> </span>sampling<span class="w"> </span>combine<span class="w"> </span>results/*<span class="w"> </span>--group<span class="w"> </span>.data<span class="o">=</span>data<span class="w"> </span>--group<span class="w"> </span>.bss<span class="o">=</span>data
 <span class="gp">$ </span>hfim<span class="w"> </span>sampling<span class="w"> </span>combine<span class="w"> </span>results/*<span class="w"> </span>--allocate<span class="w"> </span>neyman<span class="w"> </span>--margin<span class="w"> </span><span class="m">0</span>.005
 </code></pre></div>
-<p>The combination is refused unless every campaign has the same binary hash, the same golden run, the same fault model, the same backend, the same <code>multi_bit_count</code> and the same injection window. Each campaign must be a single zone of known size. <code>--group</code> merges zones for the report only. <code>--allocate neyman</code> uses the combined campaigns as a pilot and prints how many injections each zone needs for the margin (Neyman allocation); <code>--allocate proportional</code> allocates by size alone.</p>
+<p>The combination is refused unless every campaign has the same binary hash, the same golden run, the same fault model, the same backend, the same <code>multi_bit_count</code> and the same injection window (a breakpoint campaign sampled with hfim before 1.26.0 records its window differently, so it combines only with others from before). Each campaign must be a single zone of known size. <code>--group</code> merges zones for the report only: the group gets one row with its own size-weighted subtotal, and the total is the one without groups. Zones must not overlap (<code>.data</code> and a variable inside it); HFIM does not check this.</p>
+<p>Two campaigns over the same zone with different seeds are one sample of that zone: their injections are added and its size counts once. With the same seed they drew the same faults, so the combination is refused. Two register campaigns over different registers are two zones; the second is listed with its directory after the name.</p>
+<p><code>--allocate neyman</code> uses the combined campaigns as a pilot and prints how many injections each zone needs for the margin (Neyman allocation); <code>--allocate proportional</code> allocates by size alone. The allocation is always per zone, also with <code>--group</code>.</p>
 <h2 id="example-output">Example output<a class="headerlink" href="#example-output" title="Permanent link">&para;</a></h2>
 <p>All output below is copied from campaigns run on the fibonacci benchmark under QEMU, seed 20261209, 8 workers.</p>
 <h3 id="planning">Planning<a class="headerlink" href="#planning" title="Permanent link">&para;</a></h3>
@@ -3082,15 +3084,15 @@ Note: one zone: strata has nothing to weight; the estimate is the simple random 
 <p>A second campaign on the same binary, golden run and window targeted 512 bytes of <code>.bss</code> and stopped at its first checkpoint, 100, with every injection <code>masked</code>. Combined with the register campaign:</p>
 <div class="highlight"><pre><span></span><code><span class="gp">$ </span>hfim<span class="w"> </span>sampling<span class="w"> </span>combine<span class="w"> </span>results/sfi-sampled-masked-20261209<span class="w"> </span>results/sfi-bss-20261209<span class="w"> </span><span class="se">\</span>
 <span class="w">      </span>--outcome<span class="w"> </span>masked<span class="w"> </span>--allocate<span class="w"> </span>neyman<span class="w"> </span>--margin<span class="w"> </span><span class="m">0</span>.03
-<span class="go">masked weighted by zone size: 0.96507 [0.94511, 0.97794] (+/-0.01642, wilson, n_eff 500)</span>
+<span class="go">masked weighted by zone size: 0.96507 [0.91197, 0.98661] (+/-0.03732, wilson, n_eff 109)</span>
 <span class="go">masked weighted by injections (not a population estimate): 0.67400</span>
 <span class="go">  registers: 237/400, size 384 (weight 0.0857)</span>
 <span class="go">  memory: 100/100, size 4096 (weight 0.9143)</span>
-<span class="go">neyman allocation for +/-0.03: 8 injections</span>
-<span class="go">  registers: 8</span>
-<span class="go">  memory: 0</span>
+<span class="go">neyman allocation for +/-0.03: 168 injections</span>
+<span class="go">  registers: 36</span>
+<span class="go">  memory: 132</span>
 </code></pre></div>
-<p>The <code>.bss</code> zone is about eleven times larger in bits than the registers, so the size-weighted rate, 0.965, is close to the <code>.bss</code> rate. Pooling the 500 rows as one sample would give 0.674, because the registers received four times as many injections as <code>.bss</code>. The Neyman allocation gives 0 to <code>.bss</code> because its pilot has no variance: 100 of 100 masked. A pilot with no failure in a zone says little about that zone's rate, so give each zone at least <code>min_injections</code> before trusting the allocation.</p>
+<p>The <code>.bss</code> zone is about eleven times larger in bits than the registers, so the size-weighted rate, 0.965, is close to the <code>.bss</code> rate. Pooling the 500 rows as one sample would give 0.674, because the registers received four times as many injections as <code>.bss</code>. The interval counts as 109 injections, not 500: with every <code>.bss</code> run masked, what is known about 91% of the bits is 100 injections. The <code>.bss</code> pilot has no variance to plan from: 100 of 100 masked. The allocation plans such a zone with its rule-of-three bound (here 0.970 masked) instead of a certain 1, which would give it no injections. A pilot with no failure in a zone still says little about that zone's rate, so give each zone at least <code>min_injections</code> before trusting the allocation.</p>
 <h2 id="decision-matrix">Decision matrix<a class="headerlink" href="#decision-matrix" title="Permanent link">&para;</a></h2>
 <p>Every option that can meet <code>sampling:</code> has one of three decisions:</p>
 <ul>
@@ -3309,8 +3311,8 @@ Note: one zone: strata has nothing to weight; the estimate is the simple random 
 <tr>
 <td>M32</td>
 <td><code>injection_mode: breakpoint</code></td>
-<td>warned</td>
-<td>a static instruction is drawn uniformly, then a hit: the estimate is per static instruction</td>
+<td>supported; warned at the start of the run when the golden has no hit counts</td>
+<td>instants = the instruction executions the golden counted in the window: an address is drawn weighted by its hits, then one of its hits, so every execution has the same probability. With an address named in the campaign or the <code>fim_breakpoint</code> marker, the hits of that address. Without hit counts a static address is drawn at its first hit: the estimate is per static address and the number of instants is not known</td>
 </tr>
 <tr>
 <td>M33</td>
@@ -3322,7 +3324,7 @@ Note: one zone: strata has nothing to weight; the estimate is the simple random 
 <td>M34</td>
 <td><code>inject_at_addr</code>, <code>inject_at_symbol</code>, <code>inject_at_instruction</code></td>
 <td>warned</td>
-<td>one fixed instant: the estimate holds for that instant only</td>
+<td>one fixed instant (in breakpoint mode, any hit of one address): the estimate holds there only</td>
 </tr>
 <tr>
 <td>M35</td>
@@ -3400,7 +3402,7 @@ Note: one zone: strata has nothing to weight; the estimate is the simple random 
 <td>M46</td>
 <td><code>sampling_with_replacement: false</code></td>
 <td>supported</td>
-<td>the finite-population correction applies</td>
+<td>the finite-population correction applies, over bits x instants; none when the number of instants is not known</td>
 </tr>
 <tr>
 <td>M47</td>
@@ -3449,9 +3451,10 @@ Note: one zone: strata has nothing to weight; the estimate is the simple random 
 <li><strong>Exact quantile.</strong> HFIM uses the exact normal quantile and rounds up. At 99% that gives 16588 where the paper, with t = 2.5758, gives 16587.</li>
 <li><strong>Half-width.</strong> The stop compares (upper - lower) / 2 with the margin. Wilson and Clopper-Pearson intervals are not symmetric around p.</li>
 <li><strong>Checkpoints.</strong> The sequential rule looks only at fixed checkpoints, not after every injection. The tests measure the coverage of the stopped interval by simulation (at least 0.93 at a nominal 0.95 for margin 0.02).</li>
-<li><strong>Stratified variance.</strong> Cochran's unbiased estimator with n_h - 1; the interval of the total uses the effective sample size (Korn and Graubard).</li>
+<li><strong>Stratified variance.</strong> Cochran's unbiased estimator with n_h - 1; the interval of the total uses the effective sample size (Korn and Graubard). A zone where every run had the outcome, or none did, shows no variance although its rate is not known exactly, so the effective size is at most n_h / W_h of each such zone (n_h its injections, W_h its share of the bits). With no event in any zone this keeps the rule-of-three bound valid whatever the zones' rates are: the probability of seeing none is at most exp(-n_eff p). It changes nothing for one zone, or when each zone gets injections in proportion to its size.</li>
+<li><strong>A zone with no valid injection.</strong> Its rate can be anything from 0 to 1, so the interval of the total is widened by the zone's whole weight.</li>
 <li><strong>Neyman allocation</strong> runs only across completed campaigns (<code>hfim sampling combine</code>), which serve as the pilot. A single campaign cannot allocate by an unknown variance.</li>
-<li><strong>Breakpoint mode</strong> draws a static instruction, then a hit of it, so its population is per static instruction, not per executed one.</li>
+<li><strong>Breakpoint mode</strong> draws an address weighted by its hits in the golden run, then one of its hits, so its population is the instruction executions the golden counted, as in <code>icount</code> mode.</li>
 <li><strong>Queue dispatch.</strong> With <code>sampling:</code>, parallel workers take injections one at a time from a shared queue so the prefix fills in order. Without it, the static split across workers is unchanged.</li>
 </ul>
 

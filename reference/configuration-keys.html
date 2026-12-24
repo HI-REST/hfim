@@ -3385,7 +3385,7 @@
 <td>path</td>
 <td>none</td>
 <td>all</td>
-<td>inject the rows of this faultlist or <code>injections.csv</code> instead of drawing; a row with <code>instret</code> and no <code>instruction_count</code> (an RTL campaign's <code>faultlist_qemu.csv</code>) lands at the golden's <code>fim_init_icount</code> + <code>instret</code> (not on RTL)</td>
+<td>inject the rows of this faultlist or <code>injections.csv</code> instead of drawing; a row with <code>instret</code> and no <code>instruction_count</code> (an RTL campaign's <code>faultlist_qemu.csv</code>) lands at the golden's <code>fim_init_icount</code> + <code>instret</code> (not on RTL); a breakpoint row with <code>inject_symbol</code> (and <code>inject_offset</code>) and no <code>instruction_count</code> lands at that symbol of the campaign's ELF; a breakpoint row is never redrawn, and one whose <code>hit_instance</code> the golden does not reach is refused</td>
 <td><a href="../manual/running-campaigns.html#replaying-exact-faults">Replaying</a></td>
 </tr>
 <tr>
@@ -3534,7 +3534,7 @@
 <td><code>injection_mode</code></td>
 <td><code>icount</code>, <code>breakpoint</code>, <code>timer</code>, <code>stepi</code></td>
 <td><code>icount</code></td>
-<td>QEMU, hardware (<code>breakpoint</code>), RTL (<code>icount</code> or unstated: a clock cycle)</td>
+<td>QEMU, hardware (<code>breakpoint</code>), RTL (<code>icount</code> or unstated: a clock cycle; <code>breakpoint</code> with <code>inject_at_symbol</code> on rocket4: an arrival of a core in the golden)</td>
 <td>how the injection instant is named</td>
 <td><a href="../manual/campaign-configuration.html#when-to-inject">When to inject</a></td>
 </tr>
@@ -3542,7 +3542,7 @@
 <td><code>inject_at_symbol</code></td>
 <td>symbol name</td>
 <td>none</td>
-<td>QEMU, hardware</td>
+<td>QEMU, hardware, RTL (rocket4)</td>
 <td><code>breakpoint</code>: stop at this symbol on every injection</td>
 <td><a href="../manual/campaign-configuration.html#breakpoint">breakpoint</a></td>
 </tr>
@@ -3558,7 +3558,7 @@
 <td><code>inject_at_offset</code></td>
 <td>integer, bytes</td>
 <td><code>0</code></td>
-<td>QEMU, hardware</td>
+<td>QEMU, hardware, RTL (rocket4)</td>
 <td>offset added to <code>inject_at_symbol</code> / <code>inject_at_addr</code></td>
 <td><a href="../manual/campaign-configuration.html#breakpoint">breakpoint</a></td>
 </tr>
@@ -4288,17 +4288,17 @@
 <td><code>num_cores</code></td>
 <td>integer &gt;= 1</td>
 <td><code>1</code></td>
-<td>QEMU, gem5-ruby</td>
-<td>harts started; above 1 on QEMU needs <code>breakpoint</code>; rejected on classic <code>gem5</code></td>
+<td>QEMU, gem5-ruby, RTL (the design's cores: 4 on rocket4)</td>
+<td>harts started; above 1 on QEMU needs <code>breakpoint</code>; rejected on classic <code>gem5</code>; on RTL the design's core count, refused otherwise</td>
 <td><a href="../manual/multicore.html">Multicore</a></td>
 </tr>
 <tr>
 <td><code>target_core</code></td>
-<td>hart, list of harts, or <code>random</code></td>
+<td>hart, list of harts, <code>random</code>, or <code>arriving</code></td>
 <td><code>random</code> with <code>num_cores</code> above 1</td>
-<td>QEMU</td>
-<td>hart whose registers take the fault</td>
-<td><a href="../manual/multicore.html">Multicore</a></td>
+<td>QEMU, hardware, RTL (rocket4); <code>arriving</code>: QEMU and RTL, <code>breakpoint</code> only</td>
+<td>hart whose registers take the fault; <code>arriving</code>: the hart whose arrival at the breakpoint is the stop</td>
+<td><a href="../manual/multicore.html#choosing-the-hart">Multicore</a></td>
 </tr>
 <tr>
 <td><code>target_cluster</code></td>
