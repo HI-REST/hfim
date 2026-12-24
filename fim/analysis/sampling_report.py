@@ -156,7 +156,8 @@ def campaign_population(campaign: Any, config: Mapping[str, Any]) -> Dict[str, A
     plan = fault_plan(config)
     targets = plan.target_types if isinstance(plan.target_types, list) else [plan.target_types]
     target = plan.fault_target or (targets[0] if targets else None)
-    instants = _instants(campaign, plan, str(config.get("simulator_backend") or "qemu"))
+    from fim.campaigns.campaign_view import campaign_spec
+    instants = _instants(campaign, plan, campaign_spec(config).backend)
     k = max(1, int(plan.multi_bit_count or 1))
     zones: Dict[str, Dict[str, Any]] = {}
     notes: List[str] = []
