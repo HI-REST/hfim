@@ -280,6 +280,16 @@ def test_M14_groups_do_not_change_the_total(tmp_path):
     assert "weighted" not in rows["registers"]
 
 
+def test_M14_a_pilot_without_events_still_gets_injections(tmp_path):
+    from fim.analysis.sampling_report import combine
+    regs = _fake_run(tmp_path, "r", "registers", 384, {"masked": 237, "timeout": 163}, IDENT)
+    bss = _fake_run(tmp_path, "b", ".bss", 4096, {"masked": 100}, IDENT)
+    a = combine([regs, bss], outcome="masked", allocate="neyman", margin=0.03)["allocation"]
+    # .bss is planned at its rule-of-three bound (0.97), not at a certain 1.
+    assert a["pilot"][".bss"] == pytest.approx(1 - S.rule_of_three(100))
+    assert a["per_zone"][".bss"] > a["per_zone"]["registers"] > 0
+
+
 def test_M14_repeats_of_a_zone_are_one_stratum(tmp_path):
     from fim.analysis.sampling_report import CombineRefused, combine
     r1 = _fake_run(tmp_path, "d1", ".data", 1000, {"sdc": 10, "masked": 90}, IDENT, seed=1)

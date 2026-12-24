@@ -176,12 +176,12 @@ masked weighted by zone size: 0.96507 [0.91197, 0.98661] (+/-0.03732, wilson, n_
 masked weighted by injections (not a population estimate): 0.67400
   registers: 237/400, size 384 (weight 0.0857)
   memory: 100/100, size 4096 (weight 0.9143)
-neyman allocation for +/-0.03: 8 injections
-  registers: 8
-  memory: 0
+neyman allocation for +/-0.03: 168 injections
+  registers: 36
+  memory: 132
 ```
 
-The `.bss` zone is about eleven times larger in bits than the registers, so the size-weighted rate, 0.965, is close to the `.bss` rate. Pooling the 500 rows as one sample would give 0.674, because the registers received four times as many injections as `.bss`. The interval counts as 109 injections, not 500: with every `.bss` run masked, what is known about 91% of the bits is 100 injections. The Neyman allocation gives 0 to `.bss` because its pilot has no variance: 100 of 100 masked. A pilot with no failure in a zone says little about that zone's rate, so give each zone at least `min_injections` before trusting the allocation.
+The `.bss` zone is about eleven times larger in bits than the registers, so the size-weighted rate, 0.965, is close to the `.bss` rate. Pooling the 500 rows as one sample would give 0.674, because the registers received four times as many injections as `.bss`. The interval counts as 109 injections, not 500: with every `.bss` run masked, what is known about 91% of the bits is 100 injections. The `.bss` pilot has no variance to plan from: 100 of 100 masked. The allocation plans such a zone with its rule-of-three bound (here 0.970 masked) instead of a certain 1, which would give it no injections. A pilot with no failure in a zone still says little about that zone's rate, so give each zone at least `min_injections` before trusting the allocation.
 
 ## Decision matrix
 

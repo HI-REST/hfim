@@ -357,6 +357,19 @@ def _identity(run: Mapping[str, Any]) -> Dict[str, Any]:
                              ((run["record"].get("population") or {}).get("instants")))
 
 
+def _planning_rate(s: Stratum, confidence: float) -> float:
+    """The rate --allocate plans zone `s` with. A pilot that saw no event, or
+    only events, has no variance to plan from, and 0 would give the zone no
+    injections: its rule-of-three bound is used instead, at most 0.5 (the
+    most injections), which is also the rate of a zone with no pilot."""
+    if s.n == 0:
+        return 0.5
+    if 0 < s.successes < s.n:
+        return s.successes / s.n
+    bound = min(rule_of_three(s.n, confidence), 0.5)
+    return bound if s.successes == 0 else 1.0 - bound
+
+
 def combine(run_dirs: Sequence[str], outcome: str = "sdc", confidence: float = 0.95,
             method: str = "wilson", groups: Optional[Mapping[str, str]] = None,
             allocate: Optional[str] = None, margin: Optional[float] = None) -> Dict[str, Any]:
@@ -465,7 +478,7 @@ def combine(run_dirs: Sequence[str], outcome: str = "sdc", confidence: float = 0
         if margin is None:
             raise CombineRefused("--allocate needs --margin")
         pops = [s.population for s in strata]
-        ps = [s.successes / s.n if s.n else 0.5 for s in strata]
+        ps = [_planning_rate(s, confidence) for s in strata]
         mode = "neyman" if allocate == "neyman" else "proportional"
         n = stratified_sample_size(margin, pops, ps, confidence, mode, finite_population=False)
         alloc = (neyman_allocation(n, pops, ps) if mode == "neyman"
