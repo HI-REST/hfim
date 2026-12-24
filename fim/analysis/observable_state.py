@@ -446,7 +446,7 @@ class ObservableState:
         type specified in config (e.g., "int[8192]" → 32768 bytes).
 
         Args:
-            var_type: Type string (e.g., 'int', 'int[8192]', 'char[100]')
+            var_type: Type string (e.g., 'int', 'int[8192]', 'float[3][4]')
 
         Returns:
             Size in bytes, or 0 if type cannot be parsed.
@@ -463,15 +463,16 @@ class ObservableState:
             'float': 4, 'double': 8,
         }
 
-        # Array types: type[N]
+        # Array types: type[N], type[N][M], ...
         if '[' in var_type and ']' in var_type:
-            base_type = var_type.split('[')[0].strip()
+            base_type, *dims = var_type.split('[')
+            size = base_sizes.get(base_type.strip(), 0)
             try:
-                count = int(var_type.split('[')[1].split(']')[0])
-            except (ValueError, IndexError):
+                for dim in dims:
+                    size *= int(dim.split(']')[0])
+            except ValueError:
                 return 0
-            base_size = base_sizes.get(base_type, 0)
-            return base_size * count
+            return size
 
         # Pointer types
         if '*' in var_type:

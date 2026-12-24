@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
 
 from fim.core.classifier_view import uses_gem5_state_dump
 from fim.core.configuration.groups import grouped
+from fim.core.golden_view import declares_nested_array
 
 from .classification import PATH_SETTINGS, Group, classify
 from .hashing import ContentHasher
@@ -291,6 +292,10 @@ class StalenessService:
         c.add("measurement", "measurement_version", str(self.measurement_version))
         if uses_gem5_state_dump(lc.config):
             c.add("measurement", "gem5_observable_version", str(GEM5_OBSERVABLE_VERSION))
+        elif declares_nested_array(lc.config):
+            # A Golden measured when only the first dimension counted can hold
+            # part of the array. gem5 always read all of them.
+            c.add("measurement", "array_dimensions", "all")
         # The stack envelope is not part of the Golden: every campaign of one
         # binary shares one Golden, and a .stack-live campaign adds an
         # Envelope under it (_envelope).

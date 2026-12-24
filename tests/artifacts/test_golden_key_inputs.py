@@ -101,6 +101,17 @@ def test_a_named_file_outside_the_repository_is_not_an_input_file(repo, svc, tmp
     assert keys(svc, repo)["golden"] != before
 
 
+def test_an_array_of_arrays_is_measured_again(repo, svc):
+    """Its extent was its first dimension's only."""
+    def key(type_, **kw):
+        repo.campaign(observable_outputs={"variables": [{"name": "m", "type": type_}]}, **kw)
+        return [f.name for f in svc.record("golden", repo.request()).fingerprints
+                if f.category == "measurement"]
+    assert key("float[12]") == ["measurement_version"]
+    assert set(key("float[3][4]")) == {"measurement_version", "array_dimensions"}
+    assert "array_dimensions" not in key("float[3][4]", simulator_backend="gem5")
+
+
 # -- a physical board --------------------------------------------------------
 
 def _hardware(tmp_path, **config):
