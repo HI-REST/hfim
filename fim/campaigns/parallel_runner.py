@@ -142,7 +142,9 @@ class ResultCollector:
     Receives InjectionResult objects from worker threads via a queue.
 
     Runs on the main thread.  Logs progress and collects results in
-    arrival order, then sorts by injection_id before returning.
+    arrival order, then sorts by injection_id before returning.  An
+    injection a worker could not finish is in `errors` (id to message), in
+    arrival order; the executor turns it into a row or refuses.
     """
 
     def __init__(self, total: int, progress_interval: int = 1):
@@ -152,6 +154,10 @@ class ResultCollector:
         self._results: List[InjectionResult] = []
         self._progress_interval = progress_interval
         self._lock = threading.Lock()
+        self.errors: dict = {}
+        # Set by the worker whose injection failed with continue_on_error
+        # false: the others start nothing more.
+        self.abort = threading.Event()
 
     def put(self, result: "InjectionResult") -> None:
         """Called by worker threads to submit a completed result."""
@@ -161,19 +167,23 @@ class ResultCollector:
         """Submit a sentinel error result."""
         self._q.put(("error", injection_id, error))
 
-    def collect(self) -> List["InjectionResult"]:
+    def collect(self, finished=lambda: False) -> List["InjectionResult"]:
         """
-        Block until all results received.  Returns list sorted by injection_id.
+        Block until every injection is reported, or until `finished()` says
+        no worker is left to report one.  Returns list sorted by injection_id.
         """
         while self._done < self._total:
             try:
                 item = self._q.get(timeout=0.5)
             except queue.Empty:
+                if finished() and self._q.empty():
+                    break
                 continue
 
             if isinstance(item, tuple) and item[0] == "error":
                 _, injection_id, error = item
                 logger.warning(f"Worker error for injection {injection_id}: {error}")
+                self.errors[injection_id] = error
             else:
                 self._results.append(item)
 
@@ -218,7 +228,12 @@ class InjectionWorker:
         self.fault_specs = fault_specs
         self.collector = collector
         self.qcow2_path = qcow2_path
+        self._reported: set = set()     # injection ids already on the queue
         self.logger = logging.getLogger(f"fim.parallel.worker.{worker_id}")
+
+    def _report(self, result: "InjectionResult") -> None:
+        self._reported.add(result.injection_id)
+        self.collector.put(result)
 
     def run(self) -> None:
         """Execute all assigned fault specs.  Called in a worker thread."""
@@ -229,13 +244,15 @@ class InjectionWorker:
             # Inject instruction counts (loaded during main campaign setup)
             # These are read from golden trace.json - same for all workers
             self._run_faults(campaign)
-        except Exception as e:
+        except BaseException as e:      # also a SystemExit: its rows must not vanish
             self.logger.error(f"Worker {self.worker_id} failed: {e}", exc_info=True)
-            # Mark all unfinished injections as errors
-            done_ids = {r.injection_id for r in []}  # will be empty on setup fail
+            # Every injection this worker still owes, once each: the one that
+            # failed first, then those it never started.
             for spec in self.fault_specs:
                 injection_id = spec.index + 1
-                self.collector.put_error(injection_id, str(e))
+                if injection_id not in self._reported:
+                    self._reported.add(injection_id)
+                    self.collector.put_error(injection_id, str(e) or type(e).__name__)
         finally:
             if campaign is not None:
                 try:
@@ -271,29 +288,39 @@ class InjectionWorker:
     def _run_faults(self, campaign: "BaseCampaign") -> None:
         """Loop over assigned specs, push results to collector."""
         for fault_spec in self.fault_specs:
+            if self.collector.abort.is_set():
+                return
             injection_id = fault_spec.index + 1
             try:
                 result = campaign._run_single_injection_from_spec(fault_spec)
-                self.collector.put(result)
+                self._report(result)
             except Exception as e:
                 self.logger.warning(
                     f"Injection {injection_id} failed on worker {self.worker_id}: {e}"
                 )
                 if campaign.results_plan.continue_on_error:
                     err_result = campaign._create_error_result(injection_id, str(e))
-                    self.collector.put(err_result)
+                    self._report(err_result)
                     try:
                         campaign._cleanup_injection()
                     except Exception:
                         pass
                 else:
-                    self.collector.put_error(injection_id, str(e))
-                    raise
+                    self.collector.abort.set()
+                    raise               # run() reports it
 
 
 # ---------------------------------------------------------------------------
 # Parallel executor
 # ---------------------------------------------------------------------------
+
+def _injection_failed(injection_id: int, error: str) -> Exception:
+    """What ends a campaign with continue_on_error: false, as the exception
+    of the injection itself ends a sequential one."""
+    from fim.campaigns.base_campaign import CampaignExecutionError
+    return CampaignExecutionError(
+        f"injection {injection_id} failed and continue_on_error is false: {error}")
+
 
 class ParallelExecutor:
     """
@@ -432,13 +459,27 @@ class ParallelExecutor:
                 futures.append(pool.submit(worker.run))
 
             # Collect results on main thread while workers run
-            results = collector.collect()
+            results = collector.collect(lambda: all(f.done() for f in futures))
 
         # Propagate any worker exceptions (non-fatal ones were already recorded)
         for f in futures:
             exc = f.exception()
             if exc:
                 self.logger.error(f"Worker raised: {exc}")
+
+        # One row per injection: what no worker could finish is an
+        # infrastructure failure, or ends the campaign.
+        if collector.errors and not campaign.results_plan.continue_on_error:
+            raise _injection_failed(*next(iter(collector.errors.items())))
+        done = {r.injection_id for r in results}
+        for spec in faultlist:
+            injection_id = spec.index + 1
+            if injection_id not in done:
+                results.append(campaign._create_error_result(
+                    injection_id,
+                    collector.errors.get(injection_id, "its worker exited without a result"),
+                    outcome="infrastructure_failure"))
+        results.sort(key=lambda r: r.injection_id)
 
         self.logger.info(
             f"Parallel execution complete: {len(results)}/{len(faultlist)} results collected"
@@ -500,6 +541,8 @@ class ParallelExecutor:
                         _, injection_id, error = item
                         self.logger.warning(
                             f"Worker error for injection {injection_id}: {error}")
+                        if not campaign.results_plan.continue_on_error:
+                            raise _injection_failed(injection_id, error)
                         item = campaign._create_error_result(
                             injection_id, str(error), outcome="infrastructure_failure")
                     index = item.injection_id - 1
