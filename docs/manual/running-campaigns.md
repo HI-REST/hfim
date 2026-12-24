@@ -106,6 +106,8 @@ The golden run executes the benchmark once with no fault. It records the instruc
 hfim golden fibonacci --config campaigns/fibonacci/register.yaml
 ```
 
+The golden run is stored for that campaign, so it runs on the campaign's backend with its program and its simulator. `--elf`, `--qemu`, `--backend` or `--checkpoint` naming another one is refused: change the campaign instead, or leave `--config` out to measure an ELF for a look. `--gem5-binary` and `--gem5-config` count as `gem5_binary` and `golden_config` of the campaign, so the golden run gets a record key of its own.
+
 The log names each file the campaign includes and the keys it gave:
 
 ```text
