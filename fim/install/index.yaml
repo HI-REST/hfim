@@ -35,7 +35,7 @@ entries:
 - kind: template
   name: polarfire-zephyr-rtl
   repo: https://github.com/HI-REST/hfim-template-polarfire-zephyr-rtl
-  description: Zephyr SMP of the PolarFire template on four Rocket cores, on the RTL backend
+  description: PolarFire Zephyr SMP on four Rocket cores, RTL
   tier: official
 - kind: simulator
   name: gem5
