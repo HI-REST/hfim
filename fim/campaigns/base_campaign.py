@@ -4164,7 +4164,8 @@ class BaseCampaign(ABC):
         """Run to completion and collect the same evidence for both injection paths."""
         # PSCI SYSTEM_OFF always exits zero. Stop at the first instruction,
         # before the SDK replaces x0 with the PSCI function number.
-        exit_addr = self._fim_exit_addr() if self.campaign_spec.arch == "aarch64" else None
+        arch = getattr(self, "_arch_name", None) or self.campaign_spec.arch
+        exit_addr = self._fim_exit_addr() if arch == "aarch64" else None
         state_capture_function = self.classification.state_capture_function
         observable_outputs = self.classification.observable_outputs
         has_state_capture_bp = False
@@ -4240,9 +4241,6 @@ class BaseCampaign(ABC):
                     if fim_exit_code is not None:
                         exit_code = fim_exit_code
                         result.exit_code_from_fim_exit = True
-                        if exit_addr is not None:
-                            from fim.analysis.classifier import fim_exit_is_crash
-                            result.crashed = fim_exit_is_crash(exit_code)
                         uart_output = self.qemu.get_uart_output(wait_time=0)
                     elif exit_addr is not None and capture_loc == exit_addr:
                         self._stop_error = "infrastructure failure: cannot read x0 at fim_exit"
@@ -4264,9 +4262,7 @@ class BaseCampaign(ABC):
                                 if exit_code is None:
                                     self._stop_error = "infrastructure failure: cannot read x0 at fim_exit"
                                 else:
-                                    from fim.analysis.classifier import fim_exit_is_crash
                                     result.exit_code_from_fim_exit = True
-                                    result.crashed = fim_exit_is_crash(exit_code)
                             if resume_timed_out:
                                 timed_out = True
                         except CampaignExecutionError as e:
@@ -4308,6 +4304,9 @@ class BaseCampaign(ABC):
 
         result.exit_code = exit_code
         result.timed_out = timed_out
+        if exit_addr is not None and result.exit_code_from_fim_exit:
+            from fim.analysis.classifier import fim_exit_is_crash
+            result.crashed = fim_exit_is_crash(exit_code)
         self._flag_qemu_self_exit(result)
 
         # Capture ObservableState fallback (if breakpoint approach didn't capture it)
@@ -5924,8 +5923,8 @@ class BaseCampaign(ABC):
         """fim_exit's argument when the run stopped there, else None.
 
         Reaching fim_exit is the end of the run on every board: its
-        argument is the exit code even when PSCI discards it, and a machine without one (a PolarFire firmware boot,
-        where fim_exit only loops) has nothing else to wait for."""
+        argument is the exit code even when PSCI discards it or when
+        fim_exit only loops, as on a PolarFire firmware boot."""
         addr = self._fim_exit_addr()
         if addr is None:
             return None

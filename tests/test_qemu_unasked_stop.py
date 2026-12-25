@@ -314,3 +314,28 @@ def test_aarch64_reads_exit_before_psci_without_observables(campaign, from_spec,
     campaign.gdb.read_register.assert_called_once_with("x0")
     assert row.exit_code_from_fim_exit and row.exit_code == code
     assert row.outcome == expected
+
+
+def test_aarch64_custom_capture_then_exit(campaign, monkeypatch):
+    _observe(campaign, monkeypatch)
+    campaign._arch_name = "aarch64"
+    campaign.elf_parser = Mock()
+    campaign.elf_parser.get_symbol_address.return_value = CAPTURE
+    campaign.gdb = _gdb([([RUN], [_stop("breakpoint-hit", bkptno="7")]),
+                         ([RUN], [_stop("breakpoint-hit", addr=hex(CAPTURE), bkptno="8")])])
+    campaign.gdb.set_breakpoint.side_effect = [7, 8]
+    campaign._exit_code_at_fim_exit = Mock(side_effect=[None, -1])
+    row = _outcome(campaign)
+    assert [c.args[0] for c in campaign.gdb.set_breakpoint.call_args_list] == ["capture_here", CAPTURE]
+    assert row.observed_state == {"value": 42}
+    assert row.exit_code == -1 and row.outcome == "crash"
+
+
+def test_aarch64_unreadable_exit_is_not_a_success(campaign):
+    campaign._arch_name = "aarch64"
+    campaign.elf_parser = Mock()
+    campaign.elf_parser.get_symbol_address.return_value = CAPTURE
+    campaign.gdb = _gdb([([RUN], [_stop("breakpoint-hit", addr=hex(CAPTURE), bkptno="7")])])
+    row = _outcome(campaign)
+    assert row.outcome == "infrastructure_failure"
+    assert "x0" in row.error_message
