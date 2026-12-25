@@ -5,7 +5,7 @@ Run `hfim <command> --help` for all options.
 | Command | Does | Explained in |
 |---|---|---|
 | `hfim doctor` | reports what is installed and what is missing, each with the command that installs it | [README](../README.md#install) |
-| `hfim doctor --board <board.yaml>` | checks only what the station of that board needs, from its `hardware.host` | [Hardware backend](../backends/hardware.md#the-station) |
+| `hfim doctor --board <board.yaml>` | checks only that board's `hardware:` section and what its station needs, from `hardware.host` | [Hardware backend](../backends/hardware.md#the-station) |
 | `hfim init [template] [dir]` | creates a campaign directory from a template and installs what it pins; on a terminal, without a template, lists the templates to pick from and asks for the directory; `--yes` asks nothing, `--no-install` only copies | [README](../README.md#install) |
 | `hfim setup [--dry-run] [--from-source]` | checks the simulator, SDK and probe package the template pins, says what each is, and installs what is missing into `~/.hfim` with the full build output; `--from-source` builds a simulator image instead of downloading its prebuilt image | [Updating](../manual/updating.md#simulator-and-sdk) |
 | `hfim update [version]` | reinstalls HFIM: the latest release, a release, or `main` | [Updating](../manual/updating.md) |

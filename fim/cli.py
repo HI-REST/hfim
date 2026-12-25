@@ -737,30 +737,42 @@ def _template_on_board(start=None) -> Tuple[bool, bool]:
 
 
 def _doctor_station(board: Path, named: bool = False) -> bool:
-    """The station section of doctor: what the machine a physical board is
-    plugged into needs, from board.yaml's hardware.host. Each
-    missing need prints the exact command that fixes it; hfim runs none of
-    them. True when nothing is missing or the board declares no host.
+    """The station section of doctor. First the board's hardware: section,
+    with the check a campaign makes of it, so a section no campaign can
+    start with is found before the board is used. Then what the machine a
+    physical board is plugged into needs, from hardware.host: each missing
+    need prints the exact command that fixes it; hfim runs none of them.
+    True when the section is valid (or there is none: a simulated board)
+    and nothing is missing.
     `named`: the board came from `doctor --board`, so a board that cannot
     be read or declares no host is reported, not passed over."""
     from fim.core.configuration.template_pins import board_hardware
+    from fim.core.hardware_spec import HardwareSpecError, from_sections
     from fim.core.station_host import HostSpecError, check, host_needs
     board_ref = str(board) if named else board.name
     board = board.resolve()
     if named and not board.is_file():
         print(f"station: {board_ref} cannot be read")
         return False
+    ok = True
+    section = board_hardware(board) or {}
+    if section:
+        try:
+            from_sections(section, str(board.parent))
+        except HardwareSpecError as exc:
+            print(f"station: {board_ref}: {exc}. Correct its hardware: section; "
+                  f"a campaign makes the same check and does not start")
+            ok = False
     try:
-        needs = host_needs(board_hardware(board) or {}, str(board.parent))
+        needs = host_needs(section, str(board.parent))
     except HostSpecError as exc:
         print(f"station: {exc}")
         return False
     if needs is None:
         if named:
             print(f"station: {board_ref} has no hardware.host section")
-        return True
+        return ok
     print(f"station: what this machine needs for the board ({board_ref})")
-    ok = True
     for line in check(needs):
         mark = {"ok": "ok  ", "missing": "MISS", "note": "note"}[line.status]
         print(f"  {mark}  {line.what}")

@@ -77,7 +77,7 @@ hardware:
       - {name: ftdi_sio, version: "1", source: station/ftdi_sio}
 ```
 
-`hfim doctor`, inside the campaign repository, checks each item in its `station:` section; `hfim doctor --board <board.yaml>` checks only that. Each missing item is marked `MISS` and followed by the command that fixes it:
+`hfim doctor`, inside the campaign repository, checks each item in its `station:` section; `hfim doctor --board <board.yaml>` checks only that. Both first check the `hardware:` section of `board.yaml` as a campaign does, so an unknown key or a missing one is reported before the board is used. Each missing item is marked `MISS` and followed by the command that fixes it:
 
 ```
   MISS  udev rule /etc/udev/rules.d/60-esp32c3.rules

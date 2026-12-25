@@ -104,16 +104,46 @@ def test_doctor_prints_the_station_section_from_the_template(tmp_path, capsys, m
     import fim.core.station_host as sh
     from fim.cli import _doctor_station
     (tmp_path / "hfim.yaml").write_text("template: t\nboard: board.yaml\n")
-    (tmp_path / "board.yaml").write_text(
-        "hardware:\n  host:\n    groups: [nosuchgroup-hw7]\n")
+    debug = "hardware:\n  debug: {host: 127.0.0.1, port: 3333, threads: [1]}\n"
+    (tmp_path / "board.yaml").write_text(debug + "  host:\n    groups: [nosuchgroup-hw7]\n")
     monkeypatch.setattr(sh, "Machine", lambda: _machine(groups_of=lambda u: ["rig"]))
     assert _doctor_station(tmp_path / "board.yaml") is False
     out = capsys.readouterr().out
     assert "MISS  user rig in group(s) nosuchgroup-hw7" in out
     assert "sudo usermod -aG nosuchgroup-hw7 rig" in out
-    (tmp_path / "board.yaml").write_text("hardware:\n  debug: {host: 127.0.0.1}\n")
+    (tmp_path / "board.yaml").write_text(debug)
     read_board.cache_clear()
     assert _doctor_station(tmp_path / "board.yaml") is True
+
+
+@pytest.mark.parametrize("extra, words", [
+    ("  inject: {l2_ecc: 0x02010040}\n", "unknown key hardware.inject"),
+    ("  reset: {soft: {method: magic}}\n", "reset.soft"),
+    ("", None),
+])
+@pytest.mark.parametrize("named", [False, True])
+def test_doctor_checks_the_hardware_section_as_a_campaign_does(
+        tmp_path, capsys, monkeypatch, extra, words, named):
+    """A hardware: section no campaign can start with fails doctor, with the
+    campaign's own message, and the needs of the machine are still listed."""
+    import fim.core.station_host as sh
+    from fim.cli import _doctor_station
+    (tmp_path / "board.yaml").write_text(
+        "hardware:\n  debug: {host: 127.0.0.1, port: 3333, threads: [1]}\n"
+        "  host: {groups: [rig]}\n" + extra)
+    read_board.cache_clear()
+    monkeypatch.setattr(sh, "Machine", lambda: _machine(groups_of=lambda u: ["rig"]))
+    assert _doctor_station(tmp_path / "board.yaml", named=named) is (words is None)
+    out = capsys.readouterr().out
+    assert "what this machine needs" in out
+    assert (words in out and "does not start" in out) if words else "does not start" not in out
+
+
+def test_doctor_passes_a_simulated_board(tmp_path, capsys):
+    from fim.cli import _doctor_station
+    (tmp_path / "board.yaml").write_text("cpu: {cores: 1}\n")
+    read_board.cache_clear()
+    assert _doctor_station(tmp_path / "board.yaml") is True and capsys.readouterr().out == ""
 
 
 def test_a_board_template_needs_no_simulator_and_builds_natively_when_told(tmp_path, monkeypatch):
