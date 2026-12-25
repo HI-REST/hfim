@@ -1063,6 +1063,15 @@ def validate_config(config: Dict[str, Any]) -> None:
     _check_boot_mode(config)
 
     backend = str(config.get("simulator_backend") or "qemu")
+    outputs = config.get("observable_outputs")
+    if outputs is not None:
+        validate_observable_outputs(outputs)
+        if backend not in _schema.QEMU and (
+                outputs.get("record_at_injection") or
+                any(v.get("record_at_injection") for v in outputs.get("variables") or [])):
+            raise ConfigValidationError(
+                f"record_at_injection requires QEMU. This campaign runs on {backend}.")
+
     refuse_flop_off_rtl(config)
     if config.get("injection_mode") == "icount" and backend not in _schema.ICOUNT_BACKENDS:
         raise ConfigValidationError(
@@ -1933,11 +1942,6 @@ def validate_config(config: Dict[str, Any]) -> None:
                 raise ConfigValidationError(
                     f"completion_patterns[{i}] must be a non-empty string"
                 )
-
-    # Validate observable_outputs (optional)
-    observable_outputs = config.get("observable_outputs")
-    if observable_outputs is not None:
-        validate_observable_outputs(observable_outputs)
 
     # Validate results configuration (optional)
     results = config.get("results")

@@ -4720,36 +4720,27 @@ class BaseCampaign(ABC):
         variables = self.classification.variables()
         group = self.classification.record_at_injection
         witnesses, names = [], set()
-        if group:
-            for v in variables:
-                name = v.get('name')
-                if not name:
-                    continue
-                if v.get('record_at_injection') is False:
-                    continue
-                if name in names:
-                    self.logger.warning(
-                        "record_at_injection: duplicate variable '%s' "
-                        "deduplicated", name)
-                    continue
-                names.add(name)
-                witnesses.append({'name': name, 'type': v.get('type')})
-            if variables and not witnesses:
-                self.logger.warning(
-                    "record_at_injection: true but every variable opts out; "
-                    "no witnesses will be recorded")
-        else:
-            if any(v.get('compare') is False for v in variables):
-                self.logger.warning(
-                    "compare: false has no effect without "
-                    "record_at_injection: true (witness-only variables are "
-                    "only read at injection time)")
         for v in variables:
-            if v.get('record_at_injection') is False and v.get('compare') is False:
+            name = v.get('name')
+            if not v.get('record_at_injection', group):
+                if v.get('compare') is False:
+                    self.logger.warning(
+                        "observable '%s' is a dead entry: compare: false has "
+                        "no effect without record_at_injection: true", name)
+                continue
+            if not name:
+                continue
+            if name in names:
                 self.logger.warning(
-                    "observable '%s' has record_at_injection: false AND "
-                    "compare: false: dead entry, it does nothing",
-                    v.get('name'))
+                    "record_at_injection: duplicate variable '%s' "
+                    "deduplicated", name)
+                continue
+            names.add(name)
+            witnesses.append({'name': name, 'type': v.get('type')})
+        if group and variables and not witnesses:
+            self.logger.warning(
+                "record_at_injection: true but every variable opts out; "
+                "no witnesses will be recorded")
         self._witnesses_cache = witnesses
         return witnesses
 
@@ -4849,8 +4840,8 @@ class BaseCampaign(ABC):
         (see _injection_witnesses) at the injection stop, BEFORE the fault
         is applied. Every injection_mode records: the machine is halted at
         the injection point in all of them, and only the PC column differs
-        (breakpoint knows it up front, the rest read it off the target). One CSV row per witness per injection, format=2:
-        format,symbol,pc,hit_instance,size,size_source,truncated,raw_hex,value,typed_value
+        (breakpoint knows it up front, the rest read it off the target). One CSV row per witness per injection, format=3:
+        format,symbol,pc,hit_instance,size,size_source,truncated,raw_hex,value,typed_value,injection_id
         raw_hex is the authoritative record (byte identity across replays
         is the determinism witness); value renders integers of 1/2/4/8
         bytes; typed_value renders via the declared or DWARF type when one
@@ -4859,53 +4850,59 @@ class BaseCampaign(ABC):
         witnesses = self._injection_witnesses()
         if not witnesses:
             return
-        import os as _os
-        path = _os.path.join(str(self.output_dir), 'marker_readback.csv')
-        new_file = not _os.path.exists(path)
+        import fcntl
+        import io
+        import os
+
+        # Read the halted machine before taking the shared file lock.
+        rows = io.StringIO()
+        for w in witnesses:
+            name = w['name']
+            try:
+                size_source = 'elf'
+                truncated = 'no'
+                addr, st_size, _isdata = self.elf_parser.get_object_symbol(name)
+                size = st_size
+                if not size:
+                    size, size_source = 4, 'fallback'
+                if size > 64:
+                    size, truncated = 64, 'yes'
+                raw = self.gdb.read_memory(addr, size)
+                value = ''
+                if size in (1, 2, 4, 8):
+                    value = str(int.from_bytes(raw, 'little'))
+                typed = ''
+                rtype = w.get('type')
+                if not rtype:
+                    try:
+                        rtype = self.elf_parser.get_variable_info(name).get('type')
+                    except Exception:
+                        rtype = None
+                if rtype:
+                    try:
+                        from fim.analysis.observable_state import ObservableState
+                        parsed = ObservableState._parse_value(raw, rtype, size)
+                        typed = '"%s"' % parsed if isinstance(parsed, list) else str(parsed)
+                    except Exception:
+                        typed = ''
+                rows.write('3,%s,0x%x,%d,%d,%s,%s,%s,%s,%s,%d\n' % (
+                    name, target_pc, hit_instance, size, size_source,
+                    truncated, raw.hex(), value, typed, self._row_injection_id))
+            except Exception as e:
+                self.logger.warning('marker readback failed (%s): %s', name, e)
+                rows.write('3,%s,0x%x,%d,,,,,,error,%d\n' % (
+                    name, target_pc, hit_instance, self._row_injection_id))
+        path = os.path.join(self.output_dir, 'marker_readback.csv')
         try:
-            fh = open(path, 'a')
-        except Exception as e:
-            self.logger.warning('marker readback: cannot open %s: %s', path, e)
-            return
-        with fh:
-            if new_file:
-                fh.write('format,symbol,pc,hit_instance,size,size_source,'
-                         'truncated,raw_hex,value,typed_value\n')
-            for w in witnesses:
-                name = w['name']
-                try:
-                    size_source = 'elf'
-                    truncated = 'no'
-                    addr, st_size, _isdata = self.elf_parser.get_object_symbol(name)
-                    size = st_size
-                    if not size:
-                        size, size_source = 4, 'fallback'
-                    if size > 64:
-                        size, truncated = 64, 'yes'
-                    raw = self.gdb.read_memory(addr, size)
-                    value = ''
-                    if size in (1, 2, 4, 8):
-                        value = str(int.from_bytes(raw, 'little'))
-                    typed = ''
-                    rtype = w.get('type')
-                    if not rtype:
-                        try:
-                            rtype = self.elf_parser.get_variable_info(name).get('type')
-                        except Exception:
-                            rtype = None
-                    if rtype:
-                        try:
-                            from fim.analysis.observable_state import ObservableState
-                            parsed = ObservableState._parse_value(raw, rtype, size)
-                            typed = '"%s"' % parsed if isinstance(parsed, list) else str(parsed)
-                        except Exception:
-                            typed = ''
-                    fh.write('2,%s,0x%x,%d,%d,%s,%s,%s,%s,%s\n' % (
-                        name, target_pc, hit_instance, size, size_source,
-                        truncated, raw.hex(), value, typed))
-                except Exception as e:
-                    self.logger.warning('marker readback failed (%s): %s', name, e)
-                    fh.write('2,%s,0x%x,%d,,,,,,error\n' % (name, target_pc, hit_instance))
+            with open(path, 'a') as fh:
+                fcntl.flock(fh, fcntl.LOCK_EX)
+                if os.fstat(fh.fileno()).st_size == 0:
+                    fh.write('format,symbol,pc,hit_instance,size,size_source,'
+                             'truncated,raw_hex,value,typed_value,injection_id\n')
+                fh.write(rows.getvalue())
+                # Closing flushes the rows before releasing the lock.
+        except OSError as e:
+            self.logger.warning('marker readback: cannot append to %s: %s', path, e)
 
     def _execute_to_injection_point_breakpoint(self, target_address: int, hit_instance: int = 0) -> None:
         """
