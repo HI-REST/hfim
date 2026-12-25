@@ -56,13 +56,11 @@ def test_validator_accepts():
     # Omitted keys: backward-compat OK.
     validate_config(_base_config())
 
-    # Each valid scope value.
-    for scope in ("data", "tag", "both"):
-        validate_config({
-            **_base_config(),
-            "cache_ecc_enabled": True,
-            "cache_ecc_scope": scope,
-        })
+    validate_config({
+        **_base_config(),
+        "cache_ecc_enabled": True,
+        "cache_ecc_scope": "data",
+    })
 
     # ECC explicitly off + no scope specified: OK.
     validate_config({**_base_config(), "cache_ecc_enabled": False})
@@ -80,6 +78,13 @@ def test_validator_rejects():
 
     with pytest.raises(ConfigValidationError, match="cache_ecc_scope"):
         validate_config({**_base_config(), "cache_ecc_scope": "rubbish"})
+
+    # The ECC model covers the data array alone: a scope that promises the
+    # tags would report rates of a protection that is not there.
+    for scope in ("tag", "both"):
+        with pytest.raises(ConfigValidationError, match="fault: cache_tag_parity"):
+            validate_config({**_base_config(), "cache_ecc_enabled": True,
+                             "cache_ecc_scope": scope})
 
 
 def test_controller_forwards_flags():

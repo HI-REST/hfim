@@ -194,7 +194,7 @@ cache_set: 17
 | Key | Values | Default |
 |---|---|---|
 | `cache_ecc_enabled` | `true`: SECDED decode on the cache read path | `false` |
-| `cache_ecc_scope` | `data`; `tag` and `both` are accepted but do not enable tag ECC | `data` |
+| `cache_ecc_scope` | `data`; there is no tag ECC, so anything else is refused | `data` |
 | `cache_ecc_policy_l1d`, `cache_ecc_policy_l1i`, `cache_ecc_policy_l2` | `parity`, `secded`, `none` | inherit `cache_ecc_enabled` |
 | `dram_ecc_enabled` | `true`: SECDED over each 64-bit word of DRAM; needs a `dram_error_model` other than `none` and hfim-sim-gem5 23.9.0 | `false` |
 

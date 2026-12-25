@@ -75,7 +75,7 @@ Backends column: **all** = the key is tied to no backend: QEMU, gem5, OVP, RTL a
 | `cache_lines` | `valid`, `all` | `valid` | gem5, RTL | pick the line among those holding data at the injection, or draw set and way over the whole array; RTL: `fault: cache_l1i`, `cache_l1d` on openC906, `all` draws over every bit of the data array | [Cache data](../manual/fault-targets/cache-data.md) |
 | `cache_level_sweep` | list of `l1d`, `l1i`, `l2` | none | gem5 | inject across these cache levels | [gem5 backend](../backends/gem5.md#parameters) |
 | `cache_ecc_enabled` | boolean | `false` | gem5 | model ECC on the caches; single-core only | [gem5 backend](../backends/gem5.md#parameters) |
-| `cache_ecc_scope` | `data`, `tag`, `both` | `data` | gem5 | what the cache ECC covers; only data is modeled, so `tag` and `both` act as `data` | [gem5 backend](../backends/gem5.md#parameters) |
+| `cache_ecc_scope` | `data` | `data` | gem5 | what the cache ECC covers: the data array only; for tag faults use `fault: cache_tag_parity` | [gem5 backend](../backends/gem5.md#parameters) |
 | `cache_ecc_policy_l1d`, `cache_ecc_policy_l1i`, `cache_ecc_policy_l2` | `parity`, `secded`, `none` | inherit `cache_ecc_enabled` | gem5 | ECC policy per cache level; needs `cache_ecc_enabled: true` | [gem5 backend](../backends/gem5.md#parameters) |
 | `dram_error_model` | `none`, `single_bit`, `multi_bit`, `row`, `retention` | `none` | gem5 | DRAM device error model | [DRAM error models](../manual/fault-models/dram-error-models.md) |
 | `dram_multi_bit_count` | integer | `2` | gem5 | bits for `dram_error_model: multi_bit` | [DRAM error models](../manual/fault-models/dram-error-models.md#multi_bit) |

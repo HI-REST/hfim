@@ -1478,13 +1478,12 @@ def validate_config(config: Dict[str, Any]) -> None:
                 f"got {cache_ecc_enabled!r}"
             )
     cache_ecc_scope = config.get("cache_ecc_scope")
-    if cache_ecc_scope is not None:
-        valid_scopes = {"data", "tag", "both"}
-        if cache_ecc_scope not in valid_scopes:
-            raise ConfigValidationError(
-                f"cache_ecc_scope must be one of {sorted(valid_scopes)}, "
-                f"got {cache_ecc_scope!r}"
-            )
+    if cache_ecc_scope is not None and cache_ecc_scope != "data":
+        raise ConfigValidationError(
+            f"cache_ecc_scope must be data, got {cache_ecc_scope!r}: the cache "
+            f"ECC covers the data array only. For faults in the tag array use "
+            f"fault: cache_tag_parity"
+        )
 
     # Per-level cache ECC policy. The C906 TRM and Cortex-
     # A53 TRM both ship per-array policy (L1 = parity-only, L2 =

@@ -103,7 +103,7 @@ Most rows of a small benchmark end latent. In ten check-bit faults injected with
 | [`fault`](../../reference/configuration-keys.md#target) or `target_types` | `ecc_parity_l1d`, `ecc_parity_l1i`, `ecc_parity_l2` | required |
 | [`cache_ecc_enabled`](../../reference/configuration-keys.md#gem5-targets) | `true` turns the decoder on | `false` |
 | `cache_ecc_policy_l1d`, `cache_ecc_policy_l1i`, `cache_ecc_policy_l2` | `secded`, `parity`, `none` | inherit `cache_ecc_enabled` (SECDED) |
-| `cache_ecc_scope` | `data`, `tag`, `both` | `data` |
+| `cache_ecc_scope` | `data` | `data` |
 | `cache_set`, `cache_way` | integers inside the cache geometry | a line that holds data; with only one set, the other is drawn |
 | `fault_model` | `single_bit_flip` | required |
 | [`multi_bit_count`](../../reference/configuration-keys.md#fault-model) | `2` to `8` flips that many distinct check bits | `1` |
@@ -124,7 +124,7 @@ cache_ecc_policy_l2: secded
 - **Without ECC, nothing happens.** HFIM accepts an `ecc_parity_*` campaign with `cache_ecc_enabled: false`. The check bits are then inert: gem5 logs `ecc_off_checkbit`, the data reaches the CPU unchanged, and the run normally matches the golden run. A per-level policy other than `none` next to `cache_ecc_enabled: false` is rejected: `cache_ecc_policy_l1d='parity' requires cache_ecc_enabled=true`.
 - **The run usually ends at a detection.** Most gem5 CPU models stop there instead of taking a trap, so a handler that would recover from the error is not exercised.
 - **`latent_dirty` carries nothing further.** In a real chip the dirty line would be written back with its wrong check bits. gem5 writes back the unchanged data and models no check bits in the next level, so the fault ends there.
-- **No tag ECC.** `cache_ecc_scope: tag` and `both` are accepted but protect nothing beyond the data. Tag faults are on [Cache tags](cache-tags.md).
+- **No tag ECC.** The ECC covers the data array only, so `cache_ecc_scope` takes only `data`; `tag` and `both` are refused at load. For faults in the tag array use `fault: cache_tag_parity`, on [Cache tags](cache-tags.md).
 - **A stuck-at acts as a flip on check bits.** gem5 does not store the check bits, so their value is unknown: `stuck_at_0` and `stuck_at_1` count every drawn check bit as wrong. This holds from hfim-sim-gem5 23.9.0; an older package compares the stuck value with the data byte instead, so use `single_bit_flip` there.
 - **An empty slot gets no check-bit fault.** If `cache_set` and `cache_way` name an invalid line, gem5 reports the fault against that empty line (`invalid` in the `injection_report.json` target), registers no check-bit fault and changes nothing the program can read. The run is classified by its output.
 - **`ecc_parity_l2` needs an L2.** On a board without one, such as `nezha-c906-gem5`, gem5 stops at start with `FIMController: cache injection requires target_cache`.
