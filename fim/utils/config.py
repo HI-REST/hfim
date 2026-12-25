@@ -1460,6 +1460,18 @@ def validate_config(config: Dict[str, Any]) -> None:
                 f"{key} acts only with {want}; this campaign "
                 f"{'sets none' if model is None else 'uses ' + model}, so gem5 would ignore it.")
 
+    # The Ruby injection script takes no DRAM option, so each fault there is
+    # one flipped bit without ECC.
+    if (config.get("fault_target") == "dram"
+            and config.get("simulator_backend") == "gem5-ruby"):
+        for key, stated in (("dram_error_model", model not in (None, "single_bit")),
+                            ("dram_ecc_enabled", bool(config.get("dram_ecc_enabled")))):
+            if stated:
+                raise ConfigValidationError(
+                    f"{key}: {str(config[key]).lower()} does not reach the injector on "
+                    f"gem5-ruby, where a dram fault is always one flipped bit without "
+                    f"ECC; use simulator_backend: gem5.")
+
     # Fault persistence. Enum on FIMController.
     fault_persistence = config.get("fault_persistence")
     if fault_persistence is not None:
@@ -1480,6 +1492,23 @@ def validate_config(config: Dict[str, Any]) -> None:
                 "fault_persistence: permanent is only implemented on gem5, OVP and RTL; "
                 f"the {'QEMU' if backend == 'qemu' else backend} backend writes the fault "
                 "once (transient)")
+        # The gem5 injector (on Ruby too, where a register fault goes to
+        # CPU 0) re-applies a fault only to an integer or float register,
+        # after every committed instruction. Anything else would be written
+        # once and reported as permanent, and a flip applied again and
+        # again toggles the bit instead of holding it.
+        if fault_persistence == "permanent" and backend.startswith("gem5"):
+            held = ({config.get("fault_target")} | set(config.get("target_types") or [])) - {None}
+            if held - {"register"}:
+                raise ConfigValidationError(
+                    f"fault_persistence: permanent on gem5 holds only fault: register, "
+                    f"not {', '.join(sorted(held - {'register'}))}, which gem5 writes once; "
+                    f"use fault: register or fault_persistence: transient")
+            if not str(fault_model).startswith("stuck_at_"):
+                raise ConfigValidationError(
+                    f"fault_persistence: permanent on gem5 needs fault_model: stuck_at_0 or "
+                    f"stuck_at_1; {fault_model} would flip the bit again after every "
+                    f"instruction instead of holding it")
 
     # An OVP-native permanent model.
     if config.get("ovp_permanent_model") not in (None, ""):
@@ -1510,13 +1539,12 @@ def validate_config(config: Dict[str, Any]) -> None:
                 f"got {cache_ecc_enabled!r}"
             )
     cache_ecc_scope = config.get("cache_ecc_scope")
-    if cache_ecc_scope is not None:
-        valid_scopes = {"data", "tag", "both"}
-        if cache_ecc_scope not in valid_scopes:
-            raise ConfigValidationError(
-                f"cache_ecc_scope must be one of {sorted(valid_scopes)}, "
-                f"got {cache_ecc_scope!r}"
-            )
+    if cache_ecc_scope is not None and cache_ecc_scope != "data":
+        raise ConfigValidationError(
+            f"cache_ecc_scope must be data, got {cache_ecc_scope!r}: the cache "
+            f"ECC covers the data array only. For faults in the tag array use "
+            f"fault: cache_tag_parity"
+        )
 
     # Per-level cache ECC policy. The C906 TRM and Cortex-
     # A53 TRM both ship per-array policy (L1 = parity-only, L2 =

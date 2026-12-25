@@ -32,31 +32,30 @@ FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "gem5_sample_m5out"
 # ── Cache producer ───────────────────────────────────────────────────────────
 
 
-def test_parse_cache_injection_report(tmp_path):
-    """Producer reads fim_injection_report.json and extracts cache coords."""
-    report = {
-        "target_type": "cache",
-        "cache_level": "l1d",
-        "set": 12,
-        "way": 1,
-        "block_offset": 24,
-        "original_value": 305419896,
-        "faulty_value": 305419924,
-        "bit_position": 5,
-    }
-    (tmp_path / "fim_injection_report.json").write_text(json.dumps(report))
-    out = parse_cache_injection_report(str(tmp_path))
-    assert out == {
-        "cache_level": "l1d", "set": 12, "way": 1, "block_offset": 24,
-    }
+def _report(directory, target, fault_type="cache"):
+    """injection_report.json as FIMController::writeReport writes it."""
+    (Path(directory) / "injection_report.json").write_text(json.dumps({
+        "fault_type": fault_type, "fault_model": "bit_flip", "target": target,
+        "mask": "0x0000000000000008", "injected_at_inst": 1000,
+        "original_value": "0x0000000000000012", "faulty_value": "0x000000000000001a",
+    }))
 
 
-def test_parse_cache_injection_report_register_target_returns_empty(tmp_path):
-    """A register-fault report has target_type=register → cache producer returns {}."""
-    (tmp_path / "fim_injection_report.json").write_text(
-        json.dumps({"target_type": "register", "register": "x10"})
-    )
-    assert parse_cache_injection_report(str(tmp_path)) == {}
+@pytest.mark.parametrize("target,cell", [
+    ("cache[set=12,way=1,off=24]", {"set": 12, "way": 1, "block_offset": 24}),
+    ("cache[set=0,way=0,off=0,valid=7/32]", {"set": 0, "way": 0, "block_offset": 0}),
+    ("cache[set=3,way=1,off=63,invalid]", {"set": 3, "way": 1, "block_offset": 63}),
+    ("cache_tag[set=5,way=2]", {"set": 5, "way": 2, "cache_level": "l1d"}),
+    ("cache_tag_shadow[set=5,way=3]", {"set": 5, "way": 3, "cache_level": "l1d"}),
+    ("coherence[set=9,way=1].DirtyBit", {"set": 9, "way": 1, "cache_level": "l1d"}),
+    ("x10", {}),
+    ("mem[0x0000000000001000]", {}),
+    ("nvm_tags[line=000000001000]", {}),
+])
+def test_parse_cache_injection_report(tmp_path, target, cell):
+    """The cell is read from the target the injector reports."""
+    _report(tmp_path, target)
+    assert parse_cache_injection_report(str(tmp_path)) == cell
 
 
 def test_parse_cache_injection_report_missing_file():
@@ -64,9 +63,10 @@ def test_parse_cache_injection_report_missing_file():
     assert parse_cache_injection_report("/nonexistent/path") == {}
 
 
-def test_parse_cache_injection_report_malformed_json(tmp_path):
-    """Malformed JSON → empty dict, logs warning, no raise."""
-    (tmp_path / "fim_injection_report.json").write_text("{not json")
+@pytest.mark.parametrize("text", ["{not json", "[]", "null", "{}"])
+def test_parse_cache_injection_report_malformed_json(tmp_path, text):
+    """A report that is not one → empty dict, no raise."""
+    (tmp_path / "injection_report.json").write_text(text)
     assert parse_cache_injection_report(str(tmp_path)) == {}
 
 
@@ -223,16 +223,12 @@ def test_populate_result_gem5_builtin_no_op():
 
 def test_populate_result_cache_target(tmp_path):
     """fault_target=cache_l1d → cache producer fires."""
-    (tmp_path / "fim_injection_report.json").write_text(json.dumps({
-        "target_type": "cache", "cache_level": "l1d",
-        "set": 7, "way": 0, "block_offset": 16,
-    }))
+    _report(tmp_path, "cache[set=7,way=0,off=16]")
     r = _MockResult()
     populate_result_from_m5out(
         r, str(tmp_path),
         fault_target="cache_l1d", mem_backend="gem5_builtin",
     )
-    assert r.cache_level == "l1d"
     assert r.set == 7
     assert r.way == 0
     assert r.block_offset == 16

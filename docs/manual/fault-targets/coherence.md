@@ -65,9 +65,9 @@ hfim run campaigns/fibonacci/coherence.yaml
 
 ## What you see in the results
 
-Each run writes one row of `injections.csv`, the comma-separated values (CSV) file of the campaign, and one folder, `injection_NNNN/`. In the row, [`target_type`](../../reference/output-files.md#injectionscsv) and `target_name` both read `coherence`. `original_value` and `faulty_value` hold the one bit before and after: `0x1` and `0x0` when the fault cleared it. The `bit_position` column holds the faultlist's draw, which this target does not use. The `set` and `way` columns stay empty, and `injections.csv` drops a column that is empty in every row.
+Each run writes one row of `injections.csv`, the comma-separated values (CSV) file of the campaign, and one folder, `injection_NNNN/`. In the row, [`target_type`](../../reference/output-files.md#injectionscsv) and `target_name` both read `coherence`. `original_value` and `faulty_value` hold the one bit before and after: `0x1` and `0x0` when the fault cleared it. The `bit_position` column holds the faultlist's draw, which this target does not use. The `set` and `way` columns name the line that was hit, and `cache_level` is `l1d`.
 
-The line and the bit are in the run's `injection_report.json`, in its `target` field. This report comes from a gem5 run of the injector with the L1D connected:
+The bit, with the line, is in the run's `injection_report.json`, in its `target` field. This report comes from a gem5 run of the injector with the L1D connected:
 
 ```json
 "fault_type": "coherence",
@@ -98,8 +98,8 @@ The outcomes follow the table above. A cleared `ReadableBit` ends in `crash`, be
 ## Limits
 
 - **One core, one cache.** Classic gem5 runs only one core in HFIM; `num_cores` above 1 is refused with a message that points to `gem5-ruby`. With no other core's cache holding the same data there is no peer to disagree with, so this target models the bookkeeping between one cache and memory, not a coherence conflict between cores. For faults in the protocol between cores, use the Ruby targets: [Ruby controllers](ruby-controllers.md).
-- **The fault model and its keys have no effect.** `multi_bit_count`, `stuck_at_0`, `stuck_at_1` and `fault_persistence: permanent` change nothing: each run inverts exactly one bit, once.
-- **The line and the bit do not follow the campaign seed.** Only the instant comes from the seed. gem5 draws the line and the bit from its own random generator, which starts from the same seed in every gem5 process, so the runs of one campaign can draw the same bit again and again.
+- **The fault model and its keys have no effect.** `multi_bit_count`, `stuck_at_0` and `stuck_at_1` change nothing: each run inverts exactly one bit, once. `fault_persistence: permanent` is refused at load.
+- **The line and the bit do not follow the campaign seed.** Only the instant comes from the seed. gem5 draws the line and the bit from its own random generator. From hfim-sim-gem5 23.9.0 that generator is seeded by the injection instant, so each fault draws anew and a replayed row repeats its draw. An older package starts it from the same seed in every run, so the runs of a campaign repeat the same choice.
 - **`cache_set` and `cache_way` do not steer the fault.** The injector picks its own line.
 - **The `ReadableBit` crash is gem5's, not the chip's.** It is an internal consistency check of the simulator. A real cache with that bit flipped would behave in a way gem5 does not model.
 - **No named state in the results.** The report names the bit, not the MESI state before and after; use the table above to translate.

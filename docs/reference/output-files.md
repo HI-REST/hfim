@@ -130,11 +130,11 @@ count.
 | `inject_symbol`, `inject_offset` | all | `breakpoint` mode with `inject_at_symbol` in a campaign that opts in (as `arrival_core`), or a `faultlist_csv` row given by symbol: the symbol (and offset) `instruction_count` was resolved from, so the row replays on another ELF with `instruction_count` blank |
 | `error_message` | all | reason for `crash`, `infrastructure_failure` or `unknown` |
 | `cache_level` | gem5 | `l1d`, `l1i` or `l2` |
-| `set` | gem5 | cache set index |
-| `way` | gem5 | cache way index |
-| `block_offset` | gem5 | byte offset in the cache line |
+| `set` | gem5 | set of the cache line gem5 hit |
+| `way` | gem5 | way of the cache line gem5 hit |
+| `block_offset` | gem5 | byte offset in that line; empty for a tag or coherence fault, which has none |
 | `cache_ecc_corrected` | gem5 | `True` when the cache ECC model undid the fault |
-| `cache_ecc_detected_bits` | gem5 | number of flipped bits the ECC model saw when it detected but did not correct |
+| `cache_ecc_detected_bits` | gem5 | number of flipped bits the ECC model saw, in the data or, for an error it reported without correcting, in the check bits |
 | `cache_ecc_engaged` | gem5 | `True` when the faulty line was read while the fault was present |
 | `cache_evicted_unread` | gem5 | `True` when the faulty line was evicted without being read |
 | `ecc_false_correct` | gem5 | ECC check-bit fault: `True` when the decoder flipped a clean data bit |

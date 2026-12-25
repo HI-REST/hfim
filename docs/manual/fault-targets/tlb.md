@@ -90,7 +90,7 @@ When gem5 does find an installed entry, the injector writes `injection_report.js
 - **No effect in syscall-emulation mode.** This is the mode HFIM runs gem5 in, so a `tlb` campaign produces only `infrastructure_failure` rows. To study address-translation faults, a full-system workload whose TLB holds entries is needed; HFIM's gem5 campaigns do not provide one for this target.
 - **Data TLB only.** The injector has a path to the instruction TLB, but a campaign always reaches the data TLB. There is no key to choose the instruction TLB.
 - **First hart only.** On a multicore campaign, the fault goes to hart 0's TLB.
-- **The entry and bit do not follow the campaign seed.** They come from gem5's random generator, and the faultlist neither records nor sets them. A faultlist replay sets only the instant.
+- **The entry and bit do not follow the campaign seed.** They come from gem5's random generator, and the faultlist neither records nor sets them. From hfim-sim-gem5 23.9.0 that generator is seeded by the injection instant, so each fault draws anew and a replayed row repeats its draw. An older package starts it from the same seed in every run, so the runs of a campaign repeat the same choice.
 - **One bit, always inverted.** Multi-bit and stuck-at settings do not change what the injector does.
 - **4 KiB pages assumed.** The bit range starts at bit 12 whatever the page size of the entry. Large pages (2 MB and 1 GB) get the same range.
 - **The fault lasts only while the entry stays in the TLB.** Only the cached translation changes, not the page table, so once the entry is evicted or flushed, the next page-table walk installs the correct translation again.

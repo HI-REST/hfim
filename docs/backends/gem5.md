@@ -154,7 +154,7 @@ The keys below are read only by the gem5 backend. Keys common to every backend: 
 | `memory_size` | guest memory, e.g. `256MB` | the board's `memory.size`, else `256MB` |
 | `max_ticks` | simulation tick limit, `0` for none | `0` |
 | `warmup_instructions` | committed instructions before the injection window opens | `0` |
-| `fault_persistence` | `transient`: written once; `permanent`: re-applied every cycle | `transient` |
+| `fault_persistence` | `transient`: written once; `permanent`: a stuck-at on a register, forced again after every committed instruction; refused for anything else | `transient` |
 | `gem5_platform` | `se`, or a platform the package ships scripts for: `d1` | `se` |
 | `gem5_args` | list of strings appended last to every golden and injection command. An option that defines the fault (`--fault-type`, `--fault-target`, `--fault-mask`, `--fault-model`, `--fault-size`, `--inject-at-instr`, `--warmup-instr`, `--injection-report`, `--cache-set`, `--cache-way`, `--cache-byte`, `--cache-valid-pick`, `--dram-seed`, `--ruby-target-addr`, `--fault-persistence`), or a prefix of one, stops the campaign at setup: HFIM sets them from each fault | none |
 | `timeout` | wall-clock seconds per injection, or `auto`: `timeout_factor` (1.5) times the golden run's wall time, at least `timeout_floor` (30 s) | required |
@@ -176,8 +176,8 @@ The golden run stops after the campaign's `timeout` when it is a number, and aft
 |---|---|---|
 | `cache_config` | map with `line_size`, `l1i_size`, `l1i_assoc`, `l1d_size`, `l1d_assoc`, `l2_enabled`, `l2_size`, `l2_assoc` | the board's `cache` section, else `32kB`/2, `32kB`/2, `256kB`/8, 64-byte lines |
 | `cache_lines` | `valid`: the line is drawn among those holding data at the injection; `all`: set, way and byte are drawn over the whole array ([Cache data](../manual/fault-targets/cache-data.md#valid-lines-or-the-whole-array)) | `valid` |
-| `cache_set` | set index; checked against the hierarchy gem5 is given | drawn as `cache_lines` says |
-| `cache_way` | way index; checked the same way | drawn as `cache_lines` says |
+| `cache_set` | set index; checked against the hierarchy gem5 is given | drawn over the cache when `cache_way` is set, else as `cache_lines` says |
+| `cache_way` | way index; checked the same way | drawn over the cache when `cache_set` is set, else as `cache_lines` says |
 | `cache_level_sweep` | list of `l1d`, `l1i`, `l2`: injections cycle through the levels | unset |
 
 ```yaml
@@ -187,16 +187,16 @@ cache_config: {l1i_size: 32kB, l1i_assoc: 2, l1d_size: 32kB, l1d_assoc: 2, l2_si
 cache_set: 17
 ```
 
-`cache_set`, `cache_way` and `fault: cache_l2` are checked against the caches gem5 builds: the campaign's `cache_config` over the board's. A `cache_l2` campaign on a board without L2 stops before it starts unless it states an L2, as above.
+`cache_set`, `cache_way` and `fault: cache_l2` are checked against the caches gem5 builds: the campaign's `cache_config` over the board's. With `cache_level_sweep`, the slot must exist in every level of the list. A `cache_l2` campaign on a board without L2 stops before it starts unless it states an L2, as above.
 
 ### ECC
 
 | Key | Values | Default |
 |---|---|---|
 | `cache_ecc_enabled` | `true`: SECDED decode on the cache read path | `false` |
-| `cache_ecc_scope` | `data`; `tag` and `both` are accepted but do not enable tag ECC | `data` |
+| `cache_ecc_scope` | `data`; there is no tag ECC, so anything else is refused | `data` |
 | `cache_ecc_policy_l1d`, `cache_ecc_policy_l1i`, `cache_ecc_policy_l2` | `parity`, `secded`, `none` | inherit `cache_ecc_enabled` |
-| `dram_ecc_enabled` | `true`: SECDED over DRAM; needs a `dram_error_model` other than `none` | `false` |
+| `dram_ecc_enabled` | `true`: SECDED over each 64-bit word of DRAM; needs a `dram_error_model` other than `none` and hfim-sim-gem5 23.9.0 | `false` |
 
 `fim/configs/ecc_policies/c906.yaml` holds the C906 per-level policy. Cache ECC is single-core: `cache_ecc_enabled: true` with `num_cores` above 1 is rejected. What each verdict means: [Cache ECC check bits](../manual/fault-targets/cache-ecc.md).
 
@@ -309,7 +309,7 @@ gem5 fills these `injections.csv` columns:
 
 | Columns | Filled when |
 |---|---|
-| `cache_level`, `set`, `way`, `block_offset` | cache targets |
+| `cache_level`, `set`, `way`, `block_offset` | cache data, check-bit, tag and coherence targets, from `injection_report.json`; `block_offset` for data and check bits only |
 | `cache_ecc_engaged`, `cache_ecc_corrected`, `cache_ecc_detected_bits`, `cache_evicted_unread`, `ecc_false_correct` | `cache_ecc_enabled: true` |
 | `tag_fault_engaged` | `cache_tag_parity` |
 | `dram_energy_J` | `mem_backend: dramsim3` |

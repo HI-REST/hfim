@@ -108,7 +108,7 @@ With `timeout: auto`, the limit is `max(timeout_floor, ceil(timeout_factor * gol
 
 ### How gem5 reports a simulator failure
 
-On a named full-system gem5 platform, HFIM records `infrastructure_failure` when the simulator's process status matches a host diagnostic on its stderr and HFIM has no verified guest exit result. A fatal diagnostic with a gem5 source location matches status 1. A source-located panic or a recognized assertion matches SIGABRT (status -6 or 134). With SIGABRT, gem5's abort line followed by its libc backtrace header also supplies evidence, including for a renamed simulator binary. A verified `fim_exit` probe and its return value still supply the guest result.
+On a named full-system gem5 platform, HFIM records `infrastructure_failure` when the simulator's process status matches a host diagnostic on its stderr and HFIM has no verified guest exit result. A fatal diagnostic with a gem5 source location matches status 1. A source-located panic or a recognized assertion matches SIGABRT (status -6 or 134). With SIGABRT, gem5's abort line followed by its libc backtrace header also supplies evidence, including for a renamed simulator binary. A verified `fim_exit` probe and its return value still supply the guest result. A stop caused by an error the [cache ECC](fault-targets/cache-ecc.md#how-hfim-applies-the-fault) detected is not a simulator failure: that row is `detected`.
 
 For example, if gem5 prints a source-located fatal containing `Received error response packet` and exits with status 1 without a verified guest exit, the row is `infrastructure_failure`. HFIM records the status and evidence in `error_message`. The row remains in the CSV, with `timed_out` and `hang_cutoff` both false, and is excluded from outcome rates and the valid sampling count. If an error response packet diagnostic or the cache assertion `!is_error` appears without a matching status or an independent end record, HFIM also excludes the row with the reason in `error_message`.
 
@@ -122,7 +122,8 @@ On gem5, some fault targets refine the outcome after the six checks, using what 
 
 | Target | Rule applied after classification |
 |---|---|
-| [Cache ECC](fault-targets/cache-ecc.md) (error-correcting code) | the decoder detected 2 bits: `detected`. The decoder corrected the bit but the run reads as `sdc`: `masked`. The faulty line was evicted unread: `latent_clean` or `latent_dirty`. A check-bit fault miscorrected a clean bit: `ecc_false_correct` |
+| [Cache ECC](fault-targets/cache-ecc.md) (error-correcting code) | a read hit an error the code cannot correct (two wrong bits under SECDED, an odd number under parity, in the data or the check bits): `detected`, whatever happened after it. No read of that cache saw the fault and the run ended `masked`: `latent_clean` or `latent_dirty`; any other outcome stays. A check-bit fault miscorrected a clean bit: `ecc_false_correct` |
+| [DRAM ECC](fault-targets/dram.md#dram-ecc) | the fault left a word with two wrong bits, none with more, and the run ended `sdc`, `crash` or `timeout`: `detected` |
 | [Cache tags](fault-targets/cache-tags.md) | a lookup matched the wrong line: `tag_false_hit`. A hit became a miss: `tag_false_miss`. No lookup used the corrupted tag: `tag_latent` |
 | [NVM tags and endurance](fault-targets/nvm-tags.md) (non-volatile memory) | a cell exceeded its write endurance: `stuck_after_wear`, whatever the program did |
 

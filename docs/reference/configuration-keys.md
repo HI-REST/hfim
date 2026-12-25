@@ -57,7 +57,7 @@ Backends column: **all** = the key is tied to no backend: QEMU, gem5, OVP, RTL a
 | Key | Type / values | Default | Backends | Meaning | Manual |
 |---|---|---|---|---|---|
 | `multi_bit_count` | integer >= 1, at most the bit width | `1` | all | distinct bits per injection; on RTL above 1 only for `memory` | [Multi-bit](../manual/fault-models/multi-bit.md) |
-| `fault_persistence` | `transient`, `permanent` | `transient` | gem5, OVP, RTL | apply once, or hold the fault: gem5 after every committed instruction, OVP after every program write, RTL after every rising edge of the clock; RTL takes `permanent` with a stuck-at and `transient` with a flip, nothing else | [Stuck-at, applied once or held](../manual/fault-models/stuck-at.md#applied-once-or-held) |
+| `fault_persistence` | `transient`, `permanent` | `transient` | gem5, OVP, RTL | apply once, or hold the fault: gem5 after every committed instruction, for a stuck-at on a register only, OVP after every program write, RTL after every rising edge of the clock; RTL takes `permanent` with a stuck-at and `transient` with a flip, nothing else | [Stuck-at, applied once or held](../manual/fault-models/stuck-at.md#applied-once-or-held) |
 | `ovp_permanent_model` | `inverted_cell` | none | OVP | a permanent bit flip stored as V ^ mask on every program write (native, opt-in) | [The OVP inverted cell](../manual/fault-models/stuck-at.md#the-ovp-inverted-cell) |
 | `stepi_reset_steps` | integer >= 0 | none | OVP | `stepi`: the steps of the reference reset before the ELF entry a count includes (0: from the entry); a count below it is refused | |
 | `stack_live_shared_reservation` | `{bottom: <symbol>, top: <symbol>, harts: [0, ..]}` | none | OVP, QEMU | declares the one stack reservation every hart shares, required by a generated `.stack-live` campaign with several harts; checked against the ELF and each stop's sp | |
@@ -70,17 +70,17 @@ Backends column: **all** = the key is tied to no backend: QEMU, gem5, OVP, RTL a
 
 | Key | Type / values | Default | Backends | Meaning | Manual |
 |---|---|---|---|---|---|
-| `cache_set` | integer >= 0 | random | gem5 | restrict a cache fault to one set | [gem5 backend](../backends/gem5.md#parameters) |
-| `cache_way` | integer >= 0 | random | gem5 | restrict a cache fault to one way | [gem5 backend](../backends/gem5.md#parameters) |
+| `cache_set` | integer >= 0 | random | gem5 | restrict a cache fault to one set; `cache_way` is drawn when not set | [gem5 backend](../backends/gem5.md#parameters) |
+| `cache_way` | integer >= 0 | random | gem5 | restrict a cache fault to one way; `cache_set` is drawn when not set | [gem5 backend](../backends/gem5.md#parameters) |
 | `cache_lines` | `valid`, `all` | `valid` | gem5, RTL | pick the line among those holding data at the injection, or draw set and way over the whole array; RTL: `fault: cache_l1i`, `cache_l1d` on openC906, `all` draws over every bit of the data array | [Cache data](../manual/fault-targets/cache-data.md) |
 | `cache_level_sweep` | list of `l1d`, `l1i`, `l2` | none | gem5 | inject across these cache levels | [gem5 backend](../backends/gem5.md#parameters) |
 | `cache_ecc_enabled` | boolean | `false` | gem5 | model ECC on the caches; single-core only | [gem5 backend](../backends/gem5.md#parameters) |
-| `cache_ecc_scope` | `data`, `tag`, `both` | `data` | gem5 | what the cache ECC covers; only data is modeled, so `tag` and `both` act as `data` | [gem5 backend](../backends/gem5.md#parameters) |
+| `cache_ecc_scope` | `data` | `data` | gem5 | what the cache ECC covers: the data array only; for tag faults use `fault: cache_tag_parity` | [gem5 backend](../backends/gem5.md#parameters) |
 | `cache_ecc_policy_l1d`, `cache_ecc_policy_l1i`, `cache_ecc_policy_l2` | `parity`, `secded`, `none` | inherit `cache_ecc_enabled` | gem5 | ECC policy per cache level; needs `cache_ecc_enabled: true` | [gem5 backend](../backends/gem5.md#parameters) |
 | `dram_error_model` | `none`, `single_bit`, `multi_bit`, `row`, `retention` | `none` | gem5 | DRAM device error model | [DRAM error models](../manual/fault-models/dram-error-models.md) |
 | `dram_multi_bit_count` | integer | `2` | gem5 | bits for `dram_error_model: multi_bit` | [DRAM error models](../manual/fault-models/dram-error-models.md#multi_bit) |
 | `dram_row_size` | integer, bytes | `8192` | gem5 | row size for `dram_error_model: row` | [DRAM error models](../manual/fault-models/dram-error-models.md#row) |
-| `dram_ecc_enabled` | boolean | `false` | gem5 | SECDED over DRAM | [DRAM ECC](../manual/fault-targets/dram.md#dram-ecc) |
+| `dram_ecc_enabled` | boolean | `false` | gem5 | SECDED over each 64-bit word of DRAM; needs hfim-sim-gem5 23.9.0 | [DRAM ECC](../manual/fault-targets/dram.md#dram-ecc) |
 | `ruby_target_addr` | address | `0` | gem5 | program (virtual) address whose line a `ruby_*` target faults; gem5 translates it to the physical line. `0` takes the address of `ruby_target_symbol`. Ruby runs only | [gem5 backend](../backends/gem5.md) |
 | `ruby_target_symbol` | symbol name | `pingpong_var` | gem5 | symbol whose line is the coherence target | [gem5 backend](../backends/gem5.md) |
 

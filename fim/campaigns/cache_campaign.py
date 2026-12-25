@@ -47,6 +47,9 @@ CACHE_LINES = {"valid", "all"}
 VALID_PICK_RANGE = 1 << 30
 # The first hfim-sim-gem5 whose injection script takes --cache-valid-pick.
 VALID_PICK_SINCE = "23.2.0"
+# The first one whose DRAM ECC corrects and reports, and that reports a
+# stuck-at finding the cache bit already at its value.
+ECC_ACTS_SINCE = "23.9.0"
 # ECC check-bit (parity) targets route through this same
 # campaign. fim_inject.py rewrites the target back to cache_<level>
 # at the gem5 cmdline boundary; we just need the Python layer to
@@ -148,12 +151,22 @@ class CacheCampaign(BaseCampaign):
                 "cache_lines: valid picks the line among the valid ones; "
                 "cache_set and cache_way name one slot instead. State one "
                 "or the other.")
-        if self._cache_lines == "all" and not self._is_ultra:
+        if self._draws_slot() and not self._is_ultra:
+            what = "cache_lines: all" if self._cache_lines == "all" else (
+                "cache_set without cache_way" if self._cache_set is not None
+                else "cache_way without cache_set")
             for level in self._levels():
                 if self._cache_geometry(level) is None:
                     raise CampaignExecutionError(
-                        f"cache_lines: all draws the set and the way over the "
-                        f"geometry of {level}, and gem5 is given none for it.")
+                        f"{what} draws the slot over the geometry of {level}, "
+                        f"and gem5 is given none for it.")
+
+    def _draws_slot(self) -> bool:
+        """Whether the campaign seed draws the set, the way or both over the
+        geometry: cache_lines: all, or a slot stated by half (gem5 aims only
+        at a whole one)."""
+        return (self._cache_lines == "all"
+                or (self._cache_set is None) != (self._cache_way is None))
 
     def _draws_valid_pick(self) -> bool:
         """Whether each fault carries a cache_valid_pick for gem5: the rule
@@ -164,12 +177,16 @@ class CacheCampaign(BaseCampaign):
                 and self._cache_set is None and self._cache_way is None)
 
     def _check_simulator(self, simulator) -> None:
-        """Refuse cache_lines: valid on a gem5 package whose injection
-        script does not take --cache-valid-pick; every injection would
-        fail on the unknown argument. Explicit gem5 paths name no version
-        and are not checked."""
+        """Refuse what the gem5 package cannot do, before any injection:
+        cache_lines: valid where the injection script does not take
+        --cache-valid-pick (every injection would fail on the unknown
+        argument), and dram_ecc_enabled where the injector writes the wrong
+        bits as without ECC (every rate would be the one without ECC).
+        Explicit gem5 paths name no version and are not checked."""
         if simulator is None or simulator.name != "hfim-sim-gem5":
             return
+        if not core_in_range(f">={ECC_ACTS_SINCE}", simulator.version):
+            self._check_before_ecc_acts(simulator)
         if not self._draws_valid_pick():
             return
         if not core_in_range(f">={VALID_PICK_SINCE}", simulator.version):
@@ -177,6 +194,25 @@ class CacheCampaign(BaseCampaign):
                 f"cache_lines: valid needs hfim-sim-gem5 {VALID_PICK_SINCE} "
                 f"or newer (installed: {simulator.version}); run "
                 f"`hfim sim install gem5` or set cache_lines: all")
+
+    def _check_before_ecc_acts(self, simulator) -> None:
+        """What a package older than ECC_ACTS_SINCE does wrong."""
+        from fim.core.gem5_launch import gem5_view
+        view = gem5_view(self.config, simulator)
+        if self._ultra_target == "dram" and view.dram_ecc_enabled:
+            raise CampaignExecutionError(
+                f"dram_ecc_enabled: true needs hfim-sim-gem5 {ECC_ACTS_SINCE} "
+                f"or newer (installed: {simulator.version}), the first that "
+                f"corrects and detects DRAM errors; run `hfim sim install "
+                f"gem5` or remove dram_ecc_enabled")
+        if not self._is_ultra and view.fault_model.startswith("stuck_at_"):
+            self.logger.warning(
+                "fault_model: %s on a cache with hfim-sim-gem5 %s: a fault that "
+                "finds its bits already at that value is recorded as "
+                "infrastructure_failure and left out of the rates, so the others "
+                "come out too high. From %s it counts, normally as masked; run "
+                "`hfim sim install gem5`.",
+                view.fault_model, simulator.version, ECC_ACTS_SINCE)
 
     def _levels(self):
         """The cache levels this campaign faults."""
@@ -223,7 +259,11 @@ class CacheCampaign(BaseCampaign):
     def _validate_cache_geometry(self) -> None:
         """Reject out-of-range cache_set/cache_way at
         setup time, before any gem5 subprocess launches."""
-        geom = self._cache_geometry()
+        for level in self._levels():
+            self._validate_slot(level)
+
+    def _validate_slot(self, level: str) -> None:
+        geom = self._cache_geometry(level)
         if geom is None:
             # No geometry to check against - trust the C++ runtime check.
             # That's still load-bearing (fim_controller validates against
@@ -234,13 +274,13 @@ class CacheCampaign(BaseCampaign):
         if self._cache_set is not None and self._cache_set >= geom["n_sets"]:
             raise CampaignExecutionError(
                 f"cache_set={self._cache_set} out of range for "
-                f"{self._cache_level} as gem5 builds it, from {chosen} "
+                f"{level} as gem5 builds it, from {chosen} "
                 f"(n_sets={geom['n_sets']})."
             )
         if self._cache_way is not None and self._cache_way >= geom["n_ways"]:
             raise CampaignExecutionError(
                 f"cache_way={self._cache_way} out of range for "
-                f"{self._cache_level} as gem5 builds it, from {chosen} "
+                f"{level} as gem5 builds it, from {chosen} "
                 f"(n_ways={geom['n_ways']})."
             )
 
@@ -259,7 +299,8 @@ class CacheCampaign(BaseCampaign):
         of `level`: an upset can hit any cell of the array, whether its
         line holds data or not, so a cell whose line is invalid at the
         injection is a fault with no effect. A stated cache_set or
-        cache_way is kept.
+        cache_way is kept. A slot stated by half (cache_set or cache_way
+        alone) draws the other half the same way.
 
         With cache_set and cache_way stated and cache_lines unstated, the
         slot is fixed and only the byte is drawn.
@@ -272,14 +313,14 @@ class CacheCampaign(BaseCampaign):
         geom = self._cache_geometry(level)
         if geom is None:
             return None
-        if self._cache_lines == "all":
+        if self._draws_slot():
             cache_set = self._cache_set if self._cache_set is not None \
                 else randint(0, geom["n_sets"] - 1)
             cache_way = self._cache_way if self._cache_way is not None \
                 else randint(0, geom["n_ways"] - 1)
             return {"cache_set": cache_set, "cache_way": cache_way,
                     "cache_byte": randint(0, geom["line_size"] - 1)}
-        if self._cache_set is not None or self._cache_way is not None:
+        if self._cache_set is not None:
             return {"cache_byte": randint(0, geom["line_size"] - 1)}
         return {"cache_valid_pick": randint(0, VALID_PICK_RANGE - 1),
                 "cache_byte": randint(0, geom["line_size"] - 1)}

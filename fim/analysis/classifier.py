@@ -345,6 +345,8 @@ def apply_outcome_overrides(result: Any) -> None:
     # Cache ECC verdict overrides masked when the decoder detected an
     # uncorrectable error or the line was evicted unread.
     override_outcome_for_cache_ecc(result)
+    # DRAM ECC flagged the word a wrong run read.
+    override_outcome_for_dram_ecc(result)
     # Tag-array parity verdict.
     override_outcome_for_tag_parity(result)
     # A full-system cache flip still in the array at fim_exit.
@@ -394,16 +396,20 @@ def override_outcome_for_cache_ecc(result: Any) -> None:
     """Cache ECC hook - reclassify based on cache ECC shadow-map verdict.
 
     Override matrix:
-      - cache_evicted_unread True + classifier said masked/sdc/etc
+      - cache_evicted_unread True + classifier said masked
           -> LATENT_CLEAN or LATENT_DIRTY (depending on the dirty flag
-             captured by the producer; producer sets outcome directly).
-      - cache_ecc_detected_bits == 2 + cache_ecc_engaged True
-          -> DETECTED (SECDED-DUE; processor would trap in silicon).
-      - cache_ecc_corrected True + classifier said sdc
-          -> MASKED (decoder corrected the bit; SDC is impossible).
-            We trust the C++ verdict over a UART/state-dump
-            misclassification.
-      - everything else: leave classifier verdict alone.
+             captured by the producer). sdc, crash, timeout and detected
+             stay: the wrong byte of a dirty line goes to the next level,
+             where the program may read it.
+      - cache_ecc_detected True (a read the ECC could not correct,
+        SECDED or parity, on data or check bits)
+          -> DETECTED, whatever the program did next (processor would
+             trap in silicon). A row without that flag counts as detected
+             when the engaged decoder saw 2 bits.
+      - everything else: leave classifier verdict alone. That includes
+        cache_ecc_corrected: the decoder corrects the value it returns,
+        not the array, so the line can still carry the wrong byte to the
+        next level and end in an sdc.
 
     The producer already sets `result.outcome` to latent_* / detected
     when applicable; this function reapplies the rules after
@@ -415,8 +421,9 @@ def override_outcome_for_cache_ecc(result: Any) -> None:
         return
 
     evicted_unread = getattr(result, "cache_evicted_unread", None) is True
-    corrected = getattr(result, "cache_ecc_corrected", None) is True
-    detected_bits = getattr(result, "cache_ecc_detected_bits", None)
+    detected = getattr(result, "cache_ecc_detected", None)
+    if detected is None:
+        detected = engaged and getattr(result, "cache_ecc_detected_bits", None) == 2
     false_correct = getattr(result, "ecc_false_correct", None) is True
 
     if false_correct:
@@ -425,43 +432,35 @@ def override_outcome_for_cache_ecc(result: Any) -> None:
         result.outcome = Outcome.ECC_FALSE_CORRECT.value
         return
 
-    if evicted_unread:
-        # Producer set outcome to latent_clean/latent_dirty. If
-        # classify_batch overwrote it (masked / sdc / etc), recover
-        # the dirty/clean distinction from the producer's snapshot
-        # at result.cache_evicted_dirty. The two outcomes are
-        # silicon-distinct: latent_dirty propagated stale bytes to
-        # L2/DRAM, latent_clean was discarded with the line.
-        # Confusing them silently downgrades real propagation events
-        # to no-ops in the SDC accounting.
-        if result.outcome not in (
-            Outcome.LATENT_CLEAN.value, Outcome.LATENT_DIRTY.value
-        ):
-            cache_dirty = getattr(result, "cache_evicted_dirty", None)
-            if cache_dirty is True:
-                result.outcome = Outcome.LATENT_DIRTY.value
-            else:
-                result.outcome = Outcome.LATENT_CLEAN.value
+    if detected:
+        result.outcome = Outcome.DETECTED.value
         return
 
-    if engaged and detected_bits == 2:
-        # SECDED detected uncorrectable.
-        if result.outcome != Outcome.DETECTED.value:
-            result.outcome = Outcome.DETECTED.value
-        return
+    if evicted_unread and result.outcome == Outcome.MASKED.value:
+        # The output was right and no read of this cache saw the fault.
+        # Dirty and clean are silicon-distinct: a dirty line carried the
+        # wrong byte to the next level, a clean one dropped it. Any other
+        # outcome is what the program did with that byte, and stands.
+        result.outcome = (Outcome.LATENT_DIRTY.value
+                          if getattr(result, "cache_evicted_dirty", None) is True
+                          else Outcome.LATENT_CLEAN.value)
 
-    if corrected and result.outcome == Outcome.SDC.value:
-        # The classifier saw a UART/state mismatch and called SDC, but
-        # the ECC decoder corrected the bit before it reached the CPU.
-        # The mismatch must be from somewhere else (test bug); trust
-        # ECC and call it masked. Log on the result.sdc_details so the
-        # reviewer can spot the discrepancy.
-        prev_details = getattr(result, "sdc_details", "") or ""
-        result.sdc_details = (
-            (prev_details + " | " if prev_details else "")
-            + "[cache ECC corrected; classifier SDC overridden -> masked]"
-        )
-        result.outcome = Outcome.MASKED.value
+
+@_never_on_final
+def override_outcome_for_dram_ecc(result: Any) -> None:
+    """A run whose DRAM fault left a word with 2 wrong bits and that ended
+    wrong (sdc, crash, timeout) is DETECTED: it can only go wrong by
+    reading that word, and the controller flags that read.
+
+    A run that ended right stays as it is: gem5 does not say whether the
+    word was read, so `detected` is a lower bound. With a silent word (3
+    or more wrong bits) in the same run, the wrong result may come from
+    that one, which nothing flags: the classifier's outcome stays."""
+    if (getattr(result, "dram_ecc_detected", None) is True
+            and getattr(result, "dram_ecc_silent", None) is not True
+            and result.outcome in (Outcome.SDC.value, Outcome.CRASH.value,
+                                   Outcome.TIMEOUT.value)):
+        result.outcome = Outcome.DETECTED.value
 
 
 @_never_on_final

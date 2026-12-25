@@ -102,22 +102,35 @@ def test_gem5_loop_runs_register_injections(tmp_path):
         assert r.execution_time == 1.5
 
 
-def test_gem5_loop_invokes_cache_producer(tmp_path):
-    """fault_target=cache_l1d + fim_injection_report.json present → cache cols populated."""
+@pytest.mark.parametrize("fault_target,target,cell", [
+    ("cache_l1d", "cache[set=4,way=2,off=8]", ("l1d", 4, 2, 8)),
+    ("cache_l1i", "cache[set=4,way=0,off=8,valid=3/9]", ("l1i", 4, 0, 8)),
+    ("ecc_parity_l1d", "cache[set=4,way=2,off=8]", ("l1d", 4, 2, 8)),
+    ("cache_tag", "cache_tag[set=4,way=2]", ("l1d", 4, 2, None)),
+    ("cache_tag_parity", "cache_tag_shadow[set=4,way=2]", ("l1d", 4, 2, None)),
+    ("coherence", "coherence[set=4,way=2].ValidBit", ("l1d", 4, 2, None)),
+])
+def test_gem5_loop_records_the_cell_gem5_hit(tmp_path, fault_target, target, cell):
+    """The columns hold the cell of injection_report.json."""
     m5 = tmp_path / "m5out"
     m5.mkdir()
-    (m5 / "fim_injection_report.json").write_text(json.dumps({
-        "target_type": "cache", "cache_level": "l1d",
-        "set": 4, "way": 2, "block_offset": 8,
-    }))
-    c, sim = _make_campaign(tmp_path, fault_target="cache_l1d")
+    (m5 / "injection_report.json").write_text(json.dumps({
+        "fault_type": "cache", "fault_model": "bit_flip", "target": target,
+        "original_value": "0x01", "faulty_value": "0x09"}))
+    c, sim = _make_campaign(tmp_path, fault_target=fault_target)
     results = c.run()
-    assert sim.inject_cache_fault.call_count == 2
-    for r in results:
-        assert r.cache_level == "l1d"
-        assert r.set == 4
-        assert r.way == 2
-        assert r.block_offset == 8
+    assert [(r.cache_level, r.set, r.way, r.block_offset) for r in results] == [cell, cell]
+    row = results[0].to_dict()
+    assert (row["set"], row["way"]) == cell[1:3]
+
+
+def test_gem5_loop_without_a_report_keeps_the_slot_asked_for(tmp_path):
+    (tmp_path / "m5out").mkdir()
+    c, _ = _make_campaign(tmp_path, fault_target="cache_l1d")
+    c.faultlist[0].cache_set, c.faultlist[0].cache_way = 7, 0
+    first, second = c.run()
+    assert (first.set, first.way, first.block_offset) == (7, 0, None)
+    assert (second.set, second.way, second.block_offset) == (None, None, None)
 
 
 def test_gem5_loop_invokes_dramsim3_producer(tmp_path):
@@ -194,7 +207,7 @@ def test_gem5_loop_guest_crash_is_a_valid_outcome(tmp_path):
     """
     m5 = tmp_path / "m5out"
     m5.mkdir()
-    # No stats.txt, no fim_injection_report.json - gem5 aborted post-injection
+    # No stats.txt, no injection_report.json - gem5 aborted post-injection
     c, sim = _make_campaign(tmp_path)
     sim.continue_and_wait.return_value = InjectionRun(
         output="src/sim/faults.cc:102: panic: Page table fault when "

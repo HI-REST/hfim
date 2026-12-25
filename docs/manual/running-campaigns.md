@@ -495,13 +495,15 @@ HFIM reads the columns in this table and ignores every other column, so the resu
 |---|---|---|
 | `injection_id` | yes | integer; sets the order of the runs and the id of the result row. The ids do not need to run from 1 to N |
 | `instruction_count` | yes | the instant: a retired-instruction count in `icount` mode, the program counter (in decimal) in `breakpoint` mode, a committed-instruction count on gem5, a clock cycle on RTL. May be empty when the row has `instret` |
-| `target_type` | yes | `register` or `memory`; `cache` on gem5; `csr` on OVP; `flop`, `cache_l1i` or `cache_l1d` on RTL, where a row must be of the campaign's own family |
-| `target_name` | yes | a register name (`x14`) or a memory address, `0x`-prefixed hex (`0x80000210`) or decimal (`2147484176`). Every backend reads it the same way. Empty only for a `memory` row of a [random DRAM](fault-targets/memory.md#random-dram-word) campaign |
+| `target_type` | yes | `register` or `memory`; on gem5 also `cache`, or `cache_l1d`, `cache_l1i`, `cache_l2` and `ecc_parity_*` as `injections.csv` writes them; `csr` on OVP; `flop`, `cache_l1i` or `cache_l1d` on RTL, where a row must be of the campaign's own family |
+| `target_name` | yes | a register name (`x14`) or a memory address, `0x`-prefixed hex (`0x80000210`) or decimal (`2147484176`). Every backend reads it the same way. For a gem5 cache fault, the level (`l1d`, `l1i` or `l2`). Empty only for a `memory` row of a [random DRAM](fault-targets/memory.md#random-dram-word) campaign |
 | `bit_position` | yes | the bit to change |
 | `bit_positions` | no | the bits of a multi-bit fault, separated by `;` (`3;17;40`) |
 | `instret` | no | with an empty `instruction_count`: the fault lands at the golden's `fim_init_icount` + `instret`, as an RTL campaign's `faultlist_qemu.csv` writes it. The RTL backend refuses such a row: it places a fault by its clock cycle |
 | `hit_instance` | no | `breakpoint` mode: which execution of the address the fault fires on, `0` for the first. Empty means `0` |
 | `target_core` | no | multicore: the hart that takes the fault. Empty means the campaign's `target_core` decides |
+| `set`, `way`, `block_offset` | no | gem5 cache faults: the cell the earlier run hit. The replay hits the same one. When one of the three is missing, as in a file written by an older hfim, the campaign's settings choose the line |
+| `cache_set`, `cache_way`, `cache_byte`, `cache_valid_pick` | no | gem5 cache faults: the cell as the seed drew it. When a row has any of them, `set`, `way` and `block_offset` are not read |
 
 A fault list that you write by hand needs only the five required columns. This one holds a single register fault, taken from a real `fibonacci` campaign in `icount` mode: flip bit 12 of `x10` after 108 retired instructions.
 
@@ -528,6 +530,7 @@ HFIM checks the fault list against the program before any injection runs. A faul
 - **Every row.** A missing required column, a value that is not an integer, a negative `hit_instance` or an unknown `target_type` stops the campaign with `Invalid row in faultlist_csv <path>: ...` and the reason.
 - **Memory bits.** A memory row must name bits inside the `memory_access_size` bytes every backend writes, bits 0 to `8 * memory_access_size - 1`, as the draw does. A bit outside that range is refused at load time.
 - **Memory addresses.** A memory row's whole access, `memory_access_size` bytes from its address, must lie inside the campaign's memory target, and with `memory_per_core` inside the slice of the row's `target_core`. A blank `target_core` means the hart the run injects on, the first one the campaign allows. A `target_core` that is not a hart of the cluster is refused. When the golden could not read the program's CPU-to-hart map, the hart's slice is not known, so the row must lie inside one whole slice. A row outside is refused at load time; HFIM never moves a replayed address. An address that is neither `0x` hex nor decimal is refused too.
+- **Cache array.** A row of a cache data campaign (`cache_*`) is refused in a check-bit campaign (`ecc_parity_*`), and the reverse, because the two fault different bits of the same cell. The message names the `fault` to use.
 - **Each bit once.** A row that names a bit twice in `bit_positions`, or whose `bit_position` is not one of its `bit_positions`, is refused at load time. A flip applied twice cancels, so such a row has no single meaning.
 - **One row per `injection_id`.** Each `injection_id` names one run, its `injection_NNNN` directory and its row in `injections.csv`. A CSV that repeats an `injection_id` stops the campaign with `faultlist_csv <path> repeats injection_id <n> (<k> rows)`, whatever `sampling_with_replacement` says.
 
@@ -541,6 +544,6 @@ The contents of the CSV belong to the injection plan. Editing the fault list cha
 
 ### Limits
 
-- Only the `target_type` values above replay. A row from a gem5 DRAM or pipeline campaign has another `target_type` and is refused: `faultlist row target_type must be 'register', 'memory', 'cache', 'csr' (OVP only), 'flop', 'cache_l1i' or 'cache_l1d' (RTL only), got '<type>'`. On RTL each row must also name a target of the design, a bit inside it and a cycle the golden reaches, or the campaign stops before the first injection.
+- Only the `target_type` values above replay. A row from a gem5 tag, coherence, DRAM or pipeline campaign has another `target_type` and is refused: `faultlist row target_type must be 'register', 'memory', 'cache', 'csr' (OVP only), 'flop', 'cache_l1i' or 'cache_l1d' (RTL only), got '<type>'`. On RTL each row must also name a target of the design, a bit inside it and a cycle the golden reaches, or the campaign stops before the first injection.
 - A replay repeats the instant and the target of each fault, not the state of the machine around it. A replay on a different simulator or build can give a different outcome for the same row, which is usually the point of the comparison.
 - `--allow-stale` lets you replay a list drawn from another build, but its addresses and instruction counts still name places in the old program. Use it only when you know the two builds place the code and data at the same addresses.
