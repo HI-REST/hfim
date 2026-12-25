@@ -298,7 +298,8 @@ def test_aarch64_reads_exit_before_psci_without_observables(campaign, from_spec,
     campaign._select_injection_point = Mock(return_value=100)
     campaign.elf_parser = Mock()
     campaign.elf_parser.get_symbol_address.return_value = CAPTURE
-    del campaign._exit_code_at_fim_exit
+    campaign._exit_code_at_fim_exit = BaseCampaign._exit_code_at_fim_exit.__get__(campaign)
+    campaign._arch_name = "aarch64"
     hit = _stop("breakpoint-hit", addr=hex(CAPTURE), bkptno="7")
     campaign.gdb = _gdb([([RUN], [hit])], threads=[
         {"id": "1", "state": "stopped", "frame": {"addr": hex(CAPTURE)}}])
