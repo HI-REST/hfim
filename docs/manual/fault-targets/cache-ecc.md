@@ -40,8 +40,9 @@ With one flipped check bit, the data bit that the decoder flips is `(byte offset
 The fault can also end without being read:
 
 - A write to any byte of the line regenerates its check bits and erases the fault. The run is then compared with the golden run as usual.
-- If the line is evicted before the byte is read, the row becomes `latent_dirty` when the line was dirty (modified) at eviction, and `latent_clean` when it was not.
-- If the run ends with the fault still in the cache and unread, the row becomes `latent_dirty` or `latent_clean` in the same way, from the dirty bit the line had when the fault was injected.
+- If the line is evicted before the byte is read, a row that would be `masked` becomes `latent_dirty` when the line was dirty (modified) at eviction, and `latent_clean` when it was not.
+- If the run ends with the fault still in the cache and unread, a `masked` row becomes `latent_dirty` or `latent_clean` in the same way, from the dirty bit the line had when the fault was injected.
+- A row that ended `sdc`, `crash`, `timeout` or `detected` keeps that outcome: `cache_evicted_unread` then says that this cache never read the fault.
 
 ## A campaign
 
@@ -89,9 +90,9 @@ Each run adds a row to [`injections.csv`](../../reference/output-files.md#inject
 - `cache_ecc_engaged` is `True` when the decoder ran on the faulty byte and `False` when the fault left the cache unread. It stays empty when a write erased the fault first.
 - `ecc_false_correct` is `True` when the decoder flipped a correct data bit, and `False` after any other check-bit verdict.
 - `cache_ecc_detected_bits` is the number of flipped bits when the decoder reported an error it cannot correct.
-- `cache_evicted_unread` is `True` when the row ended `latent_clean` or `latent_dirty`.
+- `cache_evicted_unread` is `True` when the fault left the cache, or the run ended, without a read of the byte.
 
-`ecc_false_correct`, `latent_clean` and `latent_dirty` are values of their own in the `outcome` column, next to the five standard outcomes (`masked`, `sdc`, `detected`, `crash`, `timeout`). `ecc_false_correct` means the protection itself corrupted data that was correct. The two latent values mean the program never read the fault. The outcome table in `results.txt` lists only the standard outcomes but counts these rows in its `VALID` total, so its percentages add up to less than 100. The standard outcomes are defined in [Fault classification](../fault-classification.md#outcomes-outside-the-five).
+`ecc_false_correct`, `latent_clean` and `latent_dirty` are values of their own in the `outcome` column, next to the five standard outcomes (`masked`, `sdc`, `detected`, `crash`, `timeout`). `ecc_false_correct` means the protection itself corrupted data that was correct. The two latent values mean the output was right and that cache never read the fault. The outcome table in `results.txt` lists only the standard outcomes but counts these rows in its `VALID` total, so its percentages add up to less than 100. The standard outcomes are defined in [Fault classification](../fault-classification.md#outcomes-outside-the-five).
 
 Most rows of a small benchmark end latent. In ten check-bit faults injected with gem5 into the fibonacci and mmult benchmarks of `nezha-c906-gem5`, at instants spread over each run, eight ended `latent_dirty` and two `latent_clean`, and none was read. A check bit matters only if the program reads that exact byte before it writes the line or the line leaves the cache. To raise the chance of a read, use a benchmark that keeps re-reading its data, or pin the fault with `cache_set` and `cache_way` to a line you know the program uses.
 

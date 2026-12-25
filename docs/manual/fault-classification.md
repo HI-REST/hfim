@@ -122,7 +122,7 @@ On gem5, some fault targets refine the outcome after the six checks, using what 
 
 | Target | Rule applied after classification |
 |---|---|
-| [Cache ECC](fault-targets/cache-ecc.md) (error-correcting code) | a read hit an error the code cannot correct (two wrong bits under SECDED, an odd number under parity, in the data or the check bits): `detected`, whatever happened after it. The decoder corrected the bit but the run reads as `sdc`: `masked`. The faulty line was evicted unread: `latent_clean` or `latent_dirty`. A check-bit fault miscorrected a clean bit: `ecc_false_correct` |
+| [Cache ECC](fault-targets/cache-ecc.md) (error-correcting code) | a read hit an error the code cannot correct (two wrong bits under SECDED, an odd number under parity, in the data or the check bits): `detected`, whatever happened after it. No read of that cache saw the fault and the run ended `masked`: `latent_clean` or `latent_dirty`; any other outcome stays. A check-bit fault miscorrected a clean bit: `ecc_false_correct` |
 | [Cache tags](fault-targets/cache-tags.md) | a lookup matched the wrong line: `tag_false_hit`. A hit became a miss: `tag_false_miss`. No lookup used the corrupted tag: `tag_latent` |
 | [NVM tags and endurance](fault-targets/nvm-tags.md) (non-volatile memory) | a cell exceeded its write endurance: `stuck_after_wear`, whatever the program did |
 

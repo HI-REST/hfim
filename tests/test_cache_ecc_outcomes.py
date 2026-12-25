@@ -148,3 +148,43 @@ def test_bits_the_ecc_missed_are_left_to_the_classifier(
     assert _classify(path, campaign, results, (b"OK\n", b"")) == [outcome] * 2
     assert results[0].cache_ecc_engaged is True
     assert results[0].cache_ecc_detected_bits == bits
+
+
+# -- an unread or a corrected fault never hides what the program did ------
+
+def _device_row(outcome, **evidence):
+    from fim.campaigns.base_campaign import InjectionResult
+    r = InjectionResult(1, 10, "cache_l1d", "l1d", 0, 1, 0)
+    r.outcome = outcome
+    for k, v in evidence.items():
+        setattr(r, k, v)
+    return r
+
+
+@pytest.mark.parametrize("line,latent", [
+    ("FIM-ECC latent_dirty at 0x80000 offset=12 mask=0x40\n", "latent_dirty"),
+    ("FIM-ECC latent_clean at 0x80000 offset=12 mask=0x40\n", "latent_clean")])
+@pytest.mark.parametrize("outcome", ["masked", "sdc", "crash", "timeout", "detected"])
+def test_a_latent_verdict_only_splits_masked(tmp_path, line, latent, outcome):
+    """A dirty line written back carries the wrong byte on: the program may
+    read it from the next level, and that outcome stands."""
+    r = _device_row(None)
+    (tmp_path / "gem5_stderr.log").write_text(_INFO + line)
+    populate_result_from_m5out(r, str(tmp_path), fault_target="cache_l1d")
+    r.outcome = outcome  # the classifier's
+    apply_outcome_overrides(r)
+    assert r.outcome == (latent if outcome == "masked" else outcome)
+    assert r.cache_evicted_unread is True
+
+
+@pytest.mark.parametrize("outcome", ["masked", "sdc", "crash", "timeout"])
+def test_a_corrected_read_keeps_the_outcome_of_the_run(tmp_path, outcome):
+    """The ECC corrects the value it returns, not the array: written back
+    later, the byte is wrong in the next level."""
+    r = _device_row(None)
+    (tmp_path / "gem5_stderr.log").write_text(
+        _INFO + "FIM-ECC corrected bits=1 offset=0 mask=0x01\n")
+    populate_result_from_m5out(r, str(tmp_path), fault_target="cache_l1d")
+    r.outcome = outcome
+    apply_outcome_overrides(r)
+    assert r.outcome == outcome and r.cache_ecc_corrected is True
