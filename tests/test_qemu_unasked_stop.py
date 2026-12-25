@@ -289,3 +289,27 @@ def test_the_controller_follows_the_same_rule(monkeypatch, batch, status, want):
     outcome = OutcomeClassifier(golden_output="ok\n").classify(
         run.timed_out, run.crashed, run.output, run.error_message, run.exit_code)
     assert outcome.value == want, run.error_message
+
+
+@pytest.mark.parametrize("from_spec", [True, False])
+@pytest.mark.parametrize("code, expected", [(0, "masked"), (1, "detected"), (2, "crash"), (-1, "crash")])
+def test_aarch64_reads_exit_before_psci_without_observables(campaign, from_spec, code, expected):
+    campaign.config = with_changes(campaign.config, arch="aarch64")
+    campaign._select_injection_point = Mock(return_value=100)
+    campaign.elf_parser = Mock()
+    campaign.elf_parser.get_symbol_address.return_value = CAPTURE
+    del campaign._exit_code_at_fim_exit
+    hit = _stop("breakpoint-hit", addr=hex(CAPTURE), bkptno="7")
+    campaign.gdb = _gdb([([RUN], [hit])], threads=[
+        {"id": "1", "state": "stopped", "frame": {"addr": hex(CAPTURE)}}])
+    campaign.gdb.arch = "aarch64"
+    campaign.gdb.read_register = Mock(return_value=code & 0xffffffff)
+    if from_spec:
+        row = _outcome(campaign)
+    else:
+        row = campaign._run_single_injection(1)
+        OutcomeClassifier(golden_output="ok\n").classify_batch([row])
+    campaign.gdb.set_breakpoint.assert_called_once_with(CAPTURE)
+    campaign.gdb.read_register.assert_called_once_with("x0")
+    assert row.exit_code_from_fim_exit and row.exit_code == code
+    assert row.outcome == expected
