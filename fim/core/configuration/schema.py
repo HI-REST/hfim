@@ -392,8 +392,8 @@ SETTINGS: Tuple[Setting, ...] = (
     _s("ovp_permanent_model", IP, "ovp_view", backends=OVP,
        choices=frozenset({"inverted_cell"})),
     # A generated multi-hart .stack-live
-    # campaign on OVP declares the one stack reservation its harts share.
-    _s("stack_live_shared_reservation", IP, "ovp_view", backends=OVP),
+    # campaign on QEMU or OVP declares the one stack reservation its harts share.
+    _s("stack_live_shared_reservation", IP, "fault_plan ovp_view", backends=QEMU | OVP),
     # Where an OVP stepi count starts, as the number of
     # steps of the reference reset before the ELF entry (0: the entry itself).
     _s("stepi_reset_steps", IP, "ovp_view", backends=OVP),

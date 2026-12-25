@@ -47,8 +47,7 @@ def test_witness():
 
 def test_qemu_paths_the_measurement_rests_on():
     """On QEMU a drawn breakpoint .stack-live row reads sp at the
-    stop before the access hart is selected (the sp is GDB's current thread's),
-    folds with the shared fold into [sp, __stack_top), and a faultlist replay
+    stop after the access hart is selected (test_qemu_stack_live_mh.py), folds with the shared fold into [sp, __stack_top), and a faultlist replay
     keeps its address (no re-fold)."""
     bc = (ROOT / "fim" / "campaigns" / "base_campaign.py").read_text()
     for start in ("retargeted = self._post_breakpoint_retarget(target_type, target_name)",):
@@ -56,7 +55,7 @@ def test_qemu_paths_the_measurement_rests_on():
         assert bc.index("self.inject_fault(", i) > i
     mc = (ROOT / "fim" / "campaigns" / "memory_campaign.py").read_text()
     retarget = mc[mc.index("def _post_breakpoint_retarget"):mc.index("def inject_fault")]
-    assert 'self.gdb.read_register("sp")' in retarget and "_select_target_hart" not in retarget
+    assert retarget.index("self._select_target_hart()") < retarget.index('self.gdb.read_register("sp")')
     assert "if self.fault_plan.faultlist_csv:\n            return None" in retarget
     inject = mc[mc.index("def inject_fault"):]
     assert inject.index("self._select_target_hart()") < inject.index("int(target, 0)")
@@ -257,18 +256,15 @@ def test_ovp_shared_reservation_checked(tmp_path, monkeypatch):
     assert "outside the declared shared reservation" in (run.error_message or "")
     assert "address_injected" not in _evidence(out) or _evidence(out)["address_injected"] is None
 
-    mc = (ROOT / "fim" / "campaigns" / "memory_campaign.py").read_text()
-    bc = (ROOT / "fim" / "campaigns" / "base_campaign.py").read_text()
-    assert "stack_live_shared_reservation" not in mc + bc
-    # QEMU loads and validates the same multi-hart .stack-live campaign with no
-    # declaration, as before (no check added on QEMU)
-    from fim.utils.config import load_config, validate_config
+    # QEMU asks for the same declaration (test_qemu_stack_live_mh.py)
+    from fim.utils.config import ConfigValidationError, load_config, validate_config
     q = tmp_path / "qemu-sl.yaml"
     q.write_text("benchmark: slwitness\nseed: 3\nnum_injections: 4\nnum_cores: 2\n"
                  "target_core: 1\ninject_at_symbol: probe_h0\ntarget_types: [memory]\n"
                  "section: .stack-live\nmemory_access_size: 8\ninjection_mode: breakpoint\n"
                  "fault_model: single_bit_flip\ntimeout: 30\nsimulator_backend: qemu\n")
-    validate_config(load_config(str(q)))
+    with pytest.raises(ConfigValidationError, match="declare stack_live_shared_reservation"):
+        validate_config(load_config(str(q)))
 
 
 def test_ovp_refusals_kept(tmp_path):

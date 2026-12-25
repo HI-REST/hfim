@@ -94,7 +94,7 @@ SECTIONS = (
             'a permanent bit flip stored as V ^ mask on every program write (native, opt-in)', '[The OVP inverted cell](../manual/fault-models/stuck-at.md#the-ovp-inverted-cell)'),
         Row(('stepi_reset_steps',), 'integer >= 0', 'none', 'OVP',
             '`stepi`: the steps of the reference reset before the ELF entry a count includes (0: from the entry); a count below it is refused', ''),
-        Row(('stack_live_shared_reservation',), '`{bottom: <symbol>, top: <symbol>, harts: [0, ..]}`', 'none', 'OVP',
+        Row(('stack_live_shared_reservation',), '`{bottom: <symbol>, top: <symbol>, harts: [0, ..]}`', 'none', 'QEMU, OVP',
             'declares the one stack reservation every hart shares, required by a generated `.stack-live` campaign with several harts; checked against the ELF and each stop\'s sp', ''),
         Row(('bit_width',), '`8`, `16`, `32`, `64`', 'registers 64, memory `memory_access_size * 8`', 'all',
             'bits the draw may pick from; narrows a memory fault, and a value wider than the access is refused; on RTL `memory` only (the other families draw over the element\'s own width)', '[Bits that can flip](../manual/fault-targets/README.md#bits-that-can-flip)'),
