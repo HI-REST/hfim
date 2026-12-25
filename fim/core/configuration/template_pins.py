@@ -32,12 +32,22 @@ class TemplatePins:
     probe: Optional[str] = None   # an exact name@version, for a physical board
     board: Optional[Path] = None  # the board.yaml it names, absolute
     toolchain: Mapping[str, Any] = field(default_factory=dict)   # its toolchain: block
+    startup_arch: Optional[str] = None   # its startup: block's arch
     error: Optional[str] = None   # why hfim.yaml could not be read
 
     @property
     def root(self) -> Path:
         """The campaign repository."""
         return self.path.parent
+
+    @property
+    def arch(self) -> str:
+        """The architecture the template's benchmarks are built for: its
+        boot layer's, else its board's."""
+        board = read_board(str(self.board)).get("board") if self.board else None
+        return str(self.startup_arch
+                   or (board.get("architecture") if isinstance(board, dict) else None)
+                   or "riscv64")
 
     def board_hardware(self) -> Optional[Dict[str, Any]]:
         """The hardware: section of the template's board.yaml, None when
@@ -72,8 +82,10 @@ def template_pins(start=None) -> Optional[TemplatePins]:
         value = data.get(key)
         return " ".join(str(value).split()) if value not in (None, "") else None
 
+    startup = data.get("startup")
     return TemplatePins(path, template=text("template"),
                         description=text("description") or "", core=text("core"),
                         simulator=text("simulator"), sdk=text("sdk"), probe=text("probe"),
                         board=path.parent / str(data["board"]) if data.get("board") else None,
+                        startup_arch=startup.get("arch") if isinstance(startup, dict) else None,
                         toolchain=data.get("toolchain") if isinstance(data.get("toolchain"), dict) else {})

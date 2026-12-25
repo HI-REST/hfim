@@ -284,7 +284,44 @@ def _cmd_build(args: argparse.Namespace) -> int:
     if _core_refused(Path(args.benchmark)):
         return 1
     args.rest = rest
+    if _project_build(Path(args.benchmark)) is None and not _with_the_pinned_package(args):
+        return 1
     return _build_local(args)
+
+
+# build.sh options that choose the compiler, the target or the boot layer:
+# with one of them the command line says what to build with.
+_BUILD_CHOICES = ("--arch", "--target", "--cc", "--toolchain", "--startup", "--settings-given")
+
+
+def _with_the_pinned_package(args: argparse.Namespace) -> bool:
+    """`hfim build` inside a template: the target, the compiler and the
+    image `hfim run` builds with, put into `args`; what the command line
+    gives build.sh comes after them and wins. False when that Build is
+    refused (said here)."""
+    from fim.core.artifacts import BuildRefused
+    from fim.core.artifacts.adapters.sdk import template_invocation
+    from fim.core.configuration.template_pins import template_pins
+    from fim.core.simulator_manifest import find_template_sdk
+    pins = template_pins(Path(args.benchmark))
+    if (pins is None or pins.error or not pins.simulator
+            or any(a.split("=")[0] in _BUILD_CHOICES for a in args.rest)):
+        return True
+    sdk = find_template_sdk(pins.root)
+    if sdk is None:
+        return True     # _build_local says how to install it
+    try:
+        view = template_invocation(pins, Path(args.benchmark).resolve().name, sdk)
+    except BuildRefused as e:
+        print(f"{args.benchmark}: {e}")
+        return False
+    if view is None:
+        print(f"{pins.simulator}, which this template pins, is not installed (`hfim setup` "
+              f"installs it); building with a compiler of this machine", flush=True)
+        return True
+    args.rest = [*view.arguments, *args.rest]
+    args.env, args.image, args.defaults = view.environment(), view.image, True
+    return True
 
 
 def _core_refused(start: Path) -> bool:
@@ -335,7 +372,8 @@ def _build_local(args: argparse.Namespace) -> int:
 
     script = sdk / "build.sh"
     cmd = [str(script), args.benchmark, *args.rest]
-    if not any(a in args.rest for a in ("--optflag", "--runtime", "--toolchain")):
+    if (getattr(args, "defaults", False)
+            or not any(a in args.rest for a in ("--optflag", "--runtime", "--toolchain"))):
         # A benchmark directory holds no configuration: the
         # Build Settings are a campaign's, and build.sh reads no fim.yaml.
         print(f"building {Path(args.benchmark).name} with the SDK's default build settings; "
@@ -975,6 +1013,13 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
             print(f"    incomplete: no {', '.join(missing)}; a release is complete: "
                   f"`{sdk_install_command(want_sdk)}`")
             ok = False
+        if pins is not None and pins.sdk and not pins.error \
+                and _project_build(pins.root / "benchmarks" / "x") is None:
+            from fim.core.artifacts.adapters.sdk import missing_compiler
+            lacking = missing_compiler(pins, sdk)
+            if lacking:
+                print(f"    compiler: {lacking}")
+                ok = False
     elif pins is not None and not pins.sdk and not pins.error:
         print("  hfim-sdk: not needed here (the template pins none: it builds its "
               "benchmarks with its own command)")
@@ -2471,7 +2516,7 @@ def main(argv=None) -> int:
         epilog="Also accepted, and passed through:\n"
                "  --workers N        run N injections in parallel\n"
                "  --inject-index I   run only the faultlist entry at 0-based position I,\n"
-               "                     in injection_id order (QEMU only): the row with\n"
+               "                     in injection_id order (QEMU, RTL and OVP): the row with\n"
                "                     injection_id I+1 of a drawn faultlist; a\n"
                "                     faultlist_csv replay keeps the IDs of its file\n"
                "  --campaign-id CID  name the results directory\n"

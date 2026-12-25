@@ -206,3 +206,68 @@ def test_the_se_shim_defines_fim_breakpoint(sdk_checkout):
     assert "#include \"hfim.h\"" in shim
     manifest = yaml.safe_load((sdk_checkout / "manifest.yaml").read_text())
     assert tuple(int(p) for p in str(manifest["version"]).split(".")) >= (1, 5, 0)
+
+
+# -- hfim build names no campaign and builds as one of the template would ------------------
+
+def _hfim_build(repo, monkeypatch, *rest):
+    from fim import cli
+    ran = {}
+    monkeypatch.setattr(cli.subprocess, "run",
+                        lambda cmd, **kw: (cmd[0] == "git" or ran.setdefault("cmd", cmd))
+                        and MagicMock(returncode=0, stdout=""))
+    monkeypatch.setattr(cli, "_core_refused", lambda start: False)
+    rc = cli.main(["build", "--local", str(repo.root / "benchmarks" / "app"), *rest])
+    return rc, ran["cmd"]
+
+
+@pytest.fixture
+def pinned(repo):
+    repo.template.pop("build", None)
+    repo.template["simulator"] = PACKAGE
+    repo.write_template()
+    return repo
+
+
+def test_hfim_build_uses_the_pinned_packages_image_and_target(pinned, monkeypatch):
+    rc, cmd = _hfim_build(pinned, monkeypatch, "--optflag", "O2")
+    assert rc == 0 and cmd[:3] == ["docker", "run", "--rm"] and "hfim-sim-gem5:23.0.3" in cmd
+    assert cmd[cmd.index("--target") + 1] == "gem5-se"
+    assert cmd[cmd.index("--cc") + 1] == "riscv64-linux-gnu-gcc"
+    assert cmd[-2:] == ["--optflag", "O2"]          # the command line's comes last and wins
+
+
+def test_hfim_build_with_its_own_target_is_left_alone(pinned, monkeypatch):
+    rc, cmd = _hfim_build(pinned, monkeypatch, "--target", "qemu-bare")
+    assert rc == 0 and cmd[0].endswith("build.sh") and "--cc" not in cmd
+
+
+def test_hfim_build_says_that_the_pinned_package_is_missing(pinned, monkeypatch, capsys):
+    import shutil
+    shutil.rmtree(pinned.home / "simulators" / "hfim-sim-gem5")
+    rc, cmd = _hfim_build(pinned, monkeypatch)
+    assert rc == 0 and cmd[0].endswith("build.sh")
+    assert "hfim setup" in capsys.readouterr().out
+
+
+def test_doctor_names_a_missing_compiler(pinned, monkeypatch):
+    """A package that brings no compiler (hfim-sim-rtl) needs the host's, and
+    Debian's linux-gnu gcc cannot build rv32i."""
+    from fim.core.artifacts.adapters.sdk import missing_compiler
+    from fim.core.configuration.template_pins import template_pins
+    assert missing_compiler(template_pins(pinned.root), pinned.sdk) is None
+    entry = pinned.home / "simulators" / "hfim-sim-gem5" / "23.0.3" / "manifest.yaml"
+    manifest = yaml.safe_load(entry.read_text())
+    del manifest["sdk"]
+    entry.write_text(yaml.safe_dump(manifest))
+    pinned.template["startup"] = {"arch": "riscv32"}
+    pinned.write_template()
+    monkeypatch.delenv("RISCV_CC", raising=False)
+    tools = pinned.tmp / "only-linux-gnu"
+    tools.mkdir()
+    gcc = tools / "riscv64-linux-gnu-gcc"
+    gcc.write_text("#!/bin/sh\n")
+    gcc.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tools))
+    said = missing_compiler(template_pins(pinned.root), pinned.sdk)
+    assert "riscv32" in said and "gcc-riscv64-unknown-elf" in said

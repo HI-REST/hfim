@@ -35,6 +35,8 @@ _COMPILERS = {
     # (gcc-riscv64-linux-gnu); a bare-metal build with -nostdlib runs on them.
     "riscv64": ("RISCV_CC", ("riscv64-unknown-elf-gcc", "riscv64-unknown-linux-gnu-gcc",
                              "riscv64-linux-gnu-gcc")),
+    # Debian's linux-gnu gcc has no rv32i/ilp32 libgcc, which this build links.
+    "riscv32": ("RISCV_CC", ("riscv64-unknown-elf-gcc", "riscv32-unknown-elf-gcc")),
     "aarch64": ("AARCH64_CC", ("aarch64-none-elf-gcc", "aarch64-linux-gnu-gcc")),
 }
 
@@ -208,6 +210,52 @@ def build_invocation(lc: LoadedCampaign, sdk: Optional[Path] = None,
                            cc=compiler.path if compiler else None,
                            image=compiler.image if compiler else None, startup=startup,
                            optflag_override=override, git_dirty=git_dirty)
+
+
+def template_invocation(pins, benchmark: str, sdk: Path) -> Optional[BuildInvocation]:
+    """The Build View of `hfim build <benchmark dir>`, which names no
+    campaign: the boot layer's or the board's arch, and the build target,
+    the compiler and the image of the simulator package hfim.yaml pins, as
+    a campaign of the template that sets no build_* gets them. None when
+    the template pins no package or it is not installed here."""
+    from fim.core.configuration.sources import read_yaml
+    from fim.core.simulator_manifest import (SimulatorManifestError, find_manifest,
+                                             load_manifest, parse_package_ref)
+    if not pins.simulator:
+        return None
+    try:
+        manifest = load_manifest(find_manifest(*parse_package_ref(pins.simulator)))
+    except SimulatorManifestError:
+        return None
+    target = (manifest.get("sdk") or {}).get("build_target")
+    config = {"benchmark": benchmark, "simulator": pins.simulator, "arch": pins.arch,
+              "simulator_backend": "gem5" if target == "gem5-se" else None}
+    return build_invocation(LoadedCampaign(path=pins.path, root=pins.root, benchmark=benchmark,
+                                           config=config, template=read_yaml(str(pins.path)) or {}),
+                            sdk)
+
+
+def missing_compiler(pins, sdk: Optional[Path]) -> Optional[str]:
+    """Why no benchmark of this template can be compiled here, with what
+    installs the compiler; None when a compiler is found, or the pinned
+    package declares its own."""
+    from fim.core.simulator_manifest import (SimulatorManifestError, find_manifest,
+                                             load_manifest, parse_package_ref)
+    arch = pins.arch
+    if pins.simulator:
+        try:
+            manifest = load_manifest(find_manifest(*parse_package_ref(pins.simulator)))
+        except SimulatorManifestError:
+            return None     # reported as not installed; it may bring the compiler
+        if ((manifest.get("sdk") or {}).get("toolchains") or {}).get(arch):
+            return None
+    if find_compiler(sdk, arch, None) is not None:
+        return None
+    var, names = _COMPILERS.get(arch, _COMPILERS["riscv64"])
+    package = {"aarch64": "gcc-aarch64-linux-gnu"}.get(arch, "gcc-riscv64-unknown-elf")
+    return (f"no {arch} compiler on PATH ({', '.join(names)}) and the simulator package "
+            f"brings none; on Debian and Ubuntu: sudo apt install {package}; elsewhere, "
+            f"set {var} to one")
 
 
 def _repository_dirty(root: Path) -> Optional[bool]:
