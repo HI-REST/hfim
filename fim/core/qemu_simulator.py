@@ -272,7 +272,7 @@ class QEMUSimulatorController(SimulatorController):
                 exit_code = None
                 if (stop_reason == "target-disconnected"
                         or self._gdb.target_was_lost() is True):
-                    error_msg = (f"the debugger lost the target ({stop_reason}) "
+                    error_msg = (f"infrastructure failure: the debugger lost the target ({stop_reason}) "
                                  f"and QEMU gave no exit status")
                 else:
                     error_msg = (f"infrastructure failure: the program ended "

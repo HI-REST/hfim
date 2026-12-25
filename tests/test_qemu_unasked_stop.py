@@ -6,7 +6,7 @@
 A stop nobody asked for (gdb reports a signal, or a breakpoint that is not
 the state capture's) left the row with no exit code, no timeout and no error,
 which the classifier reads as a run that ended: masked or sdc. A lost target
-with no exit status read the same, though the documented rule is crash.
+with no exit status read the same; nothing the program does cuts that link.
 
 The records are GDB 18.1's own, read from a small remote stub: a lost
 connection and a program that ends both start with =thread-exited.
@@ -192,10 +192,10 @@ def test_a_stop_of_a_machine_that_is_shutting_down_is_its_end(campaign):
 
 
 @pytest.mark.parametrize("batch", [LOST, LOST[2:]])
-def test_a_lost_target_with_no_exit_status_is_a_crash(campaign, batch):
+def test_a_lost_target_with_no_exit_status_is_not_judged(campaign, batch):
     campaign.gdb = _gdb([([RUN], batch)])
     row = _outcome(campaign)
-    assert row.outcome == "crash", (row.outcome, row.error_message)
+    assert row.outcome == "infrastructure_failure", (row.outcome, row.error_message)
     assert "lost the target" in row.error_message
 
 
@@ -275,8 +275,8 @@ def _controller(batch, status, monkeypatch):
 
 
 @pytest.mark.parametrize("batch, status, want", [
-    (LOST, (False, None), "crash"),
-    (LOST[2:], (False, None), "crash"),
+    (LOST, (False, None), "infrastructure_failure"),
+    (LOST[2:], (False, None), "infrastructure_failure"),
     (LOST, (True, 0), "masked"),
     (ENDED, (True, 0), "masked"),
     (ENDED, (True, 2), "crash"),

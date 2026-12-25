@@ -6079,10 +6079,12 @@ class BaseCampaign(ABC):
 
     def _no_exit_status_error(self, stop_reason) -> str:
         """The row's error when the machine is gone and QEMU gave no exit
-        status. A lost target is a crash (docs/manual/fault-classification.md);
-        a program gdb saw end, whose exit code never came, cannot be judged."""
+        status. Neither case can be judged. A QEMU that died has an exit
+        status, so a lost connection without one is a link cut on the host,
+        which the program under test cannot do; and a program gdb saw end,
+        whose exit code never came, does not say how it ended."""
         if stop_reason == "target-disconnected" or self.gdb.target_was_lost() is True:
-            return (f"the debugger lost the target after the injection "
+            return (f"infrastructure failure: the debugger lost the target after the injection "
                     f"({stop_reason}) and QEMU gave no exit status")
         return (f"infrastructure failure: the program ended ({stop_reason}) but "
                 f"QEMU gave no exit status within {self.PROGRAM_END_EXIT_WAIT_S:g} s")
