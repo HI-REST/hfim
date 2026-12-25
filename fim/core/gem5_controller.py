@@ -192,6 +192,18 @@ class GuestOutput(NamedTuple):
     streams: Optional[Tuple[bytes, ...]] = None
 
 
+def _failure_excerpt(stderr: str) -> str:
+    """The 500 characters of gem5's stderr that say why it stopped: from
+    the first cache ECC detection or failure line on, past the start-up
+    warnings that fill the head of every log; the head when there is none."""
+    start = 0
+    for line in stderr.splitlines(keepends=True):
+        if CACHE_ECC_DETECTION_LINE.search(line) or GEM5_FAILURE_LINE.search(line):
+            return stderr[start:start + 500]
+        start += len(line)
+    return stderr[:500]
+
+
 def _decode(data: bytes) -> str:
     # Display and marker search only; the comparison reads the bytes.
     return data.decode("utf-8", errors="replace")
@@ -1500,7 +1512,7 @@ class GEM5Controller:
                              f"{ecc_stop}")
         elif (result and result.returncode != 0 and not timed_out
               and fim_exit_a0 is None):
-            stderr_excerpt = stderr[:500]
+            stderr_excerpt = _failure_excerpt(stderr)
             if completed:
                 # gem5 v23 SE-mode atexit segfault - simulation finished and
                 # stats.txt was written, but Py_FinalizeEx crashed during
