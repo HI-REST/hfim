@@ -335,6 +335,7 @@ def test_gateway_fails_campaign_when_enqueue_breaks(client, tmp_path, monkeypatc
     from hfim_server.api import expander
 
     _prime(server, client, tmp_path, monkeypatch)
+    monkeypatch.setenv("FIM_QUEUE_NS", "u")    # the Member the request names
 
     def _broken(_client, jobs, batch_size=1000):
         raise expander.EnqueueError(3) from ConnectionError("gone")

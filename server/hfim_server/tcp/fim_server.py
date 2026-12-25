@@ -980,6 +980,9 @@ async def handle(writer: asyncio.StreamWriter, msg: dict):
         if not bench:
             await send(writer, {"type": "error", "message": "build_benchmark: no benchmark name provided"})
             return
+        if not _safe_name(bench):
+            await send(writer, {"type": "error", "message": f"build_benchmark: bad name {bench!r}"})
+            return
         bench_dir = FIM_ROOT / "benchmarks" / bench
         if not bench_dir.exists():
             await send(writer, {"type": "error", "message": f"Benchmark not found: {bench}"})

@@ -91,6 +91,18 @@ class Policy:
         return (f"/run/fim-{account}/api.sock", member), None
 
 
+# What a client on another machine may ask: Server API v1 (hfim_server.v1.api).
+# The other paths of a Gateway (its health, the campaigns by server path) are
+# for processes on this Server.
+PUBLIC = ("info", "preflight", "blobs", "workspaces", "submissions", "notify")
+
+
+def _public(path: str) -> bool:
+    parts = path.split("/")
+    return parts[:2] == ["", "v1"] and len(parts) > 2 and parts[2] in PUBLIC \
+        and not any(p in (".", "..") for p in parts)
+
+
 def make_app(policy: Optional[Policy] = None):
     import httpx
     policy = policy or Policy()
@@ -127,6 +139,8 @@ def make_app(policy: Optional[Policy] = None):
         if refusal is not None:
             status, body = refusal
             return await send(send_, status, body)
+        if not _public(scope["path"]):
+            return await send(send_, *_problem(404, "not_found", "not a path of Server API v1"))
         sock, member = routed
         out = {k: v for k, v in headers.items()
                if (k not in HOP or k == "content-length") and k not in STRIP}

@@ -244,6 +244,7 @@ def test_server_persists_campaign_lifecycle(monkeypatch, tmp_path):
     """With FIM_PERSIST=1, a submit through the app writes a campaign row
     and the drain thread updates it to a terminal status."""
     pytest.importorskip("fastapi")
+    monkeypatch.setenv("FIM_QUEUE_NS", "enrique")
     monkeypatch.setenv("FIM_PERSIST", "1")
     monkeypatch.setenv("FIM_DB_PATH", str(tmp_path / "fim.db"))
 
@@ -295,6 +296,7 @@ def test_server_persists_campaign_lifecycle(monkeypatch, tmp_path):
 def test_server_default_does_not_persist(monkeypatch):
     """FIM_PERSIST unset: submit returns a campaign_id but writes no row."""
     pytest.importorskip("fastapi")
+    monkeypatch.setenv("FIM_QUEUE_NS", "enrique")
     monkeypatch.delenv("FIM_PERSIST", raising=False)
 
     import importlib

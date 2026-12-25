@@ -683,7 +683,11 @@ class WorkerAgent:
                 # A campaign the gateway already failed (e.g. its enqueue
                 # broke partway) will never close its count; running its
                 # leftover jobs only burns the fleet. A finished one has
-                # already consolidated, and its frozen inputs are gone.
+                # already consolidated, and its frozen inputs are gone. A
+                # cancelled one ends here: its count never closes, and it
+                # must not stay active in /healthz.
+                if status == "cancelling":
+                    self.ledger.mark_cancelled(cid)
                 self.r.xack(JOBS_STREAM, GROUP, msg_id)
                 return
             if not is_parallel and status in ("done", "failed", "cancelled"):
@@ -933,7 +937,8 @@ class WorkerAgent:
         # read, the summary files still get written with blank identity fields
         # rather than failing the campaign's terminal stamp.
         cfg = self._load_config(job)
-        out_dir = self._parallel_out_dir(cid, cfg, csv_path)
+        # A v1 Job names its campaign's directory in the Run Tree.
+        out_dir = job.get("out_dir") or self._parallel_out_dir(cid, cfg, csv_path)
         # What was fanned out, not what the config says: a faultlist replay
         # capped with -n runs fewer rows than the CSV holds, and consolidate
         # would otherwise report the rest as missing.

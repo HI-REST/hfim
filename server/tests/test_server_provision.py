@@ -57,6 +57,7 @@ def test_release_from_a_native_release_venv(monkeypatch):
 def test_cancel_a_queued_campaign_and_the_worker_skips_it(tmp_path, monkeypatch):
     import hfim_server.api.server as server
 
+    monkeypatch.setenv("FIM_QUEUE_NS", "ana")
     r = fakeredis.FakeStrictRedis()
     ledger = Ledger.open(":memory:")
     monkeypatch.setattr(server, "LEDGER", ledger)
