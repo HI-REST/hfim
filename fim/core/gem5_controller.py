@@ -1327,6 +1327,7 @@ class GEM5Controller:
             _model_stop_error(result.returncode, stderr)
             if self.gem5_platform and result else None
         )
+        ecc_detected = bool(CACHE_ECC_DETECTION_LINE.search(stderr))
         ecc_stop = _ecc_detection_stop(stderr) if self.gem5_platform else None
         # The process status must agree with that stop, as for any failure:
         # a valid model stop record here, or _simulator_failure below.
@@ -1438,6 +1439,13 @@ class GEM5Controller:
             and not missing_a0 and not stopped_by_ecc
             and ((no_record and exit_cause == EXIT_CAUSE_UNKNOWN) or not crashed))
 
+        # What the image computed does not matter to a detection: gem5 ended
+        # cleanly, so the verdict in its log is the outcome.
+        ecc_end = (ecc_detected and bool(report) and result.returncode == 0
+                   and (unrecorded_end or missing_a0))
+        if ecc_end:
+            crashed, unrecorded_end, missing_a0 = True, False, False
+
         error_message = None
         # A run that timed out before the fault was written measured
         # nothing about the fault: an infrastructure failure (excluded
@@ -1483,6 +1491,9 @@ class GEM5Controller:
         elif not timed_out and not report:
             error_message = self._no_report_message(
                 crashed, stderr[:500])
+        elif ecc_end:
+            error_message = ("the cache ECC detected an error it cannot correct; "
+                             f"the run left no fim_exit result (exit cause: {exit_cause})")
         elif stopped_by_ecc and fim_exit_a0 is None:
             error_message = ("the cache ECC detected an error it cannot correct; "
                              f"gem5 stopped on the error response (exit {result.returncode}): "

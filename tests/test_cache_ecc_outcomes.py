@@ -122,6 +122,22 @@ def test_another_simulator_failure_stays_an_infrastructure_failure(tmp_path, std
     assert _row(run, tmp_path, stderr).outcome == "infrastructure_failure"
 
 
+@pytest.mark.parametrize("stdout,dump,returncode,outcome", [
+    ("FIM_EXIT_CAUSE: fim_exit\n", {"fim_exit_a0": 0}, 0, "detected"),
+    ("FIM_EXIT_CAUSE: fim_exit\n", {"fim_exit_a0": 7}, 0, "detected"),
+    ("FIM_EXIT_CAUSE: max_insts\n", None, 0, "detected"),
+    ("FIM_EXIT_CAUSE: fim_exit\n", {}, 0, "detected"),
+    ("", None, 0, "detected"),
+    ("", None, 139, "infrastructure_failure"),   # gem5 died, and not of the detection
+], ids=["clean", "crash-code", "hang", "no-exit-code", "no-end", "segfault"])
+def test_a_detection_stands_however_the_run_ended(tmp_path, stdout, dump, returncode, outcome):
+    """A CPU model that raises a trap instead of stopping lets the program
+    go on after the detection."""
+    run = _run(tmp_path, stdout, dump=dump, stderr=SECDED, returncode=returncode,
+               platform="d1", uart="done\n")
+    assert _row(run, tmp_path, SECDED).outcome == outcome
+
+
 def test_a_detection_without_the_fault_asked_for_is_not_counted(tmp_path):
     """No report, or a report of another fault: the run is no trial."""
     run = _run(tmp_path, "", stderr=SECDED + ABORT, returncode=134, platform="d1", report=False)
