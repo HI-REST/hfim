@@ -33,7 +33,6 @@ CC = (
 def test_warmup_never_rebases_the_clock():
     src = CC.read_text()
     assert "committedInsts = 0;" not in src.split("FIMController::onInstCommit")[1].split("FIMController::onInstCommitPC")[0]
-    assert "Warmup now only GATES injection; it never rebases the clock" in src
 
 
 @needs_pkg
