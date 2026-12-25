@@ -133,7 +133,7 @@ The `icount_breakpoint` TCG plugin (`plugins/icount_breakpoint.c` in hfim-sim-qe
 
 | Plugin role | Arguments | What it does |
 |---|---|---|
-| count (golden run) | `output`, `fim_init_addr`, `fim_exit_addr` | writes `total_instructions`, `fim_init_icount`, `fim_exit_icount` and `window_hits` (per-PC histogram) as JSON |
+| count (golden run) | `output`, `fim_init_addr`, `fim_exit_addr` | writes `total_instructions`, `fim_init_icount`, `fim_exit_icount`, `window_hits` (per-PC histogram) and `num_vcpus` as JSON; the counts sum every vCPU, so a campaign in `icount` mode is refused when the golden's `num_vcpus` is above 1 |
 | restrict counting | `instrument_lo`, `instrument_hi` | attaches the per-PC callback only to the program's code |
 | icount trigger | `target_icount`, `trigger` | writes the trigger file at that instruction count and holds the vCPU |
 | PC-hit trigger | `target_pc`, `target_pc_hits`, `trigger` | fires on the n-th execution of one PC, counted over every vCPU |

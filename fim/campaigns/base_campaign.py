@@ -1695,6 +1695,19 @@ class BaseCampaign(ABC):
                         f"Icount mode requires non-zero total_instructions. "
                         f"Re-run golden run with icount plugin enabled."
                     )
+                # The golden's counts sum every vCPU; the plugin compares an
+                # injection point with one vCPU's own count. num_cores above 1
+                # is refused at load, but qemu_args or the machine can add
+                # vCPUs too. A golden that does not say is not judged.
+                vcpus = trace_data.get('num_vcpus')
+                if isinstance(vcpus, int) and vcpus > 1:
+                    raise CampaignSetupError(
+                        f"injection_mode: icount needs a machine with one CPU, and QEMU ran "
+                        f"the golden with {vcpus} vCPUs: its instruction counts are the sum "
+                        f"of all of them, and no hart reaches such a count at that point. "
+                        f"Remove the extra CPUs (-smp in qemu_args, or the machine's own), or "
+                        f"state num_cores: {vcpus} and injection_mode: breakpoint."
+                    )
                 if self.fim_init_icount >= self.total_instructions:
                     raise CampaignSetupError(
                         f"Invalid instruction counts: fim_init_icount ({self.fim_init_icount}) "

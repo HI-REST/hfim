@@ -1120,6 +1120,8 @@ class GoldenRunner:
         # fim_exit). Empty when the plugin lacked window bounds; the campaign
         # degrades hit-instance K to 0 (first-hit) in that case.
         window_hits: dict = {}
+        # The vCPUs the plugin counted over; None when it did not say.
+        num_vcpus = None
 
         if self.icount_json_path.exists():
             try:
@@ -1128,6 +1130,7 @@ class GoldenRunner:
                 total_instructions = icount_data.get("total_instructions", 0)
                 fim_init_icount = icount_data.get("fim_init_icount", 0)
                 window_hits = icount_data.get("window_hits", {}) or {}
+                num_vcpus = icount_data.get("num_vcpus")
                 # Keep what the plugin measured: the run summary reports
                 # self.instruction_count, which otherwise stays at its
                 # initial 0 and makes a successful golden run look like it
@@ -1199,6 +1202,8 @@ class GoldenRunner:
             "stack_sp_initial": stack_sp_initial,
             "stack_sp_method": stack_sp_method,
             "window_hits": window_hits,
+            # Above 1 the counts sum every vCPU and icount mode is refused.
+            "num_vcpus": num_vcpus,
             # fim_cpu_hart[i]: the hart the program's CPU i ran on, when the
             # benchmark publishes it (see BaseCampaign memory_per_core).
             "cpu_harts": getattr(self, '_cpu_harts', None),
