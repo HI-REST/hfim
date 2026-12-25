@@ -397,8 +397,11 @@ def override_outcome_for_cache_ecc(result: Any) -> None:
       - cache_evicted_unread True + classifier said masked/sdc/etc
           -> LATENT_CLEAN or LATENT_DIRTY (depending on the dirty flag
              captured by the producer; producer sets outcome directly).
-      - cache_ecc_detected_bits == 2 + cache_ecc_engaged True
-          -> DETECTED (SECDED-DUE; processor would trap in silicon).
+      - cache_ecc_detected True (a read the ECC could not correct,
+        SECDED or parity, on data or check bits)
+          -> DETECTED, whatever the program did next (processor would
+             trap in silicon). A row without that flag counts as detected
+             when the engaged decoder saw 2 bits.
       - cache_ecc_corrected True + classifier said sdc
           -> MASKED (decoder corrected the bit; SDC is impossible).
             We trust the C++ verdict over a UART/state-dump
@@ -416,13 +419,19 @@ def override_outcome_for_cache_ecc(result: Any) -> None:
 
     evicted_unread = getattr(result, "cache_evicted_unread", None) is True
     corrected = getattr(result, "cache_ecc_corrected", None) is True
-    detected_bits = getattr(result, "cache_ecc_detected_bits", None)
+    detected = getattr(result, "cache_ecc_detected", None)
+    if detected is None:
+        detected = engaged and getattr(result, "cache_ecc_detected_bits", None) == 2
     false_correct = getattr(result, "ecc_false_correct", None) is True
 
     if false_correct:
         # ECC check-bit fault miscorrected a clean data bit.
         # Override regardless of classifier verdict.
         result.outcome = Outcome.ECC_FALSE_CORRECT.value
+        return
+
+    if detected:
+        result.outcome = Outcome.DETECTED.value
         return
 
     if evicted_unread:
@@ -442,12 +451,6 @@ def override_outcome_for_cache_ecc(result: Any) -> None:
                 result.outcome = Outcome.LATENT_DIRTY.value
             else:
                 result.outcome = Outcome.LATENT_CLEAN.value
-        return
-
-    if engaged and detected_bits == 2:
-        # SECDED detected uncorrectable.
-        if result.outcome != Outcome.DETECTED.value:
-            result.outcome = Outcome.DETECTED.value
         return
 
     if corrected and result.outcome == Outcome.SDC.value:

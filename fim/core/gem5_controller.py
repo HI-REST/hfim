@@ -132,6 +132,21 @@ ACCESS_ERROR_DIAGNOSTICS = (
     "Assertion `!is_error' failed",
 )
 
+# A cache read the ECC cannot correct gets an error response, and most gem5
+# models stop on one. _ecc_detection_stop tells that stop from any other by
+# the order of the log: the verdict line, then, as the first failure gem5
+# reports, one it raises only for an error response.
+CACHE_ECC_DETECTION_LINE = re.compile(
+    r"FIM-ECC (?:detected|false_due|parity_detected|parity_check_false_due) ")
+GEM5_FAILURE_LINE = re.compile(
+    rf"\b(?:panic|fatal): |\bAssertion `|^{MODEL_STOP_MARKER}\b|^Program aborted\b")
+ERROR_RESPONSE_STOP = re.compile(
+    r"setBadAddress\(\): Assertion `isResponse\(\)' failed"
+    r"|Assertion `!is_error' failed"
+    r"|(?:Instruction fetch|Data (?:access|fetch|write)|Atomic access) \(.*\) failed: "
+    r"|fatal: Received error response packet"
+    rf"|^{MODEL_STOP_MARKER} unmodeled_(?:data|store|cache)_response$")
+
 # The exact committed-instruction count the config script prints at the end
 # of a run, next to FIM_EXIT_CAUSE (_instruction_cutoff).
 FIM_TOTAL_INSTRUCTIONS_PREFIX = "FIM_TOTAL_INSTRUCTIONS:"
@@ -191,17 +206,45 @@ def _simulator_abort(console: str) -> bool:
 
 def _model_stop_error(returncode: int, stderr: str) -> Optional[str]:
     """Recognize the simulator's reserved process status and stderr record."""
+    if _model_stop_is_valid(returncode, stderr):
+        record = MODEL_STOP_RECORD.search(stderr).group().rstrip("\r\n")
+        return f"infrastructure failure: gem5 model unavailable (exit {returncode}): {record}"
+    if returncode == MODEL_STOP_STATUS:
+        return ("infrastructure failure: gem5 model stop record missing or invalid "
+                f"(exit {returncode})")
+    if MODEL_STOP_RECORD.search(stderr):
+        return f"infrastructure failure: gem5 model stop record with unexpected exit {returncode}"
+    return None
+
+
+def _model_stop_is_valid(returncode: int, stderr: str) -> bool:
+    """One complete model stop record, with the status reserved for it."""
+    if returncode != MODEL_STOP_STATUS:
+        return False
     records = MODEL_STOP_RECORD.finditer(stderr)
     first = next(records, None)
-    if returncode != MODEL_STOP_STATUS:
-        if first:
-            return f"infrastructure failure: gem5 model stop record with unexpected exit {returncode}"
-        return None
-    if first and first.group().endswith("\n") and next(records, None) is None:
-        record = first.group().rstrip("\r\n")
-        if record in {f"{MODEL_STOP_MARKER} {reason}" for reason in MODEL_STOP_REASONS}:
-            return f"infrastructure failure: gem5 model unavailable (exit {returncode}): {record}"
-    return f"infrastructure failure: gem5 model stop record missing or invalid (exit {returncode})"
+    return (first is not None and first.group().endswith("\n")
+            and next(records, None) is None
+            and first.group().rstrip("\r\n")
+            in {f"{MODEL_STOP_MARKER} {reason}" for reason in MODEL_STOP_REASONS})
+
+
+def _ecc_detection_stop(stderr: str) -> Optional[str]:
+    """The line on which gem5 stopped because the cache ECC answered a read
+    with an error, or None.
+
+    Up to that read the run is the golden one (the fault sits unread beside
+    the line), so nothing else can have produced an error response: the
+    first failure after the verdict is its consequence exactly when it is
+    one of ERROR_RESPONSE_STOP. Another failure, one before the verdict, or
+    a run without a verdict is the simulator's own."""
+    detected = False
+    for line in (raw.rstrip("\r") for raw in stderr.split("\n")):
+        if GEM5_FAILURE_LINE.search(line):
+            return (line.strip()[:500]
+                    if detected and ERROR_RESPONSE_STOP.search(line) else None)
+        detected = detected or bool(CACHE_ECC_DETECTION_LINE.search(line))
+    return None
 
 
 def _simulator_failure(returncode: Optional[int], stderr: str) -> Optional[str]:
@@ -1284,7 +1327,11 @@ class GEM5Controller:
             _model_stop_error(result.returncode, stderr)
             if self.gem5_platform and result else None
         )
-        if model_error:
+        ecc_stop = _ecc_detection_stop(stderr) if self.gem5_platform else None
+        # The process status must agree with that stop, as for any failure:
+        # a valid model stop record here, or _simulator_failure below.
+        stopped_by_ecc = bool(ecc_stop) and _model_stop_is_valid(result.returncode, stderr)
+        if model_error and not stopped_by_ecc:
             return InjectionRun(
                 output=simout,
                 exit_code=result.returncode,
@@ -1362,8 +1409,14 @@ class GEM5Controller:
             _simulator_failure(result.returncode, stderr)
             if self.gem5_platform and result and fim_exit_a0 is None else None
         )
+        # The abort is what the cache ECC's detection does to gem5, not a
+        # fault of the simulator: the run ended there, a crash that the
+        # recorded verdict turns into `detected`.
+        if ecc_stop and simulator_failure and report:
+            simulator_failure, stopped_by_ecc = None, True
         unconfirmed_access_error = (
-            self.gem5_platform and result and fim_exit_a0 is None and not simulator_failure
+            self.gem5_platform and result and fim_exit_a0 is None
+            and not simulator_failure and not stopped_by_ecc
             and any(message in stderr for message in ACCESS_ERROR_DIAGNOSTICS)
             and not _exit_records(console)[0] and not GEM5_EXIT_PATTERN.search(console)
         )
@@ -1373,6 +1426,8 @@ class GEM5Controller:
         # would otherwise hide it.
         if fim_exit_a0 is not None and fim_exit_a0 not in (0, 1):
             crashed = True
+        if stopped_by_ecc and fim_exit_a0 is None:
+            crashed, completed, timed_out = True, False, False
         # A single-run image is judged at fim_exit, at a hang or at a
         # crash. One that ended otherwise (no record of its end at all, or
         # an end gem5 gives but no script recorded, such as gem5's own
@@ -1380,7 +1435,7 @@ class GEM5Controller:
         # what the image computed: neither compared nor counted a crash.
         unrecorded_end = (
             self.single_run and bool(report) and not completed and not timed_out
-            and not missing_a0
+            and not missing_a0 and not stopped_by_ecc
             and ((no_record and exit_cause == EXIT_CAUSE_UNKNOWN) or not crashed))
 
         error_message = None
@@ -1428,6 +1483,10 @@ class GEM5Controller:
         elif not timed_out and not report:
             error_message = self._no_report_message(
                 crashed, stderr[:500])
+        elif stopped_by_ecc and fim_exit_a0 is None:
+            error_message = ("the cache ECC detected an error it cannot correct; "
+                             f"gem5 stopped on the error response (exit {result.returncode}): "
+                             f"{ecc_stop}")
         elif (result and result.returncode != 0 and not timed_out
               and fim_exit_a0 is None):
             stderr_excerpt = stderr[:500]

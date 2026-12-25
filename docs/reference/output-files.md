@@ -134,7 +134,7 @@ count.
 | `way` | gem5 | cache way index |
 | `block_offset` | gem5 | byte offset in the cache line |
 | `cache_ecc_corrected` | gem5 | `True` when the cache ECC model undid the fault |
-| `cache_ecc_detected_bits` | gem5 | number of flipped bits the ECC model saw when it detected but did not correct |
+| `cache_ecc_detected_bits` | gem5 | number of flipped bits the ECC model saw, in the data or, for an error it reported without correcting, in the check bits |
 | `cache_ecc_engaged` | gem5 | `True` when the faulty line was read while the fault was present |
 | `cache_evicted_unread` | gem5 | `True` when the faulty line was evicted without being read |
 | `ecc_false_correct` | gem5 | ECC check-bit fault: `True` when the decoder flipped a clean data bit |

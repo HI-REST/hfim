@@ -28,8 +28,12 @@ HFIM does not model a particular Hamming code. The number of flipped check bits 
 | Check bits flipped | Decoder action on read | gem5 log verdict | `outcome` |
 |---|---|---|---|
 | 1 (`single_bit_flip`) | flips one correct data bit in the value it returns | `false_correct` | `ecc_false_correct` |
-| 2 (`multi_bit_count: 2`) | reports an uncorrectable error; the access returns an error response | `false_due` | see [Limits](#limits) |
+| 2 (`multi_bit_count: 2`) | reports an error it cannot correct; the access returns an error response | `false_due` | `detected` |
 | 3 or more | passes the data through unchanged | `checkbit_silent` | from the golden comparison, normally `masked` |
+
+Under a `parity` policy, any read of the byte with an odd number of wrong bits reports an error (`parity_detected` for a data fault of `cache_l1d` and the others, `parity_check_false_due` for a check bit), and the row is `detected`. An even number of wrong data bits passes unseen (`parity_silent`), and the outcome comes from the golden comparison.
+
+A real processor traps when the ECC reports an error it cannot correct. In gem5 the access returns an error response, and most CPU models stop the simulation on it, for example with ``Assertion `isResponse()' failed``. The row is `detected` whatever the program or gem5 does after that read. HFIM takes a stop of gem5 for the consequence of the detection only when the log shows the verdict first and then, as gem5's first failure, one that it raises only for an error response. On a full-system platform any other stop of the simulator stays an `infrastructure_failure`.
 
 With one flipped check bit, the data bit that the decoder flips is `(byte offset + mask) mod 8`. In the figure, offset 12 and mask `0x08` give data bit 4, so the CPU reads `0x10` where the golden run read `0x00`. The figure uses the line and mask of the logged run in [A campaign](#a-campaign) and shows what a read of byte 12 would return; in that run the program never read it. The change is made in the value delivered to the CPU, not in the cache line. The wrong check bits stay in the array, so every later read of that byte is miscorrected the same way.
 
@@ -84,6 +88,7 @@ Each run adds a row to [`injections.csv`](../../reference/output-files.md#inject
 - `original_value` is the data byte, and `faulty_value` is that byte XOR the mask. For a check-bit fault, the byte in the cache keeps `original_value`.
 - `cache_ecc_engaged` is `True` when the decoder ran on the faulty byte and `False` when the fault left the cache unread. It stays empty when a write erased the fault first.
 - `ecc_false_correct` is `True` when the decoder flipped a correct data bit, and `False` after any other check-bit verdict.
+- `cache_ecc_detected_bits` is the number of flipped bits when the decoder reported an error it cannot correct.
 - `cache_evicted_unread` is `True` when the row ended `latent_clean` or `latent_dirty`.
 
 `ecc_false_correct`, `latent_clean` and `latent_dirty` are values of their own in the `outcome` column, next to the five standard outcomes (`masked`, `sdc`, `detected`, `crash`, `timeout`). `ecc_false_correct` means the protection itself corrupted data that was correct. The two latent values mean the program never read the fault. The outcome table in `results.txt` lists only the standard outcomes but counts these rows in its `VALID` total, so its percentages add up to less than 100. The standard outcomes are defined in [Fault classification](../fault-classification.md#outcomes-outside-the-five).
@@ -116,8 +121,7 @@ cache_ecc_policy_l2: secded
 
 - **Single core only.** `cache_ecc_enabled: true` with `num_cores` above 1 is rejected at load: `cache_ecc_enabled=true is single-core only (num_cores=2)`. On several cores the coherence paths bypass the decoder.
 - **Without ECC, nothing happens.** HFIM accepts an `ecc_parity_*` campaign with `cache_ecc_enabled: false`. The check bits are then inert: gem5 logs `ecc_off_checkbit`, the data reaches the CPU unchanged, and the run normally matches the golden run. A per-level policy other than `none` next to `cache_ecc_enabled: false` is rejected: `cache_ecc_policy_l1d='parity' requires cache_ecc_enabled=true`.
-- **A false double error is not reported as `detected`.** With two flipped check bits, the access returns an error response. On a load, MinorCPU (gem5's in-order CPU model, the one `nezha-c906-gem5` uses) stops the simulation with `Received error response packet for inst`. The row's `outcome` is what HFIM's classifier makes of that stop. What an error response does to an instruction fetch on `ecc_parity_l1i` is not documented here. Read `gem5_stderr.log` for the `false_due` line.
-- **Parity verdicts are not in the ECC columns.** Under a `parity` policy, every read of the byte returns an error response, and gem5 logs `parity_check_false_due`. The `cache_ecc_*` and `ecc_false_correct` columns stay empty for that row.
+- **The run usually ends at a detection.** Most gem5 CPU models stop there instead of taking a trap, so a handler that would recover from the error is not exercised.
 - **`latent_dirty` carries nothing further.** In a real chip the dirty line would be written back with its wrong check bits. gem5 writes back the unchanged data and models no check bits in the next level, so the fault ends there.
 - **No tag ECC.** `cache_ecc_scope: tag` and `both` are accepted but protect nothing beyond the data. Tag faults are on [Cache tags](cache-tags.md).
 - **Stuck-at is decided on the data byte.** With `stuck_at_0` or `stuck_at_1`, gem5 compares the stuck value with the data byte, not the check bits. When no bit would change, gem5 logs `injection NOT performed`, writes no `injection_report.json`, and the row becomes `infrastructure_failure`. Use `single_bit_flip` or `multi_bit_count` for check bits.

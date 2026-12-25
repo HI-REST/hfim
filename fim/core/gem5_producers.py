@@ -76,19 +76,26 @@ def parse_cache_injection_report(m5out_dir: str) -> Dict[str, Any]:
 
 
 _FIMECC_DECODE_RE = re.compile(
-    r"FIM-ECC (?P<verdict>corrected|detected|silent|ecc_off) "
+    r"FIM-ECC (?P<verdict>corrected|detected|silent|ecc_off|"
+    r"parity_detected|parity_silent) "
     r"bits=(?P<bits>\d+)"
 )
 _FIMECC_LATENT_RE = re.compile(
     r"FIM-ECC latent_(?P<dirty>clean|dirty) "
 )
 # Check-bit verdict lines from BaseCache::applyFimEccDecode.
-# false_correct/false_due/checkbit_silent fire when ECC is enabled AND
-# the registered fault was tagged is_check_bit=true.
+# false_correct/false_due/checkbit_silent (SECDED) and
+# parity_check_false_due (parity) fire when ECC is enabled AND the
+# registered fault was tagged is_check_bit=true. mask: the check bits
+# that flipped, on the lines that name them.
 _FIMECC_CHECKBIT_RE = re.compile(
     r"FIM-ECC (?P<verdict>false_correct|false_due|checkbit_silent|"
-    r"ecc_off_checkbit)"
+    r"ecc_off_checkbit|parity_check_false_due)"
+    r"(?: offset=\d+ (?:check_)?mask=(?P<mask>0x[0-9a-fA-F]+))?"
 )
+# The verdicts of a read the ECC cannot correct: it answers with an error.
+CACHE_ECC_DETECTIONS = frozenset({
+    "detected", "false_due", "parity_detected", "parity_check_false_due"})
 # Tag-array parity verdicts from BaseTags::findBlock and
 # the end-of-sim drain.
 _FIMTAG_RE = re.compile(
@@ -112,8 +119,11 @@ def parse_cache_ecc_verdict(injection_outdir: str) -> Dict[str, Any]:
         latent_clean / latent_dirty marker.
       - cache_ecc_corrected: True iff the SECDED oracle corrected at
         least one read (bits==1 + ECC enabled).
-      - cache_ecc_detected_bits: max bits flipped in any detected-or-
-        silent-or-ecc_off decode for this injection. Diagnostic only.
+      - cache_ecc_detected_bits: max bits flipped in any decode for
+        this injection. Diagnostic only: two bits that parity missed
+        count here too.
+      - cache_ecc_detected: True iff a read hit an error the ECC cannot
+        correct (CACHE_ECC_DETECTIONS).
       - outcome_override: when set, the campaign loop should adopt
         this outcome class for the row (LATENT_CLEAN / LATENT_DIRTY /
         DETECTED). None = leave classifier's verdict alone.
@@ -166,6 +176,9 @@ def parse_cache_ecc_verdict(injection_outdir: str) -> Dict[str, Any]:
             corrected = True
         if bits > max_bits:
             max_bits = bits
+    for m in checkbits:
+        if m.group("verdict") in CACHE_ECC_DETECTIONS and m.group("mask"):
+            max_bits = max(max_bits, bin(int(m.group("mask"), 16)).count("1"))
     if decodes or checkbits:
         out["cache_ecc_corrected"] = corrected
         out["cache_ecc_detected_bits"] = max_bits
@@ -174,17 +187,23 @@ def parse_cache_ecc_verdict(injection_outdir: str) -> Dict[str, Any]:
     has_false_correct = any(
         m.group("verdict") == "false_correct" for m in checkbits
     )
-    has_false_due = any(
-        m.group("verdict") == "false_due" for m in checkbits
-    )
+    detected = any(m.group("verdict") in CACHE_ECC_DETECTIONS
+                   for m in decodes + checkbits)
+    # Kept apart from the outcome, which classify_batch rewrites: the
+    # override_outcome_for_cache_ecc hook reads it afterwards.
+    out["cache_ecc_detected"] = detected
     if checkbits:
         out["ecc_false_correct"] = has_false_correct
 
     # Outcome reclassification from the ECC verdicts.
-    if latents:
-        # Latent evictions override everything else. If multiple markers
-        # exist (shouldn't, one record per blkAddr), prefer dirty over
-        # clean since dirty propagates corruption downstream.
+    if detected:
+        # An error the ECC saw and could not correct, whatever the
+        # program did afterwards.
+        out["outcome"] = "detected"
+    elif latents:
+        # If multiple markers exist (shouldn't, one record per blkAddr),
+        # prefer dirty over clean since dirty propagates corruption
+        # downstream.
         dirty = any(m.group("dirty") == "dirty" for m in latents)
         out["outcome"] = "latent_dirty" if dirty else "latent_clean"
     elif has_false_correct:
@@ -193,21 +212,8 @@ def parse_cache_ecc_verdict(injection_outdir: str) -> Dict[str, Any]:
         # may see SDC. Distinct from genuine 3+ bit SDC because the
         # ECC ITSELF caused the corruption.
         out["outcome"] = "ecc_false_correct"
-    elif has_false_due:
-        # Check-bit fault produced a false 2-bit detection.
-        # Workload-side signature identical to a real SECDED-DUE.
-        out["outcome"] = "detected"
-    elif decodes:
-        # Decode happened; pick the strongest verdict signal.
-        verdicts = {m.group("verdict") for m in decodes}
-        if "detected" in verdicts:
-            # SECDED detected uncorrectable - reclassify as detected
-            # regardless of what the workload's UART classifier said.
-            out["outcome"] = "detected"
-        # corrected / silent / ecc_off do not override the classifier:
-        # corrected → workload computed correctly → masked (classifier OK)
-        # silent → workload may produce SDC → classifier sees it
-        # ecc_off → same as classic cache injection → classifier sees it
+    # corrected, silent, parity_silent and ecc_off leave the outcome to the
+    # classifier: the program read a right value, or a wrong one no one saw.
 
     return out
 

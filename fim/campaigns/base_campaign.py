@@ -306,6 +306,10 @@ class InjectionResult:
         # never ran because line was never read.
         self.cache_ecc_engaged: Optional[bool] = None
         self.cache_evicted_unread: Optional[bool] = None
+        # True: a read hit an error the cache ECC cannot correct (SECDED
+        # or parity, on data or check bits). Not a column: the outcome
+        # `detected` says it. None: no producer read the ECC verdicts.
+        self.cache_ecc_detected: Optional[bool] = None
         # ECC check-bit fault produced a miscorrection
         # (decoder flipped a clean data bit because the check bits
         # were corrupted). Blank for non-check-bit campaigns.
