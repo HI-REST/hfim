@@ -667,6 +667,16 @@ async def _broadcast_summary_and_detail(prefix: str):
     })
     await broadcast({"type": "result_detail", **detail})
 
+def _merged_tally(out_dir: str) -> "tuple[dict[str, int], int]":
+    """The outcome counts and the row count of a consolidated campaign."""
+    from fim.analysis.csv_io import ensure_injections_field_limit  # noqa: PLC0415
+    ensure_injections_field_limit()
+    with open(os.path.join(out_dir, "injections.csv"), newline="") as fh:
+        tally = collections.Counter((row.get("outcome") or "unknown").strip()
+                        for row in csv.DictReader(fh))
+    return dict(tally), sum(tally.values())
+
+
 async def _run_parallel_campaign(cfg_path: str) -> int:
     """Route a campaign through the queue/expander fleet and relay
     the worker `results` stream back over the existing broadcast protocol.
@@ -793,9 +803,10 @@ async def _run_parallel_campaign(cfg_path: str) -> int:
         if rc == 0:
             # The parallel path writes <out>/<cid>/injections.csv, NOT the
             # inline RESULTS_DIR/{tag}_{ts}/ layout _broadcast_summary_and_detail
-            # globs, so build the summary straight from the consolidated tally.
-            from fim.analysis.consolidate import consolidate  # noqa: PLC0415
-            _csv, tally, total = consolidate(os.path.join(out_root, cid))
+            # globs. The worker that closed the campaign consolidated it with
+            # its configuration; doing it again here without one would replace
+            # its results.txt, report.tsv and metadata.json with poorer ones.
+            tally, total = _merged_tally(os.path.join(out_root, cid))
             await broadcast({
                 "type": "summary",
                 "campaign": f"{tag}_{cid}",

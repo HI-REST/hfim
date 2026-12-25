@@ -121,6 +121,9 @@ def test_preflight_passes_with_live_worker(monkeypatch, tmp_path):
     assert ok is True, reason
 
 
+WORKER_FILES = ("results.txt", "report.tsv", "metadata.json")
+
+
 def test_bridge_expands_and_relays_until_done(tmp_path, monkeypatch):
     client = fakeredis.FakeStrictRedis()
     # The bridge builds its own redis client + work root; pin both.
@@ -182,6 +185,9 @@ def test_bridge_expands_and_relays_until_done(tmp_path, monkeypatch):
         os.makedirs(out / "injections" / "0", exist_ok=True)
         (out / "injections" / "0" / "injections.csv").write_text(
             "injection_id,outcome\n1,masked\n")
+        (out / "injections.csv").write_text("injection_id,outcome\n1,masked\n")
+        for name in WORKER_FILES:
+            (out / name).write_text("written by the worker")
         client.xadd(RESULTS_STREAM, {
             "job_id": cid,
             "result": json.dumps({"event": "done", "rc": 0}),
@@ -197,3 +203,7 @@ def test_bridge_expands_and_relays_until_done(tmp_path, monkeypatch):
     assert all("noise" not in m for m in logs)  # cid filter held
     summaries = [m for m in sent if m.get("type") == "summary"]
     assert summaries and summaries[-1]["outcomes"] == {"masked": 1}
+    assert summaries[-1]["total"] == 1
+    out = next((tmp_path / "results").iterdir())
+    for name in WORKER_FILES:   # the campaign's summaries stay the worker's
+        assert (out / name).read_text() == "written by the worker"
