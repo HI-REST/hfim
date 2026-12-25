@@ -89,7 +89,7 @@ SECTIONS = (
         Row(('multi_bit_count',), 'integer >= 1, at most the bit width', '`1`', 'all',
             'distinct bits per injection; on RTL above 1 only for `memory`', '[Multi-bit](../manual/fault-models/multi-bit.md)'),
         Row(('fault_persistence',), '`transient`, `permanent`', '`transient`', 'gem5 (`permanent`)',
-            'apply once, or hold the fault: gem5 after every committed instruction, OVP after every program write, RTL after every rising edge of the clock; RTL takes `permanent` with a stuck-at and `transient` with a flip, nothing else', '[Stuck-at, applied once or held](../manual/fault-models/stuck-at.md#applied-once-or-held)'),
+            'apply once, or hold the fault: gem5 after every committed instruction, for a stuck-at on a register only, OVP after every program write, RTL after every rising edge of the clock; RTL takes `permanent` with a stuck-at and `transient` with a flip, nothing else', '[Stuck-at, applied once or held](../manual/fault-models/stuck-at.md#applied-once-or-held)'),
         Row(('ovp_permanent_model',), '`inverted_cell`', 'none', 'OVP',
             'a permanent bit flip stored as V ^ mask on every program write (native, opt-in)', '[The OVP inverted cell](../manual/fault-models/stuck-at.md#the-ovp-inverted-cell)'),
         Row(('stepi_reset_steps',), 'integer >= 0', 'none', 'OVP',

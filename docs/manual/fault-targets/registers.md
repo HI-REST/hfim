@@ -29,7 +29,7 @@ The backends differ in how they reach the register:
 | `pc` | yes, named explicitly | no | yes, named explicitly | refused; `fault: flop` | not verified |
 | `auto_registers` | yes | yes | not documented | no: `target_registers` names x1..x31 | not documented |
 | Width set by `xlen` | yes | no, always 64 | no, always 64 | no, the width of the flip-flops that hold the register (32 on PicoRV32, 64 on openC906) | yes |
-| `fault_persistence: permanent` | no | yes, re-applied after every committed instruction | stuck-at, or `ovp_permanent_model: inverted_cell` | stuck-at only, held from the window's first cycle; a bit flip is refused | no |
+| `fault_persistence: permanent` | no | stuck-at only, re-applied after every committed instruction | stuck-at, or `ovp_permanent_model: inverted_cell` | stuck-at only, held from the window's first cycle; a bit flip is refused | no |
 
 OVP (Open Virtual Platforms) runs one RV64 model with HFIM's driver and needs a few extra keys of its own; see the [OVP backend](../../backends/ovp.md).
 

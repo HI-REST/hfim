@@ -13,7 +13,7 @@ An HFIM campaign runs your program many times, with one fault per run, and compa
 
 At the injection instant, the injector draws one byte address from the whole address range of main memory. The injector draws the address, the bits and the `row` count from gem5's random number generator, which it seeds for each injection from the campaign `seed` and the injection's number. Each injection of a campaign therefore draws its own address, and the same campaign run again draws the same ones. It reads that byte straight from the memory's storage, changes it as the model says, and writes it back, below the caches. The program sees the change the next time it fetches that byte from main memory.
 
-The `dram_error_model` decides the bits. `fault_model` is still required in the campaign, but the `dram` target does not use it, nor the faultlist's `bit_position`. Every DRAM fault is applied once; `fault_persistence: permanent` has no effect on it.
+The `dram_error_model` decides the bits. `fault_model` is still required in the campaign, but the `dram` target does not use it, nor the faultlist's `bit_position`. Every DRAM fault is applied once; `fault_persistence: permanent` is refused at load.
 
 | `dram_error_model` | Operation on the drawn byte | Bits counted |
 |---|---|---|

@@ -1431,6 +1431,23 @@ def validate_config(config: Dict[str, Any]) -> None:
                 "fault_persistence: permanent is only implemented on gem5, OVP and RTL; "
                 f"the {'QEMU' if backend == 'qemu' else backend} backend writes the fault "
                 "once (transient)")
+        # The gem5 injector (on Ruby too, where a register fault goes to
+        # CPU 0) re-applies a fault only to an integer or float register,
+        # after every committed instruction. Anything else would be written
+        # once and reported as permanent, and a flip applied again and
+        # again toggles the bit instead of holding it.
+        if fault_persistence == "permanent" and backend.startswith("gem5"):
+            held = ({config.get("fault_target")} | set(config.get("target_types") or [])) - {None}
+            if held - {"register"}:
+                raise ConfigValidationError(
+                    f"fault_persistence: permanent on gem5 holds only fault: register, "
+                    f"not {', '.join(sorted(held - {'register'}))}, which gem5 writes once; "
+                    f"use fault: register or fault_persistence: transient")
+            if not str(fault_model).startswith("stuck_at_"):
+                raise ConfigValidationError(
+                    f"fault_persistence: permanent on gem5 needs fault_model: stuck_at_0 or "
+                    f"stuck_at_1; {fault_model} would flip the bit again after every "
+                    f"instruction instead of holding it")
 
     # An OVP-native permanent model.
     if config.get("ovp_permanent_model") not in (None, ""):

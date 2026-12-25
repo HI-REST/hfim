@@ -79,6 +79,6 @@ Because the CPU corrects every misprediction, a run where the fault lands should
 - **Only the return address stack.** The direction predictor and the branch target buffer, the other parts of a branch predictor, are never touched.
 - **gem5's predictor, not the board's.** The predictor is the default one of gem5's `DerivO3CPU`. The `branch_predictor` entry in a board file describes the real chip for a reader; gem5 does not build it.
 - **Thread 0 only.** The fault always hits the return address stack of hardware thread 0 of the CPU the controller watches.
-- **No fault model, no seed for the pop count.** Single-bit, multi-bit and stuck-at do not apply, `fault_persistence: permanent` has no effect, and the one to three pops are drawn by gem5, so the seed fixes the instant but not how deep the stack is cut.
+- **No fault model, no seed for the pop count.** Single-bit, multi-bit and stuck-at do not apply, `fault_persistence: permanent` is refused at load, and the one to three pops are drawn by gem5, so the seed fixes the instant but not how deep the stack is cut.
 
 See also: [gem5 backend](../../backends/gem5.md) · [Reorder buffer](reorder-buffer.md) · [Fault targets](README.md) · [Configuration keys](../../reference/configuration-keys.md)

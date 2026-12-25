@@ -44,7 +44,7 @@ The campaign seed draws the bits, so the same seed draws the same bits on every 
 | `single_bit_flip` | yes | yes | yes | yes | yes |
 | `stuck_at_0`, `stuck_at_1` | yes, applied once | yes | yes | `permanent` only | yes, applied once |
 | `multi_bit_count` above 1 | yes | yes | yes | `memory` only | yes |
-| `fault_persistence: permanent` | rejected at load | re-applied after every committed instruction, on register targets only | stuck-at, re-applied after every program write to the target | stuck-at only, forced after every rising edge of the clock from the start of the window | rejected at load |
+| `fault_persistence: permanent` | rejected at load | stuck-at on a register only, re-applied after every committed instruction | stuck-at, re-applied after every program write to the target | stuck-at only, forced after every rising edge of the clock from the start of the window | rejected at load |
 | `ovp_permanent_model: inverted_cell` | rejected at load | rejected at load | yes | rejected at load | rejected at load |
 | `dram_error_model` | | yes, classic memory system | | | |
 
@@ -56,7 +56,7 @@ Some gem5 targets do not use the fault model at all, because they change a struc
 |---|---|---|
 | `fault_model` | `single_bit_flip`, `stuck_at_0`, `stuck_at_1` | required |
 | `multi_bit_count` | 1 to the bit width of the target | `1` |
-| `fault_persistence` | `transient`, `permanent` (gem5, OVP, RTL) | `transient` |
+| `fault_persistence` | `transient`, `permanent` (gem5 registers, OVP, RTL) | `transient` |
 | `ovp_permanent_model` | `inverted_cell` (OVP, with `single_bit_flip` and `permanent`) | none |
 | `bit_width` | `8`, `16`, `32`, `64` | derived from the target |
 | `dram_error_model` | `none`, `single_bit`, `multi_bit`, `row`, `retention` (gem5, `fault: dram`) | `none` |

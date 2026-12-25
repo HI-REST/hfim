@@ -4,7 +4,7 @@ QEMU, gem5, OVP (Open Virtual Platforms), RTL and hardware. Targets: registers, 
 
 A fault model in HFIM is set by three keys. `fault_model` says what happens to each chosen bit, `multi_bit_count` says how many bits are chosen, and `fault_persistence` says whether the change is written once or held. Each campaign runs the benchmark many times, one fault per run, and compares every run with a fault-free golden run.
 
-This page covers what you get when you set more than one of the three keys: several stuck bits in one word, a stuck bit that stays stuck, or a flipped cell that stays flipped. The keys combine freely, but each backend accepts only some of the combinations, and one accepted combination on gem5 does something you may not expect.
+This page covers what you get when you set more than one of the three keys: several stuck bits in one word, a stuck bit that stays stuck, or a flipped cell that stays flipped. Each backend accepts only some of the combinations, and refuses the others when the campaign loads.
 
 ## How the bits change
 
@@ -26,7 +26,7 @@ The seed picks the bits. With `multi_bit_count: N`, HFIM draws N distinct bit po
 
 | Backend | When a `permanent` fault is applied again |
 |---|---|
-| gem5 | after every committed instruction, on register targets |
+| gem5 | after every committed instruction, for a stuck-at on a register; anything else is rejected when the campaign loads |
 | OVP | after every program write to the faulted register or memory word |
 | RTL | after every rising edge of the clock, from the start of the window to the end of the run; stuck-at only |
 | QEMU, hardware | not supported: rejected when the campaign loads |
@@ -133,7 +133,7 @@ Two outcomes are common for these combinations. A run whose output matches the g
 
 `fault_persistence: permanent` loads only on gem5, OVP and RTL. On QEMU and hardware the campaign stops at load with `fault_persistence: permanent is only implemented on gem5, OVP and RTL; the QEMU backend writes the fault once (transient)`. Those backends write the fault once, so a permanent campaign there would measure a transient fault.
 
-On gem5, a `permanent` fault is applied again only on integer and float register targets. A memory or cache target with `fault_persistence: permanent` is accepted but written once, exactly as `transient`.
+On gem5, and on `gem5-ruby`, `fault_persistence: permanent` holds a stuck-at on an integer or float register. Any other target is refused at load, because gem5 would write it once, and so is `single_bit_flip`: applied again after every instruction, a flip toggles the bit instead of holding it. For a permanent flip with a defined meaning, use OVP's inverted cell.
 
 On gem5, `single_bit_flip` with `fault_persistence: permanent` is accepted, but it does not hold a flipped bit. gem5 applies the XOR again after every committed instruction, so the faulted bits invert at every instruction and the register alternates between two values. To hold a bit, use `stuck_at_0` or `stuck_at_1`. For a permanent flip with a defined meaning, use OVP's inverted cell.
 

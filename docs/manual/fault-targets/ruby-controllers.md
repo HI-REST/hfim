@@ -127,7 +127,7 @@ Each template campaign has 10 injections and seed 7. One run of each gave:
 - One line per campaign: the line of `ruby_target_symbol`. A variable that shares its line with others exposes them too; align it to 64 bytes, as `pingpong` does, to keep the fault in one variable.
 - With `num_cores: 1` there is no coherence traffic. gem5 prints `num_cpus<2 means zero coherence traffic` and the fault lands on state no other core reads.
 - A symbol absent from the ELF leaves no address: gem5 stops at the injection instant without writing a fault, and every row is `infrastructure_failure`. A `ruby_target_addr` that the program's page table does not map gives the same result.
-- The fault is applied once. `fault_persistence: permanent` does not hold a Ruby fault; gem5 re-applies permanent faults only to registers.
+- The fault is applied once. `fault_persistence: permanent` is refused at load; gem5 re-applies permanent faults only to registers.
 - `ruby_directory` corrupts the line's data in memory, not the directory's sharer and owner state. No target corrupts the coherence state bits of a Ruby line; the classic-cache `coherence` target does that on `simulator_backend: gem5`.
 - `ruby_message_buffer` only sees the buffers of the first cache controller, replaces whole data blocks, and draws its byte offset from gem5's random generator, not the campaign seed. In the run above, 9 of 10 rows were `infrastructure_failure`.
 - Ruby runs in syscall-emulation mode only, where gem5 runs the benchmark as a Linux program with no operating system underneath, and with the MESI_Two_Level protocol only.

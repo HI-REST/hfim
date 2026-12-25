@@ -98,7 +98,7 @@ The outcomes follow the table above. A cleared `ReadableBit` ends in `crash`, be
 ## Limits
 
 - **One core, one cache.** Classic gem5 runs only one core in HFIM; `num_cores` above 1 is refused with a message that points to `gem5-ruby`. With no other core's cache holding the same data there is no peer to disagree with, so this target models the bookkeeping between one cache and memory, not a coherence conflict between cores. For faults in the protocol between cores, use the Ruby targets: [Ruby controllers](ruby-controllers.md).
-- **The fault model and its keys have no effect.** `multi_bit_count`, `stuck_at_0`, `stuck_at_1` and `fault_persistence: permanent` change nothing: each run inverts exactly one bit, once.
+- **The fault model and its keys have no effect.** `multi_bit_count`, `stuck_at_0` and `stuck_at_1` change nothing: each run inverts exactly one bit, once. `fault_persistence: permanent` is refused at load.
 - **The line and the bit do not follow the campaign seed.** Only the instant comes from the seed. gem5 draws the line and the bit from its own random generator, which starts from the same seed in every gem5 process, so the runs of one campaign can draw the same bit again and again.
 - **`cache_set` and `cache_way` do not steer the fault.** The injector picks its own line.
 - **The `ReadableBit` crash is gem5's, not the chip's.** It is an internal consistency check of the simulator. A real cache with that bit flipped would behave in a way gem5 does not model.

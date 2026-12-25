@@ -91,7 +91,7 @@ The outcome comes from the same rules as every other target. The run is `masked`
 - **`DerivO3CPU` only.** On any other CPU model, gem5 stops at the instant of the fault with `phys_reg injection requires DerivO3CPU`. No fault is written, so HFIM records the run as `infrastructure_failure`. The check happens inside gem5, not when the campaign loads.
 - **Integer registers only.** Floating-point physical registers are never chosen.
 - **You cannot choose the register.** gem5 picks it with its own random number generator, not with the campaign seed. A faultlist row sets the instant and the bits, not the register.
-- **Applied once.** `fault_persistence: permanent` is accepted, but the value is written only once: gem5 holds a permanent fault only for the `register` target. A later write by the program replaces the faulty value.
+- **Applied once.** `fault_persistence: permanent` is refused at load, because the value is written only once: gem5 holds a permanent fault only for the `register` target. A later write by the program replaces the faulty value.
 - **No candidate, no fault.** If gem5 finds no mapped integer physical register at the drawn instant, it logs `UltraInjector failed` and writes nothing. The run has no `injection_report.json` and is recorded as `infrastructure_failure`.
 
 See also: [gem5 backend](../../backends/gem5.md) · [Rename map](rename-map.md) · [Single-bit flip](../fault-models/single-bit-flip.md) · [Configuration keys](../../reference/configuration-keys.md)

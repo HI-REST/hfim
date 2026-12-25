@@ -20,8 +20,8 @@ def test_validator_enum():
         "target_types": ["register"], "timeout": 60,
         "target_registers": ["x10"],
     }
-    for v in ("transient", "permanent"):
-        validate_config({**base, "fault_persistence": v})
+    validate_config({**base, "fault_persistence": "transient"})
+    validate_config({**base, "fault_model": "stuck_at_1", "fault_persistence": "permanent"})
     with pytest.raises(ConfigValidationError):
         validate_config({**base, "fault_persistence": "intermittent"})
 
@@ -87,3 +87,33 @@ def test_cmdline_emits_flag(tmp_path, stub_gem5_binary):
             pass
     args2 = captured2["args"]
     assert not any(a.startswith("--fault-persistence") for a in args2), args2
+
+
+@pytest.mark.parametrize("backend", ["gem5", "gem5-ruby"])
+@pytest.mark.parametrize("target,extra,refused", [
+    ("register", {"fault_model": "stuck_at_0"}, None),
+    ("register", {"fault_model": "stuck_at_1", "target_registers": ["f3"]}, None),
+    ("register", {"fault_model": "single_bit_flip"}, "stuck_at_0 or stuck_at_1"),
+    ("memory", {"fault_model": "stuck_at_0", "memory_start": 0, "memory_end": 64}, "fault: register"),
+    ("cache_l1d", {"fault_model": "stuck_at_0"}, "fault: register"),
+    ("ecc_parity_l1d", {"fault_model": "stuck_at_1", "cache_ecc_enabled": True}, "fault: register"),
+    ("phys_reg", {"fault_model": "stuck_at_1"}, "fault: register"),
+    ("dram", {"fault_model": "stuck_at_1"}, "fault: register"),
+    ("ruby_tbe", {"fault_model": "stuck_at_1"}, "fault: register"),
+])
+def test_gem5_holds_only_a_stuck_register(backend, target, extra, refused):
+    """The injector re-applies a fault to an integer or float register
+    alone, and a flip applied again after every instruction toggles."""
+    from fim.utils.config import ConfigValidationError, validate_config
+    config = {"benchmark": "x", "num_injections": 1, "seed": 7, "timeout": 60,
+              "simulator_backend": backend, "target_types": [target],
+              "fault_target": target, "fault_persistence": "permanent",
+              "target_registers": ["x10"], **extra}
+    if target != "register":
+        del config["target_registers"]
+    if refused:
+        with pytest.raises(ConfigValidationError, match=refused):
+            validate_config(config)
+    else:
+        validate_config(config)
+    validate_config({**config, "fault_persistence": "transient"})

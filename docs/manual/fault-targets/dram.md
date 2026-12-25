@@ -136,7 +136,7 @@ dram_multi_bit_count acts only with dram_error_model: multi_bit; this campaign u
 ## Limits
 
 - You cannot aim a DRAM fault at a variable or a section. `section`, `memory_start` and `memory_end` are refused with `fault: dram`, and `target_symbol` is accepted but not used. To corrupt bytes your program uses, use [`fault: memory`](memory.md).
-- Every DRAM fault is applied once. `fault_model` and `fault_persistence` are accepted but not used, so `stuck_at_0`, `stuck_at_1` and `permanent` have no effect here.
+- Every DRAM fault is applied once. `fault_model` is accepted but not used, so `stuck_at_0` and `stuck_at_1` have no effect here, and `fault_persistence: permanent` is refused at load.
 - The fault bypasses the caches. If the line is in a cache, the program keeps reading the cached copy, and a dirty line written back later overwrites the corrupted byte.
 - A row is a block of physical addresses, not the device's real row, bank and column mapping. Neighbouring rows are never touched, so `row` does not model a disturbance that spreads from one row to the next.
 - `dram_multi_bit_count` must be between 1 and 8, because the burst stays inside one byte. HFIM does not check this.
