@@ -135,7 +135,31 @@ Same files as [QEMU](qemu.md#results). In `results.txt` the `PROVENANCE` block n
 hardware: the board, through the probe hfim-probe-openocd@0.12.0
 ```
 
-The golden run is `golden_repeats` runs of the program. It records the window from `fim_init` to `fim_exit` and, in `breakpoint` mode, how often each hart reaches the breakpoint.
+The golden run is `golden_repeats` runs of the program. It records the window from `fim_init` to `fim_exit` and, in `breakpoint` mode, how often each hart reaches the breakpoint. Every one of these runs must end with `fim_exit(0)`; a golden run that ends with another code is refused.
+
+### When a link to the board is lost
+
+HFIM sees the board through two links: the debug link (GDB and the probe) and the console. Without the debug link, a program that hangs, one that crashed and one that still runs look the same. Without the console, a crash or detection message may be missing. A run that loses either of them is therefore `infrastructure_failure`, never `timeout`, `crash` or a compared outcome. HFIM checks both links before it writes the fault and again when the run has ended.
+
+The `error_message` column says which link was lost and when:
+
+```text
+infrastructure failure: the debug link was lost after the fault was written (Remote connection closed)
+```
+
+`injection_NNNN/injection_report.json` holds the same in these fields:
+
+| Field | Contents |
+|---|---|
+| `fault_written` | `true`, `false`, or `null` when the run failed between the write and its readback |
+| `link_lost` | `what` (`debug link` or `console`), `when` and `detail`; only when a link was lost |
+| `error` | why the run could not be judged; only on an `infrastructure_failure` |
+| `links_restored` | what was wrong before this injection, when HFIM had to connect to the board again for it |
+| `halt_failed` | the debugger's error, when a `timeout` run did not answer the halt request but the board still answered a reset |
+
+Before the next injection HFIM closes GDB, the probe server it manages and the console, opens them again and resets the board, up to 3 times. If the board does not come back, the campaign stops with an error instead of recording a failed row for every injection left. The injections that ran are saved in `injections.csv`, as after an interrupt. A golden run that loses a link is refused.
+
+A real hang on a working link is still `timeout`, and a hart that stops before `fim_exit` on a working link is still `crash`.
 
 ## Limitations
 

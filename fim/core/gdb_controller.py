@@ -34,6 +34,38 @@ class GDBError(Exception):
     pass
 
 
+class GDBLinkLost(GDBError):
+    """GDB has no target any more: its connection to the GDB server closed,
+    or the gdb process ended. No stop will come from it."""
+
+
+# What GDB says, on its console, in its log or as a command's error, when its
+# connection to the server is gone. "Error detected on fd" is a connection
+# that was reset while the target ran (seen on GDB 18, which answers no
+# command after it). An error reply of a server that still answers ("Remote
+# failure reply") is not among them.
+_LINK_LOST_TEXTS = (
+    "Remote connection closed", "Remote communication error", "Target disconnected",
+    "Connection reset", "The target is not responding", "Error detected on fd",
+)
+
+
+def _link_loss_in(msg: Dict[str, Any]) -> Optional[str]:
+    """GDB's own words when `msg` says the connection is gone, else None."""
+    if msg.get("type") == "notify" and msg.get("message") == "thread-group-exited":
+        # GDB drops every thread with the connection; a bare board has no
+        # process that could end by itself.
+        return "GDB dropped the target"
+    if msg.get("type") in ("console", "log"):
+        text = str(msg.get("payload") or "")
+    elif msg.get("type") == "result" and msg.get("message") == "error":
+        payload = msg.get("payload")
+        text = str(payload.get("msg") or "") if isinstance(payload, dict) else ""
+    else:
+        return None
+    return text.strip() if any(t in text for t in _LINK_LOST_TEXTS) else None
+
+
 class GDBController:
     """
     Manages GDB connection via GDB/MI protocol.
@@ -1146,6 +1178,26 @@ class GDBController:
         for msg in response or []:
             if msg.get("type") == "notify" and msg.get("message") == "stopped":
                 events.append(msg.get("payload") or {})
+                continue
+            lost = _link_loss_in(msg)
+            if lost:
+                # With the gdb it came from: a new connection starts clean.
+                self.__dict__["_lost_link"] = (self.__dict__.get("_gdbmi"), lost)
+
+    @property
+    def link_lost(self) -> Optional[str]:
+        """Why this connection has no target any more (what GDB said when it
+        closed, or that gdb ended), None while there is no sign of it. Reads
+        what is known already; it asks GDB nothing."""
+        gdbmi = self.__dict__.get("_gdbmi")
+        if gdbmi is None:
+            return None
+        connection, said = self.__dict__.get("_lost_link", (None, ""))
+        if connection is gdbmi:
+            return said
+        process = getattr(gdbmi, "gdb_process", None)
+        code = process.poll() if process is not None else None
+        return f"gdb ended (exit {code})" if isinstance(code, int) else None
 
     def clear_stop_events(self) -> None:
         """Forget stops already seen (call before a resume)."""
@@ -1156,7 +1208,9 @@ class GDBController:
         None when none arrives within `timeout`. A timeout of 0 does not wait,
         but still reads what GDB has already sent: a stop that is there is
         returned, not left for a later call. Reads GDB's output only: it
-        sends no command, so the target is not disturbed while it runs."""
+        sends no command, so the target is not disturbed while it runs.
+        Raises GDBLinkLost when the connection is gone and no stop is left
+        to take: that is no answer about the target, not a running one."""
         events = self.__dict__.setdefault("_stop_events", [])
         deadline = time.time() + timeout
         while not events:
@@ -1167,9 +1221,14 @@ class GDBController:
                 got = self._gdbmi.get_gdb_response(timeout_sec=min(0.02, remaining),
                                                    raise_error_on_timeout=False)
             except Exception as e:
-                raise GDBError(f"reading GDB output failed: {e}") from e
+                kind = GDBLinkLost if self.link_lost else GDBError
+                raise kind(f"reading GDB output failed: {e}") from e
             self._keep_stop_events(got)
-            if not events and remaining <= 0:
+            if events:
+                break
+            if self.link_lost:
+                raise GDBLinkLost(self.link_lost)
+            if remaining <= 0:
                 return None
         return events.pop(0)
 

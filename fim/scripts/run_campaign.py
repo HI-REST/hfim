@@ -39,6 +39,7 @@ from fim.core.configuration.run_context import RunContext
 from fim.core.clock_view import injection_clock
 from fim.core.classifier_view import classifier_spec, uses_gem5_state_dump
 from fim.core.results_view import results_spec
+from fim.core.simulator_controller import CampaignStopped
 from fim.utils.config import load_config, ConfigError
 from fim.utils.provenance import CampaignProvenance
 from fim.analysis.consolidate import prune_empty_columns
@@ -383,6 +384,17 @@ class CampaignRunner:
 
             return self.campaign_id
 
+        except CampaignStopped as e:
+            # The backend can run no more injections: the ones that ran are
+            # real measurements, kept as an interrupted campaign keeps them.
+            self.logger.error(f"Campaign stopped: {e}")
+            try:
+                saved = self.save_partial()
+                kept = (f"The {saved} injections that ran before are in "
+                        f"{self.output_dir}/injections.csv" if saved else "No injection had run")
+            except Exception as exc:  # a failed rescue must not hide the reason
+                kept = f"The injections that ran before could not be saved: {exc}"
+            raise CampaignRunnerError(f"Campaign stopped: {e}. {kept}.") from e
         except Exception as e:
             self.logger.error(f"Campaign runner failed: {e}", exc_info=True)
             raise CampaignRunnerError(f"Campaign execution failed: {e}")
