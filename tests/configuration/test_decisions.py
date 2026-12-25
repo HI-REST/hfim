@@ -157,3 +157,20 @@ BOARDS = sorted(b for b in glob.glob(str(ROOT / "fim/configs/boards/*.yaml"))
 def test_every_core_board_loads(board):
     from fim.utils.board import check_board_file
     check_board_file(board)
+
+
+@pytest.mark.parametrize("backend", ["gem5", "gem5-ruby", "ovp", "hardware", "rtl"])
+@pytest.mark.parametrize("per_variable", [False, True])
+def test_readback_requires_qemu(tmp_path, backend, per_variable):
+    variable = {"name": "result"}
+    outputs = {"variables": [variable]}
+    (variable if per_variable else outputs)["record_at_injection"] = True
+    with pytest.raises(ConfigValidationError, match="record_at_injection.*QEMU"):
+        load_config(_repo(tmp_path, {"simulator_backend": backend, "observable_outputs": outputs}))
+
+
+def test_disabled_readback_keeps_gem5_observables(tmp_path):
+    outputs = {"record_at_injection": False,
+               "variables": [{"name": "result", "record_at_injection": False}]}
+    assert load_config(_repo(tmp_path, {"simulator_backend": "gem5",
+                                        "observable_outputs": outputs}))["observable_outputs"] == outputs

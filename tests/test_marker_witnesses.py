@@ -144,3 +144,34 @@ def test_stopped_pc_degrades_to_zero_when_unreadable():
             raise RuntimeError("target not halted")
     c.gdb = _Gdb()
     assert c._stopped_pc() == 0
+
+
+def test_per_variable_opt_in_without_group():
+    c = _c({'variables': [V4[0], dict(V4[3], record_at_injection=True, compare=False)]})
+    assert _names(c) == ['loop_count']
+    assert not c.logger.warnings
+
+
+def test_parallel_readback_has_one_header_and_identifies_errors(tmp_path):
+    import csv
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+
+    def record(index):
+        c = _c({'record_at_injection': True, 'variables': [V4[3], V4[0]]})
+        c.output_dir = tmp_path
+        c._row_injection_id = index
+        c.elf_parser = SimpleNamespace(get_object_symbol={'loop_count': (16, 4, True)}.__getitem__)
+        c.gdb = SimpleNamespace(read_memory=lambda addr, size: index.to_bytes(size, 'little'))
+        c._record_marker_readback(123, 1)
+
+    path = tmp_path / 'marker_readback.csv'
+    path.touch()
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(record, range(1, 21)))
+    with path.open() as stream:
+        rows = list(csv.DictReader(stream))
+    assert len(rows) == 40
+    assert sorted((int(r['injection_id']), r['symbol'], r['value'], r['typed_value'] == 'error')
+                  for r in rows) == sorted(
+        row for i in range(1, 21) for row in [(i, 'loop_count', str(i), False), (i, 'tau', '', True)])
