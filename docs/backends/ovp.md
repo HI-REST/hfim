@@ -223,10 +223,11 @@ The outcome comes from HFIM's common classifier, with the driver's report as evi
 | the same, with `fim_exit(1)` | `detected` |
 | the same, with any other `fim_exit` code | `crash`; `exit_code` has the code |
 | the hart trapped and reached the reset trap vector, with no handler installed | `crash`; the message gives `mcause`, `mepc` and `mtval` |
+| the program accessed an address outside memory, and the simulator stopped on the access before the hart took a trap | `crash`; the message names the exception and the program counter |
 | the instruction budget from `hang_icount_factor` ran out | `timeout` |
 | the driver reported an error, the host `timeout` killed it, the fault never landed or was not verified, the simulator stopped for another reason | `infrastructure_failure` |
 
-The last row matters on OVP. A run the wall-clock `timeout` kills is an `infrastructure_failure`, not a `timeout`, because only the instruction budget is evidence that the program hung. A fault whose instant the program never reached is not `masked` either: the fault never happened. A load or store outside memory can also stop the model on the access fault itself, before the hart takes the trap; the run is then an `infrastructure_failure` whose message names the exception and the program counter, for example `OVP stopped for Read privilege exception (sr=0x5, pc=0x80000062, count=555) with no guest trap`. In a 30-injection register campaign on Fibonacci, 2 runs ended this way. The full decision order is on [Fault classification](../manual/fault-classification.md).
+The last row matters on OVP. A run the wall-clock `timeout` kills is an `infrastructure_failure`, not a `timeout`, because only the instruction budget is evidence that the program hung. A fault whose instant the program never reached is not `masked` either: the fault never happened. An access outside memory is different: it is the program's doing, so it is a `crash`, as on RTL and gem5, with a message such as `OVP stopped for Read privilege exception (sr=0x5, pc=0x80000062, count=555): the program accessed an address outside memory`. OVP stops on the access itself, so this holds even for a program with a trap handler of its own. In a 30-injection register campaign on Fibonacci, 2 runs ended this way. The full decision order is on [Fault classification](../manual/fault-classification.md).
 
 ## Limitations
 
