@@ -13,7 +13,7 @@ As with every HFIM target, a campaign runs the program many times with one fault
 
 ## How HFIM applies the fault
 
-The campaign seed draws the instant, the bits to flip and the byte of the line, from 0 to the line size minus 1. Bits are drawn from 0 to 7, because HFIM keeps the check bits of one byte as an 8-bit mask. At the injection instant, gem5 picks a valid line in the target cache from a random stream seeded by the injection instant, so the same row always hits the same line. If you set `cache_set` and `cache_way`, that slot is used instead.
+The campaign seed draws the instant, the bits to flip, the line and the byte of the line, from 0 to the line size minus 1. Bits are drawn from 0 to 7, because HFIM keeps the check bits of one byte as an 8-bit mask. The line is one of those that hold data at the injection instant, unless `cache_lines: all` is set, so the same row always hits the same line. If you set `cache_set` and `cache_way`, that slot is used instead; with only one of them, the seed draws the other.
 
 HFIM does not write anything into the line. It records next to the line that the check bits of byte N are wrong by mask M. The decoder then acts on the next read that covers byte N. Each `fault` value picks the cache:
 
@@ -104,7 +104,7 @@ Most rows of a small benchmark end latent. In ten check-bit faults injected with
 | [`cache_ecc_enabled`](../../reference/configuration-keys.md#gem5-targets) | `true` turns the decoder on | `false` |
 | `cache_ecc_policy_l1d`, `cache_ecc_policy_l1i`, `cache_ecc_policy_l2` | `secded`, `parity`, `none` | inherit `cache_ecc_enabled` (SECDED) |
 | `cache_ecc_scope` | `data`, `tag`, `both` | `data` |
-| `cache_set`, `cache_way` | integers inside the cache geometry | gem5 picks a valid line |
+| `cache_set`, `cache_way` | integers inside the cache geometry | a line that holds data; with only one set, the other is drawn |
 | `fault_model` | `single_bit_flip` | required |
 | [`multi_bit_count`](../../reference/configuration-keys.md#fault-model) | `2` to `8` flips that many distinct check bits | `1` |
 | `check_bit_fault` | set to `true` automatically for these targets | |

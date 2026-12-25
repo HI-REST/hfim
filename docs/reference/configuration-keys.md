@@ -70,8 +70,8 @@ Backends column: **all** = the key is tied to no backend: QEMU, gem5, OVP, RTL a
 
 | Key | Type / values | Default | Backends | Meaning | Manual |
 |---|---|---|---|---|---|
-| `cache_set` | integer >= 0 | random | gem5 | restrict a cache fault to one set | [gem5 backend](../backends/gem5.md#parameters) |
-| `cache_way` | integer >= 0 | random | gem5 | restrict a cache fault to one way | [gem5 backend](../backends/gem5.md#parameters) |
+| `cache_set` | integer >= 0 | random | gem5 | restrict a cache fault to one set; `cache_way` is drawn when not set | [gem5 backend](../backends/gem5.md#parameters) |
+| `cache_way` | integer >= 0 | random | gem5 | restrict a cache fault to one way; `cache_set` is drawn when not set | [gem5 backend](../backends/gem5.md#parameters) |
 | `cache_lines` | `valid`, `all` | `valid` | gem5, RTL | pick the line among those holding data at the injection, or draw set and way over the whole array; RTL: `fault: cache_l1i`, `cache_l1d` on openC906, `all` draws over every bit of the data array | [Cache data](../manual/fault-targets/cache-data.md) |
 | `cache_level_sweep` | list of `l1d`, `l1i`, `l2` | none | gem5 | inject across these cache levels | [gem5 backend](../backends/gem5.md#parameters) |
 | `cache_ecc_enabled` | boolean | `false` | gem5 | model ECC on the caches; single-core only | [gem5 backend](../backends/gem5.md#parameters) |

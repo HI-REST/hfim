@@ -37,7 +37,7 @@ The three levels differ in who reads the byte and whether the line can become di
 
 The default geometry applies when neither the board nor the campaign describes the caches. A board's `cache:` section replaces it. The `nezha-c906-gem5` template's board gives the L1D 32 kB in 4 ways (128 sets), the L1I 32 kB in 2 ways (256 sets), and no L2.
 
-To aim at one slot instead of a drawn line, set both `cache_set` and `cache_way`; only the byte is drawn. HFIM checks both against the geometry of every cache the campaign faults, before the first run. With `cache_lines: all`, a stated `cache_set` or `cache_way` is kept and the other one is drawn. `cache_lines: valid` stated together with `cache_set` or `cache_way` is refused, since the two name the line in different ways.
+To aim at one slot instead of a drawn line, set both `cache_set` and `cache_way`; only the byte is drawn. HFIM checks both against the geometry of every cache the campaign faults, before the first run. With only one of them, it is kept and the campaign seed draws the other over the cache's geometry, so some faults can land in an empty slot, as with `cache_lines: all`. `cache_lines: valid` stated together with `cache_set` or `cache_way` is refused, since the two name the line in different ways.
 
 ### Valid lines or the whole array
 
@@ -108,8 +108,8 @@ A cache data fault often ends `masked`. Many valid lines are never read again be
 | `fault_model` | `single_bit_flip`, `stuck_at_0`, `stuck_at_1` | required |
 | `multi_bit_count` | 1 to 8 distinct bits in the byte | `1` |
 | `cache_lines` | `valid`, `all` | `valid` |
-| `cache_set` | set index, below the number of sets | drawn as `cache_lines` says |
-| `cache_way` | way index, below the associativity | drawn as `cache_lines` says |
+| `cache_set` | set index, below the number of sets | drawn over the cache when `cache_way` is set, else as `cache_lines` says |
+| `cache_way` | way index, below the associativity | drawn over the cache when `cache_set` is set, else as `cache_lines` says |
 | `cache_level_sweep` | list of `l1d`, `l1i`, `l2`: runs take turns between the levels | unset |
 | `cache_config` | `line_size`, `l1i_size`, `l1i_assoc`, `l1d_size`, `l1d_assoc`, `l2_enabled`, `l2_size`, `l2_assoc` | the board's `cache:`, else the default geometry above |
 | `cpu_model` | `TimingSimpleCPU`, `MinorCPU`, `DerivO3CPU` (`AtomicSimpleCPU` is refused) | the board's `cpu.model`, else `TimingSimpleCPU` |
@@ -131,7 +131,6 @@ The row's `target_type` is the family and its `target_name` the word (`...ram0.m
 - **No caches on the atomic CPU.** A campaign that states `cpu_model: AtomicSimpleCPU` is refused with `cpu_model: AtomicSimpleCPU cannot reach target 'cache_l1d': gem5 builds no caches for an Atomic CPU and Atomic never touches Ruby state.` Leave `cpu_model` unset or name a timing CPU.
 - **`cache_l2` needs an L2.** On a machine without one, the campaign stops with `fault_target: 'cache_l2' rejected: the machine gem5 builds has no L2 cache (chosen by board.yaml (cache)). Use cache_l1d or cache_l1i, or select a board with L2.` Give the campaign an L2 through `cache_config` (`l2_size` and `l2_assoc` are enough), or use a board that has one.
 - **Out-of-range slots are refused.** For example `cache_set=200 out of range for l1d as gem5 builds it, from board.yaml (cache) (n_sets=128).`
-- **Set both `cache_set` and `cache_way`.** gem5 aims at a slot only when it has both. With only one of them, it still picks a random valid line, while the CSV's `set` or `way` column repeats the value you set.
 - **An aimed slot may be empty.** If the line at `cache_set` and `cache_way` is not valid at the instant, the fault is recorded with `,invalid` at the end of `target` in `injection_report.json` and has no effect, because nothing reads an invalid line and the next fill overwrites it.
 - **No fault, no verdict.** If the cache holds no valid line at the instant, gem5 writes no fault. The run is then `infrastructure_failure`, not `masked`.
 - **A stuck-at can find its value already there.** The fault then changes nothing: the row has `original_value` equal to `faulty_value`, counts, and is normally `masked`. A byte is often zero, so expect many such rows with `stuck_at_0`. With an older package gem5 writes no fault in that case, and the row is `infrastructure_failure`; see [Stuck-at](../fault-models/stuck-at.md#limits).

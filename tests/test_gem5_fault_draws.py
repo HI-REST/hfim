@@ -211,6 +211,28 @@ def test_a_stated_slot_draws_only_the_byte(tmp_path):
                for f in faults)
 
 
+@pytest.mark.parametrize("target", ["cache_l1d", "ecc_parity_l1d"])
+@pytest.mark.parametrize("stated,drawn", [("cache_set", "cache_way"), ("cache_way", "cache_set")])
+def test_one_stated_coordinate_draws_the_other(tmp_path, target, stated, drawn):
+    """The half of the slot the campaign leaves open comes from its seed, as
+    with cache_lines: all, so the faultlist names the cell gem5 hits."""
+    faults = _faultlist(_cache_campaign(tmp_path, target, **{stated: 3}))
+    assert {getattr(f, stated) for f in faults} == {3}
+    assert len({getattr(f, drawn) for f in faults}) > 1
+    assert all(f.cache_valid_pick is None and f.cache_byte is not None for f in faults)
+    same = _faultlist(_cache_campaign(tmp_path, target, cache_lines="all", **{stated: 3}))
+    assert [f.to_dict() for f in faults] == [f.to_dict() for f in same]
+
+
+def test_one_stated_coordinate_follows_each_swept_level(tmp_path):
+    campaign = _cache_campaign(tmp_path, "cache_l1d", cache_level_sweep=["l1d", "l1i"],
+                               cache_way=1)
+    faults = _faultlist(campaign)
+    for level in ("l1d", "l1i"):
+        sets = {f.cache_set for f in faults if f.target_name == level}
+        assert len(sets) > 1 and max(sets) < _geometry(campaign, level)["n_sets"]
+
+
 @pytest.mark.parametrize("key,geometry", [("cache_set", "n_sets"), ("cache_way", "n_ways")])
 def test_a_slot_is_checked_against_every_swept_level(tmp_path, key, geometry):
     """A slot that only the first level of the sweep has is refused at load."""
