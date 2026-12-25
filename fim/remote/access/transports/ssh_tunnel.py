@@ -18,6 +18,7 @@ Settings: `ssh` (destination or alias), `socket` (the Gateway socket on the
 Server), `options` (extra ssh arguments, a list), `timeout` (seconds).
 """
 import os
+import re
 import shlex
 from typing import List, Optional
 
@@ -25,9 +26,10 @@ from .command import DEFAULT_TIMEOUT, CommandTransport
 
 
 def _host_key_off(options: List[str]) -> bool:
-    joined = " ".join(str(o) for o in options).replace(" ", "").lower()
-    return "stricthostkeychecking=no" in joined or "stricthostkeychecking=off" in joined \
-        or "userknownhostsfile=/dev/null" in joined
+    # ssh takes `Name=value`, `Name value` and a quoted value.
+    joined = " ".join(str(o) for o in options).lower()
+    return bool(re.search(r"""stricthostkeychecking[\s="']+(no|off)\b"""
+                          r"""|userknownhostsfile[\s="']+(/dev/null|none)\b""", joined))
 
 
 class SshTunnelTransport(CommandTransport):
