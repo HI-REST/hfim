@@ -249,7 +249,11 @@ class CacheCampaign(BaseCampaign):
     def _validate_cache_geometry(self) -> None:
         """Reject out-of-range cache_set/cache_way at
         setup time, before any gem5 subprocess launches."""
-        geom = self._cache_geometry()
+        for level in self._levels():
+            self._validate_slot(level)
+
+    def _validate_slot(self, level: str) -> None:
+        geom = self._cache_geometry(level)
         if geom is None:
             # No geometry to check against - trust the C++ runtime check.
             # That's still load-bearing (fim_controller validates against
@@ -260,13 +264,13 @@ class CacheCampaign(BaseCampaign):
         if self._cache_set is not None and self._cache_set >= geom["n_sets"]:
             raise CampaignExecutionError(
                 f"cache_set={self._cache_set} out of range for "
-                f"{self._cache_level} as gem5 builds it, from {chosen} "
+                f"{level} as gem5 builds it, from {chosen} "
                 f"(n_sets={geom['n_sets']})."
             )
         if self._cache_way is not None and self._cache_way >= geom["n_ways"]:
             raise CampaignExecutionError(
                 f"cache_way={self._cache_way} out of range for "
-                f"{self._cache_level} as gem5 builds it, from {chosen} "
+                f"{level} as gem5 builds it, from {chosen} "
                 f"(n_ways={geom['n_ways']})."
             )
 

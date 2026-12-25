@@ -211,6 +211,18 @@ def test_a_stated_slot_draws_only_the_byte(tmp_path):
                for f in faults)
 
 
+@pytest.mark.parametrize("key,geometry", [("cache_set", "n_sets"), ("cache_way", "n_ways")])
+def test_a_slot_is_checked_against_every_swept_level(tmp_path, key, geometry):
+    """A slot that only the first level of the sweep has is refused at load."""
+    small = {"l1i_size": "4kB", "l1i_assoc": 2, "l1d_size": "32kB", "l1d_assoc": 8}
+    from fim.campaigns.base_campaign import CampaignExecutionError
+    config = {"cache_level_sweep": ["l1d", "l1i"], "cache_config": small}
+    limit = _geometry(_cache_campaign(tmp_path, "cache_l1d", **config), "l1i")[geometry]
+    _cache_campaign(tmp_path, "cache_l1d", **{key: limit - 1}, **config)
+    with pytest.raises(CampaignExecutionError, match=f"{key}={limit} out of range for l1i"):
+        _cache_campaign(tmp_path, "cache_l1d", **{key: limit}, **config)
+
+
 def test_valid_lines_refuse_a_stated_slot(tmp_path):
     from fim.campaigns.base_campaign import CampaignExecutionError
     with pytest.raises(CampaignExecutionError, match="cache_lines: valid"):

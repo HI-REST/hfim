@@ -37,7 +37,7 @@ The three levels differ in who reads the byte and whether the line can become di
 
 The default geometry applies when neither the board nor the campaign describes the caches. A board's `cache:` section replaces it. The `nezha-c906-gem5` template's board gives the L1D 32 kB in 4 ways (128 sets), the L1I 32 kB in 2 ways (256 sets), and no L2.
 
-To aim at one slot instead of a drawn line, set both `cache_set` and `cache_way`; only the byte is drawn. HFIM checks both against the cache geometry before the first run. With `cache_lines: all`, a stated `cache_set` or `cache_way` is kept and the other one is drawn. `cache_lines: valid` stated together with `cache_set` or `cache_way` is refused, since the two name the line in different ways.
+To aim at one slot instead of a drawn line, set both `cache_set` and `cache_way`; only the byte is drawn. HFIM checks both against the geometry of every cache the campaign faults, before the first run. With `cache_lines: all`, a stated `cache_set` or `cache_way` is kept and the other one is drawn. `cache_lines: valid` stated together with `cache_set` or `cache_way` is refused, since the two name the line in different ways.
 
 ### Valid lines or the whole array
 

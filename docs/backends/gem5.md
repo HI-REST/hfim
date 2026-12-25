@@ -187,7 +187,7 @@ cache_config: {l1i_size: 32kB, l1i_assoc: 2, l1d_size: 32kB, l1d_assoc: 2, l2_si
 cache_set: 17
 ```
 
-`cache_set`, `cache_way` and `fault: cache_l2` are checked against the caches gem5 builds: the campaign's `cache_config` over the board's. A `cache_l2` campaign on a board without L2 stops before it starts unless it states an L2, as above.
+`cache_set`, `cache_way` and `fault: cache_l2` are checked against the caches gem5 builds: the campaign's `cache_config` over the board's. With `cache_level_sweep`, the slot must exist in every level of the list. A `cache_l2` campaign on a board without L2 stops before it starts unless it states an L2, as above.
 
 ### ECC
 
