@@ -1934,12 +1934,21 @@ class GDBController:
         """
         return self.read_register("pc")
 
+    def _dump_registers(self) -> List[Tuple[str, str]]:
+        """(name in the dump, name GDB takes) of each general-purpose register."""
+        if self.arch == "arm":
+            return [(f"r{i}", {13: "sp", 14: "lr", 15: "pc"}.get(i, f"r{i}")) for i in range(16)]
+        if self.arch == "aarch64":
+            return [(f"x{i}", f"x{i}") for i in range(31)] + [("sp", "sp")]
+        return [(f"x{i}", f"x{i}") for i in range(32)]
+
     def dump_all_registers(self, capture_point: str = "unknown") -> Dict[str, Any]:
         """
-        Dump all RISC-V registers and PC.
+        Dump the general-purpose registers of the architecture, and PC.
 
-        Reads all 32 general-purpose registers (x0-x31) plus the program counter,
-        formatting each as a 64-bit hex string with 0x prefix and 16 hex digits.
+        x0-x31 on RISC-V, x0-x30 and sp on AArch64, r0-r15 on Arm (GDB calls
+        r13-r15 sp, lr and pc), each as a 64-bit hex string with 0x prefix and
+        16 hex digits.
 
         Args:
             capture_point: Description of where/when registers were captured
@@ -1950,7 +1959,7 @@ class GDBController:
                 - timestamp: ISO 8601 timestamp string
                 - capture_point: The capture point description
                 - pc: Program counter as 64-bit hex string
-                - x0-x31: Register values as 64-bit hex strings
+                - one entry per register: its value as a 64-bit hex string
 
         Raises:
             GDBError: If not connected or register read fails.
@@ -1980,11 +1989,9 @@ class GDBController:
         pc_value = self.read_register("pc")
         result['pc'] = f"0x{pc_value:016x}"
 
-        # Read all 32 general-purpose registers (x0-x31)
-        for i in range(32):
-            reg_name = f"x{i}"
+        for reg_name, gdb_name in self._dump_registers():
             try:
-                reg_value = self.read_register(reg_name)
+                reg_value = self.read_register(gdb_name)
                 result[reg_name] = f"0x{reg_value:016x}"
             except (GDBError, ValueError) as e:
                 # Log warning but continue with other registers

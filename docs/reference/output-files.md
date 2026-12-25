@@ -416,7 +416,7 @@ One row per observable with `record_at_injection: true`, per injection. The valu
 |---|---|---|
 | `output.txt` | `save_uart_output: true` | the console output of the run |
 | `state.json` | `save_observable_state: true` and outcome `sdc` | the observables as the faulty run left them |
-| `registers.json` | `save_register_dump: true` | register dump |
+| `registers.json` | `save_register_dump: true` | `pc` and the integer registers at the injection: `x0` to `x31` on RISC-V, `x0` to `x30` and `sp` on AArch64, `r0` to `r15` on Arm |
 | `injections.csv` | parallel and server campaigns | this injection's row, merged into the campaign's `injections.csv` |
 | `provenance.json` | parallel and server campaigns | this injection's provenance, merged into the campaign's |
 
