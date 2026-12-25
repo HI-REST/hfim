@@ -219,6 +219,7 @@ The outcome comes from HFIM's common classifier, with the driver's report as evi
 | the program reached `fim_exit` (or wrote the `virt` test device); observables equal to the golden run | `masked` |
 | the same, observables differ | `sdc` (silent data corruption) |
 | the same, with `fim_exit(1)` | `detected` |
+| the same, with any other `fim_exit` code | `crash`; `exit_code` has the code |
 | the hart trapped and reached the reset trap vector, with no handler installed | `crash`; the message gives `mcause`, `mepc` and `mtval` |
 | the instruction budget from `hang_icount_factor` ran out | `timeout` |
 | the driver reported an error, the host `timeout` killed it, the fault never landed or was not verified, the simulator stopped for another reason | `infrastructure_failure` |

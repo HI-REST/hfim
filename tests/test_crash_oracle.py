@@ -18,7 +18,7 @@ import inspect
 import pytest
 
 from fim.analysis.classifier import (
-    Outcome, OutcomeClassifier, decide_crash, is_infrastructure_message,
+    Outcome, OutcomeClassifier, decide_crash, fim_exit_is_crash, is_infrastructure_message,
 )
 
 
@@ -46,6 +46,13 @@ from fim.analysis.classifier import (
 ])
 def test_decide_crash_table(kw, want):
     assert decide_crash(**kw) is want
+
+
+@pytest.mark.parametrize("code, want", [
+    (None, False), (0, False), (1, False), (2, True), (16, True), (656, True), (-1, True),
+])
+def test_a_verified_fim_exit_code(code, want):
+    assert fim_exit_is_crash(code) is want
 
 
 def test_infra_markers_single_definition():

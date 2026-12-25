@@ -31,6 +31,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from fim.analysis.classifier import fim_exit_is_crash
 from fim.core.fault_models import (
     FaultWidthError, apply_fault_mask, check_fault_mask, memory_fault_width,
 )
@@ -823,7 +824,8 @@ class HardwareSimulatorController(SimulatorController):
                 self._last_state = self._capture_state()
             except Exception as e:
                 logger.warning("observable capture failed: %s", e)
-        crashed = (not end["completed"] and not end["timed_out"]) or self._crash_in(output)
+        crashed = ((not end["completed"] and not end["timed_out"])
+                   or fim_exit_is_crash(end["exit_code"]) or self._crash_in(output))
         if report.get("reset") == "hard":
             report["hard_reset"] = True
         report.update({"stop": end["reason"], "exit_code": end["exit_code"],
@@ -956,6 +958,13 @@ class HardwareSimulatorController(SimulatorController):
             raise StationError(
                 f"golden is not stable over {n} runs: {len(states)} distinct observable "
                 f"states, exit codes {sorted(map(str, codes))}")
+        code = results[0]["exit_code"]
+        if code not in (None, 0):
+            # As on every other backend: an injection run is compared with
+            # this one, so it has to be a normal end.
+            raise StationError(
+                f"the golden run ended with fim_exit({code}); 0 expected (1 means the "
+                "benchmark's own check fired, any other code is a crash)")
         summary = summarize(measured)
         if not summary["hardware_window_calibrated"]:
             logger.warning("hardware golden: no rate probe; the window includes the "

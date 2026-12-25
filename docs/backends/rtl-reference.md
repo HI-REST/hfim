@@ -253,13 +253,14 @@ In `injections.csv`, `original_value` and `faulty_value` are the target's value 
 | the program wrote the exit device with `fim_exit(0)`; observables equal to the golden run | `masked` |
 | the same, observables differ | `sdc` (silent data corruption) |
 | the same, with `fim_exit(1)` | `detected` |
+| the same, with any other `fim_exit` code | `crash`; `exit_code` has the code |
 | the core trapped (illegal or misaligned instruction, `ebreak`), or accessed an address outside RAM and the exit device | `crash`; the message names the trap or the address |
 | the cycle budget from `hang_icount_factor` ran out | `timeout` |
 | the testbench or its container did not start, died or printed no result; the image or the native install is missing; the fault never landed or its readback is wrong | `infrastructure_failure` |
 
 How many faults a result needs, the crash and timeout table of each backend, and the two cautions on `target_elements: [all]` and `.stack-live`: [Reading the results](rtl.md#results).
 
-On PicoRV32, `sum` with 200 single-bit flips (seed 42) over every state element but the pruned ones gives 174 masked, 11 SDC, 11 crashes and 4 timeouts (87% of the 985 bits drawn from are masked; over all 1,802 bits 92.9%, 90.0% to 95.1%): 108 of the masked faults are in register-file words the program does read (a fault that lands after a word's last read, or that a write replaces before the next read, is masked), the rest mostly in operand and decoder registers reloaded on every instruction. With `include_pruned_targets: true` the same campaign gives 187 masked, 4 SDC, 5 crashes and 4 timeouts (93.5% masked, 89.2% to 96.2%, which agrees with the 92.9% above); 95 of its 200 faults are on pruned targets (22 dead by parameter, 73 never read), every one masked.
+On PicoRV32, `sum` with 200 single-bit flips (seed 42) over every state element but the pruned ones gives 173 masked, 11 SDC, 12 crashes and 4 timeouts (86.5% of the 985 bits drawn from are masked; over all 1,802 bits 92.6%, 89.7% to 94.8%; up to hfim 1.26.0 one of the crashes, a run that ended with `fim_exit(16)`, was counted as masked): 108 of the masked faults are in register-file words the program does read (a fault that lands after a word's last read, or that a write replaces before the next read, is masked), the rest mostly in operand and decoder registers reloaded on every instruction. With `include_pruned_targets: true` the same campaign gives 187 masked, 4 SDC, 5 crashes and 4 timeouts (93.5% masked, 89.2% to 96.2%, which agrees with the 92.6% above); 95 of its 200 faults are on pruned targets (22 dead by parameter, 73 never read), every one masked.
 
 ## Cost
 

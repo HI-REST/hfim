@@ -23,6 +23,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from fim.analysis.classifier import fim_exit_is_crash
 from fim.core import ovp_plan
 from fim.core.ovp_protocol import (MODEL_REG_NAMES, Attempt, ProtocolError, run_attempt,
                                    word_from_bytes)
@@ -1042,8 +1043,11 @@ class OVPSimulatorController(SimulatorController):
         if reason in ("exit", "test_device"):
             if end.get("init_seen") != "1":
                 return infra("the program exited without reaching fim_init (unobserved boundary)")
-            return InjectionRun(output=output, exit_code=int(end.get("exit_code", 0)),
-                                timed_out=False, crashed=False, execution_time=elapsed,
+            # The program reached fim_exit, so its console and observables are
+            # read as for any completed run; the code says if it is a crash.
+            code = int(end.get("exit_code", 0))
+            return InjectionRun(output=output, exit_code=code, timed_out=False,
+                                crashed=fim_exit_is_crash(code), execution_time=elapsed,
                                 stats=stats, completed=True)
         # A simulator stop (no fim_exit, no trap through the guest's vector)
         # keeps its real reason, code and place; it is not a guest crash.

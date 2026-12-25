@@ -196,6 +196,21 @@ def is_infrastructure_message(error_message: Optional[str]) -> bool:
     return any(m in em for m in INFRA_MARKERS)
 
 
+def fim_exit_is_crash(code: Optional[int]) -> bool:
+    """Whether a verified fim_exit argument says the program crashed.
+
+    fim_exit(0) is a normal end and fim_exit(1) the benchmark's own
+    detection; any other value, a negative one included, is a crash. For a
+    backend that read the guest's own argument (at the fim_exit breakpoint,
+    or from the exit device), and only for it: a simulator's process status
+    goes through decide_crash, whose rule 4 ignores it after a completed
+    run. A negative argument reads the same way on QEMU (the exit device
+    leaves a status above 1) and on full-system gem5. None: no code was
+    read, so it says nothing.
+    """
+    return code is not None and code not in (0, 1)
+
+
 def decide_crash(
     exit_code: Optional[int],
     completed: Optional[bool] = None,

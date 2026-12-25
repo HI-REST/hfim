@@ -61,6 +61,15 @@ def test_crash_detected_hang(tmp_path, monkeypatch):
     assert int(run.stats["ovp"]["end"]["count"]) == 3600   # absolute, from reset
 
 
+@pytest.mark.parametrize("code", [2, 16, -1])
+def test_an_exit_code_other_than_0_and_1_is_a_crash(tmp_path, monkeypatch, code):
+    """The program reached fim_exit with a code of its own: a crash, although
+    the observables equal the golden's; they are still read."""
+    outcome, run = _verdict(tmp_path, monkeypatch, {"exit_code": code}, bit=5)
+    assert outcome == Outcome.CRASH
+    assert run.completed and run.crashed and run.exit_code == code
+
+
 @pytest.mark.parametrize("scenario,needle", [
     ({"outcome": "error"}, "OVP driver error reg_read"),
     ({"outcome": "hang_host", "_timeout": 2}, "exceeded the host timeout"),

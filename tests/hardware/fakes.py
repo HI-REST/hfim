@@ -128,6 +128,8 @@ class FakeBoard:
         self.current = self.tids[0]
         self.effect: Optional[str] = None
         self.exit_code = 0
+        self.fault_exit_code = 1            # fim_exit's argument after a fault on a0
+        self.golden_exit_code = 0           # and with no such fault
         self.writes: List[Tuple[str, object, int]] = []
         self.log: List[str] = []
         self.halt_spread_s = 0.0
@@ -319,7 +321,8 @@ class FakeBoard:
             for t in self.tids[:self.harts_at_loop]:
                 self.pcs[t] = LOOP
         if nxt[1] == FIM_EXIT:
-            self.regs[self.tids[0]]["a0"] = 1 if self.effect == "exit1" else 0
+            self.regs[self.tids[0]]["a0"] = (
+                self.fault_exit_code if self.effect == "exit1" else self.golden_exit_code)
 
     def interrupt(self, timeout: float = 5.0) -> str:
         self._sync()
