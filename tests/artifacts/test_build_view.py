@@ -55,7 +55,9 @@ def test_the_build_record_reads_each_source_once(sdk, monkeypatch):
         reads.append(Path(path).name)
         return real_hashed(path)
 
-    from fim.core.configuration import resolver
+    # template_pins binds read_yaml when it is imported: before the patch,
+    # whichever test runs first.
+    from fim.core.configuration import resolver, template_pins  # noqa: F401
     monkeypatch.setattr(sources, "read_yaml", counting)
     monkeypatch.setattr(resolver, "read_yaml", counting)
     monkeypatch.setattr(sources, "read_hashed", counting_hashed)
