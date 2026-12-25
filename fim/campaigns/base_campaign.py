@@ -29,7 +29,7 @@ from fim.core.hook_view import hook_spec
 from fim.core.injection_integrity import settle as settle_integrity
 from fim.core.clock_view import AUTO_TIMEOUT_FLOOR_S
 from fim.core.configuration.run_context import RunContext
-from fim.core.gdb_controller import GDBController, GDBError
+from fim.core.gdb_controller import MACHINE_GONE_REASONS, GDBController, GDBError
 from fim.core.checkpoint import CheckpointManager, CheckpointError
 from fim.core.fault_models import (
     FaultModel, FaultWidthError, SingleBitFlip, StuckAt, StuckAtType, check_fault_bits,
@@ -3731,6 +3731,8 @@ class BaseCampaign(ABC):
         state_capture_function = self.classification.state_capture_function
         observable_outputs = self.classification.observable_outputs
         has_state_capture_bp = False
+        self._capture_breakpoint = (False, None, None)
+        self._stop_error = None
 
         # Auto-resolve: if no state_capture_function specified, use fim_exit symbol
         if not state_capture_function and observable_outputs and self.elf_parser:
@@ -3752,8 +3754,10 @@ class BaseCampaign(ABC):
                 capture_loc = self._resolve_state_capture_location(
                     state_capture_function
                 )
-                self.gdb.set_breakpoint(capture_loc)
+                capture_bp = self.gdb.set_breakpoint(capture_loc)
                 has_state_capture_bp = True
+                self._capture_breakpoint = (
+                    True, capture_bp, capture_loc if isinstance(capture_loc, int) else None)
                 self.logger.debug(f"Set state capture breakpoint at: {capture_loc}")
             except GDBError as e:
                 self.logger.warning(f"Failed to set state capture breakpoint: {e}")
@@ -3769,7 +3773,8 @@ class BaseCampaign(ABC):
             uart_patterns=completion_patterns
         )
 
-        ended_by_output = (self._ended_by_output(completion_patterns, exit_code, timed_out)
+        ended_by_output = (self._stop_error is not None
+                           or self._ended_by_output(completion_patterns, exit_code, timed_out)
                            or getattr(self, '_ended_by_crash_report', False))
 
         # If CPU is still alive (exit_code is None, not timed_out), we likely hit
@@ -3835,6 +3840,8 @@ class BaseCampaign(ABC):
         if hang_cutoff:
             timed_out = True
             result.hang_cutoff = True
+        elif self._stop_error is not None and not timed_out:
+            result.error_message = self._stop_error
 
         result.exit_code = exit_code
         result.timed_out = timed_out
@@ -4208,6 +4215,8 @@ class BaseCampaign(ABC):
 
         # Set breakpoint for state capture if configured
         has_state_capture_bp = False
+        self._capture_breakpoint = (False, None, None)
+        self._stop_error = None
 
         # Auto-resolve: if no state_capture_function specified, use fim_exit symbol
         if not state_capture_function and observable_outputs and self.elf_parser:
@@ -4229,8 +4238,10 @@ class BaseCampaign(ABC):
                 capture_loc = self._resolve_state_capture_location(
                     state_capture_function
                 )
-                self.gdb.set_breakpoint(capture_loc)
+                capture_bp = self.gdb.set_breakpoint(capture_loc)
                 has_state_capture_bp = True
+                self._capture_breakpoint = (
+                    True, capture_bp, capture_loc if isinstance(capture_loc, int) else None)
                 self.logger.debug(f"Set state capture breakpoint at: {capture_loc}")
             except GDBError as e:
                 self.logger.warning(f"Failed to set state capture breakpoint: {e}")
@@ -4246,7 +4257,8 @@ class BaseCampaign(ABC):
             uart_patterns=completion_patterns
         )
 
-        ended_by_output = (self._ended_by_output(completion_patterns, exit_code, timed_out)
+        ended_by_output = (self._stop_error is not None
+                           or self._ended_by_output(completion_patterns, exit_code, timed_out)
                            or getattr(self, '_ended_by_crash_report', False))
 
         # If CPU is still alive (exit_code is None, not timed_out), we likely hit
@@ -4312,6 +4324,8 @@ class BaseCampaign(ABC):
         if hang_cutoff:
             timed_out = True
             result.hang_cutoff = True
+        elif self._stop_error is not None and not timed_out:
+            result.error_message = self._stop_error
 
         result.exit_code = exit_code
         result.timed_out = timed_out
@@ -6011,21 +6025,47 @@ class BaseCampaign(ABC):
 
     # Stop reasons that say the program ended and the machine is gone, so
     # nothing is left to resume (gdb_controller._wait_for_stop).
-    _PROGRAM_ENDED = ("qemu-exited", "target-disconnected", "exited", "exited-normally")
+    _PROGRAM_ENDED = MACHINE_GONE_REASONS
     # How long a run whose program ended waits for the watched process to
     # exit. Natively it already has; a `docker run` client exits once the
     # container is removed, about a second after QEMU on a loaded host.
     PROGRAM_END_EXIT_WAIT_S = 15.0
+    # How long a stop nobody asked for waits for QEMU to turn out to be
+    # shutting down, before it is taken for a stopped machine.
+    UNASKED_STOP_EXIT_WAIT_S = 1.0
 
-    def _await_process_end(self) -> Tuple[bool, Optional[int]]:
+    def _await_process_end(self, wait_s: Optional[float] = None) -> Tuple[bool, Optional[int]]:
         """The watched process's (exited, exit code), polled until it has
-        exited or PROGRAM_END_EXIT_WAIT_S has passed."""
-        deadline = time.monotonic() + self.PROGRAM_END_EXIT_WAIT_S
+        exited or wait_s (default PROGRAM_END_EXIT_WAIT_S) has passed."""
+        deadline = time.monotonic() + (
+            self.PROGRAM_END_EXIT_WAIT_S if wait_s is None else wait_s)
         while True:
             exited, exit_code = self.qemu.get_exit_status()
             if exited or time.monotonic() >= deadline:
                 return exited, exit_code
             time.sleep(0.05)
+
+    def _is_capture_stop(self, stop_reason) -> bool:
+        """Whether this stop is the state capture breakpoint, the only
+        breakpoint armed after an injection."""
+        if stop_reason != "breakpoint-hit":
+            return False
+        armed, number, address = getattr(self, "_capture_breakpoint", None) or (True, None, None)
+        if not armed:
+            return False
+        # `is not False`: a stand-in gdb without the query has no evidence
+        # against the stop.
+        return self.gdb.stopped_at_breakpoint(number, address) is not False
+
+    def _no_exit_status_error(self, stop_reason) -> str:
+        """The row's error when the machine is gone and QEMU gave no exit
+        status. A lost target is a crash (docs/manual/fault-classification.md);
+        a program gdb saw end, whose exit code never came, cannot be judged."""
+        if stop_reason == "target-disconnected" or self.gdb.target_was_lost() is True:
+            return (f"the debugger lost the target after the injection "
+                    f"({stop_reason}) and QEMU gave no exit status")
+        return (f"infrastructure failure: the program ended ({stop_reason}) but "
+                f"QEMU gave no exit status within {self.PROGRAM_END_EXIT_WAIT_S:g} s")
 
     def _execute_with_timeout(self, uart_patterns: Optional[list] = None) -> Tuple[str, Optional[int], bool]:
         """
@@ -6042,6 +6082,10 @@ class BaseCampaign(ABC):
                 - exit_code: QEMU exit code (0=pass, 1=detected, >1=crash), None if still running
                 - timed_out: True if execution timed out
 
+        A run that stopped without an end that can be judged (a stop nobody
+        asked for, a machine gone with no exit status) leaves the row's error
+        message in self._stop_error; it is None otherwise.
+
         Raises:
             CampaignExecutionError: If execution fails unexpectedly.
         """
@@ -6051,6 +6095,7 @@ class BaseCampaign(ABC):
         timeout = self._timeout_s()
         crash_patterns = list(self.classification.crash_patterns or ())
         self._ended_by_crash_report = False
+        self._stop_error = None
 
         try:
             # Passed only when set, so a controller (or test double) with the
@@ -6077,16 +6122,37 @@ class BaseCampaign(ABC):
             # running", the run would go on to resume a machine that is gone.
             if stop_reason in self._PROGRAM_ENDED:
                 exited, exit_code = self._await_process_end()
-                if exited:
-                    # Get UART output before QEMU cleanup
-                    uart_output = self.qemu.get_uart_output(wait_time=0)
-                    return (uart_output, exit_code, False)
+                if not exited:
+                    self._stop_error = self._no_exit_status_error(stop_reason)
+                # Get UART output before QEMU cleanup
+                uart_output = self.qemu.get_uart_output(wait_time=0)
+                return (uart_output, exit_code if exited else None, False)
 
-            # Normal GDB-based exit
+            # Stopped with the machine still there
             uart_output = self.qemu.get_uart_output(wait_time=0)
 
             # Check if QEMU exited even if GDB didn't report it
             exited, exit_code = self.qemu.get_exit_status()
+
+            if not exited and not self._is_capture_stop(stop_reason):
+                # Nobody asked for this stop (a signal, a breakpoint that is
+                # not the capture's). The console can still have decided the
+                # run, just before the wait looked at it.
+                if any(p in uart_output for p in crash_patterns):
+                    self._ended_by_crash_report = True
+                    return (uart_output, None, False)
+                if any(p in uart_output for p in uart_patterns or ()):
+                    return (uart_output, None, False)
+                # The program did not end there, so its output and state are
+                # not a result to compare with the golden's.
+                where = self.gdb.describe_stop()
+                exited, exit_code = self._await_process_end(self.UNASKED_STOP_EXIT_WAIT_S)
+                uart_output = self.qemu.get_uart_output(wait_time=0)
+                if not exited:
+                    self._stop_error = (
+                        f"infrastructure failure: the machine stopped after the "
+                        f"injection for a reason nobody asked for ({stop_reason}, "
+                        f"{where}); the program did not end")
 
             return (uart_output, exit_code if exited else None, False)
 

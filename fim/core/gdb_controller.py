@@ -28,6 +28,11 @@ _MI_TOKENS = itertools.count(1)
 
 logger = get_logger("fim.core.gdb_controller")
 
+# Stop reasons that say the machine is gone, so nothing is left to resume:
+# the program ended, or gdb lost the target (target_was_lost tells which).
+MACHINE_GONE_REASONS = ("qemu-exited", "target-disconnected", "exited",
+                        "exited-normally", "exited-signalled")
+
 
 class GDBError(Exception):
     """Exception raised for GDB operation errors."""
@@ -1734,6 +1739,8 @@ class GDBController:
         self._check_connected()
 
         cmd_timeout = timeout if timeout is not None else self.timeout
+        self._last_stop = None
+        self._end_records = []
         response = self.start_resume(timeout=cmd_timeout)
 
         # Look for a *real* stop in the immediate response. GDB/MI emits two
@@ -1746,9 +1753,17 @@ class GDBController:
         # field changes). Only a "stopped" record (or exit, handled by
         # _wait_for_stop) is terminal; everything else is ignored so we fall
         # through and actually wait for the stop.
-        for msg in response:
+        #
+        # A *stopped before GDB's answer to this resume belongs to an earlier
+        # stop (attaching another cluster prints one): it is not where this
+        # run stopped.
+        token = getattr(self, "_resume_token", None)
+        answered = next((i for i, m in enumerate(response)
+                         if m.get("type") == "result" and m.get("token") == token), -1)
+        for msg in response[answered + 1:]:
             if msg.get("type") == "notify" and msg.get("message") == "stopped":
-                payload = msg.get("payload", {})
+                payload = msg.get("payload") or {}
+                self._last_stop = payload
                 return payload.get("reason", "stopped")
 
         # No immediate stop in the response: the target is running (whether or
@@ -1756,6 +1771,74 @@ class GDBController:
         stop_response = self._wait_for_stop(timeout=cmd_timeout, uart_patterns=uart_patterns,
                                             abort_patterns=abort_patterns)
         return stop_response
+
+    def describe_stop(self) -> str:
+        """The signal and pc of the last stop continue_execution returned,
+        for an error message: "signal SIGTRAP, pc 0x80000010". A stop seen
+        without a *stopped record (the firmware_boot poll) is described by
+        where the threads are."""
+        stop = getattr(self, "_last_stop", None) or {}
+        parts = []
+        if stop.get("signal-name"):
+            parts.append(f"signal {stop['signal-name']}")
+        pc = (stop.get("frame") or {}).get("addr")
+        if pc:
+            parts.append(f"pc {pc}")
+        else:
+            threads = self.thread_states()
+            parts.append(f"threads {' '.join(threads)}" if threads else "pc unknown")
+        return ", ".join(parts)
+
+    def stopped_at_breakpoint(self, number: Optional[int],
+                              address: Optional[int] = None) -> bool:
+        """Whether the last "breakpoint-hit" was breakpoint `number`.
+
+        GDB's record names the breakpoint. The firmware_boot poll has no
+        record and says "breakpoint-hit" whenever every thread is stopped,
+        whatever stopped them; there a thread must be at `address`. False
+        only on evidence of another stop: with nothing to go by, True."""
+        hit = (getattr(self, "_last_stop", None) or {}).get("bkptno")
+        if hit is not None:
+            return number is None or str(hit) == str(number)
+        if address is None:
+            return True
+        pcs = []
+        for entry in self.thread_states():
+            state, _, addr = entry.partition(":")[2].partition("@")
+            try:
+                if state == "stopped":
+                    pcs.append(int(addr, 16))
+            except ValueError:
+                continue
+        return not pcs or address in pcs
+
+    def target_was_lost(self) -> bool:
+        """Whether the last run ended with gdb losing the connection, not
+        with the program's end.
+
+        Both start with the same =thread-exited record, which is all
+        _wait_for_stop needs for "exited". What follows differs: a program
+        that ended has an exit code (=thread-group-exited with exit-code,
+        then *stopped,reason="exited..."), a lost connection has neither and
+        prints "Remote connection closed"."""
+        records = list(getattr(self, "_end_records", None) or [])
+        if self._gdbmi:
+            try:
+                records += self._gdbmi.get_gdb_response(
+                    timeout_sec=0.05, raise_error_on_timeout=False) or []
+            except Exception:
+                pass
+        for msg in records:
+            payload = msg.get("payload")
+            if isinstance(payload, dict) and (
+                    "exit-code" in payload
+                    or str(payload.get("reason", "")).startswith("exited")):
+                return False
+        return any(text in str(msg.get("payload", "")) for msg in records
+                   for text in self._LOST_TARGET_TEXTS)
+
+    _LOST_TARGET_TEXTS = ("Remote connection closed", "Connection reset by peer",
+                          "The target is not responding")
 
     def interrupt_execution(self, timeout: Optional[float] = None) -> str:
         """
@@ -1966,7 +2049,15 @@ class GDBController:
                 - "qemu-exited": QEMU process exited (fim_exit() was called)
                 - "target-disconnected": Remote target disconnected
                 - "uart-pattern-detected": UART pattern matched, CPU interrupted
-                - "stopped": Generic stop
+                - "crash-reported": an abort_patterns string on the console
+                - "signal-received", "watchpoint-trigger", ...: any other
+                  reason GDB gives; describe_stop() has its signal and pc
+                - "stopped": GDB gave no reason
+
+        "exited" is also what a lost connection reads as when GDB prints
+        =thread-exited first (target_was_lost() tells). With firmware_boot,
+        "breakpoint-hit" means only that every thread is stopped
+        (stopped_at_breakpoint() tells whether it is a given breakpoint).
 
         Raises:
             GDBError: If timeout or error occurs.
@@ -2052,15 +2143,19 @@ class GDBController:
                     if msg_type == "notify":
                         if message == "stopped":
                             # Extract actual stop reason from payload
-                            payload = msg.get("payload", {})
+                            payload = msg.get("payload") or {}
+                            self._last_stop = payload
+                            self._end_records = responses
                             reason = payload.get("reason", "stopped")
                             return reason
                         elif message in ("thread-exited", "exited"):
                             # Program exited
+                            self._end_records = responses
                             return "exited"
                     elif msg_type == "result":
                         # Check for exit in result messages too
                         if message == "exit":
+                            self._end_records = responses
                             return "exited"
                         # Check for error indicating target disconnect
                         if message == "error":
