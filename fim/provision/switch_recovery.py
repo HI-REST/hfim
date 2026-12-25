@@ -20,6 +20,7 @@ from fim.provision.switch import Switcher
 
 JOURNAL = "/etc/hfim/provision/release-switch.json"
 ENDPOINT_ENV = "/etc/hfim/endpoint.env"
+UNIT_DIR = "/etc/systemd/system"
 
 
 def _read_file(p, path):
@@ -44,6 +45,10 @@ def checkpoint(srv, lock, plan, release_id, sdk_replacement=None):
     if plan.form == "docker":
         from fim.provision.forms.docker import RELEASE_PYTHON
         paths.add(RELEASE_PYTHON)
+    else:
+        # The candidate's account content writes its own copies of these.
+        paths.update(f"{UNIT_DIR}/{unit.name}" for unit in srv.package.units("native"))
+        paths.update(f"{UNIT_DIR}/fim-{name}.slice" for name in names)
     for name in names:
         paths.update((account_env(name), account_secret(name)))
         paths.update((lock.account(name) or {}).get("files", []))

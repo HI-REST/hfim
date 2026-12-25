@@ -23,7 +23,7 @@ ProtectSystem=strict
 # systemd makes /etc/hfim/endpoint (the token file's directory, root only)
 # before it sets up the read-only view, so ReadWritePaths finds it on a new
 # Server too.
-ConfigurationDirectory=fim/endpoint
+ConfigurationDirectory=hfim/endpoint
 ConfigurationDirectoryMode=0700
 ReadWritePaths=/etc/hfim/endpoint
 PrivateTmp=true

@@ -73,10 +73,12 @@ class DrainCoordinator:
         if self.force:
             for account in waiting:
                 try:
-                    for sid in self.probe.cancel(account):
-                        self.out(f"cancelled Submission {sid} (account {account})")
-                except ProbeError:
-                    pass
+                    done = self.probe.cancel(account)
+                except ProbeError as exc:
+                    done = getattr(exc, "done", [])
+                    self.out(f"not every Submission of {account} was cancelled: {exc}")
+                for sid in done:
+                    self.out(f"cancelled Submission {sid} (account {account})")
         while waiting:
             still = []
             for account in waiting:
@@ -115,3 +117,14 @@ class DrainCoordinator:
         for account in self.drained:
             self.privilege.remove(marker(account))
         self.drained = []
+
+    def lift_leftover(self) -> None:
+        """Remove the markers of a command that was killed while it drained.
+        Only under the machine lock, with no release switch to recover: then
+        no other command is draining, and nothing else would remove them."""
+        directory = self.privilege.path(DRAIN_DIR)
+        for name in sorted(p.name for p in directory.iterdir()) if directory.is_dir() else []:
+            if name not in self.drained:
+                self.privilege.remove(marker(name))
+                self.out(f"{name} accepts Submissions again: a command that stopped had "
+                         "left it drained")
