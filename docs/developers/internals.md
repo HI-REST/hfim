@@ -322,13 +322,16 @@ A golden directory is `golden/<benchmark>/<record key>/`. It is written into a t
 
 `OutcomeClassifier.classify()` (`fim/analysis/classifier.py`) applies these rules in order and stops at the first match:
 
-1. A `crash_patterns` string in the console output: `crash`.
-2. The run timed out: `timeout`.
-3. An infrastructure marker in the error message (`failed to start qemu`, `exited immediately`, `failed to connect gdb`, `infrastructure failure`): `infrastructure_failure`.
-4. The controller's crash verdict, or, for a run that did not complete, an exit code above 1 or an error message: `crash`.
-5. Exit code 1, or `detection_string` in the output: `detected`.
-6. With `observable_outputs` configured: compare the observed state with `observable_state.json`. Equal is `masked`, different is `sdc`. No observed state is `crash` when the output carries a simulator abort signature, else `infrastructure_failure`. A comparison that raises is `infrastructure_failure`.
-7. Without observable state: compare the console output with `expected_output.txt`. Equal is `masked`, different is `sdc`. No golden output is `unknown`.
+1. The integrity check rejected the injection (another instruction or another mask than the row's, `fim/core/injection_integrity.py`): `infrastructure_failure`.
+2. An infrastructure marker in the error message (`failed to start qemu`, `exited immediately`, `failed to connect gdb`, `infrastructure failure`): `infrastructure_failure`. The fault was not written or the run cannot be judged, so nothing the run printed counts, not even a crash report.
+3. A `crash_patterns` string in the console output: `crash`. A halted operating system then runs into the time limit, so this comes before the timeout.
+4. The run timed out: `timeout`.
+5. The controller's crash verdict, or, for a run that did not complete, an exit code above 1 or an error message: `crash`.
+6. Exit code 1, or `detection_string` in the output: `detected`.
+7. With `observable_outputs` configured: compare the observed state with `observable_state.json`. Equal is `masked`, different is `sdc`. No observed state is `crash` when the output carries a simulator abort signature, else `infrastructure_failure`. A comparison that raises is `infrastructure_failure`.
+8. Without observable state: compare the console output with `expected_output.txt`. Equal is `masked`, different is `sdc`. No golden output is `unknown`. A run with no guest output of its own, or whose output was not recorded the way the golden's was, is `infrastructure_failure`.
+
+A row whose run raised an exception before it had an injection record (`target_type` `error`) is `infrastructure_failure` without reaching these rules.
 
 When observable state is configured it is authoritative; the console is not consulted.
 
@@ -343,9 +346,9 @@ The crash verdict is made once, by `decide_crash()`, for every backend:
 | exit code above 1 | crash |
 | no exit code and an error message | crash |
 
-A completed gem5 run exits non-zero from a teardown segfault in `Py_FinalizeEx`; rule 4 keeps that from counting as a crash.
+A completed gem5 run exits non-zero from a teardown segfault in `Py_FinalizeEx`; rule 5 keeps that from counting as a crash.
 
-Simulator abort signatures (rule 6): `program aborted at tick`, `panic:`, `fatal:`, ``Assertion ` ``, `segmentation fault`, `--- BEGIN LIBC BACKTRACE ---`, `QEMU: Terminated`.
+Simulator abort signatures (rule 7): `program aborted at tick`, `panic:`, `fatal:`, ``Assertion ` ``, `segmentation fault`, `--- BEGIN LIBC BACKTRACE ---`, `QEMU: Terminated`.
 
 Outcomes beyond the five in [Fault classification](../manual/fault-classification.md#outcomes), set by gem5 post-processing hooks:
 
