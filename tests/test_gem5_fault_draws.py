@@ -402,3 +402,96 @@ def test_the_sequential_and_parallel_settings_are_one(stub_gem5_binary):
     assert settings["cache_ecc_enabled"] is True
     assert settings["cache_ecc_policy_l1d"] == "parity"
     assert settings["cache_ecc_scope"] == "data"
+
+
+# -- replaying the cell a campaign hit ----------------------------------------
+
+def _hit_row(target="cache_l1d", level="l1d", **extra):
+    """One row of a gem5 cache campaign's injections.csv."""
+    return {"injection_id": "1", "instruction_count": "1500", "target_type": target,
+            "target_name": level, "bit_position": "3", "bit_positions": "3",
+            "outcome": "masked", "cache_level": level,
+            "set": "0", "way": "1", "block_offset": "12", **extra}
+
+
+def _replay(campaign, tmp_path, *rows):
+    import csv
+    path = tmp_path / "injections.csv"
+    with open(path, "w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+    from fim.campaigns.faultlist_builder import FaultlistBuilder
+    return FaultlistBuilder(campaign=campaign, select_point=None, select_target=None,
+                            backend_bit_width_cap=lambda t: 8).load_from_csv(str(path))
+
+
+@pytest.mark.parametrize("target,level", [
+    ("cache_l1d", "l1d"), ("cache_l1i", "l1i"), ("cache_l2", "l2"),
+    ("ecc_parity_l1d", "l1d"), ("cache_l1d", "l1i")])
+def test_a_replayed_row_hits_the_cell_gem5_hit(tmp_path, stub_gem5_binary, target, level):
+    extra = {"cache_config": {"l2_size": "256kB", "l2_assoc": 8}} if target == "cache_l2" else {}
+    campaign = _cache_campaign(tmp_path, target, **extra)
+    fault, = _replay(campaign, tmp_path, _hit_row(target, level))
+    assert (fault.target_type, fault.target_name) == ("cache", level)
+    assert (fault.cache_set, fault.cache_way, fault.cache_byte, fault.cache_valid_pick) \
+        == (0, 1, 12, None)
+    sim = _sim({"fault_target": target, "simulator_backend": "gem5"})
+    campaign._stage_gem5_fault(sim, target, fault, 1)
+    args = _cmdline(tmp_path, sim._pending_fault)
+    assert {"--cache-set=0", "--cache-way=1", "--cache-byte=12"} <= set(args), args
+    assert not any(a.startswith("--cache-valid-pick") for a in args)
+
+
+@pytest.mark.parametrize("blank", ["set", "way", "block_offset"])
+def test_a_row_without_the_whole_cell_leaves_it_to_the_campaign(tmp_path, blank):
+    """The set and way of an older campaign's row are the ones it asked
+    for, not a cell gem5 reported, and it has no block_offset."""
+    fault, = _replay(_cache_campaign(tmp_path, "cache_l1d"), tmp_path, _hit_row(**{blank: ""}))
+    assert (fault.cache_set, fault.cache_way, fault.cache_byte) == (None, None, None)
+
+
+def test_the_drawn_cell_of_a_row_wins_over_the_one_hit(tmp_path):
+    fault, = _replay(_cache_campaign(tmp_path, "cache_l1d"), tmp_path,
+                     _hit_row(cache_valid_pick="77", cache_byte="5"))
+    assert (fault.cache_set, fault.cache_way, fault.cache_byte, fault.cache_valid_pick) \
+        == (None, None, 5, 77)
+
+
+@pytest.mark.parametrize("theirs,ours", [("ecc_parity_l1d", "cache_l1d"),
+                                         ("cache_l1d", "ecc_parity_l1d")])
+def test_a_replay_refuses_the_other_array(tmp_path, theirs, ours):
+    from fim.campaigns.base_campaign import CampaignSetupError
+    with pytest.raises(CampaignSetupError, match=f"replay it with fault: {theirs}"):
+        _replay(_cache_campaign(tmp_path, ours), tmp_path, _hit_row(theirs))
+
+
+def test_an_rtl_cache_row_is_left_as_it_is():
+    from fim.campaigns.base_campaign import FaultSpec as Entry
+    row = _hit_row(target_name="cpu.dcache.ram0.mem[11]", bit_position="40", bit_positions="40")
+    fault = Entry.from_csv_row(row)
+    assert (fault.target_type, fault.bit_position, fault.cache_set) == ("cache_l1d", 40, None)
+
+
+def test_a_merge_keeps_the_cells_and_the_merged_file_replays(tmp_path):
+    """A campaign resumed after an upgrade merges rows with a cell and rows
+    without one; both replay."""
+    import csv
+    from fim.analysis.consolidate import consolidate
+    old = _hit_row(injection_id="1")
+    for column in ("set", "way", "block_offset"):
+        del old[column]
+    for i, row in enumerate((old, _hit_row(injection_id="2"))):
+        d = tmp_path / "injections" / str(i)
+        d.mkdir(parents=True)
+        with open(d / "injections.csv", "w", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=list(row))
+            writer.writeheader()
+            writer.writerow(row)
+    merged, _, count = consolidate(str(tmp_path))
+    assert count == 2
+    rows = list(csv.DictReader(open(merged)))
+    assert [(r["set"], r["way"], r["block_offset"]) for r in rows] == [("", "", ""), ("0", "1", "12")]
+    first, second = _replay(_cache_campaign(tmp_path, "cache_l1d"), tmp_path, *rows)
+    assert (first.cache_set, first.cache_way, first.cache_byte) == (None, None, None)
+    assert (second.cache_set, second.cache_way, second.cache_byte) == (0, 1, 12)

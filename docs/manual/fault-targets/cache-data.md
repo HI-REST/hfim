@@ -93,10 +93,10 @@ Each run adds one row to [`injections.csv`](../../reference/output-files.md#inje
 | `target_name`, `cache_level` | the level that took the fault: `l1d`, `l1i` or `l2`. With several levels listed, this tells you which one each run used |
 | `original_value`, `faulty_value` | the byte before and after the fault, as gem5 read and wrote it |
 | `bit_position`, `bit_positions` | the bit that changed, or the `;`-separated bits of a multi-bit fault |
-| `set`, `way` | the values of `cache_set` and `cache_way` when you set them, empty otherwise |
+| `set`, `way`, `block_offset` | the cell gem5 hit: the line's set and way, and the byte in the line. Empty when the run wrote no fault, except a set or way the fault asked for |
 | `outcome` | what the run ended as |
 
-The line and byte gem5 picked are recorded in the run's own folder, `injection_NNNN/injection_report.json`. Its `target` field reads `cache[set=S,way=W,off=B]`: the set, the way and the byte offset of the fault. With `cache_lines: valid` it ends `,valid=K/LINES`, the number of valid lines at the injection out of all the lines of the cache. With `cache_lines: all` a fault in an invalid line ends `,invalid`. The `block_offset` column is not filled for this target, so read the offset there.
+The line and byte gem5 picked are recorded in the run's own folder, `injection_NNNN/injection_report.json`. Its `target` field reads `cache[set=S,way=W,off=B]`: the set, the way and the byte offset of the fault. With `cache_lines: valid` it ends `,valid=K/LINES`, the number of valid lines at the injection out of all the lines of the cache. With `cache_lines: all` a fault in an invalid line ends `,invalid`. The `set`, `way` and `block_offset` columns hold the same cell, and a [replay](../running-campaigns.md#replaying-exact-faults) of the row hits it again.
 
 A cache data fault often ends `masked`. Many valid lines are never read again before the run ends or before they are evicted clean, and a store to the faulted byte also erases it. An L1D fault becomes `sdc` (silent data corruption) when the program loads the byte and the wrong value reaches an observable such as `result`. An L1I fault changes an instruction, so the next fetch of that byte runs a different instruction or an illegal one: the run can end `crash`, `timeout` or `sdc`. An L2 fault matters only if an L1 refills the line from the L2, or if the line is written back to memory and read again. The outcome follows the same rules as any other target; see [Fault classification](../fault-classification.md) for the full decision order.
 

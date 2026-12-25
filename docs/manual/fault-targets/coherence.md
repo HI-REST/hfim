@@ -65,9 +65,9 @@ hfim run campaigns/fibonacci/coherence.yaml
 
 ## What you see in the results
 
-Each run writes one row of `injections.csv`, the comma-separated values (CSV) file of the campaign, and one folder, `injection_NNNN/`. In the row, [`target_type`](../../reference/output-files.md#injectionscsv) and `target_name` both read `coherence`. `original_value` and `faulty_value` hold the one bit before and after: `0x1` and `0x0` when the fault cleared it. The `bit_position` column holds the faultlist's draw, which this target does not use. The `set` and `way` columns stay empty, and `injections.csv` drops a column that is empty in every row.
+Each run writes one row of `injections.csv`, the comma-separated values (CSV) file of the campaign, and one folder, `injection_NNNN/`. In the row, [`target_type`](../../reference/output-files.md#injectionscsv) and `target_name` both read `coherence`. `original_value` and `faulty_value` hold the one bit before and after: `0x1` and `0x0` when the fault cleared it. The `bit_position` column holds the faultlist's draw, which this target does not use. The `set` and `way` columns name the line that was hit, and `cache_level` is `l1d`.
 
-The line and the bit are in the run's `injection_report.json`, in its `target` field. This report comes from a gem5 run of the injector with the L1D connected:
+The bit, with the line, is in the run's `injection_report.json`, in its `target` field. This report comes from a gem5 run of the injector with the L1D connected:
 
 ```json
 "fault_type": "coherence",

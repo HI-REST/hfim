@@ -23,7 +23,7 @@ from datetime import datetime
 from typing import Callable, List, Optional, Tuple
 
 from fim.analysis.csv_io import ensure_injections_field_limit
-from fim.campaigns.base_campaign import CampaignSetupError, FaultSpec
+from fim.campaigns.base_campaign import CampaignSetupError, FaultSpec, is_gem5_cache_row
 from fim.utils.config import INJECTION_MODE_DEFAULT, memory_word_bytes
 
 # Duplicate candidates tolerated for one entry when sampling without
@@ -655,6 +655,7 @@ class FaultlistBuilder:
             # A memory fault is the memory_access_size bytes at its address
             # on every backend, the width the draw uses (fault_draw_width).
             memory_bits = 8 * memory_word_bytes(self._config)
+            self._check_cache_array(rows)
             faultlist = [FaultSpec.from_csv_row(r, memory_bits) for r in rows]
         except ValueError as e:
             raise CampaignSetupError(
@@ -714,6 +715,21 @@ class FaultlistBuilder:
             len(faultlist), csv_path,
         )
         return faultlist
+
+    def _check_cache_array(self, rows: List[Dict[str, Any]]) -> None:
+        """A row of a cache data campaign replayed by a check-bit campaign
+        (or the reverse) would hit the same cell in the other array: gem5
+        takes the array from the campaign, not from the row."""
+        array = str(self._plan.fault_target or "").rpartition("_")[0]
+        if array not in ("cache", "ecc_parity"):
+            return
+        for row in rows:
+            theirs = str(row.get("target_type") or "").strip()
+            if is_gem5_cache_row(row) and theirs.rpartition("_")[0] != array:
+                raise ValueError(
+                    f"faultlist row (injection_id={row.get('injection_id')}) is a "
+                    f"{theirs} fault and this campaign injects "
+                    f"{self._plan.fault_target}; replay it with fault: {theirs}")
 
     def _place_by_instret(self, faultlist: List[FaultSpec], csv_path: str) -> None:
         """A row with `instret` and no instruction_count (an RTL campaign's

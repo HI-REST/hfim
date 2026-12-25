@@ -36,36 +36,36 @@ logger = logging.getLogger(__name__)
 # ── Cache injection coordinates ────────────────────────────────
 
 
+# The target the injector writes in its report: cache[set=S,way=W,off=B] with
+# an optional ",valid=K/N" or ",invalid", cache_tag[set=S,way=W],
+# cache_tag_shadow[set=S,way=W] and coherence[set=S,way=W].<bit>.
+_REPORT_CELL_RE = re.compile(
+    r"^(?P<array>cache|cache_tag|cache_tag_shadow|coherence)"
+    r"\[set=(?P<set>\d+),way=(?P<way>\d+)(?:,off=(?P<off>\d+))?")
+
+
 def parse_cache_injection_report(m5out_dir: str) -> Dict[str, Any]:
-    """Cache injection coordinates producer.
-
-    Reads `m5out/fim_injection_report.json` emitted by the FIMController
-    SimObject when a cache fault was injected. Returns a dict with keys
-    cache_level / set / way / block_offset, or {} if the file is absent.
-
-    Expected JSON shape (from hfim-sim-gem5/integration/simobjects-fim/fim/fim_controller.cc):
-        {
-          "target_type": "cache",
-          "cache_level": "l1d",
-          "set": 12, "way": 1, "block_offset": 24,
-          "original_value": 305419896, "faulty_value": 305419924,
-          "bit_position": 5
-        }
-    """
-    path = Path(m5out_dir) / "fim_injection_report.json"
+    """The cache cell gem5 hit, from the injector's injection_report.json:
+    set and way, block_offset for a fault in the data or its check bits, and
+    cache_level for the tag and coherence faults, which are always in the
+    L1D (a data fault's level is the row's own target). {} when there is no
+    report or it names no cache cell."""
+    path = Path(m5out_dir) / "injection_report.json"
     if not path.exists():
         return {}
     try:
         data = json.loads(path.read_text())
-    except json.JSONDecodeError as exc:
-        logger.warning("fim_injection_report.json malformed at %s: %s", path, exc)
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        logger.warning("injection_report.json malformed at %s: %s", path, exc)
         return {}
-    if data.get("target_type") != "cache":
+    cell = _REPORT_CELL_RE.match(str(data.get("target") or "")) if isinstance(data, dict) else None
+    if cell is None:
         return {}
-    out = {}
-    for k in ("cache_level", "set", "way", "block_offset"):
-        if k in data:
-            out[k] = data[k]
+    out: Dict[str, Any] = {"set": int(cell["set"]), "way": int(cell["way"])}
+    if cell["off"] is not None:
+        out["block_offset"] = int(cell["off"])
+    if cell["array"] != "cache":
+        out["cache_level"] = "l1d"
     return out
 
 
@@ -672,7 +672,8 @@ def populate_result_from_m5out(
     """Apply all relevant producers to the given InjectionResult.
 
     Each producer is gated on what the campaign actually requested:
-      - cache producer runs only when fault_target startswith "cache_"
+      - cache producer runs only for a fault in a cache's data, check bits,
+        tags or coherence state
       - DRAMsim3 producer runs only when mem_backend == "dramsim3"
       - NVMain producer runs only when mem_backend == "nvmain"
       - McPAT producer runs only when mcpat_enabled is True
@@ -684,9 +685,10 @@ def populate_result_from_m5out(
         logger.debug("m5out_dir %s missing - skipping producers", m5out_dir)
         return
 
-    if (fault_target.startswith("cache_") or
-            fault_target.startswith("ecc_parity_")):
+    if fault_target.startswith(("cache_", "ecc_parity_")) or fault_target == "coherence":
         _apply(result, parse_cache_injection_report(m5out_dir))
+
+    if fault_target.startswith(("cache_", "ecc_parity_")):
         # Cache ECC shadow-map verdict. Runs for both
         # cache_* (data-bit) and ecc_parity_* (check-bit) injections;
         # sets cache_ecc_engaged, cache_evicted_unread,

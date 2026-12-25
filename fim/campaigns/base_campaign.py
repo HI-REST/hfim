@@ -496,6 +496,15 @@ def injection_core(config: Dict[str, Any], drawn: Optional[int]) -> int:
 CACHE_CELL_KEYS = ('cache_set', 'cache_way', 'cache_byte', 'cache_valid_pick')
 
 
+def is_gem5_cache_row(row: Dict[str, Any]) -> bool:
+    """Whether a CSV row is one of a gem5 cache or check-bit campaign's
+    injections.csv. An RTL cache row has the same target_type and names a
+    state element, never a level."""
+    kind, _, level = str(row.get('target_type') or '').strip().rpartition('_')
+    return (kind in ('cache', 'ecc_parity') and level in ('l1d', 'l1i', 'l2')
+            and str(row.get('target_name') or '').strip() in ('l1d', 'l1i', 'l2'))
+
+
 class FaultSpec:
     """
     Specification for a single fault injection.
@@ -701,6 +710,16 @@ class FaultSpec:
             )
 
         target_type = str(row['target_type']).strip()
+        # A row of a gem5 cache campaign's injections.csv: its target_type
+        # is the campaign's target and its target_name the level, where a
+        # faultlist says `cache`. The cell gem5 hit (set, way, block_offset)
+        # is the cell to hit again, unless the row carries the drawn one.
+        if is_gem5_cache_row(row):
+            target_type = 'cache'
+            hit = [row.get(c) for c in ('set', 'way', 'block_offset')]
+            if (all(v not in (None, '') for v in hit)
+                    and all(row.get(k) in (None, '') for k in CACHE_CELL_KEYS)):
+                row = {**row, **dict(zip(CACHE_CELL_KEYS, hit))}
         if target_type not in ('register', 'memory', 'cache', 'csr', 'flop',
                                'cache_l1i', 'cache_l1d'):
             raise ValueError(
@@ -2724,11 +2743,14 @@ class BaseCampaign(ABC):
                 # Breakpoint mode: the hit the entry drew (0 in timer mode).
                 result.hit_instance = int(getattr(fault_spec, 'hit_instance', 0) or 0)
                 self._stamp_target_core(result)
-                # Populate cache_level / set / way columns from
-                # config when this campaign is a cache injection. The C++
-                # side runs the actual selection; for now we echo the
-                # config-requested values (random fallback when None).
-                if (fault_target.startswith("cache_") or
+                # The cache level and the slot this fault asked for. The
+                # cell gem5 hit replaces them below, from its report
+                # (populate_result_from_m5out); a run with no report keeps
+                # what was asked. The tag faults take no slot and are
+                # always in the L1D.
+                if fault_target in ("cache_tag", "cache_tag_parity"):
+                    result.cache_level = "l1d"
+                elif (fault_target.startswith("cache_") or
                         fault_target.startswith("ecc_parity_")):
                     # Per-spec level (sweep) wins over the
                     # static fault_target. CacheCampaign sets
@@ -2741,12 +2763,12 @@ class BaseCampaign(ABC):
                         result.cache_level = spec_level
                     else:
                         result.cache_level = fault_target.split("_")[-1]
-                    cs = self.campaign_spec.cache_set
-                    cw = self.campaign_spec.cache_way
-                    if cs is not None:
-                        result.set = int(cs)
-                    if cw is not None:
-                        result.way = int(cw)
+                    for column, key in (('set', 'cache_set'), ('way', 'cache_way')):
+                        asked = getattr(fault_spec, key, None)
+                        if asked is None:
+                            asked = getattr(self.campaign_spec, key)
+                        if asked is not None:
+                            setattr(result, column, int(asked))
                 result.uart_output = injection_run.output
                 result.execution_time = injection_run.execution_time
                 result.timed_out = injection_run.timed_out

@@ -84,7 +84,7 @@ src/mem/cache/base.cc:3038: info: FIM-ECC latent_dirty at 0x6e740 offset=12 mask
 Each run adds a row to [`injections.csv`](../../reference/output-files.md#injectionscsv). In this row:
 
 - `target_type` is `ecc_parity_l1d` and `cache_level` is `l1d`.
-- `set` and `way` are filled only when the campaign sets `cache_set` and `cache_way`. The slot gem5 chose and the drawn byte are in `injection_report.json`, for example `cache[set=29,way=0,off=12]`.
+- `set`, `way` and `block_offset` are the line and the byte whose check bits gem5 faulted. The run's `injection_report.json` names the same cell, for example `cache[set=29,way=0,off=12]`.
 - `bit_position` is the check bit that was flipped (0 to 7).
 - `original_value` is the data byte, and `faulty_value` is that byte XOR the mask. For a check-bit fault, the byte in the cache keeps `original_value`.
 - `cache_ecc_engaged` is `True` when the decoder ran on the faulty byte and `False` when the fault left the cache unread. It stays empty when a write erased the fault first.

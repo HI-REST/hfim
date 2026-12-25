@@ -309,7 +309,7 @@ gem5 fills these `injections.csv` columns:
 
 | Columns | Filled when |
 |---|---|
-| `cache_level`, `set`, `way`, `block_offset` | cache targets |
+| `cache_level`, `set`, `way`, `block_offset` | cache data, check-bit, tag and coherence targets, from `injection_report.json`; `block_offset` for data and check bits only |
 | `cache_ecc_engaged`, `cache_ecc_corrected`, `cache_ecc_detected_bits`, `cache_evicted_unread`, `ecc_false_correct` | `cache_ecc_enabled: true` |
 | `tag_fault_engaged` | `cache_tag_parity` |
 | `dram_energy_J` | `mem_backend: dramsim3` |
