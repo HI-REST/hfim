@@ -99,7 +99,7 @@ These three replace the classifier's verdict, even a `crash` or `timeout`: the r
 
 - **L1D only.** Both targets always fault the L1 data cache. There is no instruction-cache or L2 variant, and `cache_level_sweep` does not apply.
 - **`cache_set` and `cache_way` do not steer the fault.** They belong to the cache family, so they are accepted, but the tag injectors pick a random valid line. The CSV's `set` and `way` columns name the line that was hit, not the values you set.
-- **The line choice does not follow the campaign seed.** The bit and the instant come from the seed; the line is drawn by gem5's own random generator among the lines valid at that instant.
+- **The line choice does not follow the campaign seed.** The bit and the instant come from the seed; the line is drawn by gem5's own random generator among the lines valid at that instant. From hfim-sim-gem5 23.9.0 that generator is seeded by the injection instant, so each fault draws anew and a replayed row repeats its draw. An older package starts it from the same seed in every run, so the runs of a campaign repeat the same choice.
 - **Stuck-at is a flip here.** `stuck_at_0` and `stuck_at_1` are accepted, but both tag injectors XOR the mask, so the bit is inverted, not forced. `fault_persistence: permanent` is refused at load on these targets.
 - **No parity check.** Despite its name, `cache_tag_parity` does not compute parity or signal an error: no row becomes `detected` because of the tag. `cache_ecc_scope: tag`, which would ask for one, is refused at load.
 - **The parity mask outlives the line.** In `cache_tag_parity` the mask is tied to the set and way, so a line that fills that way later inherits it. In real hardware, writing a new tag would replace the flipped bit.

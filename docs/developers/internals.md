@@ -352,7 +352,7 @@ Outcomes beyond the five in [Fault classification](../manual/fault-classificatio
 | `infrastructure_failure` | classifier | the fault was never written or the result cannot be read |
 | `unknown` | classifier | no golden output and no observable state |
 | `stuck_after_wear` | `override_outcome_for_endurance` | NVMain endurance limit turned a cell stuck |
-| `latent_clean`, `latent_dirty` | `override_outcome_for_cache_ecc` | faulty cache line evicted before it was read, clean or written back |
+| `latent_clean`, `latent_dirty` | `override_outcome_for_cache_ecc` | faulty cache line evicted before it was read, clean or written back, with the output right |
 | `ecc_false_correct` | `override_outcome_for_cache_ecc` | a check-bit fault made the decoder miscorrect a data bit |
 | `tag_false_miss`, `tag_false_hit`, `tag_latent` | `override_outcome_for_tag_parity` | effect of a tag-array fault |
 
