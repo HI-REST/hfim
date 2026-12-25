@@ -215,8 +215,9 @@ class MemoryCampaign(BaseCampaign):
             raise CampaignExecutionError(
                 f"a gem5 memory campaign needs hfim-sim-gem5 {FAULT_SIZE_SINCE} "
                 f"or newer (installed: {simulator.version}), which writes "
-                f"exactly the memory_access_size bytes of a fault; run "
-                f"`hfim sim install gem5`")
+                f"exactly the memory_access_size bytes of a fault; name a newer "
+                f"one in `simulator:` (hfim.yaml, or the campaign that states "
+                f"its own), then run `hfim setup`")
 
     def _resolve_addr(self, value, field_name: str) -> int:
         """
