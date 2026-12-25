@@ -61,3 +61,22 @@ def test_remote_host_is_not_managed_by_default():
 def test_thread_for_out_of_range():
     with pytest.raises(HardwareSpecError, match="target_core 4"):
         from_sections(_base()).thread_for(4)
+
+
+# --- the campaign ------------------------------------------------------
+
+def _campaign(**over):
+    return dict({"benchmark": "b", "simulator_backend": "hardware", "fault_target": "register",
+                 "target_types": ["register"], "target_registers": ["t6"],
+                 "fault_model": "single_bit_flip",
+                 "num_injections": 1, "seed": 1, "timeout": 60}, **over)
+
+
+def test_a_campaign_with_several_workers_is_refused():
+    """A station is one board: refused when the campaign is validated, before
+    the board is used."""
+    from fim.utils.config import ConfigValidationError, validate_config
+    for one in ({}, {"num_workers": 0}, {"num_workers": 1}):
+        validate_config(_campaign(**one))
+    with pytest.raises(ConfigValidationError, match="num_workers: 2 is not supported on hardware"):
+        validate_config(_campaign(num_workers=2))

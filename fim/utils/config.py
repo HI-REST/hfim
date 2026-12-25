@@ -1009,6 +1009,10 @@ def validate_config(config: Dict[str, Any]) -> None:
             f"injection_mode: icount needs the QEMU icount plugin; the {backend} "
             f"backend has no instruction-count clock. Use timer (the default here) "
             f"or breakpoint.")
+    if backend == "hardware" and config.get("num_workers") not in (None, 0, 1):
+        raise ConfigValidationError(
+            f"num_workers: {config.get('num_workers')} is not supported on hardware; a station "
+            f"is one physical board and the campaign runs its faults in order (num_workers: 1).")
     if backend == "ovp":
         # The whole OVP plan is checked here, before anything is built or run.
         from fim.core.ovp_plan import PlanRefused, check_config

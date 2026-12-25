@@ -257,7 +257,7 @@ A wall-clock limit depends on host load: the same injection can finish on an idl
 num_workers: 8
 ```
 
-`num_workers` is the number of injections run at once. `hfim run --workers N` sets it from the command line. QEMU, gem5 and RTL campaigns run that many injections at once on one machine; OVP refuses more than 1. On RTL a worker is one testbench, and `HFIM_RTL_MAX_TESTBENCHES` caps how many run at once ([RTL backend](../backends/rtl-reference.md#parameters)).
+`num_workers` is the number of injections run at once. `hfim run --workers N` sets it from the command line. QEMU, gem5 and RTL campaigns run that many injections at once on one machine; OVP and hardware refuse more than 1. On RTL a worker is one testbench, and `HFIM_RTL_MAX_TESTBENCHES` caps how many run at once ([RTL backend](../backends/rtl-reference.md#parameters)).
 
 ## Which simulator
 

@@ -169,6 +169,7 @@ The fault list is generated once, from the seed, before any injection starts. Th
 
 Rules:
 
+- OVP and hardware refuse more than 1 before anything runs: OVP runs one driver process at a time, and a station is one physical board.
 - `hooks` and `coprocess.campaign` run only in sequential mode. With more than one QEMU worker they are ignored, with a warning.
 - On a server, `num_workers` and `--workers` do not apply. See [Parallel injections on a server](#parallel-injections-on-a-server).
 

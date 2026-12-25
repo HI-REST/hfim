@@ -140,7 +140,7 @@ The golden run is `golden_repeats` runs of the program. It records the window fr
 ## Limitations
 
 - No instruction count is exact on a board whose counters run while a hart is halted, so `icount` mode and an instruction limit for `timeout` are not available.
-- One injection at a time per board: `--workers 1`, and no server worker fleet.
+- One injection at a time per board: `num_workers` (or `--workers`) above 1 is refused, and there is no server worker fleet.
 - No checkpoints: every injection starts from a reset of the board.
 - One program counter per `breakpoint` campaign.
 - No exact replay: a seed draws the same faults, but the board's timing around them varies.
