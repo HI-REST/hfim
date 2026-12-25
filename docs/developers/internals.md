@@ -396,7 +396,7 @@ Two runs with the same manifest hash and different results indicate non-determin
 | no interconnect (Garnet) faults | router buffers, virtual channels and credits are unreachable | none |
 | NVMain ECP is not wired | `ECP.cpp` in nv-NVmain has no caller | none |
 | gem5 is RISC-V only in this package | other architectures need QEMU | none |
-| AArch64 exit through PSCI `SYSTEM_OFF` | QEMU always exits 0; `detected` cannot be signalled by exit code | `detection_string` |
+| AArch64 exit through PSCI `SYSTEM_OFF` | QEMU exits 0. HFIM reads the signed argument from `x0` at entry to `fim_exit`, even without observables. Code 1 means detected. Codes other than 0 and 1 mean crash. | Keep the `fim_exit` symbol in the ELF. Without it, use `detection_string`. |
 | Server workers run gem5 as one Job per campaign | gem5 injections of one campaign do not spread over the fleet | locally, `num_workers` above 1 runs gem5 injections in a process pool |
 
 
