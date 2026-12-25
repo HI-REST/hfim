@@ -39,9 +39,11 @@ With one flipped check bit, the data bit that the decoder flips is `(byte offset
 
 The fault can also end without being read:
 
-- A write to any byte of the line regenerates its check bits and erases the fault. The run is then compared with the golden run as usual.
+- A store that overwrites the faulty byte erases the fault, and so does a new line filled in its place. The run is then compared with the golden run as usual.
+- A store to another byte of the same 64-bit word erases a fault in the check bits, and one wrong data bit under SECDED, because the decoder corrects the word before the cache writes it back. More wrong bits stay. A store to another word of the line leaves the fault as it is. Before hfim-sim-gem5 23.9.0, a store to any byte of the line erased every fault.
 - If the line is evicted before the byte is read, a row that would be `masked` becomes `latent_dirty` when the line was dirty (modified) at eviction, and `latent_clean` when it was not.
 - If the run ends with the fault still in the cache and unread, a `masked` row becomes `latent_dirty` or `latent_clean` in the same way, from the dirty bit the line had when the fault was injected.
+- If the faulty byte belongs to an output variable that is still in the cache when the run ends, HFIM compares the value that a load would return. A wrong value that the ECC does not see makes the row `sdc`.
 - A row that ended `sdc`, `crash`, `timeout` or `detected` keeps that outcome: `cache_evicted_unread` then says that this cache never read the fault.
 
 ## A campaign
