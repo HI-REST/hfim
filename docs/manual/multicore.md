@@ -173,7 +173,7 @@ campaigns:
 | `injection_mode` | `breakpoint` only | | committed-instruction count | `breakpoint` or `timer` | `icount` (a clock cycle) or `breakpoint` with `inject_at_symbol` |
 | Fault on the drawn hart | yes | | no: faults go to CPU 0; `ruby_*` targets select a line, not a hart | yes | yes |
 | Bit-exact replay of a seed | no | | unverified | no | yes |
-| Fault targets | `register`, `memory` | | `ruby_*`, `register`, `memory`, caches <!-- VERIFY: cache targets on the Ruby binary taken from the old gem5-builds table --> | `register`, `memory` | `register` (x1 to x31) |
+| Fault targets | `register`, `memory` | | `ruby_*`, `register`, `memory`, caches | `register`, `memory` | `register` (x1 to x31) |
 
 **QEMU.** QEMU runs the harts as parallel host threads (MTTCG). How their instructions interleave depends on the host, so the same seed draws the same faults but the run around them can differ. The campaign warns and runs. A board can declare `emulation.timing: icount` in `board.yaml`: QEMU then derives the guest clock from instructions, which keeps timed firmware handshakes from failing on a loaded host. It does not make an SMP run reproducible: QEMU then runs the harts one at a time and switches between them on a host timer, which also changes how an operating system spreads work across harts.
 

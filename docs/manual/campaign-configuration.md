@@ -104,10 +104,14 @@ N = z^2 * p * (1 - p) / e^2
 
 | `num_injections` | Error margin | Confidence |
 |---|---|---|
-| 300 | about 5 % | 95 % |
-| 500 | about 2.2 % | 95 % |
-| 1000 | about 1.5 % | 99 % |
-| 2000 | about 1 % | 99 % |
+| 385 | 5 % | 95 % |
+| 1000 | 3.1 % | 95 % |
+| 1000 | 4.1 % | 99 % |
+| 2401 | 2 % | 95 % |
+| 9604 | 1 % | 95 % |
+| 16588 | 1 % | 99 % |
+
+`hfim sampling plan --margin 0.02` prints the number for any margin.
 
 ## What to inject
 
@@ -272,9 +276,9 @@ simulator_backend: qemu            # qemu, gem5, gem5-ruby, ovp, rtl, hardware
 | `simulator_backend` | selects the backend; default `qemu` |
 | `qemu_path`, `gdb_path` | use these binaries instead of a package |
 
-`hfim.yaml` also names a simulator, but only `hfim doctor` reads it, to check the installation. The campaign runs on its own `simulator:`, so keep the two the same.
+In a template, `hfim.yaml` names the simulator and a campaign without a `simulator:` of its own runs on that one, so leave the key out of the campaign. A campaign that names another version of it runs on that version, with a warning; one that names a package of another backend is refused.
 
-A campaign that names neither `simulator` nor `qemu_path` takes QEMU and GDB from the toolchain configuration for the benchmark's architecture. Backend-specific keys: [QEMU](../backends/qemu.md#parameters), [gem5](../backends/gem5.md#parameters), [OVP](../backends/ovp.md#parameters), [RTL](../backends/rtl-reference.md#parameters), [Hardware](../backends/hardware.md#parameters).
+Outside a template, a campaign that names neither `simulator` nor `qemu_path` takes QEMU and GDB from the toolchain configuration for the benchmark's architecture. Backend-specific keys: [QEMU](../backends/qemu.md#parameters), [gem5](../backends/gem5.md#parameters), [OVP](../backends/ovp.md#parameters), [RTL](../backends/rtl-reference.md#parameters), [Hardware](../backends/hardware.md#parameters).
 
 ## What counts as correct
 

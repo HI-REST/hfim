@@ -62,7 +62,7 @@ Backends column: **all** = the key is tied to no backend: QEMU, gem5, OVP, RTL a
 | `stepi_reset_steps` | integer >= 0 | none | OVP | `stepi`: the steps of the reference reset before the ELF entry a count includes (0: from the entry); a count below it is refused | |
 | `stack_live_shared_reservation` | `{bottom: <symbol>, top: <symbol>, harts: [0, ..]}` | none | OVP, QEMU | declares the one stack reservation every hart shares, required by a generated `.stack-live` campaign with several harts; checked against the ELF and each stop's sp | |
 | `bit_width` | `8`, `16`, `32`, `64` | registers 64, memory `memory_access_size * 8` | all | bits the draw may pick from; narrows a memory fault, and a value wider than the access is refused; on RTL `memory` only (the other families draw over the element's own width) | [Bits that can flip](../manual/fault-targets/README.md#bits-that-can-flip) |
-| `fault_mask` | integer | none | gem5 | explicit bit mask, used by `nvm_tags` <!-- VERIFY: fault_mask semantics; source reads it only for nvm_tags and the gem5 fault params --> | [gem5 backend](../backends/gem5.md) |
+| `fault_mask` | integer | none | gem5 | only for `fault: nvm_tags`: the mask the injector gets, whose lowest bit selects how the fault acts | [gem5 backend](../backends/gem5.md) |
 | `faultlist_csv` | path | none | all | inject the rows of this faultlist or `injections.csv` instead of drawing; a row with `instret` and no `instruction_count` (an RTL campaign's `faultlist_qemu.csv`) lands at the golden's `fim_init_icount` + `instret` (not on RTL); a breakpoint row with `inject_symbol` (and `inject_offset`) and no `instruction_count` lands at that symbol of the campaign's ELF; a breakpoint row is never redrawn, and one whose `hit_instance` the golden does not reach is refused | [Replaying](../manual/running-campaigns.md#replaying-exact-faults) |
 | `verify_injection` | boolean | `false` | QEMU, hardware | read the target back after the write; a mismatch is an infrastructure failure | |
 
@@ -100,8 +100,8 @@ Backends column: **all** = the key is tied to no backend: QEMU, gem5, OVP, RTL a
 | `timer_scale_factor` | number > 0 | `0.00001` | QEMU | `timer`: seconds per instruction | [timer](../manual/campaign-configuration.md#timer) |
 | `min_instructions` | integer >= 0 | `0` | QEMU | `timer`, `stepi`: lower bound of the window | [timer](../manual/campaign-configuration.md#timer) |
 | `max_instructions` | integer > `min_instructions` | none; `50000000` on RTL | QEMU, RTL | `timer`, `stepi`: upper bound of the window; RTL: the golden's cycle limit | [timer](../manual/campaign-configuration.md#timer) |
-| `inject_at_instruction` | integer | `0` | gem5 | committed-instruction count to inject at when the faultlist gives none <!-- VERIFY: inject_at_instruction is read only in gem5_simulator.py as a fallback --> | [gem5 backend](../backends/gem5.md) |
-| `warmup_instructions` | integer >= 0 | `0` | gem5 | instructions simulated before the injection point is counted <!-- VERIFY: warmup_instructions meaning; source only passes it to the gem5 controller --> | [gem5 backend](../backends/gem5.md) |
+| `inject_at_instruction` | integer | `0` | gem5 | committed-instruction count to inject at when the faultlist gives none | [gem5 backend](../backends/gem5.md) |
+| `warmup_instructions` | integer >= 0 | `0` | gem5 | no injection before this many committed instructions; the injection point is still counted from the start of the run | [gem5 backend](../backends/gem5.md) |
 
 ## Time limits and outcomes
 
@@ -115,7 +115,7 @@ Backends column: **all** = the key is tied to no backend: QEMU, gem5, OVP, RTL a
 | `crash_patterns` | list of strings | none | all | console text that ends the run as `crash` | [Fault classification](../manual/fault-classification.md) |
 | `completion_patterns` | list of strings | derived from `observable_outputs` | all | console text that means the program has finished | |
 | `detection_string` | string | none | all | console text that ends the run as `detected` | [Fault classification](../manual/fault-classification.md) |
-| `comparison_mode` | `normalized`, `strict` | normalized whitespace | all | without observables: `strict` compares the console output byte for byte | [Fault classification](../manual/fault-classification.md) |
+| `comparison_mode` | `normalized`, `strict` | `normalized` | all | without observables: `strict` compares the console output byte for byte | [Fault classification](../manual/fault-classification.md) |
 
 ## Observables
 
@@ -136,7 +136,7 @@ Backends column: **all** = the key is tied to no backend: QEMU, gem5, OVP, RTL a
 | Key | Type / values | Default | Backends | Meaning | Manual |
 |---|---|---|---|---|---|
 | `num_workers` | integer >= 1 | `1` | QEMU, gem5, RTL | injections run at once; `hfim run --workers N`; RTL: testbenches at a time, at most `HFIM_RTL_MAX_TESTBENCHES` | [Workers](../manual/campaign-configuration.md#workers) |
-| `continue_on_error` | boolean | `true` | all | continue the campaign after an injection that fails to run <!-- VERIFY: continue_on_error meaning inferred from run_campaign.py --> | |
+| `continue_on_error` | boolean | `true` | all | continue the campaign after an injection that fails to run; `false` ends the campaign at the first one | |
 | `log_level` | `DEBUG`, `INFO`, `WARNING`, `ERROR` | `INFO` | all | campaign log verbosity | |
 | `rtl_checkpoints` | boolean | `true` | RTL | start each fault from the golden's last checkpoint before its cycle, and end a bit flip early when the whole state is the golden's again; the records are the ones of a run from reset to the end | [RTL backend](../backends/rtl.md#checkpoints-and-early-stop) |
 
@@ -158,10 +158,10 @@ With `sampling:`, `num_injections` is the cap: the campaign runs its faults in i
 
 | Key | Type / values | Default | Backends | Meaning | Manual |
 |---|---|---|---|---|---|
-| `simulator` | `name@version` | from the toolchain configuration | all | installed simulator package | [Which simulator](../manual/campaign-configuration.md#which-simulator) |
+| `simulator` | `name@version` | the `simulator:` of the template's `hfim.yaml`, else the toolchain configuration | all | installed simulator package | [Which simulator](../manual/campaign-configuration.md#which-simulator) |
 | `simulator_backend` | `qemu`, `gem5`, `gem5-ruby`, `ovp`, `rtl`, `hardware` | `qemu` | all | backend; `hardware` is in development | [Which simulator](../manual/campaign-configuration.md#which-simulator) |
-| `simulator_manifest` | path | none | all | manifest file to use instead of the installed one <!-- VERIFY: simulator_manifest meaning from simulator_manifest.py find_manifest --> | |
-| `runtime` | `native`, `docker` | from the manifest | QEMU, gem5, RTL | how the simulator package is run <!-- VERIFY: runtime as a campaign key; source reads config runtime in simulator_manifest.py --> | |
+| `simulator_manifest` | path | none | all | manifest file of the simulator package to use instead of the installed one | |
+| `runtime` | `native`, `docker` | from the manifest | QEMU, gem5, RTL | the form the simulator package runs in; `HFIM_RUNTIME` comes before it | |
 | `qemu_path` | path | none | QEMU | QEMU binary, instead of a package; not with `simulator`. Without either, the toolchain profile for the ELF's architecture, then the machine default | [Which simulator](../manual/campaign-configuration.md#which-simulator) |
 | `gdb_path` | path | none | QEMU, hardware | GDB binary, instead of a package | [Which simulator](../manual/campaign-configuration.md#which-simulator) |
 | `gdb_port` | 1 to 65535 | `1234` | QEMU | GDB stub port of a campaign with one worker; differs from `qmp_port`. Workers (`num_workers` above 1, Server workers) take free ports from the system for every QEMU launch instead | |
@@ -173,7 +173,7 @@ With `sampling:`, `num_injections` is the cap: the campaign runs its faults in i
 | `cpu_clock` | frequency, for example `1GHz` | the board's `cpu.clock`, else `1GHz` | gem5 | CPU clock | [gem5 backend](../backends/gem5.md#parameters) |
 | `mem_backend` | `gem5_builtin`, `dramsim3`, `nvmain` | `gem5_builtin` | gem5 | memory model | [gem5 backend](../backends/gem5.md#parameters) |
 | `cache_config` | mapping | the board's `cache:`, else built-in hierarchy | gem5 | cache hierarchy: `line_size`, `l1i_size`, `l1i_assoc`, `l1d_size`, `l1d_assoc`, `l2_enabled`, `l2_size`, `l2_assoc`; a field it leaves out comes from the board | [gem5 backend](../backends/gem5.md#parameters) |
-| `checkpoint_dir` | path | none | gem5 | gem5 checkpoint to restore <!-- VERIFY: checkpoint_dir semantics on gem5 --> | |
+| `checkpoint_dir` | path | none | gem5 | accepted and not used: a gem5 injection starts from reset or from the checkpoint the campaign itself made | |
 | `gem5_binary` | path | `FIM_GEM5_BINARY`, else `build/RISCV/gem5.opt` | gem5 | gem5 binary, instead of a package; not with `simulator` | [gem5 backend](../backends/gem5.md) |
 | `inject_config` | path | from the package | gem5 | gem5 configuration script of an injection run (`fim_inject.py`); a Ruby run uses `fim_inject_ruby.py` beside it | [gem5 backend](../backends/gem5.md) |
 | `gem5_platform` | `se`, or a platform the package ships scripts for (`d1`) | `se` | gem5 | the board the image runs on: `d1` boots an Allwinner D1 bare-metal image in full system with the package scripts `golden_d1` and `inject_d1` | [gem5 backend](../backends/gem5.md) |
@@ -226,7 +226,7 @@ With `sampling:`, `num_injections` is the cap: the campaign runs its faults in i
 | `hooks.campaign_start`, `hooks.injection_start`, `hooks.injection_end`, `hooks.campaign_end` | command | none | QEMU | command run at that point | |
 | `hook_timeout` | integer > 0, seconds | none | QEMU | limit for each hook command | |
 
-<!-- VERIFY: hooks and coprocess apply to sequential runs only (lifecycle.strip_for_fleet warns and drops them for fleet dispatch); not described in the current docs -->
+Hooks and coprocesses run only in a sequential campaign (`num_workers: 1`, on one machine). With more workers, or on a Server that spreads the injections, they are ignored with a warning.
 
 ## Output
 
@@ -239,7 +239,7 @@ With `sampling:`, `num_injections` is the cap: the campaign runs its faults in i
 | `results.save_observable_state` | boolean | `true` | all | `state.json` for `sdc` outcomes | [Output](../manual/campaign-configuration.md#output) |
 | `results.cleanup_injections` | boolean | `false` | all | delete `injections/` when the campaign ends | [Output](../manual/campaign-configuration.md#output) |
 | `results_store` | URI, for example `ssh://user@host/path` | `HFIM_RESULTS_STORE` | all | where the bulk of a campaign is stored | [Output files](output-files.md) |
-| `golden_dir` | path | `golden/<benchmark>` | all | golden run directory <!-- VERIFY: golden_dir default --> | |
+| `golden_dir` | path | `golden/<benchmark>` | all | golden run directory | |
 
 ## Build
 
@@ -258,6 +258,6 @@ In development; see [Hardware backend](../backends/hardware.md).
 | Key | Type / values | Default | Backends | Meaning | Manual |
 |---|---|---|---|---|---|
 | `hardware` | mapping | from `board.yaml` | hardware | debug link settings, merged over the board's | [Hardware backend](../backends/hardware.md) |
-| `hardware_trigger` | | none | hardware | <!-- VERIFY: hardware_trigger meaning; hardware backend in development --> | |
+| `hardware_trigger` | `time`, `pc` | `pc` with `injection_mode: breakpoint`, else `time` | hardware | what stops the board for the injection: a time after the start, or an address the program reaches | [Hardware backend](../backends/hardware.md#parameters) |
 | `probe` | `name@version` | none | hardware | debug probe package | |
 | `probe_manifest` | path | none | hardware | probe manifest to use instead of the installed one | |

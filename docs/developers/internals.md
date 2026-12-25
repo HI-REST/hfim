@@ -399,8 +399,6 @@ Two runs with the same manifest hash and different results indicate non-determin
 | AArch64 exit through PSCI `SYSTEM_OFF` | QEMU always exits 0; `detected` cannot be signalled by exit code | `detection_string` |
 | Server workers run gem5 as one Job per campaign | gem5 injections of one campaign do not spread over the fleet | locally, `num_workers` above 1 runs gem5 injections in a process pool |
 
-<!-- VERIFY: QEMU aarch64 support status with hfim-sim-qemu 9.2.3 (the manifest ships aarch64 binaries). -->
-<!-- VERIFY: Garnet and NVMain ECP rows still hold for hfim-sim-gem5 23.0.2. -->
 
 ### Raspberry Pi 5 McPAT profile
 

@@ -31,11 +31,11 @@ The FIM controller counts committed instructions and fires at the drawn count. E
 
 ## Setup
 
-The [Nezha C906 template](../boards/nezha-c906-gem5.md) pins `hfim-sim-gem5@23.2.0`.
+The [Nezha C906 template](../boards/nezha-c906-gem5.md) pins `hfim-sim-gem5@23.9.0`.
 
 ```sh
 hfim init nezha-c906-gem5 my-campaigns
-cd my-campaigns                     # hfim init built the Docker image hfim-sim-gem5:23.2.0, once per machine
+cd my-campaigns                     # hfim init built the Docker image hfim-sim-gem5:23.9.0, once per machine
 hfim run campaigns/fibonacci/register.yaml
 ```
 
@@ -56,7 +56,7 @@ A campaign names the backend and the package:
 
 ```yaml
 simulator_backend: gem5
-simulator: hfim-sim-gem5@23.2.0
+simulator: hfim-sim-gem5@23.9.0
 ```
 
 A memory campaign needs `hfim-sim-gem5@23.4.0` or newer: it tells gem5 how many bytes the fault reads and writes (`--fault-size`). With an older pin the campaign stops at setup and names the version it needs; move the pin to 23.4.0 and install it (`hfim sim install gem5`). HFIM also checks every run: an injector that does not report the size it wrote makes the row `infrastructure_failure`, whatever its version says.
@@ -251,7 +251,7 @@ A configuration without an endurance model counts no wear. Both binaries load an
 
 ```yaml
 simulator_backend: gem5-ruby
-simulator: hfim-sim-gem5@23.2.0
+simulator: hfim-sim-gem5@23.9.0
 fault: ruby_tbe
 cpu_model: TimingSimpleCPU
 num_cores: 2
@@ -341,4 +341,4 @@ A `register` fault on `DerivO3CPU` ends with gem5's message `Program aborted at 
 - One fault per run. `multi_bit_count` flips several bits in one word, not two separate events.
 - In SE mode, hfim-sim-gem5 23.5.0 and later declare `guest_output` in their manifest: an option (`--guest-output`) and two files. HFIM passes the option to the golden run and every injection, and the package's scripts then write the program's stdout and stderr to `guest_stdout.txt` and `guest_stderr.txt` in the run's outdir instead of gem5's console. HFIM reads `detection_string` and `crash_patterns` in those files only and compares each file's bytes with the golden run's. A run that left them out has no output of the program: its markers are not read in gem5's console, and it is `infrastructure_failure` unless its exit code, a limit, a crash or its observables decide it; a golden without them is refused. Without the option the package writes as 23.4.0 does, so an HFIM release that predates the option gets the output it always got. Older packages, or a configuration script without the declaration, write the program's output into gem5's console, between gem5's banner (start time, process id, command line), the configuration script's lines and gem5's warnings; HFIM reads the `simout` such a script writes when it holds anything, else that whole console, and compares it as before: the banner differs from run to run, so a plain console comparison reports `sdc` for most rows. Use 23.5.0 or later, or `observable_outputs`, for SE campaigns without a detection string.
 - SDC rates describe the simulated workload and machine. Estimating a silicon error rate requires calibration against physical measurements.
-- The server's distributed workers run QEMU only; a gem5 campaign runs on one machine. `num_workers` above 1 runs several gem5 processes at once on that machine.
+- A server does not spread the injections of a gem5 campaign over its workers: the campaign runs on one machine. `num_workers` above 1 runs several gem5 processes at once on that machine.
