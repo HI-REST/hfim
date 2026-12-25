@@ -204,3 +204,70 @@ def test_a_corrected_read_keeps_the_outcome_of_the_run(tmp_path, outcome):
     r.outcome = outcome
     apply_outcome_overrides(r)
     assert r.outcome == outcome and r.cache_ecc_corrected is True
+
+
+# -- DRAM ECC ----------------------------------------------------------------
+
+def _dram(verdict, bits):
+    return (f"/opt/fim/fim_controller.cc:1689: info: FIM-DRAM-ECC {verdict} "
+            f"bits={bits} addr=0x32c5140\n")
+
+
+@pytest.mark.parametrize("log,outcome,expected", [
+    (_dram("detected", 2), "sdc", "detected"),
+    (_dram("detected", 2), "crash", "detected"),
+    (_dram("detected", 2), "timeout", "detected"),
+    (_dram("detected", 2), "masked", "masked"),  # maybe never read
+    (_dram("corrected", 1) + _dram("detected", 2), "sdc", "detected"),
+    (_dram("detected", 2) + _dram("silent", 3), "sdc", "sdc"),  # which word was read?
+    (_dram("silent", 3), "crash", "crash"),
+    (_dram("corrected", 1), "masked", "masked"),
+    (_dram("corrected", 1), "sdc", "sdc"),
+    ("", "sdc", "sdc"),
+    (_dram("detected", 2), "infrastructure_failure", "infrastructure_failure"),
+])
+def test_what_a_dram_ecc_verdict_makes_of_the_outcome(tmp_path, log, outcome, expected):
+    (tmp_path / "gem5_stderr.log").write_text(log)
+    r = _device_row(None)
+    populate_result_from_m5out(r, str(tmp_path), fault_target="dram")
+    r.outcome = outcome
+    apply_outcome_overrides(r)
+    assert r.outcome == expected
+
+
+@pytest.mark.parametrize("workers", [1, 2], ids=["serial", "parallel"])
+def test_a_wrong_result_from_a_detected_dram_word_is_detected(tmp_path, monkeypatch, workers):
+    campaign, path = _campaign(tmp_path, monkeypatch, workers=workers, fault_target="dram",
+                               output="KO", stderr=_dram("detected", 2),
+                               extra={"dram_error_model": "row", "dram_ecc_enabled": True})
+    results = campaign._run_gem5_campaign()
+    assert _classify(path, campaign, results) == ["detected"] * 2
+
+
+def test_dram_ecc_needs_a_package_that_acts_on_it(tmp_path, caplog):
+    from fim.campaigns.base_campaign import CampaignExecutionError
+    from tests.test_gem5_fault_draws import _cache_campaign, _package
+    keys = {"fault_model": "single_bit_flip", "dram_error_model": "row"}
+    ecc = _cache_campaign(tmp_path, "dram", dram_ecc_enabled=True, **keys)
+    old, new = _package(tmp_path, "23.8.0"), _package(tmp_path, "23.9.0")
+    with pytest.raises(CampaignExecutionError, match=(
+            r"dram_ecc_enabled: true needs hfim-sim-gem5 23\.9\.0 or newer "
+            r"\(installed: 23\.8\.0\)")):
+        ecc._check_simulator(old)
+    ecc._check_simulator(new)
+    ecc._check_simulator(None)   # explicit gem5 paths name no version
+    _cache_campaign(tmp_path, "dram", **keys)._check_simulator(old)
+
+
+@pytest.mark.parametrize("extra", [{"dram_error_model": "row"},
+                                   {"dram_error_model": "single_bit", "dram_ecc_enabled": True}])
+def test_the_dram_keys_are_refused_on_ruby(extra):
+    """Its injection script takes none of them: each fault would be one
+    flipped bit without ECC."""
+    from fim.utils.config import ConfigValidationError, validate_config
+    base = {"benchmark": "b", "fault_model": "single_bit_flip", "fault_target": "dram",
+            "seed": 1, "num_injections": 1, "timeout": 5, "target_types": ["dram"]}
+    validate_config({**base, **extra, "simulator_backend": "gem5"})
+    validate_config({**base, "dram_error_model": "single_bit", "simulator_backend": "gem5-ruby"})
+    with pytest.raises(ConfigValidationError, match="gem5-ruby"):
+        validate_config({**base, **extra, "simulator_backend": "gem5-ruby"})

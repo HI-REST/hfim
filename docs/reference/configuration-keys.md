@@ -80,7 +80,7 @@ Backends column: **all** = the key is tied to no backend: QEMU, gem5, OVP, RTL a
 | `dram_error_model` | `none`, `single_bit`, `multi_bit`, `row`, `retention` | `none` | gem5 | DRAM device error model | [DRAM error models](../manual/fault-models/dram-error-models.md) |
 | `dram_multi_bit_count` | integer | `2` | gem5 | bits for `dram_error_model: multi_bit` | [DRAM error models](../manual/fault-models/dram-error-models.md#multi_bit) |
 | `dram_row_size` | integer, bytes | `8192` | gem5 | row size for `dram_error_model: row` | [DRAM error models](../manual/fault-models/dram-error-models.md#row) |
-| `dram_ecc_enabled` | boolean | `false` | gem5 | SECDED over DRAM | [DRAM ECC](../manual/fault-targets/dram.md#dram-ecc) |
+| `dram_ecc_enabled` | boolean | `false` | gem5 | SECDED over each 64-bit word of DRAM; needs hfim-sim-gem5 23.9.0 | [DRAM ECC](../manual/fault-targets/dram.md#dram-ecc) |
 | `ruby_target_addr` | address | `0` | gem5 | program (virtual) address whose line a `ruby_*` target faults; gem5 translates it to the physical line. `0` takes the address of `ruby_target_symbol`. Ruby runs only | [gem5 backend](../backends/gem5.md) |
 | `ruby_target_symbol` | symbol name | `pingpong_var` | gem5 | symbol whose line is the coherence target | [gem5 backend](../backends/gem5.md) |
 

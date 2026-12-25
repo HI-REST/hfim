@@ -127,7 +127,7 @@ SECTIONS = (
         Row(('dram_row_size',), 'integer, bytes', '`8192`', 'gem5',
             'row size for `dram_error_model: row`', '[DRAM error models](../manual/fault-models/dram-error-models.md#row)'),
         Row(('dram_ecc_enabled',), 'boolean', '`false`', 'gem5',
-            'SECDED over DRAM', '[DRAM ECC](../manual/fault-targets/dram.md#dram-ecc)'),
+            'SECDED over each 64-bit word of DRAM; needs hfim-sim-gem5 23.9.0', '[DRAM ECC](../manual/fault-targets/dram.md#dram-ecc)'),
         Row(('ruby_target_addr',), 'address', '`0`', 'gem5',
             'program (virtual) address whose line a `ruby_*` target faults; gem5 translates it to the physical line. `0` takes the address of `ruby_target_symbol`. Ruby runs only', '[gem5 backend](../backends/gem5.md)'),
         Row(('ruby_target_symbol',), 'symbol name', '`pingpong_var`', 'gem5-ruby',

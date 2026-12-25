@@ -47,6 +47,8 @@ CACHE_LINES = {"valid", "all"}
 VALID_PICK_RANGE = 1 << 30
 # The first hfim-sim-gem5 whose injection script takes --cache-valid-pick.
 VALID_PICK_SINCE = "23.2.0"
+# The first one whose DRAM ECC corrects and reports.
+ECC_ACTS_SINCE = "23.9.0"
 # ECC check-bit (parity) targets route through this same
 # campaign. fim_inject.py rewrites the target back to cache_<level>
 # at the gem5 cmdline boundary; we just need the Python layer to
@@ -164,12 +166,16 @@ class CacheCampaign(BaseCampaign):
                 and self._cache_set is None and self._cache_way is None)
 
     def _check_simulator(self, simulator) -> None:
-        """Refuse cache_lines: valid on a gem5 package whose injection
-        script does not take --cache-valid-pick; every injection would
-        fail on the unknown argument. Explicit gem5 paths name no version
-        and are not checked."""
+        """Refuse what the gem5 package cannot do, before any injection:
+        cache_lines: valid where the injection script does not take
+        --cache-valid-pick (every injection would fail on the unknown
+        argument), and dram_ecc_enabled where the injector writes the wrong
+        bits as without ECC (every rate would be the one without ECC).
+        Explicit gem5 paths name no version and are not checked."""
         if simulator is None or simulator.name != "hfim-sim-gem5":
             return
+        if not core_in_range(f">={ECC_ACTS_SINCE}", simulator.version):
+            self._check_before_ecc_acts(simulator)
         if not self._draws_valid_pick():
             return
         if not core_in_range(f">={VALID_PICK_SINCE}", simulator.version):
@@ -177,6 +183,17 @@ class CacheCampaign(BaseCampaign):
                 f"cache_lines: valid needs hfim-sim-gem5 {VALID_PICK_SINCE} "
                 f"or newer (installed: {simulator.version}); run "
                 f"`hfim sim install gem5` or set cache_lines: all")
+
+    def _check_before_ecc_acts(self, simulator) -> None:
+        """What a package older than ECC_ACTS_SINCE does wrong."""
+        from fim.core.gem5_launch import gem5_view
+        view = gem5_view(self.config, simulator)
+        if self._ultra_target == "dram" and view.dram_ecc_enabled:
+            raise CampaignExecutionError(
+                f"dram_ecc_enabled: true needs hfim-sim-gem5 {ECC_ACTS_SINCE} "
+                f"or newer (installed: {simulator.version}), the first that "
+                f"corrects and detects DRAM errors; run `hfim sim install "
+                f"gem5` or remove dram_ecc_enabled")
 
     def _levels(self):
         """The cache levels this campaign faults."""

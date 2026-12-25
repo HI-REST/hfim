@@ -1,8 +1,8 @@
 # DRAM
 
-gem5 only; on `gem5-ruby` every model becomes a single-bit flip (see Limits). Fault models: `fault_model` is required but not used; `dram_error_model` decides which bits change. `fault: dram`.
+gem5 only; on `gem5-ruby` only the single-bit flip (see Limits). Fault models: `fault_model` is required but not used; `dram_error_model` decides which bits change. `fault: dram`.
 
-DRAM (dynamic random-access memory) is the main memory behind the caches. Its errors have shapes that a single bit flip does not capture: one cell upset by a particle, a cluster of neighboring cells upset together, several cells of one row disturbed by activity on nearby rows, or a cell that leaks its charge and loses a stored 1. The `dram` target corrupts gem5's main memory with one of these shapes, chosen by `dram_error_model`, and can add a DRAM ECC (error-correcting code) verdict on top.
+DRAM (dynamic random-access memory) is the main memory behind the caches. Its errors have shapes that a single bit flip does not capture: one cell upset by a particle, a cluster of neighboring cells upset together, several cells of one row disturbed by activity on nearby rows, or a cell that leaks its charge and loses a stored 1. The `dram` target corrupts gem5's main memory with one of these shapes, chosen by `dram_error_model`, and can put a DRAM ECC (error-correcting code) in front of it.
 
 An HFIM campaign runs your benchmark many times, with one fault per run, and compares each run with a fault-free golden run of the same program. A `dram` fault differs from a [memory](memory.md) fault in where it lands: not in a variable or section you name, but at a random byte anywhere in main memory.
 
@@ -29,7 +29,7 @@ The write goes straight into the memory's storage, below the caches. The program
 
 ## DRAM ECC
 
-Server memory usually carries SECDED ECC (single error correct, double error detect): extra check bits that let the memory controller repair one wrong bit and notice two. With `dram_ecc_enabled: true`, HFIM checks the bits counted in the table above against that rule:
+Server memory usually carries SECDED ECC (single error correct, double error detect): extra check bits that let the memory controller repair one wrong bit and notice two. With `dram_ecc_enabled: true`, gem5's injector applies that rule to each 64-bit word the fault touches:
 
 ```yaml
 fault: dram
@@ -37,14 +37,22 @@ dram_error_model: row          # any value except none
 dram_ecc_enabled: true
 ```
 
-| Bits counted | SECDED would | `target` in `injection_report.json` |
+| Changed bits in the word | What happens | Line in `gem5_stderr.log` |
 |---|---|---|
-| 1 | correct it | `dram_ecc_corrected[0x<address>]` |
-| 2 | detect it, not correct it | `dram[0x<address>,model=<model>,bits=2]` |
-| 3 or more | miss it | `dram[0x<address>,model=<model>,bits=<n>]` |
-| 0 (a `retention` bit that was already 0) | see nothing | `dram[0x<address>,model=retention,bits=0]` |
+| 0 (a `retention` bit that was already 0, or a `row` bit drawn twice) | nothing | none |
+| 1 | corrected: the word keeps its right value | `FIM-DRAM-ECC corrected bits=1 addr=0x<word>` |
+| 2 | the word is written wrong, and the controller flags a read of it | `FIM-DRAM-ECC detected bits=2 addr=0x<word>` |
+| 3 or more | the word is written wrong, and no read of it is flagged | `FIM-DRAM-ECC silent bits=<n> addr=0x<word>` |
 
-Only the one-bit case changes the record: it gets the `dram_ecc_corrected` label and a log message. A 2-bit or larger error is recorded exactly as with ECC off. In every case the flipped bits stay in memory: a corrected error is not undone, and a detected one raises no trap. The run's outcome therefore comes from the program alone, as with ECC off. The count is the total for the whole injection, so a `row` error that touches two bytes counts as 2, although real SECDED checks each memory word on its own.
+One `row` fault can touch several words, and each has its own verdict. The draws are the same with ECC on or off, so two campaigns with the same seed compare the same faults with and without it.
+
+A run with a `detected` word that ended wrong (`sdc`, `crash` or `timeout`) is `detected`: the program can only go wrong by reading that word, and the controller flags that read. A run that ended right stays `masked`, because gem5 does not say whether the program read the word. The `detected` rate is therefore a lower bound: a real controller also flags a read whose wrong value would not have changed the result. When the same fault also left a `silent` word, the wrong result may come from that one, so the outcome stays what the program did.
+
+`dram_ecc_enabled: true` needs hfim-sim-gem5 23.9.0 or newer. With an older package the campaign stops before its first injection and names the installed version:
+
+```text
+dram_ecc_enabled: true needs hfim-sim-gem5 23.9.0 or newer (installed: 23.8.0), the first that corrects and detects DRAM errors; run `hfim sim install gem5` or remove dram_ecc_enabled
+```
 
 `dram_ecc_enabled` needs a `dram_error_model` other than `none`. Without one, the campaign is refused before it runs:
 
@@ -83,18 +91,18 @@ Run it from the repository root:
 hfim run campaigns/fibonacci/dram.yaml
 ```
 
-Each injection directory holds gem5's output in `gem5_stdout.log` and `gem5_stderr.log`. Look there for the message the injector prints when it arms the fault and, with ECC on and a one-bit error, the correction message. The values in angle brackets vary per run:
+Each injection directory holds gem5's output in `gem5_stdout.log` and `gem5_stderr.log`. Look there for the message the injector prints when it arms the fault and, with ECC on, one verdict per word it changed. The values in angle brackets vary per run:
 
 ```text
 FIMController: armed for dram injection at instruction <N> (target=dram, model=bit_flip, mask=0x<mask>)
-FIMController: ECC corrected 1-bit DRAM error at 0x<address>
+FIM-DRAM-ECC corrected bits=1 addr=0x<word address>
 ```
 
 The `dram` target does not use the `mask` in the first message or the `fault_mask` field of the report. HFIM passes no mask for this target, so gem5 also warns that it drew one itself; you can ignore that warning here.
 
 ## What you see in the results
 
-The record of a DRAM fault is the `target` field of `injection_report.json`, in each `injection_NNNN/` directory. It holds the drawn address, the model and the bits counted. These are the `target` fields of five gem5 runs of the injector on the `mmult` benchmark, one per model or setting, each injecting at instruction 500000. The `multi_bit` run used a count of 3, and the last run is `single_bit` with ECC on:
+The record of a DRAM fault is the `target` field of `injection_report.json`, in each `injection_NNNN/` directory. It holds the drawn address, the model and the bits counted; with ECC on, the bits that really changed. It reads `dram_ecc_corrected[0x<address>]` when ECC corrected every word the fault touched. These are the `target` fields of five gem5 runs of the injector on the `mmult` benchmark, one per model or setting, each injecting at instruction 500000. The `multi_bit` run used a count of 3, and the last run is `single_bit` with ECC on:
 
 ```text
 dram[0x00000000032c5143,model=single_bit,bits=1]
@@ -117,7 +125,7 @@ The `outcome` column follows the usual rules. `masked` means the observed `resul
 | `dram_error_model` | `none`, `single_bit`, `multi_bit`, `row`, `retention` | `none` |
 | `dram_multi_bit_count` | 1 to 8, the bits flipped by `multi_bit`; set it only with that model | `2` |
 | `dram_row_size` | row size in bytes for `row`; set it only with that model | `8192` |
-| `dram_ecc_enabled` | `true` adds the SECDED verdict; needs a model other than `none` | `false` |
+| `dram_ecc_enabled` | `true` puts SECDED ECC over each 64-bit word; needs a model other than `none` and hfim-sim-gem5 23.9.0 | `false` |
 
 Each of these keys is gem5 only. On another backend, a value other than the default is refused at load with an error that names the key and the backend. A count or row size set with the wrong model is refused too, for example:
 
@@ -132,8 +140,8 @@ dram_multi_bit_count acts only with dram_error_model: multi_bit; this campaign u
 - The fault bypasses the caches. If the line is in a cache, the program keeps reading the cached copy, and a dirty line written back later overwrites the corrupted byte.
 - A row is a block of physical addresses, not the device's real row, bank and column mapping. Neighbouring rows are never touched, so `row` does not model a disturbance that spreads from one row to the next.
 - `dram_multi_bit_count` must be between 1 and 8, because the burst stays inside one byte. HFIM does not check this.
-- The ECC verdict labels the fault but never removes it, and no DRAM ECC result produces the `detected` outcome.
-- On `gem5-ruby`, the Ruby script does not pass `dram_error_model` or `dram_ecc_enabled` to the injector, so every DRAM fault there is a `single_bit` flip without ECC.
+- With ECC on, `detected` counts only the runs that went wrong (see [DRAM ECC](#dram-ecc)), and the program does not get a trap on the flagged read.
+- On `gem5-ruby` every DRAM fault is a `single_bit` flip without ECC. A `dram` campaign there that sets `dram_ecc_enabled: true`, or a `dram_error_model` other than `none` and `single_bit`, is refused at load.
 - There is no DRAM ECC check-bit target. `fault: ecc_parity_dram` is refused at load, with a message that points to `fault: dram` and `dram_ecc_enabled`.
 
 See also: [gem5 backend](../../backends/gem5.md) · [Memory](memory.md) · [DRAM error models](../fault-models/dram-error-models.md) · [Configuration keys](../../reference/configuration-keys.md#gem5-targets)

@@ -345,6 +345,8 @@ def apply_outcome_overrides(result: Any) -> None:
     # Cache ECC verdict overrides masked when the decoder detected an
     # uncorrectable error or the line was evicted unread.
     override_outcome_for_cache_ecc(result)
+    # DRAM ECC flagged the word a wrong run read.
+    override_outcome_for_dram_ecc(result)
     # Tag-array parity verdict.
     override_outcome_for_tag_parity(result)
     # A full-system cache flip still in the array at fim_exit.
@@ -442,6 +444,23 @@ def override_outcome_for_cache_ecc(result: Any) -> None:
         result.outcome = (Outcome.LATENT_DIRTY.value
                           if getattr(result, "cache_evicted_dirty", None) is True
                           else Outcome.LATENT_CLEAN.value)
+
+
+@_never_on_final
+def override_outcome_for_dram_ecc(result: Any) -> None:
+    """A run whose DRAM fault left a word with 2 wrong bits and that ended
+    wrong (sdc, crash, timeout) is DETECTED: it can only go wrong by
+    reading that word, and the controller flags that read.
+
+    A run that ended right stays as it is: gem5 does not say whether the
+    word was read, so `detected` is a lower bound. With a silent word (3
+    or more wrong bits) in the same run, the wrong result may come from
+    that one, which nothing flags: the classifier's outcome stays."""
+    if (getattr(result, "dram_ecc_detected", None) is True
+            and getattr(result, "dram_ecc_silent", None) is not True
+            and result.outcome in (Outcome.SDC.value, Outcome.CRASH.value,
+                                   Outcome.TIMEOUT.value)):
+        result.outcome = Outcome.DETECTED.value
 
 
 @_never_on_final

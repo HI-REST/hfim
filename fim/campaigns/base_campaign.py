@@ -296,6 +296,12 @@ class InjectionResult:
         # detected_count downstream. Blank for non-cache or ECC-off runs.
         self.cache_ecc_corrected: Optional[bool] = None
         self.cache_ecc_detected_bits: Optional[int] = None
+        # DRAM ECC: whether the fault left a word the controller flags on a
+        # read (2 wrong bits), and one it misses (3 or more). Not columns:
+        # the outcome says it (override_outcome_for_dram_ecc). None: no
+        # DRAM ECC verdict.
+        self.dram_ecc_detected: Optional[bool] = None
+        self.dram_ecc_silent: Optional[bool] = None
         # Shadow-map ECC on read. cache_ecc_engaged=True iff the
         # oracle fired during a satisfyRequest (the fault sat in the cache
         # long enough to be consumed); False means the line was never read

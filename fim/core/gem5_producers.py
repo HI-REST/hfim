@@ -218,6 +218,30 @@ def parse_cache_ecc_verdict(injection_outdir: str) -> Dict[str, Any]:
     return out
 
 
+_FIMDRAMECC_RE = re.compile(
+    r"FIM-DRAM-ECC (?P<verdict>corrected|detected|silent) bits=\d+")
+
+
+def parse_dram_ecc_verdict(injection_outdir: str) -> Dict[str, Any]:
+    """DRAM ECC producer (hfim-sim-gem5 >= 23.9.0): one FIM-DRAM-ECC line
+    in gem5_stderr.log per 64-bit word the fault changed.
+
+    Sets dram_ecc_detected (a word with 2 wrong bits, which the controller
+    flags when it is read) and dram_ecc_silent (a word with 3 or more,
+    which it does not). gem5 does not say whether the program read the
+    word, so no outcome follows here: override_outcome_for_dram_ecc reads
+    these next to the classified one. {} without such a line."""
+    try:
+        text = (Path(injection_outdir) / "gem5_stderr.log").read_text(errors="replace")
+    except OSError:
+        return {}
+    verdicts = {m.group("verdict") for m in _FIMDRAMECC_RE.finditer(text)}
+    if not verdicts:
+        return {}
+    return {"dram_ecc_detected": "detected" in verdicts,
+            "dram_ecc_silent": "silent" in verdicts}
+
+
 def parse_tag_parity_verdict(injection_outdir: str) -> Dict[str, Any]:
     """Tag parity producer. Parses FIM-TAG verdict markers from
     gem5_stderr.log to populate tag-fault columns and override the
@@ -670,6 +694,9 @@ def populate_result_from_m5out(
         # and may override outcome to latent_clean / latent_dirty /
         # detected / ecc_false_correct.
         _apply(result, parse_cache_ecc_verdict(m5out_dir))
+
+    if fault_target == "dram":
+        _apply(result, parse_dram_ecc_verdict(m5out_dir))
 
     if fault_target == "cache_tag_parity":
         # Tag-array parity verdict from BaseTags::findBlock.

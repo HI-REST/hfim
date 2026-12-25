@@ -1399,6 +1399,18 @@ def validate_config(config: Dict[str, Any]) -> None:
                 f"{key} acts only with {want}; this campaign "
                 f"{'sets none' if model is None else 'uses ' + model}, so gem5 would ignore it.")
 
+    # The Ruby injection script takes no DRAM option, so each fault there is
+    # one flipped bit without ECC.
+    if (config.get("fault_target") == "dram"
+            and config.get("simulator_backend") == "gem5-ruby"):
+        for key, stated in (("dram_error_model", model not in (None, "single_bit")),
+                            ("dram_ecc_enabled", bool(config.get("dram_ecc_enabled")))):
+            if stated:
+                raise ConfigValidationError(
+                    f"{key}: {str(config[key]).lower()} does not reach the injector on "
+                    f"gem5-ruby, where a dram fault is always one flipped bit without "
+                    f"ECC; use simulator_backend: gem5.")
+
     # Fault persistence. Enum on FIMController.
     fault_persistence = config.get("fault_persistence")
     if fault_persistence is not None:
