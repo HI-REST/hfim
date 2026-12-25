@@ -6,6 +6,8 @@
 import json
 import os
 
+import yaml
+
 from fim.provision import EXIT_DRAIN_TIMEOUT, EXIT_REFUSED, EXIT_ROLLED_BACK
 from fim.provision.forms.fake import Load
 from fim.provision.plan import LOCK_PATH
@@ -340,3 +342,43 @@ def test_a_failed_health_check_is_repeated_by_the_next_install(box):
     assert box.install() == EXIT_REFUSED, box.text      # not "nothing to do"
     box.host.broken.clear()
     assert box.install() == 0, box.text
+
+
+def test_an_update_restarts_the_public_endpoint_onto_the_new_release(tmp_path, make_box):
+    """The unit file and the plan do not change with a release, so without
+    this the endpoint of a native Server kept running the old code."""
+    from tests.provision.conftest import copy_stub
+    pkg = copy_stub(tmp_path)
+    manifest = yaml.safe_load((pkg / "manifest.yaml").read_text())
+    manifest["components"]["public_endpoint"] = {"per": "server"}
+    unit = "deploy/systemd/fim-public_endpoint.service"
+    manifest["forms"]["native"]["units"].append(unit)
+    (pkg / unit).write_text("[Service]\nExecStart=/bin/true\n")
+    (pkg / "manifest.yaml").write_text(yaml.safe_dump(manifest))
+    box = make_box(package_dir=pkg)
+    started = []
+    start = box.srv.form.start_component
+    box.srv.form.start_component = lambda c, env: started.append(c) or start(c, env)
+    # The fake host knows only the units of accounts.
+    box.srv.form.component_running = lambda c: c in started
+    assert box.install("native") == 0, box.text
+    data = box.plan()
+    data["access"] = {"accounts": True, "identity": True, "port": "127.0.0.1:8443"}
+    box.write_plan(data)
+    assert box.install() == 0, box.text
+    assert started == ["public_endpoint"]
+    assert box.install() == 0, box.text
+    assert started == ["public_endpoint"]               # nothing changed: left running
+    assert box.update(core="1.11.13") == 0, box.text
+    assert started == ["public_endpoint"] * 2
+
+
+def test_the_real_units_can_write_what_they_declare():
+    """systemd refuses to start a unit whose ReadWritePaths does not exist;
+    the directory under /etc is the one ConfigurationDirectory makes."""
+    from pathlib import Path
+    units = Path(__file__).parents[2] / "server" / "deploy" / "systemd"
+    text = (units / "fim-public_endpoint.service").read_text()
+    lines = dict(line.split("=", 1) for line in text.splitlines()
+                 if "=" in line and not line.startswith("#"))
+    assert lines["ReadWritePaths"] == "/etc/" + lines["ConfigurationDirectory"]

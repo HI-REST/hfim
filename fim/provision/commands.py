@@ -449,7 +449,7 @@ ENDPOINT_COMPONENT = "public_endpoint"
 ENDPOINT_ENV = "/etc/hfim/endpoint.env"
 
 
-def endpoint_values(srv: Server, plan: ServerPlan) -> Dict[str, str]:
+def endpoint_values(srv: Server, plan: ServerPlan, lock: ServerLock) -> Dict[str, str]:
     """The Public Endpoint's settings: the Access Policy of the plan, where
     its tokens are, and the Active Release it runs."""
     default = next(iter(plan.accounts), "")
@@ -457,7 +457,10 @@ def endpoint_values(srv: Server, plan: ServerPlan) -> Dict[str, str]:
               "FIM_ACCESS_ACCOUNTS": "1" if plan.access.accounts else "0",
               "FIM_ACCESS_IDENTITY": "1" if plan.access.identity else "0",
               "FIM_DEFAULT_ACCOUNT": "" if plan.access.accounts else default,
-              "FIM_ENDPOINT_TOKENS": "/etc/hfim/endpoint/tokens.json"}
+              "FIM_ENDPOINT_TOKENS": "/etc/hfim/endpoint/tokens.json",
+              # A new Server Release changes the values, so the running
+              # endpoint is restarted onto its code (native: same unit file).
+              "FIM_ENDPOINT_RELEASE": lock.active or ""}
     values.update(srv.form.input_values())
     return values
 
@@ -472,7 +475,7 @@ def apply_endpoint(srv: Server, lock: ServerLock, plan: ServerPlan) -> None:
             lock.data.pop("public_endpoint", None)
             srv.out("stopped the Public Endpoint (the plan has no access.port)")
         return
-    values = endpoint_values(srv, plan)
+    values = endpoint_values(srv, plan, lock)
     text = ("# Written by hfim server install from /etc/hfim/server.yaml. Do not edit.\n"
             + "".join(f"{k}={v}\n" for k, v in sorted(values.items()))).encode()
     srv.privilege.write(ENDPOINT_ENV, text, mode=0o600)
@@ -487,7 +490,7 @@ def apply_endpoint(srv: Server, lock: ServerLock, plan: ServerPlan) -> None:
 def endpoint_ok(srv: Server, lock: ServerLock, plan: ServerPlan) -> bool:
     if plan.access.port is None:
         return not lock.data.get("public_endpoint")
-    return (lock.data.get("public_endpoint") == endpoint_values(srv, plan)
+    return (lock.data.get("public_endpoint") == endpoint_values(srv, plan, lock)
             and srv.form.component_running(ENDPOINT_COMPONENT))
 
 
