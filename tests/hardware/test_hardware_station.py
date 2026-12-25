@@ -272,6 +272,20 @@ def test_gdb_resume_follows_gdbs_answer():
         g.resume()
 
 
+def test_a_stop_gdb_has_already_sent_is_taken_with_no_wait():
+    """take_stop(0) waits for nothing, but a stop already in GDB's output is
+    a stop: a halt request that misses it would interrupt a target that
+    has stopped. It reads once and sends no command."""
+    g = _gdb([[]])
+    waiting = [[{"type": "notify", "message": "stopped", "payload": {"reason": "breakpoint-hit"}}]]
+    g._gdbmi.get_gdb_response.side_effect = lambda **kw: waiting.pop(0) if waiting else []
+    assert g.take_stop(0) == {"reason": "breakpoint-hit"}
+    assert g.take_stop(0) is None
+    assert g._gdbmi.get_gdb_response.call_count == 2
+    assert all(c.kwargs["timeout_sec"] == 0 for c in g._gdbmi.get_gdb_response.call_args_list)
+    g._gdbmi.write.assert_not_called()
+
+
 def test_stop_events_are_kept_from_any_reply_and_taken_in_order():
     """A *stopped record that arrives with another command's reply is kept
     for the waiter; take_stop reads more output only when none is kept,

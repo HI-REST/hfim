@@ -1153,14 +1153,14 @@ class GDBController:
 
     def take_stop(self, timeout: float) -> Optional[Dict[str, Any]]:
         """The next *stopped record, read from GDB if none is kept yet;
-        None when none arrives within `timeout`. Reads GDB's output only:
-        it sends no command, so the target is not disturbed while it runs."""
+        None when none arrives within `timeout`. A timeout of 0 does not wait,
+        but still reads what GDB has already sent: a stop that is there is
+        returned, not left for a later call. Reads GDB's output only: it
+        sends no command, so the target is not disturbed while it runs."""
         events = self.__dict__.setdefault("_stop_events", [])
         deadline = time.time() + timeout
         while not events:
-            remaining = deadline - time.time()
-            if remaining <= 0:
-                return None
+            remaining = max(0.0, deadline - time.time())
             try:
                 # Short reads: pygdbmi keeps reading for its whole window
                 # after output arrives, which would delay every stop seen.
@@ -1169,6 +1169,8 @@ class GDBController:
             except Exception as e:
                 raise GDBError(f"reading GDB output failed: {e}") from e
             self._keep_stop_events(got)
+            if not events and remaining <= 0:
+                return None
         return events.pop(0)
 
     def flush_register_cache(self) -> None:
