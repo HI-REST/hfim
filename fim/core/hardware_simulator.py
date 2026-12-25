@@ -73,7 +73,7 @@ class GdbSession:
                  hardware_breakpoints: bool = True,
                  clock: Callable[[], float] = time.monotonic,
                  sleep: Callable[[float], None] = time.sleep,
-                 controller: Any = None):
+                 controller: Any = None, xlen: Optional[int] = None):
         from fim.core.gdb_controller import GDBController
         self.elf_path = elf_path
         self.hardware_breakpoints = hardware_breakpoints
@@ -87,7 +87,8 @@ class GdbSession:
         self._held: Optional[Dict[str, Any]] = None
         # `controller` replaces the GDBController (tests script GDB's answers).
         self._gdb = controller or GDBController(gdb_binary=gdb_binary, host=host, port=port,
-                                                timeout=timeout, arch=arch, mi_async=True)
+                                                timeout=timeout, arch=arch, xlen=xlen,
+                                                mi_async=True)
 
     def connect(self) -> None:
         self._gdb.connect(self.elf_path)
@@ -265,7 +266,7 @@ def _default_session(spec: HardwareSpec, config: Dict[str, Any], elf_path: str,
 
     def connection(port: int) -> GdbSession:
         return GdbSession(view.gdb_path, spec.host, port, elf_path,
-                          arch=view.arch or "riscv64",
+                          arch=view.arch or "riscv64", xlen=view.xlen,
                           hardware_breakpoints=spec.breakpoints == "hardware",
                           clock=clock, sleep=sleep)
     if spec.ports:
