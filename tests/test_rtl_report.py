@@ -8,6 +8,7 @@ instructions from fim_init and the state at the end of a masked row
 stuck-at draw."""
 import csv
 import json
+import re
 
 import pytest
 
@@ -320,6 +321,8 @@ def test_metadata_report_tsv_and_report_html_carry_the_rescaled_rates(tmp_path):
     html = open(generate_report("c", str(tmp_path))).read()
     assert "Percentages over the drawn subset: 1152 of 1984 bits" in html
     assert "8.1% of all bits [5.7%, 11.3%]" in html and "24.1% of all bits [20.3%, 28.1%]" in html
+    assert "Outcome Distribution (drawn subset: 1152 of 1984 bits)" in html
+    assert re.search(r"never happened \(rule of three\): detected 0\.8\d%\.", html)
     # A campaign written before statistics_rescaled: report.html reads rtl_targets.json.
     del meta["statistics_rescaled"]
     (out / "metadata.json").write_text(json.dumps(meta))

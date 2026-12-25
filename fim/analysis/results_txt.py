@@ -367,7 +367,8 @@ def write_results_txt(out_dir: str, campaign_id: str, config: Optional[Mapping],
         for line in what_ran(spec, ran):
             f.write(f"  {line}\n")
         f.write(f"  Injection mode:  {clock.injection_mode}\n")
-        f.write(f"  Timeout:         {f'{clock.timeout}s' if clock.timeout else 'auto'}\n")
+        timeout = f"{clock.timeout}s" if clock.timeout and not clock.timeout_auto else "auto"
+        f.write(f"  Timeout:         {timeout}\n")
         f.write("=" * 72 + "\n")
 
     return txt_path

@@ -37,11 +37,11 @@ def _provenance(out, started, completed, done, failed=0):
         "injections_completed": done, "injections_failed": failed}}))
 
 
-def _write(out, rows, workers=1):
+def _write(out, rows, workers=1, config=None):
     runner = object.__new__(CampaignRunner)
     runner.output_dir = str(out)
     runner.campaign_id = "c"
-    runner.config = dict(CONFIG, num_workers=workers)
+    runner.config = dict(config or CONFIG, num_workers=workers)
     runner.campaign = SimpleNamespace(elf_path=None, resolved_simulator=None)
     runner.logger = logging.getLogger("t")
     runner.classifier = OutcomeClassifier(detection_string="DMR MISMATCH")
@@ -174,5 +174,7 @@ def test_the_runner_writes_results_txt_after_provenance_json():
 
 def test_an_auto_timeout_is_written_without_a_unit(tmp_path):
     # timeout: auto has no number of seconds, so no "s" after it.
-    text = _write(tmp_path, _rows(2))
-    assert _line(text, "Timeout:") == "Timeout:         auto"
+    for stated in (None, "auto"):
+        config = dict(CONFIG, timeout=stated) if stated else CONFIG
+        text = _write(tmp_path, _rows(2), config=config)
+        assert _line(text, "Timeout:") == "Timeout:         auto"

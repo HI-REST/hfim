@@ -573,7 +573,7 @@ class CampaignReporter:
             <h2>Results Summary</h2>
 
             {% if statistics and statistics.total > 0 %}{% if rescaled %}
-            <p>Percentages over the drawn subset: {{ rescaled.bits }} of {{ rescaled.chosen_bits }} bits. The {{ rescaled.pruned_bits }} pruned bits are masked by construction; "of all bits" is the rate over all {{ rescaled.chosen_bits }} chosen bits (exact rescaling). Failure (every outcome but masked): {{ "%.1f"|format(100 * rescaled.outcomes.failure.drawn.estimate) }}% of the drawn subset, {{ "%.1f"|format(100 * rescaled.outcomes.failure.rescaled.estimate) }}% of all bits [{{ "%.1f"|format(100 * rescaled.outcomes.failure.rescaled.lower) }}%, {{ "%.1f"|format(100 * rescaled.outcomes.failure.rescaled.upper) }}%], Wilson {{ "%.0f"|format(100 * rescaled.confidence) }}%. Compare campaigns with different pruning by the rate of all bits.</p>{% endif %}
+            <p>Percentages over the drawn subset: {{ rescaled.bits }} of {{ rescaled.chosen_bits }} bits. The {{ rescaled.pruned_bits }} pruned bits are masked by construction; "of all bits" is the rate over all {{ rescaled.chosen_bits }} chosen bits (exact rescaling). Failure (every outcome but masked): {{ "%.1f"|format(100 * rescaled.outcomes.failure.drawn.estimate) }}% of the drawn subset, {{ "%.1f"|format(100 * rescaled.outcomes.failure.rescaled.estimate) }}% of all bits [{{ "%.1f"|format(100 * rescaled.outcomes.failure.rescaled.lower) }}%, {{ "%.1f"|format(100 * rescaled.outcomes.failure.rescaled.upper) }}%], Wilson {{ "%.0f"|format(100 * rescaled.confidence) }}%. Compare campaigns with different pruning by the rate of all bits.{% for name, label in [("sdc", "SDC"), ("crash", "crash"), ("timeout", "timeout"), ("detected", "detected"), ("failure", "failure")] if rescaled.outcomes[name].rule_of_three %}{% if loop.first %} Upper bounds over all bits of the outcomes that never happened (rule of three):{% endif %} {{ label }} {{ "%.2f"|format(100 * rescaled.outcomes[name].rule_of_three.rescaled) }}%{{ "," if not loop.last else "." }}{% endfor %}</p>{% endif %}
 
             <div class="stats-grid">
                 {% if statistics.masked.count > 0 %}
@@ -640,7 +640,7 @@ class CampaignReporter:
             {% endif %}
 
             <div class="chart-container">
-                <h3>Outcome Distribution</h3>
+                <h3>Outcome Distribution{% if rescaled %} (drawn subset: {{ rescaled.bits }} of {{ rescaled.chosen_bits }} bits){% endif %}</h3>
                 <div class="chart-wrapper">
                     <canvas id="outcomeChart"></canvas>
                 </div>
