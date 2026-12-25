@@ -311,7 +311,9 @@ observable_outputs:
 An observable must be a file-scope (global or `static`) and `volatile` variable. Without observables, the console output is compared with the golden run instead. How each outcome is decided: [Fault classification](fault-classification.md).
 
 <details>
-<summary>Recording an observable at the instant of injection</summary>
+<summary>Recording an observable at the instant of injection (QEMU only)</summary>
+
+The group setting defaults to `false`. Set `record_at_injection: true` on a single variable to record just that variable, or enable the group and opt individual variables out. Other backends reject requests to record at injection time.
 
 ```yaml
 observable_outputs:
@@ -325,7 +327,7 @@ observable_outputs:
       compare: false             # recorded, not compared
 ```
 
-The value is read with the machine halted at the injection point, before the fault is applied. Each injection appends one row per variable to `marker_readback.csv` in the campaign directory, with the raw bytes and the decoded value.
+The value is read with the machine halted at the injection point, before the fault is applied. Each injection appends one row per selected variable to `marker_readback.csv` in the campaign directory, with the injection ID, raw bytes and decoded value.
 </details>
 
 ## Output

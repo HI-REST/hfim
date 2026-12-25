@@ -35,7 +35,7 @@ results/fibonacci_20260916_124622_491942/
 | `results.txt` | always | outcome table, per-register and per-hart breakdown, error margin. See [results.txt](#resultstxt) |
 | `sampling.json` | campaigns with a `sampling:` block | the stop rule, where and why the campaign stopped, each outcome's rate with its interval, the size of each zone, the campaign identity. See [sampling.json](#samplingjson) |
 | `report.html` | by `hfim report [campaign_id]` | HTML report with charts. Cards and chart show every outcome of the system under test that occurred, as a share of the valid rows; `unknown` and `infrastructure_failure` are counted in a line below the cards |
-| `marker_readback.csv` | when an observable sets `record_at_injection: true` | the value of each observable at the injection point, before the fault. See [marker_readback.csv](#marker_readbackcsv) |
+| `marker_readback.csv` | on QEMU when recording is enabled for a variable or group | the value of each observable at the injection point, before the fault. See [marker_readback.csv](#marker_readbackcsv) |
 | `infra_diagnostics/injection_NNNN.txt` | when a run timed out waiting for its injection point | whether it reached `fim_init`, the PC and registers of every hart, the end of the consoles |
 | `source/` | Server campaigns (`hfim run --on`), when the job that records the last row merges the rows; a local `hfim run` does not write it, with any `num_workers` | the benchmark's `.c`, `.h`, `.S`, `.rs`, `.py`, `Makefile`, `Cargo.toml` and `fim.yaml`, and the ELF under `source/build/` |
 | `injections/NNNN/` | with `results.save_per_injection: true` (default) | per-injection files, see [Per-injection files](#per-injection-files) |
@@ -393,11 +393,11 @@ The campaign file, whose SHA-256 `provenance.json` records under `inputs.config`
 
 ## marker_readback.csv
 
-One row per observable with `record_at_injection: true`, per injection. The value is read with the machine halted at the injection point, before the fault is applied.
+QEMU writes one row per selected variable per injection. A variable’s `record_at_injection` overrides the group default. With several workers, use `injection_id` to match rows to injections because the file can be out of order. The value is read with the machine halted at the injection point, before the fault is applied.
 
 | Column | Meaning |
 |---|---|
-| `format` | row format version |
+| `format` | row format version (3 adds `injection_id`) |
 | `symbol` | the observable |
 | `pc` | where the machine was halted |
 | `hit_instance` | which execution of that address |
@@ -407,6 +407,7 @@ One row per observable with `record_at_injection: true`, per injection. The valu
 | `raw_hex` | the bytes |
 | `value` | little-endian integer, for sizes 1, 2, 4, 8 |
 | `typed_value` | the value decoded with the declared or debug-info type |
+| `injection_id` | one-based injection number, also present on read errors |
 
 ## Per-injection files
 

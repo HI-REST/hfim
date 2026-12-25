@@ -126,8 +126,8 @@ Backends column: **all** = the key is tied to no backend: QEMU, gem5, OVP, RTL a
 | `observable_outputs.variables[].name` | symbol name | required | all | file-scope `volatile` variable | [What counts as correct](../manual/campaign-configuration.md#what-counts-as-correct) |
 | `observable_outputs.variables[].type` | C type string, for example `double[8]` | from the ELF | all | overrides the ELF type; no struct, union or bitfield | [What counts as correct](../manual/campaign-configuration.md#what-counts-as-correct) |
 | `observable_outputs.variables[].tolerance` | number >= 0 | none | all | allowed difference under `comparison: tolerance` | [What counts as correct](../manual/campaign-configuration.md#what-counts-as-correct) |
-| `observable_outputs.variables[].compare` | boolean | `true` | all | `false`: record only, do not compare | [What counts as correct](../manual/campaign-configuration.md#what-counts-as-correct) |
-| `observable_outputs.record_at_injection` | boolean | `false` | all | read the variables at the injection instant into `marker_readback.csv`; also per variable | [What counts as correct](../manual/campaign-configuration.md#what-counts-as-correct) |
+| `observable_outputs.variables[].compare` | boolean | `true` | all | `false` excludes this variable from the final comparison | [What counts as correct](../manual/campaign-configuration.md#what-counts-as-correct) |
+| `observable_outputs.record_at_injection` | boolean | `false` | QEMU | record variables in `marker_readback.csv` before applying the fault. Each variable can override this default with `record_at_injection` | [What counts as correct](../manual/campaign-configuration.md#what-counts-as-correct) |
 | `observable_outputs.memory_regions[]` | `{name, address, size}` | none | all | raw memory ranges compared with the golden run | |
 | `state_capture_function` | symbol name | `fim_exit` | all | where observables are read | [What counts as correct](../manual/campaign-configuration.md#what-counts-as-correct) |
 
