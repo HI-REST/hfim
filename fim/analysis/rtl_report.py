@@ -44,6 +44,17 @@ def _int(value: Any) -> Optional[int]:
         return None
 
 
+def ran_on_rtl(out_dir: str, config: Optional[Mapping[str, Any]]) -> bool:
+    """Whether the campaign in `out_dir` ran on RTL: what its configuration
+    says or, for a caller that has none (hfim-tcp, a consolidation by hand),
+    whether the campaign left its rtl_targets.json, which no other backend
+    writes."""
+    if config:
+        from fim.campaigns.campaign_view import campaign_spec
+        return campaign_spec(config).backend == "rtl"
+    return os.path.isfile(os.path.join(out_dir, TARGETS_FILE))
+
+
 def load_targets(out_dir: str) -> Optional[Dict[str, Any]]:
     """The campaign's rtl_targets.json (a seeded draw writes it), or None."""
     try:
@@ -246,8 +257,10 @@ def section(out_dir: str, rows: Iterable[Any], confidence: float = 0.95) -> str:
         lines += ["", f"  Warning:         {len(incomplete)} row{'s' if len(incomplete) != 1 else ''}"
                       f" with an incomplete result (stores pending at the end the testbench "
                       f"could not apply, or on rocket4 a line of observed bytes on its way to "
-                      f"the DRAM, observed_pending): injection {shown}; each keeps its "
-                      f"class, rtl_evidence/ says what was pending"]
+                      f"the DRAM, observed_pending): injection {shown}; one that "
+                      f"reached fim_exit with code 0 is an infrastructure_failure, left out of "
+                      f"the rates, since masked or sdc would rest on those bytes; "
+                      f"rtl_evidence/ says what was pending"]
     split = _masked_split(rows)
     if split:
         lines += ["", f"  Masked by state at the end: {split['state_equal']} state equal to the "

@@ -482,7 +482,7 @@ def _write_report_tsv(out_dir: str, rows: list, tally: dict,
             if data and data["count"] > 0:
                 f.write(f"#   {name.upper():12s}:\t{data['count']:5d}\t"
                         f"({data['percentage']:5.1f}%)\n")
-        rescaled = _rescaled(out_dir, cfg, tally)
+        rescaled = _rescaled(out_dir, config, tally)
         if rescaled is not None:
             from fim.analysis.rtl_report import summary_lines
             f.write("#\n")
@@ -492,12 +492,12 @@ def _write_report_tsv(out_dir: str, rows: list, tally: dict,
     return tsv_path
 
 
-def _rescaled(out_dir: str, spec, tally: dict) -> Optional[dict]:
+def _rescaled(out_dir: str, config: Optional[dict], tally: dict) -> Optional[dict]:
     """An RTL draw that pruned targets: its rates over every chosen bit
     (rtl_report.rescaled_rates, as the inline runner); None otherwise."""
-    if spec.backend != "rtl":
+    from fim.analysis.rtl_report import ran_on_rtl, rescaled_rates
+    if not ran_on_rtl(out_dir, config):
         return None
-    from fim.analysis.rtl_report import rescaled_rates
     try:
         return rescaled_rates(out_dir, tally)
     except (OSError, ValueError, TypeError, KeyError):
@@ -642,7 +642,7 @@ def _write_metadata(out_dir: str, rows: list, tally: dict,
     if target is not None:
         metadata["target"] = target
 
-    rescaled = _rescaled(out_dir, spec, tally)
+    rescaled = _rescaled(out_dir, config, tally)
     if rescaled is not None:
         metadata["statistics_rescaled"] = rescaled
 
