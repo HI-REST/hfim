@@ -96,7 +96,7 @@ hfim run campaigns/fibonacci/ovp-register.yaml
 
 HFIM checks the whole campaign against the OVP backend before it builds or runs anything. Every problem is listed in one message, which starts with `the OVP backend cannot run this campaign:` and gives one line per key to change.
 
-In `icount` mode, with the same seed, configuration and golden instruction counts, an OVP campaign draws the same fault list as a QEMU campaign. The draw is HFIM's, not the simulator's.
+In `icount` mode, with the same seed, configuration and golden instruction counts, an OVP campaign draws the same fault list as a QEMU campaign. The draw is HFIM's, not the simulator's. The same row does not land at the same point: OVP stops just before instruction N and QEMU just after it ([When the fault lands](#when-the-fault-lands)).
 
 ## Fault targets
 
@@ -140,6 +140,8 @@ On a memory target a permanent stuck-at watches the whole word. The inverted cel
 | `icount` (default) | instruction N from reset: the hart stops with N-1 instructions retired | a seeded draw picks N between the `fim_init` and `fim_exit` markers of the golden run |
 | `breakpoint` | the (K+1)-th execution of a program address, counted from the entry of `fim_init` | a seeded draw picks an address, then K from how often the golden run executed that address; `injection_pc_exclude` is honored |
 | `stepi` | N single steps from a reset you declare | needs `stepi_reset_steps`; one hart only |
+
+In `icount` mode QEMU stops one instruction later than OVP for the same N: just after instruction N has run, where OVP stops just before it. If instruction N writes the target register, the fault is overwritten on OVP and lands on the new value on QEMU. `breakpoint` mode stops before the instruction on both. See [Replaying on another backend](../manual/running-campaigns.md#replaying-on-another-backend).
 
 `timer` is refused. A list of instruction counts in `injection_icounts` works with one hart.
 

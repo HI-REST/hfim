@@ -511,6 +511,13 @@ injection_id,instruction_count,target_type,target_name,bit_position
 
 The row carries the instant, the target and the bits, but not the operation. The campaign's `fault_model` decides whether those bits are flipped or forced to 0 or 1. Its `injection_mode` decides how `instruction_count` is read, so keep the mode of the campaign that wrote the file.
 
+### Replaying on another backend
+
+An `icount` row does not name the same point on QEMU and on OVP. For `instruction_count` N, QEMU writes the fault just after instruction N has run, and OVP just before it. On a program whose instruction N is `li t0, 5`, a flip in `t0` changes the 5 on QEMU and is overwritten by it on OVP.
+
+- **The simplest way is `breakpoint` mode.** A row is then an address and a `hit_instance`, and both backends stop before that execution of the instruction.
+- **To keep `icount` rows, shift them.** The point after instruction N is the point before instruction N+1, so a QEMU row at N is an OVP row at N+1. Counts start at reset, and the two machines can run a different number of instructions before the program, so count from the `fim_init_icount` of each golden run (in its `trace.json`): N on OVP = N on QEMU - `fim_init_icount` on QEMU + `fim_init_icount` on OVP + 1.
+
 ### Checks before the first run
 
 HFIM checks the fault list against the program before any injection runs. A fault list drawn from one build names instants and addresses of that build, and they can be wrong for another one.
