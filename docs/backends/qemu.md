@@ -94,7 +94,7 @@ output_dir: results
 | Target | Selected by | Bits that can flip |
 |---|---|---|
 | integer register | `target_registers: [a0, a1]` | 0 to 63 (RV64) |
-| float register | `target_registers: [fa0]` | 0 to 63 |
+| float register (RISC-V only) | `target_registers: [fa0]` | 0 to 63 |
 | memory section | `memory_start: .bss` | 0 to 7 of one byte |
 | address range | `memory_start: 0x80000000` | 0 to 7 of one byte |
 | variable | `target_symbol: result` | 0 to 7 of one byte |

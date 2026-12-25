@@ -41,7 +41,7 @@ Backends column: **all** = the key is tied to no backend: QEMU, gem5, OVP, RTL a
 | `include_pruned_targets` | `true`, `false`, or a list of `dead_by_parameter`, `never_read` | `false` | RTL | draw the targets whose faults are masked by construction: dead with the build's parameters, or never read by the golden | [RTL backend](../backends/rtl.md#pruned-targets) |
 | `auto_registers` | boolean | `false` | QEMU, gem5 | pool = registers the ELF uses (objdump); a `target_registers` list is added to it; on RTL a `register` campaign without `target_registers` is refused | [Registers](../manual/fault-targets/registers.md) |
 | `include_int` | boolean | `true` | QEMU, gem5 | with `auto_registers`: include integer registers | [Registers](../manual/fault-targets/registers.md) |
-| `include_floats` | boolean | `false` | QEMU, gem5 | with `auto_registers`: include float registers | [Registers](../manual/fault-targets/registers.md) |
+| `include_floats` | boolean | `false` | QEMU, gem5 | with `auto_registers`: include float registers (on QEMU, RISC-V only) | [Registers](../manual/fault-targets/registers.md) |
 | `allow_zero_register` | boolean | `false` | all | allow `x0` in the pool; RTL refuses `x0` whatever it says | [Registers](../manual/fault-targets/registers.md) |
 | `xlen` | `32`, `64` | from the ELF | hardware, QEMU | register width; limits the bit draw | [Bits that can flip](../manual/fault-targets/README.md#bits-that-can-flip) |
 | `target_variable` (alias `target_symbol`) | symbol name | none | all | memory window = the variable's storage | [Memory, one variable](../manual/fault-targets/memory.md#one-variable) |

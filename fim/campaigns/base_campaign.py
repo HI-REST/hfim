@@ -1066,6 +1066,7 @@ class BaseCampaign(ABC):
             self.prng = SeededPRNG(seed=self.campaign_spec.seed)
             self.fault_model = self._create_fault_model()
             self.elf_path = self._resolve_elf_path()
+            self._refuse_unsupported_targets()
             # The SDC state.json writer; the QEMU path builds it further down.
             self.injection_file_writer = InjectionFileWriter(
                 self.output_dir, self.results_plan)
@@ -1154,6 +1155,7 @@ class BaseCampaign(ABC):
         try:
             # Resolve ELF path
             self.elf_path = self._resolve_elf_path()
+            self._refuse_unsupported_targets()
 
             # Early ELF parser: the checkpoint block below needs symbol
             # resolution BEFORE the QEMU controller is constructed (the
@@ -1543,6 +1545,11 @@ class BaseCampaign(ABC):
         except Exception as e:
             self.logger.error(f"Campaign setup failed: {e}", exc_info=True)
             raise CampaignSetupError(f"Setup failed: {e}")
+
+    def _refuse_unsupported_targets(self) -> None:
+        """Called by setup() once the ELF is known, before anything starts:
+        raise CampaignSetupError for a target this backend cannot inject on
+        the ELF's architecture."""
 
     def _resolve_elf_path(self) -> str:
         """

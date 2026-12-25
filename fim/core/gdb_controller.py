@@ -666,6 +666,15 @@ class GDBController:
         """
         self._qemu_controller = qemu
 
+    def _refuse_float_without_raw_bits(self, reg_name: str) -> None:
+        """Raise for a float register of an architecture with no raw
+        transport (fim/utils/gdb_floats.py). The marker keeps a row that got
+        this far out of the outcomes: nothing was written."""
+        if self.arch not in self._FP_RAW_ARCHES:
+            raise GDBError(
+                f"infrastructure failure: float register {reg_name} of {self.arch} "
+                f"has no raw-bit access through GDB; nothing was read or written")
+
     def read_register(self, reg_name: str) -> int:
         """
         Read register value.
@@ -692,13 +701,9 @@ class GDBController:
         # `(unsigned long long)$reg` cast goes through gdb's value
         # machinery; the raw query is bit-exact by construction.
         if reg_lower in self._float_registers:
-            if self.arch in self._FP_RAW_ARCHES:
-                return self._fp_raw_read(reg_name, reg_lower)
-            # Other arches use a cast (their tdesc FP types differ per
-            # class, so the raw path does not apply to them).
-            expr = f'"(unsigned long long)${reg_lower}"'
-        else:
-            expr = f"${reg_lower}"
+            self._refuse_float_without_raw_bits(reg_name)
+            return self._fp_raw_read(reg_name, reg_lower)
+        expr = f"${reg_lower}"
 
         response = self._execute_command(f"-data-evaluate-expression {expr}")
 
@@ -757,13 +762,15 @@ class GDBController:
         if reg_lower not in self._valid_registers:
             raise ValueError(f"Invalid register name for {self.arch}: {reg_name}")
 
+        if reg_lower in self._float_registers:
+            self._refuse_float_without_raw_bits(reg_name)
+
         # Validate value range based on the target's effective GPR width
         # (via _effective_arch_bits(), not a hardcoded 64).
         # FP registers are validated against FLEN instead - XLEN is
         # a GPR concept and must never truncate an FP fault (see the raw
         # transport block above).
-        if reg_lower in self._float_registers and \
-                self.arch in self._FP_RAW_ARCHES:
+        if reg_lower in self._float_registers:
             arch_bits = self._fp_reg_bits()
         else:
             arch_bits = self._effective_arch_bits()
@@ -776,19 +783,12 @@ class GDBController:
         # -data-write-register-values with the quoted full-width hex token.
         # A decode-to-double + .17g + reparse transport would flush
         # subnormal patterns to zero.
-        if reg_lower in self._float_registers and \
-                self.arch in self._FP_RAW_ARCHES:
+        if reg_lower in self._float_registers:
             hex_token = self._fp_mi_hex(value, self._fp_reg_bits())
             regnum = self._regnum(reg_lower)
             response = self._execute_command(
                 f"-data-write-register-values x {regnum} {hex_token}"
             )
-        elif reg_lower in self._float_registers:
-            # Other arches use the double-cast path (see read).
-            import struct as _struct
-            double_val = _struct.unpack('d', _struct.pack('Q', value))[0]
-            set_cmd = f"set ${reg_lower} = (double){double_val:.17g}"
-            response = self._execute_command(f'-interpreter-exec console "{set_cmd}"')
         else:
             set_cmd = f"set ${reg_lower} = {value}"
             response = self._execute_command(f'-interpreter-exec console "{set_cmd}"')
@@ -817,8 +817,7 @@ class GDBController:
             # FP raw verify compares full FLEN bits exactly (no
             # sign-extension concept for FP); GPRs keep the
             # width-aware compare against effective XLEN.
-            if reg_lower in self._float_registers and \
-                    self.arch in self._FP_RAW_ARCHES:
+            if reg_lower in self._float_registers:
                 w = self._fp_reg_bits()
             else:
                 w = self._effective_arch_bits()

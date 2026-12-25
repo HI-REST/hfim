@@ -977,6 +977,28 @@ def refuse_flop_off_rtl(config: Dict[str, Any]) -> None:
             f"fault: register with target_registers.")
 
 
+def _refuse_gdb_float_targets(config: Dict[str, Any], backend: str,
+                              target_registers: Any, auto_flag: bool) -> None:
+    """Arm and AArch64 float registers on a backend that writes through GDB
+    (fim/utils/gdb_floats.py). The architecture is the stated ELF's, else the
+    stated `arch`; when neither says, setup() checks again with the ELF it
+    resolved."""
+    from fim.utils.gdb_floats import GDB_BACKENDS, float_target_refusal
+    if backend not in GDB_BACKENDS:
+        return
+    arch = None
+    if config.get("elf_path") and os.path.isfile(str(config["elf_path"])):
+        from fim.utils.elf_parser import detect_elf_arch
+        arch = detect_elf_arch(str(config["elf_path"])).get("name")
+    auto = auto_flag or (isinstance(target_registers, str)
+                         and target_registers.strip().lower() == "auto")
+    refusal = float_target_refusal(
+        arch or config.get("arch") or None, target_registers,
+        include_floats=auto and config.get("include_floats") is True)
+    if refusal:
+        raise ConfigValidationError(f"target_registers: {refusal}")
+
+
 def validate_config(config: Dict[str, Any]) -> None:
     """
     Validate campaign configuration.
@@ -1132,6 +1154,7 @@ def validate_config(config: Dict[str, Any]) -> None:
         auto_flag = config.get("auto_registers", False)
         if not isinstance(auto_flag, bool):
             raise ConfigValidationError("auto_registers must be a boolean")
+        _refuse_gdb_float_targets(config, backend, target_registers, auto_flag)
 
         # auto_registers: true selects the ELF-autodetected GPR pool.
         # target_registers is then optional -- if given (a list) it is unioned

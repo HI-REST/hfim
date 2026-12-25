@@ -65,7 +65,7 @@ SECTIONS = (
         Row(('include_int',), 'boolean', '`true`', 'QEMU, gem5',
             'with `auto_registers`: include integer registers', '[Registers](../manual/fault-targets/registers.md)'),
         Row(('include_floats',), 'boolean', '`false`', 'QEMU, gem5',
-            'with `auto_registers`: include float registers', '[Registers](../manual/fault-targets/registers.md)'),
+            'with `auto_registers`: include float registers (on QEMU, RISC-V only)', '[Registers](../manual/fault-targets/registers.md)'),
         Row(('allow_zero_register',), 'boolean', '`false`', 'all',
             'allow `x0` in the pool; RTL refuses `x0` whatever it says', '[Registers](../manual/fault-targets/registers.md)'),
         Row(('xlen',), '`32`, `64`', 'from the ELF', 'all',

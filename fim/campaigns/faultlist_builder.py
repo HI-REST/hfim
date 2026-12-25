@@ -681,6 +681,7 @@ class FaultlistBuilder:
             raise CampaignSetupError(
                 f"faultlist_csv {csv_path} repeats {shown}{more}; every row needs "
                 "its own injection_id. The CSV was not modified.")
+        self._refuse_gdb_floats(faultlist, csv_path)
         # The same rule a drawn fault meets: an address only where the
         # campaign allows one, and every byte of the access inside the
         # target (and the target_core's slice). Checked before anything runs.
@@ -714,6 +715,19 @@ class FaultlistBuilder:
             len(faultlist), csv_path,
         )
         return faultlist
+
+    def _refuse_gdb_floats(self, faultlist: List[FaultSpec], csv_path: str) -> None:
+        """A replayed row meets the refusal a drawn target meets
+        (fim/utils/gdb_floats.py)."""
+        from fim.utils.gdb_floats import GDB_BACKENDS, float_target_refusal
+        if self._plan.simulator_backend not in GDB_BACKENDS:
+            return
+        arch = getattr(self._campaign, '_arch_name', None)
+        refusal = float_target_refusal(
+            arch if isinstance(arch, str) else self._plan.arch,
+            sorted({f.target_name for f in faultlist if f.target_type == 'register'}))
+        if refusal:
+            raise CampaignSetupError(f"faultlist_csv {csv_path}: {refusal}")
 
     def _place_by_instret(self, faultlist: List[FaultSpec], csv_path: str) -> None:
         """A row with `instret` and no instruction_count (an RTL campaign's
