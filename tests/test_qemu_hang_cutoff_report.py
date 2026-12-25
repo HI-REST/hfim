@@ -134,6 +134,8 @@ def test_a_rejected_resume_without_a_cutoff_is_an_infrastructure_failure(tmp_pat
     # Stopped at the capture breakpoint, the machine alive, the cutoff armed
     # but never reached: gdb refusing the resume is the infrastructure.
     c = _campaign(tmp_path, monkeypatch)
+    c.config = with_changes(c.config, state_capture_function="capture_here",
+                            observable_outputs={"variables": [{"name": "value"}]})
     refused = ("infrastructure failure: GDB rejected the resume (-exec-continue): "
                "Cannot insert breakpoint 2.")
     with pytest.raises(CampaignExecutionError,

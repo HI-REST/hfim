@@ -17,7 +17,7 @@ Supports multiple architectures (register sets follow SOFIA convention):
 import os
 import re
 import subprocess
-from typing import List, Tuple, Optional
+from typing import Any, List, Tuple, Optional
 
 from fim.campaigns.base_campaign import BaseCampaign, CampaignExecutionError
 from fim.core.fault_models import FaultModel, FaultWidthError, check_fault_bits
@@ -105,6 +105,27 @@ def _objdump_path_from_profile(profile: dict) -> Optional[str]:
     if gdb_path.endswith("gdb"):
         return gdb_path[: -len("gdb")] + "objdump"
     return None
+
+
+# The architecture a cross binutils name begins with (aarch64-linux-gnu-objdump).
+_TRIPLE_ARCH = re.compile(r"(riscv|aarch64|arm)[a-z0-9]*-")
+
+
+def package_objdump(declared: Any, arch: str) -> Optional[str]:
+    """The objdump a simulator package gives for an architecture, or None.
+
+    `declared` is runtime.<form>.tools.objdump of its manifest: a mapping by
+    architecture, or one name for the package. A single cross objdump
+    (riscv64-unknown-elf-objdump) reads the ELFs of its own architecture
+    only; one whose name states none (llvm-objdump) is taken for all."""
+    if isinstance(declared, dict):
+        return declared.get(arch) or None
+    if not declared:
+        return None
+    stated = _TRIPLE_ARCH.match(os.path.basename(str(declared)))
+    if stated and not arch.startswith(stated.group(1)):
+        return None
+    return str(declared)
 
 
 def extract_used_registers(
@@ -321,6 +342,18 @@ class RegisterCampaign(BaseCampaign):
         except Exception:
             return 'riscv64'
 
+    def _refuse_unsupported_targets(self) -> None:
+        from fim.campaigns.base_campaign import CampaignSetupError
+        from fim.utils.gdb_floats import GDB_BACKENDS, float_target_refusal
+
+        if self.campaign_spec.backend not in GDB_BACKENDS:
+            return
+        refusal = float_target_refusal(
+            self._detect_arch(), self.fault_plan.target_registers,
+            include_floats=self._auto_registers_requested() and self.fault_plan.include_floats)
+        if refusal:
+            raise CampaignSetupError(refusal)
+
     def _autodetect_registers(self, arch: str) -> list[str]:
         """Extract the register set from the ELF (target_registers: auto)."""
         from fim.campaigns.base_campaign import CampaignSetupError
@@ -344,11 +377,19 @@ class RegisterCampaign(BaseCampaign):
         # (toolchains.remote.json -> the XuanTie bindir), so a manifest
         # entry must not displace a path that works.
         docker_image = getattr(self, "_qemu_docker_image", None)
-        objdump_path = getattr(self, "_qemu_objdump_override", None) if docker_image else None
-        if not objdump_path:
+        if docker_image:
+            objdump_path = package_objdump(getattr(self, "_qemu_objdump_override", None), arch)
+            if not objdump_path:
+                sim = getattr(self, "_qemu_sim", None)
+                raise CampaignSetupError(
+                    f"auto_registers needs an objdump that reads {arch}, and the docker form of "
+                    f"the simulator package{f' {sim.name}@{sim.version}' if sim else ''} gives none "
+                    f"(runtime.docker.tools.objdump in its manifest). List the registers in "
+                    f"target_registers instead of auto_registers, or run the native form."
+                )
+        else:
             profile = detect_elf_arch(elf_path)
             objdump_path = _objdump_path_from_profile(profile)
-            docker_image = None  # a host profile names a host binary
         if not objdump_path:
             raise CampaignSetupError(
                 "Cannot resolve objdump for target_registers: auto. Add "
@@ -420,6 +461,7 @@ class RegisterCampaign(BaseCampaign):
                     out.append(r)
             return out
 
+        self._refuse_unsupported_targets()
         arch = self._detect_arch()
         arch_regs = ARCH_REGISTERS.get(arch, ARCH_REGISTERS['riscv64'])
         valid = arch_regs['valid']

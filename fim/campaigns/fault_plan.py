@@ -36,6 +36,7 @@ class FaultPlan:
     memory_start: Any
     memory_end: Any
     section: Any
+    stack_live_shared_reservation: Any
     target_variable: Any
     target_registers: Any
     auto_registers: bool
@@ -84,6 +85,7 @@ def fault_plan(config: Mapping[str, Any]) -> FaultPlan:
         memory_start=g("memory_start"),
         memory_end=g("memory_end"),
         section=g("section"),
+        stack_live_shared_reservation=g("stack_live_shared_reservation") or None,
         target_variable=g("target_variable"),
         target_registers=g("target_registers"),
         auto_registers=bool(g("auto_registers", False)),

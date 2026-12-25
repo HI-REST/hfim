@@ -66,7 +66,7 @@ One row per injection, sorted by `injection_id`. The header is the union of ever
 |---|---|---|
 | `injection_id` | all | 1-based index; equals the faultlist `index` plus 1 |
 | `timestamp` | all | ISO 8601 time the row was recorded |
-| `instruction_count` | all | `icount` mode: the retired-instruction count at which the fault was applied. `breakpoint` mode: the drawn program counter, in decimal. gem5: committed-instruction count. RTL: the clock cycle (as `cycle`), so a replay and older readers find it here; in `breakpoint` mode (rocket4) the point's address, as on QEMU, and `cycle` the arrival's cycle |
+| `instruction_count` | all | `icount` mode: the instruction the fault is placed by, counted from reset; QEMU writes the fault just after it has run, OVP just before ([Replaying on another backend](../manual/running-campaigns.md#replaying-on-another-backend)). `breakpoint` mode: the drawn program counter, in decimal. gem5: committed-instruction count. RTL: the clock cycle (as `cycle`), so a replay and older readers find it here; in `breakpoint` mode (rocket4) the point's address, as on QEMU, and `cycle` the arrival's cycle |
 | `cycle` | RTL | the clock cycle from the release of reset at which the fault was written |
 | `instret` | RTL (openC906) | the instructions the core retired from the first one of `fim_init` to the fault: the same point of the program on a backend that counts instructions (`faultlist_qemu.csv`). Empty on PicoRV32 |
 | `target_type` | all | `register`, `memory`, a gem5 target such as `cache`, `dram`, `phys_reg`, or on RTL `flop`, `cache_l1i`, `cache_l1d` |
@@ -416,7 +416,7 @@ One row per observable with `record_at_injection: true`, per injection. The valu
 |---|---|---|
 | `output.txt` | `save_uart_output: true` | the console output of the run |
 | `state.json` | `save_observable_state: true` and outcome `sdc` | the observables as the faulty run left them |
-| `registers.json` | `save_register_dump: true` | register dump |
+| `registers.json` | `save_register_dump: true` | `pc` and the integer registers at the injection: `x0` to `x31` on RISC-V, `x0` to `x30` and `sp` on AArch64, `r0` to `r15` on Arm |
 | `injections.csv` | parallel and server campaigns | this injection's row, merged into the campaign's `injections.csv` |
 | `provenance.json` | parallel and server campaigns | this injection's provenance, merged into the campaign's |
 

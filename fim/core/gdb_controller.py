@@ -28,6 +28,11 @@ _MI_TOKENS = itertools.count(1)
 
 logger = get_logger("fim.core.gdb_controller")
 
+# Stop reasons that say the machine is gone, so nothing is left to resume:
+# the program ended, or gdb lost the target (target_was_lost tells which).
+MACHINE_GONE_REASONS = ("qemu-exited", "target-disconnected", "exited",
+                        "exited-normally", "exited-signalled")
+
 
 class GDBError(Exception):
     """Exception raised for GDB operation errors."""
@@ -693,6 +698,15 @@ class GDBController:
         """
         self._qemu_controller = qemu
 
+    def _refuse_float_without_raw_bits(self, reg_name: str) -> None:
+        """Raise for a float register of an architecture with no raw
+        transport (fim/utils/gdb_floats.py). The marker keeps a row that got
+        this far out of the outcomes: nothing was written."""
+        if self.arch not in self._FP_RAW_ARCHES:
+            raise GDBError(
+                f"infrastructure failure: float register {reg_name} of {self.arch} "
+                f"has no raw-bit access through GDB; nothing was read or written")
+
     def read_register(self, reg_name: str) -> int:
         """
         Read register value.
@@ -719,13 +733,9 @@ class GDBController:
         # `(unsigned long long)$reg` cast goes through gdb's value
         # machinery; the raw query is bit-exact by construction.
         if reg_lower in self._float_registers:
-            if self.arch in self._FP_RAW_ARCHES:
-                return self._fp_raw_read(reg_name, reg_lower)
-            # Other arches use a cast (their tdesc FP types differ per
-            # class, so the raw path does not apply to them).
-            expr = f'"(unsigned long long)${reg_lower}"'
-        else:
-            expr = f"${reg_lower}"
+            self._refuse_float_without_raw_bits(reg_name)
+            return self._fp_raw_read(reg_name, reg_lower)
+        expr = f"${reg_lower}"
 
         response = self._execute_command(f"-data-evaluate-expression {expr}")
 
@@ -784,13 +794,15 @@ class GDBController:
         if reg_lower not in self._valid_registers:
             raise ValueError(f"Invalid register name for {self.arch}: {reg_name}")
 
+        if reg_lower in self._float_registers:
+            self._refuse_float_without_raw_bits(reg_name)
+
         # Validate value range based on the target's effective GPR width
         # (via _effective_arch_bits(), not a hardcoded 64).
         # FP registers are validated against FLEN instead - XLEN is
         # a GPR concept and must never truncate an FP fault (see the raw
         # transport block above).
-        if reg_lower in self._float_registers and \
-                self.arch in self._FP_RAW_ARCHES:
+        if reg_lower in self._float_registers:
             arch_bits = self._fp_reg_bits()
         else:
             arch_bits = self._effective_arch_bits()
@@ -803,19 +815,12 @@ class GDBController:
         # -data-write-register-values with the quoted full-width hex token.
         # A decode-to-double + .17g + reparse transport would flush
         # subnormal patterns to zero.
-        if reg_lower in self._float_registers and \
-                self.arch in self._FP_RAW_ARCHES:
+        if reg_lower in self._float_registers:
             hex_token = self._fp_mi_hex(value, self._fp_reg_bits())
             regnum = self._regnum(reg_lower)
             response = self._execute_command(
                 f"-data-write-register-values x {regnum} {hex_token}"
             )
-        elif reg_lower in self._float_registers:
-            # Other arches use the double-cast path (see read).
-            import struct as _struct
-            double_val = _struct.unpack('d', _struct.pack('Q', value))[0]
-            set_cmd = f"set ${reg_lower} = (double){double_val:.17g}"
-            response = self._execute_command(f'-interpreter-exec console "{set_cmd}"')
         else:
             set_cmd = f"set ${reg_lower} = {value}"
             response = self._execute_command(f'-interpreter-exec console "{set_cmd}"')
@@ -844,8 +849,7 @@ class GDBController:
             # FP raw verify compares full FLEN bits exactly (no
             # sign-extension concept for FP); GPRs keep the
             # width-aware compare against effective XLEN.
-            if reg_lower in self._float_registers and \
-                    self.arch in self._FP_RAW_ARCHES:
+            if reg_lower in self._float_registers:
                 w = self._fp_reg_bits()
             else:
                 w = self._effective_arch_bits()
@@ -1795,6 +1799,8 @@ class GDBController:
         self._check_connected()
 
         cmd_timeout = timeout if timeout is not None else self.timeout
+        self._last_stop = None
+        self._end_records = []
         response = self.start_resume(timeout=cmd_timeout)
 
         # Look for a *real* stop in the immediate response. GDB/MI emits two
@@ -1807,9 +1813,17 @@ class GDBController:
         # field changes). Only a "stopped" record (or exit, handled by
         # _wait_for_stop) is terminal; everything else is ignored so we fall
         # through and actually wait for the stop.
-        for msg in response:
+        #
+        # A *stopped before GDB's answer to this resume belongs to an earlier
+        # stop (attaching another cluster prints one): it is not where this
+        # run stopped.
+        token = getattr(self, "_resume_token", None)
+        answered = next((i for i, m in enumerate(response)
+                         if m.get("type") == "result" and m.get("token") == token), -1)
+        for msg in response[answered + 1:]:
             if msg.get("type") == "notify" and msg.get("message") == "stopped":
-                payload = msg.get("payload", {})
+                payload = msg.get("payload") or {}
+                self._last_stop = payload
                 return payload.get("reason", "stopped")
 
         # No immediate stop in the response: the target is running (whether or
@@ -1817,6 +1831,74 @@ class GDBController:
         stop_response = self._wait_for_stop(timeout=cmd_timeout, uart_patterns=uart_patterns,
                                             abort_patterns=abort_patterns)
         return stop_response
+
+    def describe_stop(self) -> str:
+        """The signal and pc of the last stop continue_execution returned,
+        for an error message: "signal SIGTRAP, pc 0x80000010". A stop seen
+        without a *stopped record (the firmware_boot poll) is described by
+        where the threads are."""
+        stop = getattr(self, "_last_stop", None) or {}
+        parts = []
+        if stop.get("signal-name"):
+            parts.append(f"signal {stop['signal-name']}")
+        pc = (stop.get("frame") or {}).get("addr")
+        if pc:
+            parts.append(f"pc {pc}")
+        else:
+            threads = self.thread_states()
+            parts.append(f"threads {' '.join(threads)}" if threads else "pc unknown")
+        return ", ".join(parts)
+
+    def stopped_at_breakpoint(self, number: Optional[int],
+                              address: Optional[int] = None) -> bool:
+        """Whether the last "breakpoint-hit" was breakpoint `number`.
+
+        GDB's record names the breakpoint. The firmware_boot poll has no
+        record and says "breakpoint-hit" whenever every thread is stopped,
+        whatever stopped them; there a thread must be at `address`. False
+        only on evidence of another stop: with nothing to go by, True."""
+        hit = (getattr(self, "_last_stop", None) or {}).get("bkptno")
+        if hit is not None:
+            return number is None or str(hit) == str(number)
+        if address is None:
+            return True
+        pcs = []
+        for entry in self.thread_states():
+            state, _, addr = entry.partition(":")[2].partition("@")
+            try:
+                if state == "stopped":
+                    pcs.append(int(addr, 16))
+            except ValueError:
+                continue
+        return not pcs or address in pcs
+
+    def target_was_lost(self) -> bool:
+        """Whether the last run ended with gdb losing the connection, not
+        with the program's end.
+
+        Both start with the same =thread-exited record, which is all
+        _wait_for_stop needs for "exited". What follows differs: a program
+        that ended has an exit code (=thread-group-exited with exit-code,
+        then *stopped,reason="exited..."), a lost connection has neither and
+        prints "Remote connection closed"."""
+        records = list(getattr(self, "_end_records", None) or [])
+        if self._gdbmi:
+            try:
+                records += self._gdbmi.get_gdb_response(
+                    timeout_sec=0.05, raise_error_on_timeout=False) or []
+            except Exception:
+                pass
+        for msg in records:
+            payload = msg.get("payload")
+            if isinstance(payload, dict) and (
+                    "exit-code" in payload
+                    or str(payload.get("reason", "")).startswith("exited")):
+                return False
+        return any(text in str(msg.get("payload", "")) for msg in records
+                   for text in self._LOST_TARGET_TEXTS)
+
+    _LOST_TARGET_TEXTS = ("Remote connection closed", "Connection reset by peer",
+                          "The target is not responding")
 
     def interrupt_execution(self, timeout: Optional[float] = None) -> str:
         """
@@ -1913,12 +1995,21 @@ class GDBController:
         """
         return self.read_register("pc")
 
+    def _dump_registers(self) -> List[Tuple[str, str]]:
+        """(name in the dump, name GDB takes) of each general-purpose register."""
+        if self.arch == "arm":
+            return [(f"r{i}", {13: "sp", 14: "lr", 15: "pc"}.get(i, f"r{i}")) for i in range(16)]
+        if self.arch == "aarch64":
+            return [(f"x{i}", f"x{i}") for i in range(31)] + [("sp", "sp")]
+        return [(f"x{i}", f"x{i}") for i in range(32)]
+
     def dump_all_registers(self, capture_point: str = "unknown") -> Dict[str, Any]:
         """
-        Dump all RISC-V registers and PC.
+        Dump the general-purpose registers of the architecture, and PC.
 
-        Reads all 32 general-purpose registers (x0-x31) plus the program counter,
-        formatting each as a 64-bit hex string with 0x prefix and 16 hex digits.
+        x0-x31 on RISC-V, x0-x30 and sp on AArch64, r0-r15 on Arm (GDB calls
+        r13-r15 sp, lr and pc), each as a 64-bit hex string with 0x prefix and
+        16 hex digits.
 
         Args:
             capture_point: Description of where/when registers were captured
@@ -1929,7 +2020,7 @@ class GDBController:
                 - timestamp: ISO 8601 timestamp string
                 - capture_point: The capture point description
                 - pc: Program counter as 64-bit hex string
-                - x0-x31: Register values as 64-bit hex strings
+                - one entry per register: its value as a 64-bit hex string
 
         Raises:
             GDBError: If not connected or register read fails.
@@ -1959,11 +2050,9 @@ class GDBController:
         pc_value = self.read_register("pc")
         result['pc'] = f"0x{pc_value:016x}"
 
-        # Read all 32 general-purpose registers (x0-x31)
-        for i in range(32):
-            reg_name = f"x{i}"
+        for reg_name, gdb_name in self._dump_registers():
             try:
-                reg_value = self.read_register(reg_name)
+                reg_value = self.read_register(gdb_name)
                 result[reg_name] = f"0x{reg_value:016x}"
             except (GDBError, ValueError) as e:
                 # Log warning but continue with other registers
@@ -2027,7 +2116,15 @@ class GDBController:
                 - "qemu-exited": QEMU process exited (fim_exit() was called)
                 - "target-disconnected": Remote target disconnected
                 - "uart-pattern-detected": UART pattern matched, CPU interrupted
-                - "stopped": Generic stop
+                - "crash-reported": an abort_patterns string on the console
+                - "signal-received", "watchpoint-trigger", ...: any other
+                  reason GDB gives; describe_stop() has its signal and pc
+                - "stopped": GDB gave no reason
+
+        "exited" is also what a lost connection reads as when GDB prints
+        =thread-exited first (target_was_lost() tells). With firmware_boot,
+        "breakpoint-hit" means only that every thread is stopped
+        (stopped_at_breakpoint() tells whether it is a given breakpoint).
 
         Raises:
             GDBError: If timeout or error occurs.
@@ -2113,15 +2210,19 @@ class GDBController:
                     if msg_type == "notify":
                         if message == "stopped":
                             # Extract actual stop reason from payload
-                            payload = msg.get("payload", {})
+                            payload = msg.get("payload") or {}
+                            self._last_stop = payload
+                            self._end_records = responses
                             reason = payload.get("reason", "stopped")
                             return reason
                         elif message in ("thread-exited", "exited"):
                             # Program exited
+                            self._end_records = responses
                             return "exited"
                     elif msg_type == "result":
                         # Check for exit in result messages too
                         if message == "exit":
+                            self._end_records = responses
                             return "exited"
                         # Check for error indicating target disconnect
                         if message == "error":

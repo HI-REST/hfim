@@ -15,7 +15,7 @@ from typing import Dict, List, Optional, Tuple
 
 from fim.core.simulator_controller import SimulatorController, GoldenResult, InjectionRun
 from fim.core.qemu_controller import QEMUController
-from fim.core.gdb_controller import GDBController, GDBError
+from fim.core.gdb_controller import MACHINE_GONE_REASONS, GDBController, GDBError
 from fim.core.checkpoint import CheckpointManager
 from fim.utils.logger import get_logger
 
@@ -229,6 +229,20 @@ class QEMUSimulatorController(SimulatorController):
 
     # inject_cache_fault - inherited default raises NotImplementedError
 
+    # As in BaseCampaign: the wait for the exit status of a machine that is
+    # gone, and for a stop nobody asked for to turn out to be a shutdown.
+    EXIT_WAIT_S = 15.0
+    UNASKED_STOP_EXIT_WAIT_S = 1.0
+
+    def _await_exit(self, wait_s: float) -> Tuple[bool, Optional[int]]:
+        """QEMU's (exited, exit code), polled for up to wait_s."""
+        deadline = time.monotonic() + wait_s
+        while True:
+            exited, exit_code = self._qemu.get_exit_status()
+            if exited or time.monotonic() >= deadline:
+                return exited, exit_code
+            time.sleep(0.05)
+
     def continue_and_wait(self, timeout: float) -> InjectionRun:
         """Continue execution, wait for completion, capture output."""
         if self._gdb is None or self._qemu is None:
@@ -248,12 +262,32 @@ class QEMUSimulatorController(SimulatorController):
 
         elapsed = time.time() - start
 
-        if stop_reason == "qemu-exited" or stop_reason == "target-disconnected":
-            _, exit_code = self._qemu.get_exit_status()
-        elif "exited" in stop_reason:
-            _, exit_code = self._qemu.get_exit_status()
-        elif stop_reason == "error":
+        if stop_reason == "error":
             timed_out = "timeout" in (error_msg or "").lower()
+        elif stop_reason in MACHINE_GONE_REASONS:
+            # Under docker the watched process is the client, which exits
+            # about a second after QEMU.
+            exited, exit_code = self._await_exit(self.EXIT_WAIT_S)
+            if not exited:
+                exit_code = None
+                if (stop_reason == "target-disconnected"
+                        or self._gdb.target_was_lost() is True):
+                    error_msg = (f"the debugger lost the target ({stop_reason}) "
+                                 f"and QEMU gave no exit status")
+                else:
+                    error_msg = (f"infrastructure failure: the program ended "
+                                 f"({stop_reason}) but QEMU gave no exit status "
+                                 f"within {self.EXIT_WAIT_S:g} s")
+        else:
+            # This controller arms no breakpoint and passes no console
+            # pattern, so a stop with the machine still there is not an end.
+            where = self._gdb.describe_stop()
+            exited, exit_code = self._await_exit(self.UNASKED_STOP_EXIT_WAIT_S)
+            if not exited:
+                exit_code = None
+                error_msg = (f"infrastructure failure: the machine stopped for a "
+                             f"reason nobody asked for ({stop_reason}, {where}); "
+                             f"the program did not end")
 
         # One crash rule for every backend (classifier owns it).
         from fim.analysis.classifier import decide_crash
