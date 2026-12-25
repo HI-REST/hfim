@@ -47,7 +47,8 @@ CACHE_LINES = {"valid", "all"}
 VALID_PICK_RANGE = 1 << 30
 # The first hfim-sim-gem5 whose injection script takes --cache-valid-pick.
 VALID_PICK_SINCE = "23.2.0"
-# The first one whose DRAM ECC corrects and reports.
+# The first one whose DRAM ECC corrects and reports, and that reports a
+# stuck-at finding the cache bit already at its value.
 ECC_ACTS_SINCE = "23.9.0"
 # ECC check-bit (parity) targets route through this same
 # campaign. fim_inject.py rewrites the target back to cache_<level>
@@ -194,6 +195,14 @@ class CacheCampaign(BaseCampaign):
                 f"or newer (installed: {simulator.version}), the first that "
                 f"corrects and detects DRAM errors; run `hfim sim install "
                 f"gem5` or remove dram_ecc_enabled")
+        if not self._is_ultra and view.fault_model.startswith("stuck_at_"):
+            self.logger.warning(
+                "fault_model: %s on a cache with hfim-sim-gem5 %s: a fault that "
+                "finds its bits already at that value is recorded as "
+                "infrastructure_failure and left out of the rates, so the others "
+                "come out too high. From %s it counts, normally as masked; run "
+                "`hfim sim install gem5`.",
+                view.fault_model, simulator.version, ECC_ACTS_SINCE)
 
     def _levels(self):
         """The cache levels this campaign faults."""

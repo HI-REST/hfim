@@ -141,7 +141,7 @@ On RTL, a stuck-at needs `fault_persistence: permanent` and a flip needs `transi
 
 On OVP, `fault_persistence: permanent` needs a stuck-at model or `ovp_permanent_model: inverted_cell`; `single_bit_flip` alone is refused. A permanent fault is refused on a CSR (control and status register) target and on a campaign with more than one hart (hardware thread, `num_cores` above 1). An inverted memory cell must keep all drawn bits in one byte of the word.
 
-On a gem5 cache target, a stuck-at fault whose drawn bits all hold the stuck value already is not written: gem5 logs `injection NOT performed` for that run.
+On a gem5 cache target, a stuck-at fault whose drawn bits all hold the stuck value already counts from hfim-sim-gem5 23.9.0 on. With an older package gem5 writes no fault in that case, and the row is `infrastructure_failure`.
 
 DRAM error models (`dram_error_model`) count their bits with their own key, `dram_multi_bit_count`. See [DRAM error models](dram-error-models.md).
 

@@ -271,3 +271,14 @@ def test_the_dram_keys_are_refused_on_ruby(extra):
     validate_config({**base, "dram_error_model": "single_bit", "simulator_backend": "gem5-ruby"})
     with pytest.raises(ConfigValidationError, match="gem5-ruby"):
         validate_config({**base, **extra, "simulator_backend": "gem5-ruby"})
+
+
+def test_a_stuck_at_on_a_cache_warns_about_an_older_package(tmp_path, monkeypatch):
+    from tests.test_gem5_fault_draws import _cache_campaign, _package
+    campaign = _cache_campaign(tmp_path, "cache_l1d", fault_model="stuck_at_0")
+    said = []
+    monkeypatch.setattr(campaign.logger, "warning", lambda m, *a: said.append(m % a if a else m))
+    campaign._check_simulator(_package(tmp_path, "23.9.0"))
+    assert not said
+    campaign._check_simulator(_package(tmp_path, "23.8.0"))
+    assert len(said) == 1 and "23.9.0" in said[0] and "infrastructure_failure" in said[0]
