@@ -2,11 +2,12 @@
 
 What changed on the RTL backend in each hfim release, newest first, with the hfim-sim-rtl release each one needs. What the backend does today is in the [RTL backend](rtl.md) guide and the [RTL backend reference](rtl-reference.md).
 
-## hfim 1.26.1
+## hfim 1.27.0
 
 Works with the hfim-sim-rtl releases that hfim 1.26.0 works with.
 
 - **A `fim_exit` code other than 0 and 1 is `crash`.** A fault can make the program end with a code of its own, for example `fim_exit(16)`. Up to hfim 1.26.0 the RTL backend (OVP and hardware too) gave such a run the outcome of its observables, usually `masked`; it is now `crash`, as on QEMU and gem5 and as [Fault classification](../manual/fault-classification.md#how-crash-is-decided) says. The row keeps its `exit_code`, and its `masked_state` is empty, as in every row that is not `masked`. Fix an older `injections.csv` by reading `exit_code`: a `masked` or `sdc` row with a code other than 0 and 1 is a crash. In the 200-row references this is one row for `sum` (seed 42, `injection_id` 74, code 16: 173 masked and 12 crashes, not 174 and 11) and one for openC906 `mmult` on `cache_l1i` with `cache_lines: valid` (`injection_id` 153, code 656: 164 masked and 14 crashes, not 165 and 13).
+- A run that exits with code 0 while a pending store leaves the result incomplete is now `infrastructure_failure`. Timeouts, crashes and detections keep their outcome.
 - `RTL_MEASUREMENT_VERSION` stays 8: a golden run that ends with a code other than 0 was always refused, so no golden changes, and the draw is the same.
 
 ## hfim 1.26.0 (hfim-sim-rtl 0.9.0)
