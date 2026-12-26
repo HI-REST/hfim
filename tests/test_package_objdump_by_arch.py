@@ -31,7 +31,10 @@ def _pool(tmp_path, monkeypatch, arch, declared, image="hfim-sim-qemu:9.2.4"):
                    "injection_mode: timer\n")
     campaign = RegisterCampaign(str(cfg))
     campaign.elf_path = str(elf)
-    campaign._qemu_docker_image, campaign._qemu_objdump_override = image, declared
+    from fim.core.simulator_manifest import runtime_tools
+    tools = declared if isinstance(declared, dict) else {"objdump": declared}
+    campaign._qemu_docker_image = image
+    campaign._qemu_tools = runtime_tools({"runtime": {"docker": {"tools": tools}}}, "docker")
     campaign._qemu_sim = SimpleNamespace(name="hfim-sim-qemu", version="9.2.4")
     ran = []
 
@@ -46,8 +49,9 @@ def _pool(tmp_path, monkeypatch, arch, declared, image="hfim-sim-qemu:9.2.4"):
 
 @pytest.mark.parametrize("arch, declared, used", [
     ("riscv64", RISCV, RISCV),                                       # as before
-    ("riscv64", {"riscv64": RISCV, "aarch64": AARCH64}, RISCV),
-    ("aarch64", {"riscv64": RISCV, "aarch64": AARCH64}, AARCH64),
+    ("riscv64", {"objdump": RISCV, "objdump_by_arch": {"aarch64": AARCH64}}, RISCV),
+    ("aarch64", {"objdump": RISCV, "objdump_by_arch": {"aarch64": AARCH64}}, AARCH64),
+    ("aarch64", {"objdump": "llvm-objdump", "objdump_by_arch": {"aarch64": AARCH64}}, AARCH64),
     ("aarch64", AARCH64, AARCH64),
     ("arm", "/usr/bin/arm-none-eabi-objdump", "/usr/bin/arm-none-eabi-objdump"),
     ("aarch64", "/usr/bin/llvm-objdump", "/usr/bin/llvm-objdump"),   # one for all
@@ -59,7 +63,7 @@ def test_the_objdump_of_the_elfs_architecture_runs_in_the_image(tmp_path, monkey
 
 
 @pytest.mark.parametrize("arch, declared", [
-    ("aarch64", RISCV), ("arm", RISCV), ("arm", {"riscv64": RISCV, "aarch64": AARCH64}),
+    ("aarch64", RISCV), ("arm", RISCV), ("arm", {"objdump": RISCV, "objdump_by_arch": {"aarch64": AARCH64}}),
     ("arm", AARCH64), ("aarch64", "/usr/bin/arm-none-eabi-objdump"), ("riscv64", None),
 ])
 def test_a_package_with_none_for_it_stops_with_what_to_do(tmp_path, monkeypatch, arch, declared):

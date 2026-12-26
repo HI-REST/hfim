@@ -61,7 +61,8 @@ Lookup order:
 | `runtime.docker` | image name and paths inside the image |
 | `runtime.docker.prebuilt` | the registry image an install downloads instead of building, pinned by digest ([Prebuilt images](extensions.md#prebuilt-images)) |
 | `runtime.native` | `install.sh` and paths under `${HFIM_SIM_QEMU}`, `${HFIM_SIM_GEM5}` or `${HFIM_SIM_RTL}` |
-| `runtime.<form>.tools.objdump` (QEMU) | the binutils `auto_registers` disassembles the ELF with under docker: one path, or a mapping by architecture (`{riscv64: <path>, aarch64: <path>}`). A single `riscv64-...-objdump` serves RISC-V only. A package that uses the mapping needs a `core` range that starts at the first HFIM version that reads it |
+| `runtime.docker.tools.objdump` (QEMU) | One executable path for `auto_registers`. Keep this scalar for older clients. A RISC-V cross tool serves RISC-V only. |
+| `runtime.docker.tools.objdump_by_arch` (QEMU) | Optional map such as `{riscv64: /usr/bin/riscv64-unknown-elf-objdump, aarch64: /usr/bin/aarch64-linux-gnu-objdump}`. From 1.27.0 HFIM first looks up the ELF architecture, then falls back to a compatible `objdump`. If neither works, list `target_registers` explicitly. |
 | `plugin_features` (QEMU) | arguments the bundled icount plugin understands |
 | `qemu_patches` (QEMU) | fixes the build carries; a board that needs one lists it under `emulation.requires_qemu_patches` |
 | `configs` (gem5) | `fim_golden.py`, `fim_inject.py`, `fim_inject_ruby.py` |

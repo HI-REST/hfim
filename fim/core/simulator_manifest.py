@@ -129,6 +129,12 @@ def canonical_ref(ref: Optional[str], kind: str = "simulator") -> Optional[str]:
     return f"{name}@{version}" if version else name
 
 
+def runtime_tools(data: Dict, form: str) -> Dict:
+    """Tool declarations for the selected simulator runtime."""
+    runtime = (data.get("runtime") or {}).get(form) or {}
+    return runtime.get("tools") or {}
+
+
 def package_protocol(data: Optional[Dict], backend: str) -> int:
     """The driver protocol a package's manifest declares for `backend`:
     ``protocol: 5`` (one protocol for the package) or ``protocol: {ovp: 5}``

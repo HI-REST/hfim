@@ -14,7 +14,7 @@
 - Set `cache_ecc_scope` to `data`. On gem5, `fault_persistence: permanent` requires a register target and `stuck_at_0` or `stuck_at_1`.
 - QEMU and hardware reject Arm floating-point register targets. Hardware runs one worker at a time and rejects `num_workers` above 1.
 - QEMU rejects `icount` if the golden reports more than one vCPU. Use breakpoint mode. For multi-hart `.stack-live`, also declare `stack_live_shared_reservation` with the boundary symbols and harts.
-- Enable `record_at_injection` only on QEMU. With QEMU in Docker, `auto_registers` needs a matching `objdump` in the simulator manifest. Otherwise list the registers explicitly. hfim-sim-qemu 9.2.5 supplies both RISC-V 64 and AArch64 tools.
+- Enable `record_at_injection` only on QEMU. With QEMU in Docker, `auto_registers` needs a matching `objdump` in the simulator manifest. Otherwise list the registers explicitly. hfim-sim-qemu 9.2.5 provides RISC-V and AArch64 paths in `objdump_by_arch` and keeps the single RISC-V `objdump` path for older clients.
 
 ### gem5
 

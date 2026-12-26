@@ -1269,7 +1269,7 @@ class BaseCampaign(ABC):
             self._qemu_docker_image = None
             self._qemu_docker_env: Dict[str, str] = {}
             self._qemu_icount_plugin_override = None
-            self._qemu_objdump_override = None
+            self._qemu_tools = {}
             self._plugin_features: set = set()
             self._qemu_sim_package = False
             self._qemu_sim = None
@@ -1338,8 +1338,8 @@ class BaseCampaign(ABC):
                         "be detected with this build")
                 # target_registers: auto disassembles the ELF; the
                 # package ships the cross-target objdump.
-                _tools = (_qsim.raw.get("runtime") or {}).get(_qsim.form) or {}
-                self._qemu_objdump_override = (_tools.get("tools") or {}).get("objdump")
+                from fim.core.simulator_manifest import runtime_tools
+                self._qemu_tools = runtime_tools(_qsim.raw, _qsim.form)
                 if _qsim.form == "docker":
                     self._qemu_docker_image, self._qemu_docker_env = _qsim.image, _qsim.env
                 else:

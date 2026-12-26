@@ -61,7 +61,7 @@ SECTIONS = (
         Row(('include_pruned_targets',), '`true`, `false`, or a list of `dead_by_parameter`, `never_read`', '`false`', 'RTL',
             'draw the targets whose faults are masked by construction: dead with the build\'s parameters, or never read by the golden', '[RTL backend](../backends/rtl.md#pruned-targets)'),
         Row(('auto_registers',), 'boolean', '`false`', 'QEMU, gem5',
-            'pool = registers the ELF uses (objdump); a `target_registers` list is added to it; on RTL a `register` campaign without `target_registers` is refused', '[Registers](../manual/fault-targets/registers.md)'),
+            'pool = registers the ELF uses (QEMU Docker checks `objdump_by_arch` then `objdump`); a `target_registers` list is added to it; on RTL a `register` campaign without `target_registers` is refused', '[Registers](../manual/fault-targets/registers.md)'),
         Row(('include_int',), 'boolean', '`true`', 'QEMU, gem5',
             'with `auto_registers`: include integer registers', '[Registers](../manual/fault-targets/registers.md)'),
         Row(('include_floats',), 'boolean', '`false`', 'QEMU, gem5',

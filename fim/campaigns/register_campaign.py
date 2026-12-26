@@ -111,21 +111,18 @@ def _objdump_path_from_profile(profile: dict) -> Optional[str]:
 _TRIPLE_ARCH = re.compile(r"(riscv|aarch64|arm)[a-z0-9]*-")
 
 
-def package_objdump(declared: Any, arch: str) -> Optional[str]:
-    """The objdump a simulator package gives for an architecture, or None.
-
-    `declared` is runtime.<form>.tools.objdump of its manifest: a mapping by
-    architecture, or one name for the package. A single cross objdump
-    (riscv64-unknown-elf-objdump) reads the ELFs of its own architecture
-    only; one whose name states none (llvm-objdump) is taken for all."""
-    if isinstance(declared, dict):
-        return declared.get(arch) or None
+def package_objdump(tools: dict, arch: str) -> Optional[str]:
+    """Prefer the ELF architecture's tool, then a compatible legacy path."""
+    paths = tools.get("objdump_by_arch")
+    declared = paths.get(arch) if isinstance(paths, dict) else None
     if not declared:
+        declared = tools.get("objdump")
+    if not isinstance(declared, str) or not declared:
         return None
-    stated = _TRIPLE_ARCH.match(os.path.basename(str(declared)))
+    stated = _TRIPLE_ARCH.match(os.path.basename(declared))
     if stated and not arch.startswith(stated.group(1)):
         return None
-    return str(declared)
+    return declared
 
 
 def extract_used_registers(
@@ -378,13 +375,13 @@ class RegisterCampaign(BaseCampaign):
         # entry must not displace a path that works.
         docker_image = getattr(self, "_qemu_docker_image", None)
         if docker_image:
-            objdump_path = package_objdump(getattr(self, "_qemu_objdump_override", None), arch)
+            objdump_path = package_objdump(getattr(self, "_qemu_tools", {}), arch)
             if not objdump_path:
                 sim = getattr(self, "_qemu_sim", None)
                 raise CampaignSetupError(
                     f"auto_registers needs an objdump that reads {arch}, and the docker form of "
                     f"the simulator package{f' {sim.name}@{sim.version}' if sim else ''} gives none "
-                    f"(runtime.docker.tools.objdump in its manifest). List the registers in "
+                    f"(runtime.docker.tools.objdump_by_arch or objdump in its manifest). List the registers in "
                     f"target_registers instead of auto_registers, or run the native form."
                 )
         else:
