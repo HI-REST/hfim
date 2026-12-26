@@ -72,7 +72,7 @@ For the parity variant, copy the file to `campaigns/fibonacci/cache_tag_parity.y
 
 Each run writes one row of `injections.csv`, the comma-separated values (CSV) file of the campaign, and one folder, `injection_NNNN/`. For both targets, [`target_type`](../../reference/output-files.md#injectionscsv) and `target_name` hold the target name, and `original_value` and `faulty_value` hold the whole tag before and after the flip. For `cache_tag_parity`, `faulty_value` is the tag the compares see; the stored tag never changes.
 
-The set and way of the line are in the run's `injection_report.json`, in its `target` field: `cache_tag[set=S,way=W]` for `cache_tag` and `cache_tag_shadow[set=S,way=W]` for `cache_tag_parity`. The `set` and `way` columns of the CSV do not show them, and the `cache_level` column reads `tag` or `parity`, not `l1d`.
+The set and way of the line are in the run's `injection_report.json`, in its `target` field: `cache_tag[set=S,way=W]` for `cache_tag` and `cache_tag_shadow[set=S,way=W]` for `cache_tag_parity`. The `set` and `way` columns of the CSV hold the same slot, `cache_level` is `l1d`, and `block_offset` stays empty, since a tag has no byte offset.
 
 A `cache_tag` row gets one of the five common outcomes. A flip on a clean line ends `masked` when the line is fetched again or evicted before anything reads the other address. An `sdc` (silent data corruption, a wrong result with no error reported) needs the program to load from the other address while the line is still resident, or a dirty line written back over data the program reads later.
 
@@ -98,10 +98,10 @@ These three replace the classifier's verdict, even a `crash` or `timeout`: the r
 ## Limits
 
 - **L1D only.** Both targets always fault the L1 data cache. There is no instruction-cache or L2 variant, and `cache_level_sweep` does not apply.
-- **`cache_set` and `cache_way` do not steer the fault.** They belong to the cache family, so they are accepted, but the tag injectors pick a random valid line. The CSV echoes the values you set in its `set` and `way` columns even though the line may be another one; trust `injection_report.json`.
-- **The line choice does not follow the campaign seed.** The bit and the instant come from the seed; the line is drawn by gem5's own random generator among the lines valid at that instant.
-- **Stuck-at is a flip here.** `stuck_at_0` and `stuck_at_1` are accepted, but both tag injectors XOR the mask, so the bit is inverted, not forced. `fault_persistence: permanent` has no effect on these targets.
-- **No parity check.** Despite its name, `cache_tag_parity` does not compute parity or signal an error: no row becomes `detected` because of the tag. `cache_ecc_scope: tag` does not add one either.
+- **`cache_set` and `cache_way` do not steer the fault.** They belong to the cache family, so they are accepted, but the tag injectors pick a random valid line. The CSV's `set` and `way` columns name the line that was hit, not the values you set.
+- **The line choice does not follow the campaign seed.** The bit and the instant come from the seed; the line is drawn by gem5's own random generator among the lines valid at that instant. From hfim-sim-gem5 23.9.0 that generator is seeded by the injection instant, so each fault draws anew and a replayed row repeats its draw. An older package starts it from the same seed in every run, so the runs of a campaign repeat the same choice.
+- **Stuck-at is a flip here.** `stuck_at_0` and `stuck_at_1` are accepted, but both tag injectors XOR the mask, so the bit is inverted, not forced. `fault_persistence: permanent` is refused at load on these targets.
+- **No parity check.** Despite its name, `cache_tag_parity` does not compute parity or signal an error: no row becomes `detected` because of the tag. `cache_ecc_scope: tag`, which would ask for one, is refused at load.
 - **The parity mask outlives the line.** In `cache_tag_parity` the mask is tied to the set and way, so a line that fills that way later inherits it. In real hardware, writing a new tag would replace the flipped bit.
 - **An empty cache records no fault.** If the L1D has no valid line at the injection instant, gem5 warns `UltraInjector failed: No valid cache blocks`, writes no injection report, and the row is `infrastructure_failure`, the outcome HFIM gives a run in which no fault was written.
 

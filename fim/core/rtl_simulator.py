@@ -63,6 +63,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from fim.analysis.classifier import fim_exit_is_crash
 from fim.core import rtl_plan, rtl_protocol
 from fim.core.simulator_controller import GoldenResult, InjectionRun, SimulatorController
 from fim.utils.logger import get_logger
@@ -1551,9 +1552,19 @@ class RTLSimulatorController(SimulatorController):
             return InjectionRun(output=_uart(result), exit_code=None, timed_out=False, crashed=True,
                                 execution_time=elapsed, stats=stats, completed=False,
                                 error_message=f"guest crash: {result.crash_reason}")
-        return InjectionRun(output=_uart(result), exit_code=int(result.exit_code or 0),
-                            timed_out=False,
-                            crashed=False, execution_time=elapsed, stats=stats, completed=True)
+        # The program reached fim_exit, so its observables are read as for any
+        # completed run; the code says if it is a crash.
+        code = int(result.exit_code or 0)
+        # Exit code 0 leaves masked or sdc to the observed bytes. With a store
+        # the testbench could not apply they are not the program's result, so
+        # the row has no class, as such a golden is refused. Another exit code
+        # decides the class by itself.
+        incomplete = rtl_plan.pending_problem(result.record) if code == 0 else None
+        if incomplete:
+            return infra(f"incomplete result: {incomplete}", stats)
+        return InjectionRun(output=_uart(result), exit_code=code, timed_out=False,
+                            crashed=fim_exit_is_crash(code), execution_time=elapsed,
+                            stats=stats, completed=True)
 
     @staticmethod
     def _arrival_report(pending: Dict[str, Any]) -> Dict[str, Any]:
@@ -1638,11 +1649,11 @@ class RTLSimulatorController(SimulatorController):
         path = d / f"injection_{pending['id']:04d}.json"
         self._last_dir = str(d)
         # hfim-sim-rtl 0.8.0: stores pending at the end that the testbench
-        # could not apply; the row keeps its class, results.txt lists it.
+        # could not apply; results.txt lists the row (_verdict_evidence).
         incomplete = (rtl_plan.pending_problem(observed)
                       if not isinstance(result, Exception) else None)
         if incomplete:
-            logger.warning("RTL: injection %d: %s; its class is kept, results.txt lists it.",
+            logger.warning("RTL: injection %d: %s; results.txt lists it.",
                            pending["id"], incomplete)
         self._write_json(str(path), {"version": EVIDENCE_VERSION, "requested": requested,
                                      "observed": observed, "error": run.error_message,

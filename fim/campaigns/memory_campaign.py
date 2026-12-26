@@ -132,6 +132,9 @@ class MemoryCampaign(BaseCampaign):
         # __stack_top for .stack-live; set in setup(), used per-injection to
         # bound the live window [sp, __stack_top].
         self._stack_top: Optional[int] = None
+        # [bottom, top) every hart shares, as the campaign declares it (QEMU,
+        # several harts); each stop's sp is checked against it.
+        self._shared_stack: Optional[Tuple[int, int]] = None
 
     def setup(self) -> None:
         """
@@ -167,6 +170,7 @@ class MemoryCampaign(BaseCampaign):
         if self._is_stack_live():
             stack_low, stack_size = self.elf_parser.get_stack_region()
             self._stack_top = stack_low + stack_size
+            self._check_shared_reservation(stack_low, self._stack_top)
 
             if self.fault_plan.injection_mode == 'breakpoint':
                 # Placeholder = full reservation; narrowed live per injection.
@@ -211,8 +215,9 @@ class MemoryCampaign(BaseCampaign):
             raise CampaignExecutionError(
                 f"a gem5 memory campaign needs hfim-sim-gem5 {FAULT_SIZE_SINCE} "
                 f"or newer (installed: {simulator.version}), which writes "
-                f"exactly the memory_access_size bytes of a fault; run "
-                f"`hfim sim install gem5`")
+                f"exactly the memory_access_size bytes of a fault; name a newer "
+                f"one in `simulator:` (hfim.yaml, or the campaign that states "
+                f"its own), then run `hfim setup`")
 
     def _resolve_addr(self, value, field_name: str) -> int:
         """
@@ -509,6 +514,32 @@ class MemoryCampaign(BaseCampaign):
             or self.fault_plan.memory_start == STACK_LIVE_SECTION
         )
 
+    def _check_shared_reservation(self, low: int, top: int) -> None:
+        """The declared stack_live_shared_reservation (QEMU, several harts) is
+        the ELF's one stack region [low, top), as the OVP backend checks it:
+        its symbols name exactly that region, and no second recognised pair
+        nor .stack section makes it ambiguous."""
+        decl = self.fault_plan.stack_live_shared_reservation
+        if (not decl or self.fault_plan.num_cores <= 1
+                or self.fault_plan.simulator_backend != "qemu"):
+            return
+        parser, elf = self.elf_parser, self.elf_path
+        for name in (decl["bottom"], decl["top"]):
+            if not parser.has_symbol(name):
+                raise CampaignSetupError(
+                    f"stack_live_shared_reservation names {name!r}, which {elf} does not have.")
+        stated = tuple(parser.get_symbol_address(decl[k]) for k in ("bottom", "top"))
+        pairs = {(parser.get_symbol_address(lo), parser.get_symbol_address(hi))
+                 for lo, hi in parser._STACK_SYMBOL_PAIRS
+                 if parser.has_symbol(lo) and parser.has_symbol(hi)}
+        if stated != (low, top) or len(pairs | {(low, top)}) != 1:
+            raise CampaignSetupError(
+                f"stack_live_shared_reservation [{decl['bottom']} 0x{stated[0]:x}, {decl['top']} "
+                f"0x{stated[1]:x}) is not the one stack region of {elf} "
+                f"([0x{low:x}, 0x{top:x})"
+                + (f", among {len(pairs)} recognised pairs" if len(pairs) > 1 else "") + ").")
+        self._shared_stack = (low, top)
+
     def _load_golden_sp_envelope(self) -> Tuple[int, int]:
         """
         Read [stack_sp_min, stack_sp_initial] of the Golden's program.
@@ -587,7 +618,7 @@ class MemoryCampaign(BaseCampaign):
         injection PC. Default base behaviour is a no-op; only .stack-live needs
         this hook.
 
-        For .stack-live: read sp from GDB (the live frame top) and re-draw the
+        For .stack-live: read the target hart's sp from GDB (the live frame top) and re-draw the
         address inside [sp, __stack_top]. The pre-breakpoint draw used the full
         reservation as a placeholder; this narrows it to the bytes that are
         actually live at the injection instant -- SOFIA's [SP_Min, SP_Initial]
@@ -612,6 +643,10 @@ class MemoryCampaign(BaseCampaign):
             )
 
         try:
+            # sp is the hart's own: with several harts GDB stops on the one
+            # that reached the breakpoint, and the fault belongs to
+            # target_core (no-op with one core).
+            self._select_target_hart()
             sp = self.gdb.read_register("sp")
         except GDBError as e:
             raise CampaignExecutionError(
@@ -619,6 +654,12 @@ class MemoryCampaign(BaseCampaign):
             )
 
         stack_top = self._stack_top
+        shared = self._shared_stack
+        if shared is not None and not shared[0] <= sp < shared[1]:
+            raise CampaignExecutionError(
+                f"infrastructure failure: the target hart's sp 0x{sp:x} is outside the "
+                f"declared shared reservation [0x{shared[0]:x}, 0x{shared[1]:x}) (a private "
+                f"stack, or a hart that has not set its stack up); nothing was injected")
         try:
             address = fold_into_live_stack(sp, stack_top, self._memory_access_size,
                                            target_name, self.prng.randint)

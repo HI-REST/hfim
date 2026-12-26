@@ -31,6 +31,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from fim.analysis.classifier import fim_exit_is_crash
 from fim.core.fault_models import (
     FaultWidthError, apply_fault_mask, check_fault_mask, memory_fault_width,
 )
@@ -40,7 +41,9 @@ from fim.core.hardware_window import Probe, RunMeasure, RunWindow, run_window, s
 from fim.core.hardware_station import (
     Console, ProbeServer, StationError, StationLock, make_console, run_reset_step,
 )
-from fim.core.simulator_controller import GoldenResult, InjectionRun, SimulatorController
+from fim.core.simulator_controller import (
+    CampaignStopped, GoldenResult, InjectionRun, SimulatorController,
+)
 from fim.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -51,7 +54,17 @@ HARDWARE_TARGETS = ("register", "memory")
 
 
 class HardwareRunError(RuntimeError):
-    """A run could not reach the point where the fault is written."""
+    """A run could not reach the point where the fault is written, or could
+    not be read to its end."""
+
+
+class LinkLost(HardwareRunError):
+    """The debug link or the console went away, so nothing says how the
+    program behaved."""
+
+    def __init__(self, what: str, detail: str):
+        super().__init__(f"the {what} was lost ({detail})")
+        self.what, self.detail = what, detail
 
 
 # ----------------------------------------------------------------------
@@ -72,7 +85,7 @@ class GdbSession:
                  hardware_breakpoints: bool = True,
                  clock: Callable[[], float] = time.monotonic,
                  sleep: Callable[[float], None] = time.sleep,
-                 controller: Any = None):
+                 controller: Any = None, xlen: Optional[int] = None):
         from fim.core.gdb_controller import GDBController
         self.elf_path = elf_path
         self.hardware_breakpoints = hardware_breakpoints
@@ -86,10 +99,19 @@ class GdbSession:
         self._held: Optional[Dict[str, Any]] = None
         # `controller` replaces the GDBController (tests script GDB's answers).
         self._gdb = controller or GDBController(gdb_binary=gdb_binary, host=host, port=port,
-                                                timeout=timeout, arch=arch, mi_async=True)
+                                                timeout=timeout, arch=arch, xlen=xlen,
+                                                mi_async=True)
 
     def connect(self) -> None:
+        # A stop or an interrupt left over belongs to the old connection.
+        self._interrupt_pending, self._held = False, None
+        self._gdb.clear_stop_events()
         self._gdb.connect(self.elf_path)
+
+    @property
+    def link_lost(self) -> Optional[str]:
+        """Why GDB has no target any more, None while it has one."""
+        return getattr(self._gdb, "link_lost", None)
 
     def disconnect(self) -> None:
         try:
@@ -264,7 +286,7 @@ def _default_session(spec: HardwareSpec, config: Dict[str, Any], elf_path: str,
 
     def connection(port: int) -> GdbSession:
         return GdbSession(view.gdb_path, spec.host, port, elf_path,
-                          arch=view.arch or "riscv64",
+                          arch=view.arch or "riscv64", xlen=view.xlen,
                           hardware_breakpoints=spec.breakpoints == "hardware",
                           clock=clock, sleep=sleep)
     if spec.ports:
@@ -329,6 +351,14 @@ class HardwareSimulatorController(SimulatorController):
         self._last_run_dir = ""
         self._golden: Dict[str, Any] = {}
         self._last_exit_code: Optional[int] = None
+        # The links to the board: closed and not opened again, or a board
+        # that answered no reset over a link that looks alive. Either way the
+        # next injection opens them again first (_restore_links).
+        self._links_closed = False
+        self._no_answer = ""
+        # Whether the staged fault reached the board: False before the write,
+        # None from the write until its readback agrees, True after it.
+        self._fault_written: Optional[bool] = False
 
     @property
     def view(self):
@@ -371,6 +401,7 @@ class HardwareSimulatorController(SimulatorController):
             self.session.connect()
             self.console = (self._console_factory or CONSOLE_FACTORY)(self.spec)
             self.console.start()
+            self._links_closed, self._no_answer = False, ""
         except Exception:
             self.cleanup()
             raise
@@ -528,6 +559,7 @@ class HardwareSimulatorController(SimulatorController):
         server. A hard reset cuts the power of the whole board, the debug
         probe and its serial ports included, so nothing may hold them across
         it (an on-board probe drops off USB and comes back)."""
+        self._links_closed = True
         if self.console is not None:
             self.console.stop()
         if self.session is not None:
@@ -542,6 +574,75 @@ class HardwareSimulatorController(SimulatorController):
         self.session.connect()
         if self.console is not None:
             self.console.start()
+        self._links_closed, self._no_answer = False, ""
+
+    # A lost link is not an outcome: with no debug link a hart that runs, one
+    # that hangs and one that crashed look the same, and with no console a
+    # crash or detection message may be missing.
+
+    # How often, and how far apart, the links are opened again: a probe that
+    # drops off USB takes a moment to come back.
+    RECONNECT_ATTEMPTS = 3
+    RECONNECT_WAIT_S = 2.0
+
+    def _link_loss(self) -> Optional[LinkLost]:
+        """The link that is known to be gone, None while there is no sign."""
+        if self._links_closed:
+            return LinkLost("debug link", "closed for a hard reset and not opened again")
+        if self.probe is not None and getattr(self.probe, "running", True) is False:
+            return LinkLost("debug link", "the probe server ended")
+        said = getattr(self.session, "link_lost", None)
+        if said:
+            return LinkLost("debug link", str(said))
+        said = getattr(self.console, "error", None)
+        if said:
+            return LinkLost("console", str(said))
+        return None
+
+    def _check_links(self) -> None:
+        lost = self._link_loss()
+        if lost is not None:
+            raise lost
+
+    def _restore_links(self) -> Optional[str]:
+        """Before an injection: when the last one lost a link, open them all
+        again and prove the board answers with a reset. Returns what was
+        wrong, None when nothing was; raises StationError when the board does
+        not come back."""
+        lost = self._link_loss()
+        if lost is None and not self._no_answer:
+            return None
+        why = str(lost) if lost is not None else self._no_answer
+        logger.warning("%s; opening the links to the board again", why)
+        last: Optional[Exception] = None
+        for attempt in range(self.RECONNECT_ATTEMPTS):
+            if attempt:
+                self._sleep(self.RECONNECT_WAIT_S)
+            try:
+                self._detach_board()
+                self._attach_board()
+                self.reset()
+                self._check_links()
+                return why
+            except Exception as e:
+                last = e
+        raise StationError(f"{why}, and the board did not come back after "
+                           f"{self.RECONNECT_ATTEMPTS} attempts: {last}")
+
+    def _answers_a_reset(self) -> bool:
+        """Whether the soft reset still halts the cluster: the proof that the
+        debug link works when a halt request failed."""
+        if self.spec.soft_reset.method == "manual":
+            return False
+        for _ in range(self.spec.soft_attempts):
+            try:
+                run_reset_step(self.spec.soft_reset, self._monitor, self.spec.base_dir,
+                               sleep=self._sleep)
+                if self._all_stopped():
+                    return True
+            except Exception as e:
+                logger.debug("reset after a failed halt request: %s", e)
+        return False
 
     def reset(self) -> str:
         """Bring the board to a halted reset state. Returns 'soft' or 'hard'."""
@@ -551,19 +652,25 @@ class HardwareSimulatorController(SimulatorController):
             try:
                 run_reset_step(spec.soft_reset, self._monitor, spec.base_dir, sleep=self._sleep)
                 if self._all_stopped():
+                    self._no_answer = ""
                     return "soft"
                 last = StationError("soft reset left a thread running")
             except Exception as e:
                 last = e
+        # Until a reset works: the next injection opens the links again
+        # before it tries, and stops the campaign if that does not help.
+        self._no_answer = f"the board did not answer a reset ({last})"
         if spec.hard_reset is None:
             raise StationError(f"soft reset failed and no hard reset is declared: {last}")
         logger.warning("soft reset failed (%s); running the hard reset", last)
         self._detach_board()
         run_reset_step(spec.hard_reset, self._monitor, spec.base_dir, sleep=self._sleep)
         self._attach_board()
+        self._no_answer = "the board did not answer a hard reset"
         run_reset_step(spec.soft_reset, self._monitor, spec.base_dir, sleep=self._sleep)
         if not self._all_stopped():
             raise StationError("board still not halted after the hard reset")
+        self._no_answer = ""
         return "hard"
 
     def _cluster_threads(self) -> List[Tuple[int, str, Optional[int]]]:
@@ -592,7 +699,13 @@ class HardwareSimulatorController(SimulatorController):
                 self.session.write_register("pc", self._entry)
 
     def _stopped_at(self, address: int) -> bool:
-        return any(s == "stopped" and pc == address for _, s, pc in self._cluster_threads())
+        """Whether a hart of the stopped cluster is at `address`. GDB lists
+        every hart of a stopped target, so an empty list is a failed read,
+        not a hart elsewhere: read as that, a lost link would be a crash."""
+        threads = self._cluster_threads() or self._cluster_threads()
+        if not threads:
+            raise HardwareRunError("GDB reported no thread state")
+        return any(s == "stopped" and pc == address for _, s, pc in threads)
 
     def _halt(self) -> float:
         """Stop the cluster; return the time the halt was asked for."""
@@ -643,6 +756,7 @@ class HardwareSimulatorController(SimulatorController):
         if pending.kind == "register":
             original = self.session.read_register(pending.target)
             faulty = apply_fault_mask(model, original, pending.mask)
+            self._fault_written = None
             self.session.write_register(pending.target, faulty)
             readback = self.session.read_register(pending.target)
         else:
@@ -658,11 +772,13 @@ class HardwareSimulatorController(SimulatorController):
             raw = self.session.read_memory(pending.target, pending.size)
             original = int.from_bytes(raw, "little")
             faulty = apply_fault_mask(model, original, pending.mask)
+            self._fault_written = None
             self.session.write_memory(pending.target, faulty, pending.size)
             readback = int.from_bytes(self.session.read_memory(pending.target, pending.size), "little")
         if readback != faulty:
             raise HardwareRunError(
                 f"fault write did not stick: wrote {faulty:#x}, read back {readback:#x}")
+        self._fault_written = True
         return original, faulty
 
     def _delay_for(self, instruction_count: int) -> float:
@@ -703,7 +819,8 @@ class HardwareSimulatorController(SimulatorController):
         return how, self._clock()
 
     def _finish(self, deadline: float) -> Dict[str, Any]:
-        """Run to fim_exit or the deadline; report how it ended."""
+        """Run to fim_exit or the deadline; report how it ended. Raises when
+        a lost link leaves that unknown."""
         self.session.delete_breakpoints()
         self.session.set_breakpoint(self._fim_exit)
         resumed = self._resume()
@@ -711,15 +828,27 @@ class HardwareSimulatorController(SimulatorController):
         reason = self.session.wait_stop(remaining)
         ran = self._clock() - resumed
         if reason is None:
+            end = {"timed_out": True, "completed": False, "exit_code": None,
+                   "reason": "timeout", "ran": ran}
             try:
                 self.session.interrupt()
-            except Exception:
-                pass
-            return {"timed_out": True, "completed": False, "exit_code": None,
-                    "reason": "timeout", "ran": ran}
+            except Exception as e:
+                # No stop came and the halt request failed too: a program
+                # that hangs, or a link that is gone.
+                self._check_links()
+                end["output"] = self.get_output()     # before the reset's own text
+                if not self._answers_a_reset():
+                    self._no_answer = "the board did not answer a halt request or a reset"
+                    raise LinkLost("debug link", f"{self._no_answer}: {e}") from e
+                end["halt_failed"] = str(e)
+            return end
         if self._stopped_at(self._fim_exit):
+            code = self.session.exit_code_at(self._fim_exit)
+            if code is None:
+                raise HardwareRunError(
+                    "a hart stopped at fim_exit and its argument could not be read")
             return {"timed_out": False, "completed": True, "ran": ran,
-                    "exit_code": self.session.exit_code_at(self._fim_exit), "reason": reason}
+                    "exit_code": code, "reason": reason}
         return {"timed_out": False, "completed": False, "exit_code": None,
                 "reason": reason, "ran": ran}
 
@@ -743,11 +872,19 @@ class HardwareSimulatorController(SimulatorController):
         pending, self._pending = self._pending, None
         self._run_index += 1
         self._last_state = None
+        self._fault_written = False
         start = self._clock()
+        try:
+            restored = self._restore_links()
+        except StationError as e:
+            # Every later injection would fail the same way.
+            raise CampaignStopped(str(e)) from e
         report: Dict[str, Any] = {"target_type": pending.kind,
                                   "target": pending.target if pending.kind == "register"
                                   else hex(pending.target),
                                   "fault_mask": hex(pending.mask)}
+        if restored:
+            report["links_restored"] = restored
         try:
             how, t_init = self._boot_to_fim_init()
             report["reset"] = how
@@ -800,40 +937,73 @@ class HardwareSimulatorController(SimulatorController):
             report["halt_spread_s"] = round(self.session.halt_spread_s, 6)
             report["counter"] = self.spec.counter_name
             report["harts_at_halt"] = self._snapshot()
+            self._check_links()
             original, faulty = self._write_fault(pending)
             report["original_value"] = hex(original)
             report["faulty_value"] = hex(faulty)
             report["halt_ms"] = round((self._clock() - t_halt) * 1000.0, 3)
             end = self._finish(t_init + timeout)
+            output = end.get("output", self.get_output())
+            if end["completed"]:
+                try:
+                    self._last_state = self._capture_state()
+                except Exception as e:
+                    logger.warning("observable capture failed: %s", e)
+            if end.get("halt_failed"):
+                report["halt_failed"] = end["halt_failed"]
+            else:
+                report["threads_at_end"] = [f"{t}:{st}@{hex(pc) if pc is not None else '?'}"
+                                            for t, st, pc in self._cluster_threads()]
+            # Everything above was read over these links: a run that lost one
+            # of them is not judged, however it seemed to end.
+            self._check_links()
         except (HardwareRunError, StationError, GDBError) as e:
-            # The fault was never written (or not confirmed): an
-            # infrastructure failure with its report, not an exception.
-            report["error"] = str(e)
-            self._write_report(report)
-            return InjectionRun(output=self.console.text() if self.console else "",
-                                exit_code=None, timed_out=False, crashed=False,
-                                execution_time=self._clock() - start,
-                                # The classifier's marker: the fault was never
-                                # written, so this is never a fault outcome.
-                                error_message=f"infrastructure failure: {e}",
-                                stats={"injection_report": report}, completed=None)
-        output = self.console.text() if self.console else ""
-        if end["completed"]:
-            try:
-                self._last_state = self._capture_state()
-            except Exception as e:
-                logger.warning("observable capture failed: %s", e)
-        crashed = (not end["completed"] and not end["timed_out"]) or self._crash_in(output)
+            # The fault was not written, or how the run ended is not known:
+            # an infrastructure failure with its report, not an exception.
+            return self._infrastructure(e, report, self._clock() - start)
+        except Exception as e:
+            # Any other error is the campaign's to record, unless it only
+            # says in its own way that a link is gone.
+            if self._link_loss() is None:
+                raise
+            return self._infrastructure(e, report, self._clock() - start)
+        crashed = ((not end["completed"] and not end["timed_out"])
+                   or fim_exit_is_crash(end["exit_code"]) or self._crash_in(output))
         if report.get("reset") == "hard":
             report["hard_reset"] = True
-        report.update({"stop": end["reason"], "exit_code": end["exit_code"],
-                       "threads_at_end": [f"{t}:{st}@{hex(pc) if pc is not None else '?'}"
-                                          for t, st, pc in self._cluster_threads()]})
+        report.update({"fault_written": True, "stop": end["reason"],
+                       "exit_code": end["exit_code"]})
         self._write_report(report)
         return InjectionRun(output=output, exit_code=end["exit_code"],
                             timed_out=end["timed_out"], crashed=crashed,
                             execution_time=self._clock() - start,
                             stats={"injection_report": report}, completed=end["completed"])
+
+    def _infrastructure(self, error: Exception, report: Dict[str, Any],
+                        elapsed: float) -> InjectionRun:
+        """The run of an injection that measured nothing. The message and
+        the report say whether the fault had been written, which a lost link
+        leaves open to a reader otherwise."""
+        self._last_state = None
+        lost = error if isinstance(error, LinkLost) else self._link_loss()
+        written = self._fault_written
+        message = str(error)
+        if lost is not None:
+            when = {False: "before the fault was written",
+                    None: "while the fault was being written",
+                    True: "after the fault was written"}[written]
+            message = f"the {lost.what} was lost {when} ({lost.detail})"
+            if lost is not error and lost.detail not in str(error):
+                message += f": {error}"
+            report["link_lost"] = {"what": lost.what, "when": when, "detail": lost.detail}
+        report["fault_written"] = written
+        report["error"] = str(error)
+        self._write_report(report)
+        return InjectionRun(output=self.get_output(), exit_code=None, timed_out=False,
+                            crashed=False, execution_time=elapsed,
+                            # The classifier's marker: never a fault outcome.
+                            error_message=f"infrastructure failure: {message}",
+                            stats={"injection_report": report}, completed=None)
 
     def _write_report(self, report: Dict[str, Any]) -> None:
         if not self._output_dir:
@@ -941,6 +1111,7 @@ class HardwareSimulatorController(SimulatorController):
                 probe_after = m.reported_s / 4.0
             measured.append(run_window(m))
             state = self._capture_state()
+            self._check_links()
             results.append({"init": sum(first.values()), "exit_code": self._last_exit_code,
                             "output": self.console.text() if self.console else "",
                             "state": state.to_dict() if state is not None else None})
@@ -956,6 +1127,13 @@ class HardwareSimulatorController(SimulatorController):
             raise StationError(
                 f"golden is not stable over {n} runs: {len(states)} distinct observable "
                 f"states, exit codes {sorted(map(str, codes))}")
+        code = results[0]["exit_code"]
+        if code not in (None, 0):
+            # As on every other backend: an injection run is compared with
+            # this one, so it has to be a normal end.
+            raise StationError(
+                f"the golden run ended with fim_exit({code}); 0 expected (1 means the "
+                "benchmark's own check fired, any other code is a crash)")
         summary = summarize(measured)
         if not summary["hardware_window_calibrated"]:
             logger.warning("hardware golden: no rate probe; the window includes the "

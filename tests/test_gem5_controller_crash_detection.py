@@ -8,7 +8,7 @@ teardown noise" - the Py_FinalizeEx atexit segfault that fires after
 stats.txt has already been dumped and "Exiting @ tick" has been printed.
 """
 
-from fim.core.gem5_controller import GEM5Controller
+from fim.core.gem5_controller import GEM5Controller, _failure_excerpt
 
 
 def test_panic_in_exit_cause_is_a_crash():
@@ -63,3 +63,20 @@ def test_timeout_is_not_a_crash():
         exit_code=None,
         completed=False,
     )
+
+
+NOISE = "src/base/statistics.hh:279: warn: One of the stats is a legacy stat.\n" * 20
+
+
+def test_the_message_of_a_failed_run_starts_at_the_reason():
+    """The start-up warnings alone fill 500 characters and hid it."""
+    ecc = ("src/mem/cache/base.cc:3095: info: FIM-ECC detected bits=2 offset=13 mask=0x12\n"
+           "gem5.opt: src/mem/packet.hh:788: Assertion `isResponse()' failed.\n")
+    assert _failure_excerpt(NOISE + ecc) == ecc
+    abort = "Program aborted at tick 94410000\n"
+    assert _failure_excerpt(NOISE + abort) == abort
+
+
+def test_a_log_without_a_reason_keeps_its_head():
+    assert _failure_excerpt(NOISE) == NOISE[:500]
+    assert _failure_excerpt("") == ""

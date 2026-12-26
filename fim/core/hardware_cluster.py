@@ -76,6 +76,16 @@ class ClusterSession:
 
     # connection --------------------------------------------------------
 
+    @property
+    def link_lost(self) -> Optional[str]:
+        """Why the first hart whose connection is gone lost it, None while
+        every hart has its own."""
+        for tid, h in zip(self._threads, self._harts):
+            lost = getattr(h, "link_lost", None)
+            if lost:
+                return f"hart {tid}: {lost}"
+        return None
+
     def connect(self) -> None:
         for h in self._harts:
             h.connect()

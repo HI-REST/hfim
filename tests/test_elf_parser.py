@@ -31,8 +31,10 @@ from fim.utils.elf_parser import (
 from elftools.elf.sections import SymbolTableSection
 
 
-# Set HFIM_TEST_MMULT_ELF for an mmult ELF built in another workspace.
-TEST_ELF_PATH = os.path.abspath(os.environ.get("HFIM_TEST_MMULT_ELF", "build/mmult/bin/mmult.elf"))
+# A committed ELF, so these tests run in every checkout; HFIM_TEST_MMULT_ELF
+# names another one.
+TEST_ELF_PATH = os.path.abspath(os.environ.get("HFIM_TEST_MMULT_ELF") or os.path.join(
+    os.path.dirname(__file__), "fixtures", "ovp", "fibonacci_riscv64.elf"))
 
 
 class TestELFParserInitialization:
@@ -1345,18 +1347,8 @@ class TestELFFileDeletedAfterInit:
         os.unlink(elf_path)
 
         # Subsequent parse attempt must surface as ELFParserError.
-        # GAP: currently a raw FileNotFoundError / OSError bubbles up.
-        with pytest.raises((ELFParserError, FileNotFoundError, OSError)) as exc_info:
+        with pytest.raises(ELFParserError):
             parser._parse_symbols()
-
-        # Desired behavior: ELFParserError wrapping the OS error.
-        # If still raw OS error, document the gap with an informative message.
-        if not isinstance(exc_info.value, ELFParserError):
-            pytest.xfail(
-                "GAP: _parse_symbols raised a raw OS-level error instead of "
-                "ELFParserError. Fix _parse_symbols to catch FileNotFoundError "
-                "and re-raise as ELFParserError with a clear message."
-            )
 
     def test_parse_sections_after_file_deleted_raises_elf_parser_error(self, tmp_path):
         """
@@ -1370,14 +1362,8 @@ class TestELFFileDeletedAfterInit:
 
         os.unlink(elf_path)
 
-        with pytest.raises((ELFParserError, FileNotFoundError, OSError)) as exc_info:
+        with pytest.raises(ELFParserError):
             parser._parse_sections()
-
-        if not isinstance(exc_info.value, ELFParserError):
-            pytest.xfail(
-                "GAP: _parse_sections raised a raw OS-level error instead of "
-                "ELFParserError."
-            )
 
     def test_parse_variables_after_file_deleted_raises_elf_parser_error(self, tmp_path):
         """
@@ -1392,14 +1378,8 @@ class TestELFFileDeletedAfterInit:
 
         os.unlink(elf_path)
 
-        with pytest.raises((ELFParserError, ELFNoDWARFInfoError, FileNotFoundError, OSError)) as exc_info:
+        with pytest.raises(ELFParserError):
             parser._parse_variables()
-
-        if not isinstance(exc_info.value, ELFParserError):
-            pytest.xfail(
-                "GAP: _parse_variables raised a raw OS-level error instead of "
-                "ELFParserError."
-            )
 
 
 # ---------------------------------------------------------------------------

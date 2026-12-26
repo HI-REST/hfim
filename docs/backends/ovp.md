@@ -96,7 +96,7 @@ hfim run campaigns/fibonacci/ovp-register.yaml
 
 HFIM checks the whole campaign against the OVP backend before it builds or runs anything. Every problem is listed in one message, which starts with `the OVP backend cannot run this campaign:` and gives one line per key to change.
 
-In `icount` mode, with the same seed, configuration and golden instruction counts, an OVP campaign draws the same fault list as a QEMU campaign. The draw is HFIM's, not the simulator's.
+In `icount` mode, with the same seed, configuration and golden instruction counts, an OVP campaign draws the same fault list as a QEMU campaign. The draw is HFIM's, not the simulator's. The same row does not land at the same point: OVP stops just before instruction N and QEMU just after it ([When the fault lands](#when-the-fault-lands)).
 
 ## Fault targets
 
@@ -140,6 +140,8 @@ On a memory target a permanent stuck-at watches the whole word. The inverted cel
 | `icount` (default) | instruction N from reset: the hart stops with N-1 instructions retired | a seeded draw picks N between the `fim_init` and `fim_exit` markers of the golden run |
 | `breakpoint` | the (K+1)-th execution of a program address, counted from the entry of `fim_init` | a seeded draw picks an address, then K from how often the golden run executed that address; `injection_pc_exclude` is honored |
 | `stepi` | N single steps from a reset you declare | needs `stepi_reset_steps`; one hart only |
+
+In `icount` mode QEMU stops one instruction later than OVP for the same N: just after instruction N has run, where OVP stops just before it. If instruction N writes the target register, the fault is overwritten on OVP and lands on the new value on QEMU. `breakpoint` mode stops before the instruction on both. See [Replaying on another backend](../manual/running-campaigns.md#replaying-on-another-backend).
 
 `timer` is refused. A list of instruction counts in `injection_icounts` works with one hart.
 
@@ -219,11 +221,13 @@ The outcome comes from HFIM's common classifier, with the driver's report as evi
 | the program reached `fim_exit` (or wrote the `virt` test device); observables equal to the golden run | `masked` |
 | the same, observables differ | `sdc` (silent data corruption) |
 | the same, with `fim_exit(1)` | `detected` |
+| the same, with any other `fim_exit` code | `crash`; `exit_code` has the code |
 | the hart trapped and reached the reset trap vector, with no handler installed | `crash`; the message gives `mcause`, `mepc` and `mtval` |
+| the program accessed an address outside memory, and the simulator stopped on the access before the hart took a trap | `crash`; the message names the exception and the program counter |
 | the instruction budget from `hang_icount_factor` ran out | `timeout` |
 | the driver reported an error, the host `timeout` killed it, the fault never landed or was not verified, the simulator stopped for another reason | `infrastructure_failure` |
 
-The last row matters on OVP. A run the wall-clock `timeout` kills is an `infrastructure_failure`, not a `timeout`, because only the instruction budget is evidence that the program hung. A fault whose instant the program never reached is not `masked` either: the fault never happened. A load or store outside memory can also stop the model on the access fault itself, before the hart takes the trap; the run is then an `infrastructure_failure` whose message names the exception and the program counter, for example `OVP stopped for Read privilege exception (sr=0x5, pc=0x80000062, count=555) with no guest trap`. In a 30-injection register campaign on Fibonacci, 2 runs ended this way. The full decision order is on [Fault classification](../manual/fault-classification.md).
+The last row matters on OVP. A run the wall-clock `timeout` kills is an `infrastructure_failure`, not a `timeout`, because only the instruction budget is evidence that the program hung. A fault whose instant the program never reached is not `masked` either: the fault never happened. An access outside memory is different: it is the program's doing, so it is a `crash`, as on RTL and gem5, with a message such as `OVP stopped for Read privilege exception (sr=0x5, pc=0x80000062, count=555): the program accessed an address outside memory`. OVP stops on the access itself, so this holds even for a program with a trap handler of its own. In a 30-injection register campaign on Fibonacci, 2 runs ended this way. The full decision order is on [Fault classification](../manual/fault-classification.md).
 
 ## Limitations
 

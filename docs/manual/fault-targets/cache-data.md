@@ -37,7 +37,7 @@ The three levels differ in who reads the byte and whether the line can become di
 
 The default geometry applies when neither the board nor the campaign describes the caches. A board's `cache:` section replaces it. The `nezha-c906-gem5` template's board gives the L1D 32 kB in 4 ways (128 sets), the L1I 32 kB in 2 ways (256 sets), and no L2.
 
-To aim at one slot instead of a drawn line, set both `cache_set` and `cache_way`; only the byte is drawn. HFIM checks both against the cache geometry before the first run. With `cache_lines: all`, a stated `cache_set` or `cache_way` is kept and the other one is drawn. `cache_lines: valid` stated together with `cache_set` or `cache_way` is refused, since the two name the line in different ways.
+To aim at one slot instead of a drawn line, set both `cache_set` and `cache_way`; only the byte is drawn. HFIM checks both against the geometry of every cache the campaign faults, before the first run. With only one of them, it is kept and the campaign seed draws the other over the cache's geometry, so some faults can land in an empty slot, as with `cache_lines: all`. `cache_lines: valid` stated together with `cache_set` or `cache_way` is refused, since the two name the line in different ways.
 
 ### Valid lines or the whole array
 
@@ -93,10 +93,10 @@ Each run adds one row to [`injections.csv`](../../reference/output-files.md#inje
 | `target_name`, `cache_level` | the level that took the fault: `l1d`, `l1i` or `l2`. With several levels listed, this tells you which one each run used |
 | `original_value`, `faulty_value` | the byte before and after the fault, as gem5 read and wrote it |
 | `bit_position`, `bit_positions` | the bit that changed, or the `;`-separated bits of a multi-bit fault |
-| `set`, `way` | the values of `cache_set` and `cache_way` when you set them, empty otherwise |
+| `set`, `way`, `block_offset` | the cell gem5 hit: the line's set and way, and the byte in the line. Empty when the run wrote no fault, except a set or way the fault asked for |
 | `outcome` | what the run ended as |
 
-The line and byte gem5 picked are recorded in the run's own folder, `injection_NNNN/injection_report.json`. Its `target` field reads `cache[set=S,way=W,off=B]`: the set, the way and the byte offset of the fault. With `cache_lines: valid` it ends `,valid=K/LINES`, the number of valid lines at the injection out of all the lines of the cache. With `cache_lines: all` a fault in an invalid line ends `,invalid`. The `block_offset` column is not filled for this target, so read the offset there.
+The line and byte gem5 picked are recorded in the run's own folder, `injection_NNNN/injection_report.json`. Its `target` field reads `cache[set=S,way=W,off=B]`: the set, the way and the byte offset of the fault. With `cache_lines: valid` it ends `,valid=K/LINES`, the number of valid lines at the injection out of all the lines of the cache. With `cache_lines: all` a fault in an invalid line ends `,invalid`. The `set`, `way` and `block_offset` columns hold the same cell, and a [replay](../running-campaigns.md#replaying-exact-faults) of the row hits it again.
 
 A cache data fault often ends `masked`. Many valid lines are never read again before the run ends or before they are evicted clean, and a store to the faulted byte also erases it. An L1D fault becomes `sdc` (silent data corruption) when the program loads the byte and the wrong value reaches an observable such as `result`. An L1I fault changes an instruction, so the next fetch of that byte runs a different instruction or an illegal one: the run can end `crash`, `timeout` or `sdc`. An L2 fault matters only if an L1 refills the line from the L2, or if the line is written back to memory and read again. The outcome follows the same rules as any other target; see [Fault classification](../fault-classification.md) for the full decision order.
 
@@ -108,8 +108,8 @@ A cache data fault often ends `masked`. Many valid lines are never read again be
 | `fault_model` | `single_bit_flip`, `stuck_at_0`, `stuck_at_1` | required |
 | `multi_bit_count` | 1 to 8 distinct bits in the byte | `1` |
 | `cache_lines` | `valid`, `all` | `valid` |
-| `cache_set` | set index, below the number of sets | drawn as `cache_lines` says |
-| `cache_way` | way index, below the associativity | drawn as `cache_lines` says |
+| `cache_set` | set index, below the number of sets | drawn over the cache when `cache_way` is set, else as `cache_lines` says |
+| `cache_way` | way index, below the associativity | drawn over the cache when `cache_set` is set, else as `cache_lines` says |
 | `cache_level_sweep` | list of `l1d`, `l1i`, `l2`: runs take turns between the levels | unset |
 | `cache_config` | `line_size`, `l1i_size`, `l1i_assoc`, `l1d_size`, `l1d_assoc`, `l2_enabled`, `l2_size`, `l2_assoc` | the board's `cache:`, else the default geometry above |
 | `cpu_model` | `TimingSimpleCPU`, `MinorCPU`, `DerivO3CPU` (`AtomicSimpleCPU` is refused) | the board's `cpu.model`, else `TimingSimpleCPU` |
@@ -131,11 +131,11 @@ The row's `target_type` is the family and its `target_name` the word (`...ram0.m
 - **No caches on the atomic CPU.** A campaign that states `cpu_model: AtomicSimpleCPU` is refused with `cpu_model: AtomicSimpleCPU cannot reach target 'cache_l1d': gem5 builds no caches for an Atomic CPU and Atomic never touches Ruby state.` Leave `cpu_model` unset or name a timing CPU.
 - **`cache_l2` needs an L2.** On a machine without one, the campaign stops with `fault_target: 'cache_l2' rejected: the machine gem5 builds has no L2 cache (chosen by board.yaml (cache)). Use cache_l1d or cache_l1i, or select a board with L2.` Give the campaign an L2 through `cache_config` (`l2_size` and `l2_assoc` are enough), or use a board that has one.
 - **Out-of-range slots are refused.** For example `cache_set=200 out of range for l1d as gem5 builds it, from board.yaml (cache) (n_sets=128).`
-- **Set both `cache_set` and `cache_way`.** gem5 aims at a slot only when it has both. With only one of them, it still picks a random valid line, while the CSV's `set` or `way` column repeats the value you set.
 - **An aimed slot may be empty.** If the line at `cache_set` and `cache_way` is not valid at the instant, the fault is recorded with `,invalid` at the end of `target` in `injection_report.json` and has no effect, because nothing reads an invalid line and the next fill overwrites it.
-- **No fault, no verdict.** If the cache holds no valid line at the instant, or a stuck-at fault finds its bits already at the stuck value, gem5 writes no fault. The run is then `infrastructure_failure`, not `masked`. A stuck-at campaign on a byte that is often zero therefore shows many such rows for `stuck_at_0`.
-- **Applied once on gem5.** `fault_persistence: permanent` is accepted but has no effect here: gem5 re-applies a permanent fault only to registers, so a cache fault is written once and the program may overwrite it.
-- **ECC changes the path.** With [`cache_ecc_enabled: true`](cache-ecc.md), the fault is not written into the line. The ECC model decodes it on the next read instead, and adds outcomes such as `latent_clean` and `latent_dirty`. This page describes the default, with ECC off, which matches a cache without ECC such as the XuanTie C906 L1.
+- **No fault, no verdict.** If the cache holds no valid line at the instant, gem5 writes no fault. The run is then `infrastructure_failure`, not `masked`.
+- **A stuck-at can find its value already there.** The fault then changes nothing: the row has `original_value` equal to `faulty_value`, counts, and is normally `masked`. A byte is often zero, so expect many such rows with `stuck_at_0`. With an older package gem5 writes no fault in that case, and the row is `infrastructure_failure`; see [Stuck-at](../fault-models/stuck-at.md#limits).
+- **Applied once on gem5.** `fault_persistence: permanent` is refused at load: gem5 re-applies a permanent fault only to registers, so a cache fault is written once and the program may overwrite it.
+- **ECC changes the path.** With [`cache_ecc_enabled: true`](cache-ecc.md), the fault is not written into the line. The ECC model decodes it on the next read instead, and adds outcomes such as `latent_clean` and `latent_dirty`. This page describes the default, with ECC off, which matches a cache without ECC such as the XuanTie C906 L1. With ECC on, a dirty line that leaves the cache carries the wrong byte to the next level, even when an earlier read corrected it, because the correction is made on the read and not in the array. So a row can end `sdc` with ECC on. This holds from hfim-sim-gem5 23.9.0; an older package writes back the right byte and the fault ends there.
 - **Tags are a separate target.** This target never touches the tag, valid or dirty bits of a line. To fault the tag, see [Cache tags](cache-tags.md).
 
 See also: [gem5 backend](../../backends/gem5.md) · [Single-bit flip](../fault-models/single-bit-flip.md) · [Cache ECC](cache-ecc.md) · [Configuration keys](../../reference/configuration-keys.md)

@@ -61,10 +61,19 @@ def test_crash_detected_hang(tmp_path, monkeypatch):
     assert int(run.stats["ovp"]["end"]["count"]) == 3600   # absolute, from reset
 
 
+@pytest.mark.parametrize("code", [2, 16, -1])
+def test_an_exit_code_other_than_0_and_1_is_a_crash(tmp_path, monkeypatch, code):
+    """The program reached fim_exit with a code of its own: a crash, although
+    the observables equal the golden's; they are still read."""
+    outcome, run = _verdict(tmp_path, monkeypatch, {"exit_code": code}, bit=5)
+    assert outcome == Outcome.CRASH
+    assert run.completed and run.crashed and run.exit_code == code
+
+
 @pytest.mark.parametrize("scenario,needle", [
     ({"outcome": "error"}, "OVP driver error reg_read"),
     ({"outcome": "hang_host", "_timeout": 2}, "exceeded the host timeout"),
-    ({"outcome": "stop"}, "not counted as a guest crash"),
+    ({"outcome": "stop", "stop_reason": "Arithmetic exception"}, "not counted as a guest crash"),
     ({"readback_xor": "0x1"}, "readback differs"),
     ({"outcome": "no_land"}, "never landed"),
     ({"no_done": True}, "did not finish its protocol (DONE missing, exit 0)"),
@@ -75,18 +84,21 @@ def test_host_failures_are_infrastructure(tmp_path, monkeypatch, scenario, needl
     _host_failure(tmp_path, monkeypatch, scenario, needle)
 
 
-def test_simulator_stop_keeps_its_reason(tmp_path, monkeypatch):
+@pytest.mark.parametrize("reason,sr", [("Read privilege exception", "0x5"),
+                                       ("Write privilege exception", "0x6"),
+                                       ("Fetch privilege exception", "0x9")])
+def test_an_access_outside_memory_is_a_crash(tmp_path, monkeypatch, reason, sr):
     """A simulator stop whose reason text has
-    spaces (the model's opStopReasonString) parses whole; the verdict stays
-    infrastructure, never a crash, and names the reason, code, pc and count;
-    the sidecar keeps the STOPPED and WRITTEN records."""
-    outcome, run = _verdict(tmp_path, monkeypatch, {"outcome": "stop", "sr": "0x9",
-                                                    "stop_reason": "Fetch privilege exception"})
-    assert outcome == Outcome.INFRASTRUCTURE_FAILURE and not run.crashed
-    assert "OVP stopped for Fetch privilege exception (sr=0x9, pc=0x80000110, count=" \
-        in run.error_message
+    spaces (the model's opStopReasonString) parses whole; the message names
+    the reason, code, pc and count; the sidecar keeps the STOPPED and WRITTEN
+    records. An access outside memory after the fault is a crash."""
+    outcome, run = _verdict(tmp_path, monkeypatch, {"outcome": "stop", "sr": sr,
+                                                    "stop_reason": reason})
+    assert outcome == Outcome.CRASH and run.crashed and not run.completed
+    assert f"OVP stopped for {reason} (sr={sr}, pc=0x80000110, count=" in run.error_message
+    assert "outside memory" in run.error_message
     ev = run.stats["ovp"]
-    assert ev["end"]["stop_reason"] == "Fetch privilege exception" and ev["end"]["sr"] == "0x9"
+    assert ev["end"]["stop_reason"] == reason and ev["end"]["sr"] == sr
     assert ev["stopped"] and ev["written"]
 
 

@@ -84,7 +84,7 @@ The outcome comes from the same rules as every other target. A run ends `masked`
 - **`DerivO3CPU` only.** On any other CPU model, gem5 stops at the instant of the fault with `lsq injection requires DerivO3CPU`. No fault is written, so HFIM records the run as `infrastructure_failure`. The check happens inside gem5, not when the campaign loads.
 - **The register, not the queue entry.** HFIM corrupts the physical register the store reads, never the data copy inside the store-queue entry. A store that has already executed writes its original value. A fault in the queue's own storage cells, after the copy, is not modeled.
 - **Oldest store only.** The injector always takes the head of the store queue of hardware thread 0 of the simulated CPU. You cannot choose the store, and younger stores are never hit.
-- **Stuck-at is a flip here.** `stuck_at_0` and `stuck_at_1` are accepted, but the injector XORs the mask, so the drawn bits are inverted, not forced. `fault_persistence: permanent` has no effect: the value is written once.
+- **Stuck-at is a flip here.** `stuck_at_0` and `stuck_at_1` are accepted, but the injector XORs the mask, so the drawn bits are inverted, not forced. `fault_persistence: permanent` is refused at load: the value is written once.
 - **Narrow stores write only their low bits.** A flip in bits 8 to 63 cannot reach memory through an `sb`, nor bits 32 to 63 through an `sw` or `fsw`. Such a flip can still matter if a later instruction reads the whole register.
 - **An empty store queue records no fault.** If no store is waiting at the drawn instant, gem5 warns `UltraInjector failed: Store queue is empty`, writes no injection report, and the row is `infrastructure_failure`.
 

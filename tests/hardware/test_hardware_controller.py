@@ -61,6 +61,27 @@ def test_crash_hang_and_exit_code(make_controller):
     ctrl.cleanup()
 
 
+@pytest.mark.parametrize("code", [2, 16, -1])
+def test_an_exit_code_other_than_0_and_1_is_a_crash(make_controller, code):
+    """fim_exit with a code of its own: a crash that keeps its code and its
+    observables."""
+    ctrl, board, _ = make_controller()
+    board.fault_exit_code = code
+    run = _run(ctrl, target="a0")
+    assert run.completed and run.crashed and run.exit_code == code
+    assert ctrl.last_observed_state().variables["result"] is not None
+    ctrl.cleanup()
+
+
+@pytest.mark.parametrize("code", [1, 16])
+def test_a_golden_run_with_an_exit_code_is_refused(make_controller, code):
+    ctrl, board, _ = make_controller()
+    board.golden_exit_code = code
+    with pytest.raises(StationError, match=rf"fim_exit\({code}\); 0 expected"):
+        ctrl.run_golden(timeout=10)
+    ctrl.cleanup()
+
+
 def test_memory_fault_changes_the_observable(make_controller):
     ctrl, board, _ = make_controller(fault_target="memory")
     run = _run(ctrl, kind="memory", target=RESULT, mask=1 << 1)

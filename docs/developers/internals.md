@@ -28,15 +28,15 @@ flowchart LR
 
 | Package | Version | Role | Depends on |
 |---|---|---|---|
-| hfim | 1.25.2 | CLI, campaign engine, fault models, classifier, Server provisioning | nothing in this list |
-| hfim-sim-qemu | 9.2.4 | QEMU binaries per architecture, `gdb-multiarch`, `libicount_breakpoint.so` | hfim `>=1.1,<2` |
-| hfim-sim-qemu-xuantie | 9.0.2 | the XuanTie fork of QEMU, its plugin and XuanTie's compiler, in a `linux/amd64` image | hfim `>=1.1,<2` |
-| hfim-sim-gem5 | 23.2.0 | `gem5.opt` (classic and Ruby), DRAMsim3, config scripts | hfim `>=1.1,<2` |
-| hfim-sim-rtl | 0.8.0 | Verilator 5.030, PicoRV32 and openC906 verilated with HFIM's testbenches, their `targets.json`; a Docker image or a native install | hfim `>=1.25.0,<2` |
+| hfim | 1.27.0 | CLI, campaign engine, fault models, classifier, Server provisioning | nothing in this list |
+| hfim-sim-qemu | 9.2.5 | QEMU binaries per architecture, `gdb-multiarch`, `libicount_breakpoint.so` | hfim `>=1.27.0,<2` |
+| hfim-sim-qemu-xuantie | 9.0.3 | the XuanTie fork of QEMU, its plugin and XuanTie's compiler, in a `linux/amd64` image | hfim `>=1.1,<2` |
+| hfim-sim-gem5 | 23.9.0 | `gem5.opt` (classic and Ruby), DRAMsim3, config scripts | hfim `>=1.1,<2` |
+| hfim-sim-rtl | 0.9.0 | Verilator 5.030, PicoRV32, openC906 and rocket4 verilated with HFIM's testbenches, their `targets.json`; a Docker image or a native install | hfim `>=1.26.0,<2` |
 | hfim-sdk | 1.6.0 | build script (`--arch riscv32` from 1.6.0) and the `fim_init`/`fim_exit` contract | hfim `>=1.1,<2` |
-| hfim-server | 1.7.17 | Gateway, workers, Redis ACL, systemd units | hfim `>=1.26.0,<1.27` |
+| hfim-server | 1.7.18 | Gateway, workers, Redis ACL, systemd units | hfim `>=1.27.0,<1.28` |
 | hfim-template-nezha-c906-qemu | 1.1.2 | board, startup code, benchmarks, campaigns | `simulator: hfim-sim-qemu-xuantie@9.0.2`, `sdk: "hfim-sdk>=1.3,<2"` |
-| hfim-template-nezha-c906-gem5 | 1.2.0 | board, benchmarks, campaigns | `simulator: hfim-sim-gem5@23.2.0`, `sdk: "hfim-sdk>=1.5,<2"` |
+| hfim-template-nezha-c906-gem5 | 1.3.0 | board, benchmarks, campaigns | `simulator: hfim-sim-gem5@23.9.0`, `sdk: "hfim-sdk>=1.5,<2"` |
 | hfim-template-picorv32-baremetal-rtl | 0.6.0 | board, startup code, benchmarks, campaigns | `simulator: hfim-sim-rtl@0.8.0`, `sdk: "hfim-sdk>=1.6,<2"` |
 | hfim-template-c906-baremetal-rtl | 0.6.0 | board, startup code, `mmult`, campaigns | `simulator: hfim-sim-rtl@0.8.0`, `sdk: "hfim-sdk>=1.6,<2"` |
 
@@ -44,7 +44,7 @@ flowchart LR
 
 ### Simulator manifests
 
-A campaign names its simulator as `simulator: <name>@<version>`, for example `hfim-sim-gem5@23.2.0`. HFIM resolves the reference to the package's `manifest.yaml` and checks the manifest's `core:` range against its own version.
+A campaign names its simulator as `simulator: <name>@<version>`, for example `hfim-sim-gem5@23.9.0`. HFIM resolves the reference to the package's `manifest.yaml` and checks the manifest's `core:` range against its own version.
 
 Lookup order:
 
@@ -61,6 +61,8 @@ Lookup order:
 | `runtime.docker` | image name and paths inside the image |
 | `runtime.docker.prebuilt` | the registry image an install downloads instead of building, pinned by digest ([Prebuilt images](extensions.md#prebuilt-images)) |
 | `runtime.native` | `install.sh` and paths under `${HFIM_SIM_QEMU}`, `${HFIM_SIM_GEM5}` or `${HFIM_SIM_RTL}` |
+| `runtime.docker.tools.objdump` (QEMU) | One executable path for `auto_registers`. Keep this scalar for older clients. A RISC-V cross tool serves RISC-V only. |
+| `runtime.docker.tools.objdump_by_arch` (QEMU) | Optional map such as `{riscv64: /usr/bin/riscv64-unknown-elf-objdump, aarch64: /usr/bin/aarch64-linux-gnu-objdump}`. From 1.27.0 HFIM first looks up the ELF architecture, then falls back to a compatible `objdump`. If neither works, list `target_registers` explicitly. |
 | `plugin_features` (QEMU) | arguments the bundled icount plugin understands |
 | `qemu_patches` (QEMU) | fixes the build carries; a board that needs one lists it under `emulation.requires_qemu_patches` |
 | `configs` (gem5) | `fim_golden.py`, `fim_inject.py`, `fim_inject_ruby.py` |
@@ -133,7 +135,7 @@ The `icount_breakpoint` TCG plugin (`plugins/icount_breakpoint.c` in hfim-sim-qe
 
 | Plugin role | Arguments | What it does |
 |---|---|---|
-| count (golden run) | `output`, `fim_init_addr`, `fim_exit_addr` | writes `total_instructions`, `fim_init_icount`, `fim_exit_icount` and `window_hits` (per-PC histogram) as JSON |
+| count (golden run) | `output`, `fim_init_addr`, `fim_exit_addr` | writes `total_instructions`, `fim_init_icount`, `fim_exit_icount`, `window_hits` (per-PC histogram) and `num_vcpus` as JSON; the counts sum every vCPU, so a campaign in `icount` mode is refused when the golden's `num_vcpus` is above 1 |
 | restrict counting | `instrument_lo`, `instrument_hi` | attaches the per-PC callback only to the program's code |
 | icount trigger | `target_icount`, `trigger` | writes the trigger file at that instruction count and holds the vCPU |
 | PC-hit trigger | `target_pc`, `target_pc_hits`, `trigger` | fires on the n-th execution of one PC, counted over every vCPU |
@@ -155,6 +157,8 @@ Without `pc_hit_count`, a target at `fim_init`'s own address is counted by gdb f
 HFIM launches QEMU with `-d plugin`, so the plugin's messages reach QEMU's stderr, which the run keeps. QEMU keeps only the last `-d` it is given, so a `-d` in the campaign's `qemu_args` is extended with `plugin` rather than replacing it. HFIM reads `qemu_args` the way QEMU does (`fim/core/qemu_options.py`): an option counts with one or two leading dashes (`-D` and `--D`), the value of an option is the next argument, and the last occurrence wins. Every check HFIM makes on `qemu_args` (the log mask, the log file, the cutoff check and the campaign's own `-icount`) goes through it. A campaign that names its own log file (`-D <file>` or `--D <file>`) gets its arguments unchanged: the plugin's messages would go to that file, which can be the guest's output (`-D /dev/stdout` put them in the UART), and HFIM does not read it as evidence (workers can share it, QEMU expands a `%d` in its name, and under Docker it can be private to the container). With such a `-D` and no witness, the marker file is the only cutoff signal HFIM can read, so QEMU does not start unless the marker's directory exists and is writable; the row is an `infrastructure_failure`. A hang cutoff counts when its marker file exists, when this launch's stderr carries the `HANG cutoff` line (the plugin prints it there too), or when this launch's witness has the plugin's `hang <n>` record, so a marker the plugin could not write does not turn the cutoff into a clean exit and another launch's cutoff is never taken for this one's. The plugin takes only a missing trigger file as a release; any other error checking it (EACCES on its directory) leaves `unverified` in the witness and no release. In the Docker form HFIM asks for the witness only when the image's own manifest (`/opt/qemu/manifest.yaml`) lists `stop_witness`, since a prebuilt image can carry an older plugin than the package checkout. It resolves the tag to its image ID at every setup, reads the manifest of that ID, and runs QEMU and GDB from the same ID, so a tag moved to another image is read again.
 
 GDB answers a resume with a result record. HFIM sends every `-exec-continue` with an MI token and takes only the result carrying that token as the answer, so a late `^running` for an earlier fire-and-forget continue, read in the same batch, cannot hide a `^error` for this one, and a reply without the token acknowledges nothing. A `^error` with the token, also one after `^running` while the stop or the plugin trigger is awaited (a breakpoint GDB could not insert), is an `infrastructure_failure`, never a guest timeout.
+
+After an injection a stop counts as the run's only when something asked for it: the state capture breakpoint (GDB's `bkptno`; on a firmware boot, where the `-thread-info` poll says `breakpoint-hit` for any machine at rest, a thread at its address), a completion or crash pattern on the console, or the machine being gone. Any other stop (`signal-received`, another breakpoint, a `*stopped` with no reason) is an `infrastructure_failure` that names the reason, the signal and the PC. When the machine is gone and QEMU gives no exit status in 15 s, GDB's records decide: both a program's end and a lost connection start with `=thread-exited`, but only the end has an exit code. A lost connection is `crash`; an end whose status never came is an `infrastructure_failure`. The hang cutoff's marker comes before both.
 
 QEMU's stdout (the guest's console) and stderr are read by one thread each, a line at a time; a last line with no newline is kept when the reading ends. The reading does not wait for EOF: a process that inherited the pipes can hold them open long after QEMU has gone. Once QEMU is reaped, everything it wrote is already in the pipes, so the readers take what is there and stop. A run reads its final console output only after that; if a reader could not finish, the row is an `infrastructure_failure` rather than a shorter output classified as the program's.
 
@@ -320,13 +324,16 @@ A golden directory is `golden/<benchmark>/<record key>/`. It is written into a t
 
 `OutcomeClassifier.classify()` (`fim/analysis/classifier.py`) applies these rules in order and stops at the first match:
 
-1. A `crash_patterns` string in the console output: `crash`.
-2. The run timed out: `timeout`.
-3. An infrastructure marker in the error message (`failed to start qemu`, `exited immediately`, `failed to connect gdb`, `infrastructure failure`): `infrastructure_failure`.
-4. The controller's crash verdict, or, for a run that did not complete, an exit code above 1 or an error message: `crash`.
-5. Exit code 1, or `detection_string` in the output: `detected`.
-6. With `observable_outputs` configured: compare the observed state with `observable_state.json`. Equal is `masked`, different is `sdc`. No observed state is `crash` when the output carries a simulator abort signature, else `infrastructure_failure`. A comparison that raises is `infrastructure_failure`.
-7. Without observable state: compare the console output with `expected_output.txt`. Equal is `masked`, different is `sdc`. No golden output is `unknown`.
+1. The integrity check rejected the injection (another instruction or another mask than the row's, `fim/core/injection_integrity.py`): `infrastructure_failure`.
+2. An infrastructure marker in the error message (`failed to start qemu`, `exited immediately`, `failed to connect gdb`, `infrastructure failure`): `infrastructure_failure`. The fault was not written or the run cannot be judged, so nothing the run printed counts, not even a crash report.
+3. A `crash_patterns` string in the console output: `crash`. A halted operating system then runs into the time limit, so this comes before the timeout.
+4. The run timed out: `timeout`.
+5. The controller's crash verdict, or, for a run that did not complete, an exit code above 1 or an error message: `crash`.
+6. Exit code 1, or `detection_string` in the output: `detected`.
+7. With `observable_outputs` configured: compare the observed state with `observable_state.json`. Equal is `masked`, different is `sdc`. No observed state is `crash` when the output carries a simulator abort signature, else `infrastructure_failure`. A comparison that raises is `infrastructure_failure`.
+8. Without observable state: compare the console output with `expected_output.txt`. Equal is `masked`, different is `sdc`. No golden output is `unknown`. A run with no guest output of its own, or whose output was not recorded the way the golden's was, is `infrastructure_failure`.
+
+A row whose run raised an exception before it had an injection record (`target_type` `error`) is `infrastructure_failure` without reaching these rules.
 
 When observable state is configured it is authoritative; the console is not consulted.
 
@@ -341,9 +348,9 @@ The crash verdict is made once, by `decide_crash()`, for every backend:
 | exit code above 1 | crash |
 | no exit code and an error message | crash |
 
-A completed gem5 run exits non-zero from a teardown segfault in `Py_FinalizeEx`; rule 4 keeps that from counting as a crash.
+A completed gem5 run exits non-zero from a teardown segfault in `Py_FinalizeEx`; rule 5 keeps that from counting as a crash.
 
-Simulator abort signatures (rule 6): `program aborted at tick`, `panic:`, `fatal:`, ``Assertion ` ``, `segmentation fault`, `--- BEGIN LIBC BACKTRACE ---`, `QEMU: Terminated`.
+Simulator abort signatures (rule 7): `program aborted at tick`, `panic:`, `fatal:`, ``Assertion ` ``, `segmentation fault`, `--- BEGIN LIBC BACKTRACE ---`, `QEMU: Terminated`.
 
 Outcomes beyond the five in [Fault classification](../manual/fault-classification.md#outcomes), set by gem5 post-processing hooks:
 
@@ -352,7 +359,7 @@ Outcomes beyond the five in [Fault classification](../manual/fault-classificatio
 | `infrastructure_failure` | classifier | the fault was never written or the result cannot be read |
 | `unknown` | classifier | no golden output and no observable state |
 | `stuck_after_wear` | `override_outcome_for_endurance` | NVMain endurance limit turned a cell stuck |
-| `latent_clean`, `latent_dirty` | `override_outcome_for_cache_ecc` | faulty cache line evicted before it was read, clean or written back |
+| `latent_clean`, `latent_dirty` | `override_outcome_for_cache_ecc` | faulty cache line evicted before it was read, clean or written back, with the output right |
 | `ecc_false_correct` | `override_outcome_for_cache_ecc` | a check-bit fault made the decoder miscorrect a data bit |
 | `tag_false_miss`, `tag_false_hit`, `tag_latent` | `override_outcome_for_tag_parity` | effect of a tag-array fault |
 
@@ -390,11 +397,9 @@ Two runs with the same manifest hash and different results indicate non-determin
 | no interconnect (Garnet) faults | router buffers, virtual channels and credits are unreachable | none |
 | NVMain ECP is not wired | `ECP.cpp` in nv-NVmain has no caller | none |
 | gem5 is RISC-V only in this package | other architectures need QEMU | none |
-| AArch64 exit through PSCI `SYSTEM_OFF` | QEMU always exits 0; `detected` cannot be signalled by exit code | `detection_string` |
+| AArch64 exit through PSCI `SYSTEM_OFF` | QEMU exits 0. HFIM reads the signed argument from `x0` at entry to `fim_exit`, even without observables. Code 1 means detected. Codes other than 0 and 1 mean crash. | Keep the `fim_exit` symbol in the ELF. Without it, use `detection_string`. |
 | Server workers run gem5 as one Job per campaign | gem5 injections of one campaign do not spread over the fleet | locally, `num_workers` above 1 runs gem5 injections in a process pool |
 
-<!-- VERIFY: QEMU aarch64 support status with hfim-sim-qemu 9.2.3 (the manifest ships aarch64 binaries). -->
-<!-- VERIFY: Garnet and NVMain ECP rows still hold for hfim-sim-gem5 23.0.2. -->
 
 ### Raspberry Pi 5 McPAT profile
 

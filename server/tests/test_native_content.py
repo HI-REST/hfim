@@ -33,7 +33,7 @@ def test_units_start_python_with_P_from_srv_fim():
     gw = (SYSTEMD / "fim-gateway@.service").read_text()
     assert "ExecStartPost" not in gw and "chmod 660" not in gw
     ep = (SYSTEMD / "fim-public_endpoint.service").read_text()
-    assert "ConfigurationDirectory=fim/endpoint" in ep
+    assert "ConfigurationDirectory=hfim/endpoint" in ep
 
 
 def test_fleet_never_uses_the_shared_password():

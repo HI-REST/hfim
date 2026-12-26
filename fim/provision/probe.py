@@ -31,6 +31,14 @@ class ProbeAccessDenied(ProbeError):
     not a fault of the Gateway."""
 
 
+class CancelIncomplete(ProbeError):
+    """Some Submissions could not be cancelled; `done` holds the others."""
+
+    def __init__(self, done: List[str], failed: List[str]):
+        super().__init__("; ".join(failed))
+        self.done = done
+
+
 @dataclass
 class Health:
     release: Optional[str]
@@ -109,9 +117,19 @@ class SocketProbe(GatewayProbe):
     def cancel(self, account: str) -> List[str]:
         """The Submissions that /healthz lists as not terminal, cancelled
         through the existing cancel endpoint as the account's user."""
-        done = []
+        done, failed = [], []
         for cid in self.health(account).active:
-            self._call(account, "POST", f"/v1/campaigns/{quote(cid)}/cancel"
-                                        f"?user={quote(account)}")
-            done.append(cid)
+            path = f"/v1/campaigns/{quote(cid)}/cancel"
+            try:
+                # Without a user: root cancels for the administration. A
+                # Gateway up to hfim 1.26.0 wants the user of a campaign.
+                try:
+                    self._call(account, "POST", path)
+                except ProbeError:
+                    self._call(account, "POST", f"{path}?user={quote(account)}")
+                done.append(cid)
+            except ProbeError as exc:
+                failed.append(f"{cid}: {exc}")
+        if failed:
+            raise CancelIncomplete(done, failed)
         return done

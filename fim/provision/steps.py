@@ -273,8 +273,8 @@ class Provisioner:
         if not self.dry_run:
             self.lock.begin(command)
         for step in steps:
-            if step.name in resumed:
-                continue
+            # Also a step the stopped run had done: the plan or the machine may
+            # have changed since.
             if step.check():
                 if not self.dry_run:
                     self.lock.done(step.name)

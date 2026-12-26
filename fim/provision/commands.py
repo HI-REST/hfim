@@ -449,7 +449,7 @@ ENDPOINT_COMPONENT = "public_endpoint"
 ENDPOINT_ENV = "/etc/hfim/endpoint.env"
 
 
-def endpoint_values(srv: Server, plan: ServerPlan) -> Dict[str, str]:
+def endpoint_values(srv: Server, plan: ServerPlan, lock: ServerLock) -> Dict[str, str]:
     """The Public Endpoint's settings: the Access Policy of the plan, where
     its tokens are, and the Active Release it runs."""
     default = next(iter(plan.accounts), "")
@@ -457,7 +457,10 @@ def endpoint_values(srv: Server, plan: ServerPlan) -> Dict[str, str]:
               "FIM_ACCESS_ACCOUNTS": "1" if plan.access.accounts else "0",
               "FIM_ACCESS_IDENTITY": "1" if plan.access.identity else "0",
               "FIM_DEFAULT_ACCOUNT": "" if plan.access.accounts else default,
-              "FIM_ENDPOINT_TOKENS": "/etc/hfim/endpoint/tokens.json"}
+              "FIM_ENDPOINT_TOKENS": "/etc/hfim/endpoint/tokens.json",
+              # A new Server Release changes the values, so the running
+              # endpoint is restarted onto its code (native: same unit file).
+              "FIM_ENDPOINT_RELEASE": lock.active or ""}
     values.update(srv.form.input_values())
     return values
 
@@ -472,7 +475,7 @@ def apply_endpoint(srv: Server, lock: ServerLock, plan: ServerPlan) -> None:
             lock.data.pop("public_endpoint", None)
             srv.out("stopped the Public Endpoint (the plan has no access.port)")
         return
-    values = endpoint_values(srv, plan)
+    values = endpoint_values(srv, plan, lock)
     text = ("# Written by hfim server install from /etc/hfim/server.yaml. Do not edit.\n"
             + "".join(f"{k}={v}\n" for k, v in sorted(values.items()))).encode()
     srv.privilege.write(ENDPOINT_ENV, text, mode=0o600)
@@ -487,7 +490,7 @@ def apply_endpoint(srv: Server, lock: ServerLock, plan: ServerPlan) -> None:
 def endpoint_ok(srv: Server, lock: ServerLock, plan: ServerPlan) -> bool:
     if plan.access.port is None:
         return not lock.data.get("public_endpoint")
-    return (lock.data.get("public_endpoint") == endpoint_values(srv, plan)
+    return (lock.data.get("public_endpoint") == endpoint_values(srv, plan, lock)
             and srv.form.component_running(ENDPOINT_COMPONENT))
 
 
@@ -588,6 +591,8 @@ def run_install(srv: Server, flag_form: Optional[str], command: str = "install")
     unit_names = prepare_server_layout(srv, plan.form)
 
     drain = DrainCoordinator(p, srv.probe, srv.clock, plan.drain_minutes, srv.force, srv.out)
+    if not srv.dry_run:
+        drain.lift_leftover()
     affected = affected_accounts(lock, plan)
     repairs = sdk_mount_repairs(srv, plan, lock)
     draining = affected + repairs
@@ -620,6 +625,13 @@ def run_install(srv: Server, flag_form: Optional[str], command: str = "install")
                     f"--set ssh={login}@{socket.gethostname()} "
                     f"--set socket={account_socket(account)} --credential peer")
     return EXIT_OK
+
+
+def disable(srv: Server, lock: ServerLock, name: str) -> None:
+    srv.form.disable_account(name)
+    lock.data["accounts"][name]["state"] = "disabled"
+    srv.out(f"disabled {name}: its units stopped and its Redis user is gone; "
+            "its User Base, Ledger, results, ssh key and Feeder Venv stay")
 
 
 def install_steps(srv: Server, lock: ServerLock, plan: ServerPlan, selection,
@@ -693,6 +705,7 @@ def install_steps(srv: Server, lock: ServerLock, plan: ServerPlan, selection,
 
     def change_account(name):
         touched["accounts"] = True
+        lock.data.pop("healthy", None)      # until the Health Check of this change
         apply_account(srv, lock, plan, name, stamp)
 
     for name in plan.accounts:
@@ -719,14 +732,9 @@ def install_steps(srv: Server, lock: ServerLock, plan: ServerPlan, selection,
     for name in lock.enabled_accounts():
         if name in plan.accounts:
             continue
-        def disable(name=name):
-            srv.form.disable_account(name)
-            lock.data["accounts"][name]["state"] = "disabled"
-            srv.out(f"disabled {name}: its units stopped and its Redis user is gone; "
-                    "its User Base, Ledger, results, ssh key and Feeder Venv stay")
         steps.append(Step(f"disable:{name}", f"disable the account {name}",
                           check=lambda name=name: (lock.account(name) or {}).get("state")
-                          != "enabled", change=disable))
+                          != "enabled", change=lambda name=name: disable(srv, lock, name)))
 
     if plan.access.port is not None or lock.data.get("public_endpoint"):
         steps.append(Step(ENDPOINT_COMPONENT,
@@ -828,6 +836,12 @@ def run_update(srv: Server) -> int:
             lock.data.pop("applied_plan", None)
             save_lock(p, lock)
             p.remove(switch_recovery.JOURNAL)
+            # An account the plan no longer has goes last: a rollback needs
+            # its units and its Redis user.
+            for name in lock.enabled_accounts():
+                if name not in plan.accounts:
+                    disable(srv, lock, name)
+                    save_lock(p, lock)
             if backup:
                 shutil.rmtree(p.path(backup))
         except (Refused, OSError) as exc:

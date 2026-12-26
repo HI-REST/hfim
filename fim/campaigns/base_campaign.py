@@ -29,7 +29,7 @@ from fim.core.hook_view import hook_spec
 from fim.core.injection_integrity import settle as settle_integrity
 from fim.core.clock_view import AUTO_TIMEOUT_FLOOR_S
 from fim.core.configuration.run_context import RunContext
-from fim.core.gdb_controller import GDBController, GDBError
+from fim.core.gdb_controller import MACHINE_GONE_REASONS, GDBController, GDBError
 from fim.core.checkpoint import CheckpointManager, CheckpointError
 from fim.core.fault_models import (
     FaultModel, FaultWidthError, SingleBitFlip, StuckAt, StuckAtType, check_fault_bits,
@@ -296,6 +296,12 @@ class InjectionResult:
         # detected_count downstream. Blank for non-cache or ECC-off runs.
         self.cache_ecc_corrected: Optional[bool] = None
         self.cache_ecc_detected_bits: Optional[int] = None
+        # DRAM ECC: whether the fault left a word the controller flags on a
+        # read (2 wrong bits), and one it misses (3 or more). Not columns:
+        # the outcome says it (override_outcome_for_dram_ecc). None: no
+        # DRAM ECC verdict.
+        self.dram_ecc_detected: Optional[bool] = None
+        self.dram_ecc_silent: Optional[bool] = None
         # Shadow-map ECC on read. cache_ecc_engaged=True iff the
         # oracle fired during a satisfyRequest (the fault sat in the cache
         # long enough to be consumed); False means the line was never read
@@ -306,6 +312,10 @@ class InjectionResult:
         # never ran because line was never read.
         self.cache_ecc_engaged: Optional[bool] = None
         self.cache_evicted_unread: Optional[bool] = None
+        # True: a read hit an error the cache ECC cannot correct (SECDED
+        # or parity, on data or check bits). Not a column: the outcome
+        # `detected` says it. None: no producer read the ECC verdicts.
+        self.cache_ecc_detected: Optional[bool] = None
         # ECC check-bit fault produced a miscorrection
         # (decoder flipped a clean data bit because the check bits
         # were corrupted). Blank for non-check-bit campaigns.
@@ -484,6 +494,15 @@ def injection_core(config: Dict[str, Any], drawn: Optional[int]) -> int:
 
 # The FaultSpec keys naming the cache cell of a fault.
 CACHE_CELL_KEYS = ('cache_set', 'cache_way', 'cache_byte', 'cache_valid_pick')
+
+
+def is_gem5_cache_row(row: Dict[str, Any]) -> bool:
+    """Whether a CSV row is one of a gem5 cache or check-bit campaign's
+    injections.csv. An RTL cache row has the same target_type and names a
+    state element, never a level."""
+    kind, _, level = str(row.get('target_type') or '').strip().rpartition('_')
+    return (kind in ('cache', 'ecc_parity') and level in ('l1d', 'l1i', 'l2')
+            and str(row.get('target_name') or '').strip() in ('l1d', 'l1i', 'l2'))
 
 
 class FaultSpec:
@@ -691,6 +710,16 @@ class FaultSpec:
             )
 
         target_type = str(row['target_type']).strip()
+        # A row of a gem5 cache campaign's injections.csv: its target_type
+        # is the campaign's target and its target_name the level, where a
+        # faultlist says `cache`. The cell gem5 hit (set, way, block_offset)
+        # is the cell to hit again, unless the row carries the drawn one.
+        if is_gem5_cache_row(row):
+            target_type = 'cache'
+            hit = [row.get(c) for c in ('set', 'way', 'block_offset')]
+            if (all(v not in (None, '') for v in hit)
+                    and all(row.get(k) in (None, '') for k in CACHE_CELL_KEYS)):
+                row = {**row, **dict(zip(CACHE_CELL_KEYS, hit))}
         if target_type not in ('register', 'memory', 'cache', 'csr', 'flop',
                                'cache_l1i', 'cache_l1d'):
             raise ValueError(
@@ -1066,6 +1095,7 @@ class BaseCampaign(ABC):
             self.prng = SeededPRNG(seed=self.campaign_spec.seed)
             self.fault_model = self._create_fault_model()
             self.elf_path = self._resolve_elf_path()
+            self._refuse_unsupported_targets()
             # The SDC state.json writer; the QEMU path builds it further down.
             self.injection_file_writer = InjectionFileWriter(
                 self.output_dir, self.results_plan)
@@ -1154,6 +1184,7 @@ class BaseCampaign(ABC):
         try:
             # Resolve ELF path
             self.elf_path = self._resolve_elf_path()
+            self._refuse_unsupported_targets()
 
             # Early ELF parser: the checkpoint block below needs symbol
             # resolution BEFORE the QEMU controller is constructed (the
@@ -1238,7 +1269,7 @@ class BaseCampaign(ABC):
             self._qemu_docker_image = None
             self._qemu_docker_env: Dict[str, str] = {}
             self._qemu_icount_plugin_override = None
-            self._qemu_objdump_override = None
+            self._qemu_tools = {}
             self._plugin_features: set = set()
             self._qemu_sim_package = False
             self._qemu_sim = None
@@ -1307,8 +1338,8 @@ class BaseCampaign(ABC):
                         "be detected with this build")
                 # target_registers: auto disassembles the ELF; the
                 # package ships the cross-target objdump.
-                _tools = (_qsim.raw.get("runtime") or {}).get(_qsim.form) or {}
-                self._qemu_objdump_override = (_tools.get("tools") or {}).get("objdump")
+                from fim.core.simulator_manifest import runtime_tools
+                self._qemu_tools = runtime_tools(_qsim.raw, _qsim.form)
                 if _qsim.form == "docker":
                     self._qemu_docker_image, self._qemu_docker_env = _qsim.image, _qsim.env
                 else:
@@ -1544,6 +1575,11 @@ class BaseCampaign(ABC):
             self.logger.error(f"Campaign setup failed: {e}", exc_info=True)
             raise CampaignSetupError(f"Setup failed: {e}")
 
+    def _refuse_unsupported_targets(self) -> None:
+        """Called by setup() once the ELF is known, before anything starts:
+        raise CampaignSetupError for a target this backend cannot inject on
+        the ELF's architecture."""
+
     def _resolve_elf_path(self) -> str:
         """
         Resolve ELF binary path from config or defaults.
@@ -1687,6 +1723,19 @@ class BaseCampaign(ABC):
                     raise CampaignSetupError(
                         f"Icount mode requires non-zero total_instructions. "
                         f"Re-run golden run with icount plugin enabled."
+                    )
+                # The golden's counts sum every vCPU; the plugin compares an
+                # injection point with one vCPU's own count. num_cores above 1
+                # is refused at load, but qemu_args or the machine can add
+                # vCPUs too. A golden that does not say is not judged.
+                vcpus = trace_data.get('num_vcpus')
+                if isinstance(vcpus, int) and vcpus > 1:
+                    raise CampaignSetupError(
+                        f"injection_mode: icount needs a machine with one CPU, and QEMU ran "
+                        f"the golden with {vcpus} vCPUs: its instruction counts are the sum "
+                        f"of all of them, and no hart reaches such a count at that point. "
+                        f"Remove the extra CPUs (-smp in qemu_args, or the machine's own), or "
+                        f"state num_cores: {vcpus} and injection_mode: breakpoint."
                     )
                 if self.fim_init_icount >= self.total_instructions:
                     raise CampaignSetupError(
@@ -2714,11 +2763,14 @@ class BaseCampaign(ABC):
                 # Breakpoint mode: the hit the entry drew (0 in timer mode).
                 result.hit_instance = int(getattr(fault_spec, 'hit_instance', 0) or 0)
                 self._stamp_target_core(result)
-                # Populate cache_level / set / way columns from
-                # config when this campaign is a cache injection. The C++
-                # side runs the actual selection; for now we echo the
-                # config-requested values (random fallback when None).
-                if (fault_target.startswith("cache_") or
+                # The cache level and the slot this fault asked for. The
+                # cell gem5 hit replaces them below, from its report
+                # (populate_result_from_m5out); a run with no report keeps
+                # what was asked. The tag faults take no slot and are
+                # always in the L1D.
+                if fault_target in ("cache_tag", "cache_tag_parity"):
+                    result.cache_level = "l1d"
+                elif (fault_target.startswith("cache_") or
                         fault_target.startswith("ecc_parity_")):
                     # Per-spec level (sweep) wins over the
                     # static fault_target. CacheCampaign sets
@@ -2731,12 +2783,12 @@ class BaseCampaign(ABC):
                         result.cache_level = spec_level
                     else:
                         result.cache_level = fault_target.split("_")[-1]
-                    cs = self.campaign_spec.cache_set
-                    cw = self.campaign_spec.cache_way
-                    if cs is not None:
-                        result.set = int(cs)
-                    if cw is not None:
-                        result.way = int(cw)
+                    for column, key in (('set', 'cache_set'), ('way', 'cache_way')):
+                        asked = getattr(fault_spec, key, None)
+                        if asked is None:
+                            asked = getattr(self.campaign_spec, key)
+                        if asked is not None:
+                            setattr(result, column, int(asked))
                 result.uart_output = injection_run.output
                 result.execution_time = injection_run.execution_time
                 result.timed_out = injection_run.timed_out
@@ -3726,127 +3778,7 @@ class BaseCampaign(ABC):
             except (GDBError, InjectionFileWriterError) as e:
                 self.logger.warning(f"Failed to capture/write register dump for injection {injection_id}: {e}")
 
-        # Set state capture breakpoint if observable_outputs configured
-        # This breakpoint fires before WFI/exit, while CPU is alive and state is readable
-        state_capture_function = self.classification.state_capture_function
-        observable_outputs = self.classification.observable_outputs
-        has_state_capture_bp = False
-
-        # Auto-resolve: if no state_capture_function specified, use fim_exit symbol
-        if not state_capture_function and observable_outputs and self.elf_parser:
-            try:
-                if self.elf_parser.has_symbol('fim_exit'):
-                    fim_exit_addr = self.elf_parser.get_symbol_address('fim_exit')
-                    state_capture_function = 'fim_exit'
-                    self.logger.info(
-                        f"Auto-resolved state_capture_function to fim_exit "
-                        f"(0x{fim_exit_addr:x})"
-                    )
-            except Exception as e:
-                self.logger.warning(f"Failed to auto-resolve fim_exit: {e}")
-
-        if state_capture_function and observable_outputs:
-            try:
-                # Resolve symbol -> address when gdb is
-                # symbol-less (firmware boot); see _gdb_elf_arg.
-                capture_loc = self._resolve_state_capture_location(
-                    state_capture_function
-                )
-                self.gdb.set_breakpoint(capture_loc)
-                has_state_capture_bp = True
-                self.logger.debug(f"Set state capture breakpoint at: {capture_loc}")
-            except GDBError as e:
-                self.logger.warning(f"Failed to set state capture breakpoint: {e}")
-
-        # Derive UART completion patterns for state capture (fallback if no breakpoint)
-        completion_patterns = self._get_completion_patterns() if not has_state_capture_bp else None
-
-        # Launch feeder right before resuming (C code is ready for serial)
-        self._launch_serial_feeder()
-
-        # Continue execution and capture output
-        uart_output, exit_code, timed_out = self._execute_with_timeout(
-            uart_patterns=completion_patterns
-        )
-
-        ended_by_output = (self._ended_by_output(completion_patterns, exit_code, timed_out)
-                           or getattr(self, '_ended_by_crash_report', False))
-
-        # If CPU is still alive (exit_code is None, not timed_out), we likely hit
-        # a breakpoint (state_capture_function) or UART pattern was detected.
-        # Capture observable state while CPU is paused.
-        resume_failure = None
-        if exit_code is None and not timed_out and not ended_by_output:
-            try:
-                if self.gdb and self.gdb.is_connected():
-                    # CPU is paused - capture observable state now
-                    result.observed_state = self._capture_observable_state()
-
-                    # NOTE: state.json is NOT written here.
-                    # It will be written after classification, only for SDC outcomes.
-                    # This provides ~95% disk savings (only SDC injections get state dumps).
-
-                    # The run ends at fim_exit, with its argument as the
-                    # exit code. Anywhere else, resume and let it exit.
-                    fim_exit_code = self._exit_code_at_fim_exit()
-                    if fim_exit_code is not None:
-                        exit_code = fim_exit_code
-                        result.exit_code_from_fim_exit = True
-                        uart_output = self.qemu.get_uart_output(wait_time=0)
-                    else:
-                        try:
-                            resume_output, resume_exit_code, resume_timed_out = self._execute_with_timeout()
-                            # get_uart_output() is the whole boot's buffer, so
-                            # the resumed read already contains the earlier part.
-                            uart_output = resume_output
-                            if resume_exit_code is not None:
-                                exit_code = resume_exit_code
-                            if resume_timed_out:
-                                timed_out = True
-                        except CampaignExecutionError as e:
-                            # QEMU may have exited during resume - that's expected
-                            exited, code = self.qemu.get_exit_status()
-                            if exited:
-                                exit_code = code
-                                uart_output = self.qemu.get_uart_output()
-                            else:
-                                # The machine is alive and the resume did not
-                                # run it to an end: nothing says the program
-                                # finished, so no outcome can be read.
-                                resume_failure = e
-
-            except Exception as e:
-                self.logger.warning(f"Failed to capture state at breakpoint/UART detection: {e}")
-
-        # Detect the icount hang cutoff. The plugin _exit(0)s the
-        # QEMU process when the run passes factor x golden_icount, leaving the
-        # hang-trigger file behind. A clean process exit otherwise looks like a
-        # normal completion, so check the marker and force the TIMEOUT
-        # classification (matching SOFIA's hang detection). It is read before
-        # a failed resume is raised: once the cutoff ended QEMU, gdb refusing
-        # to resume ("The program is not being run") is that end, not a fault
-        # of the infrastructure.
-        hang_cutoff = self._consume_hang_trigger()
-        if resume_failure is not None and not hang_cutoff:
-            msg = str(resume_failure)
-            if "infrastructure failure" not in msg:
-                msg = f"infrastructure failure: resume after the state capture failed: {msg}"
-            raise CampaignExecutionError(msg)
-        if hang_cutoff:
-            timed_out = True
-            result.hang_cutoff = True
-
-        result.exit_code = exit_code
-        result.timed_out = timed_out
-        self._flag_qemu_self_exit(result)
-
-        # Capture ObservableState fallback (if breakpoint approach didn't capture it)
-        if result.observed_state is None and not timed_out and not result.error_message:
-            if self.gdb and self.gdb.is_connected():
-                result.observed_state = self._capture_observable_state()
-
-                # NOTE: state.json is NOT written here.
-                # It will be written after classification, only for SDC outcomes.
+        uart_output = self._finish_qemu_injection(result)
 
         # Cleanup after injection (QEMU may have already exited via fim_exit).
         # The final output is read after it: stopping QEMU lets its readers
@@ -4202,128 +4134,7 @@ class BaseCampaign(ABC):
             result.stop_path = (self._COUNTED_STOP_PATH if stop_rung == "counted"
                                 else self._AT_K_STOP_PATH)
 
-        # Continue execution until fim_exit() or timeout
-        observable_outputs = self.classification.observable_outputs
-        state_capture_function = self.classification.state_capture_function
-
-        # Set breakpoint for state capture if configured
-        has_state_capture_bp = False
-
-        # Auto-resolve: if no state_capture_function specified, use fim_exit symbol
-        if not state_capture_function and observable_outputs and self.elf_parser:
-            try:
-                if self.elf_parser.has_symbol('fim_exit'):
-                    fim_exit_addr = self.elf_parser.get_symbol_address('fim_exit')
-                    state_capture_function = 'fim_exit'
-                    self.logger.info(
-                        f"Auto-resolved state_capture_function to fim_exit "
-                        f"(0x{fim_exit_addr:x})"
-                    )
-            except Exception as e:
-                self.logger.warning(f"Failed to auto-resolve fim_exit: {e}")
-
-        if state_capture_function and observable_outputs:
-            try:
-                # Resolve symbol -> address when gdb is
-                # symbol-less (firmware boot); see _gdb_elf_arg.
-                capture_loc = self._resolve_state_capture_location(
-                    state_capture_function
-                )
-                self.gdb.set_breakpoint(capture_loc)
-                has_state_capture_bp = True
-                self.logger.debug(f"Set state capture breakpoint at: {capture_loc}")
-            except GDBError as e:
-                self.logger.warning(f"Failed to set state capture breakpoint: {e}")
-
-        # Derive UART completion patterns for state capture (fallback if no breakpoint)
-        completion_patterns = self._get_completion_patterns() if not has_state_capture_bp else None
-
-        # Launch feeder right before resuming (C code is ready for serial)
-        self._launch_serial_feeder()
-
-        # Continue execution and capture output
-        uart_output, exit_code, timed_out = self._execute_with_timeout(
-            uart_patterns=completion_patterns
-        )
-
-        ended_by_output = (self._ended_by_output(completion_patterns, exit_code, timed_out)
-                           or getattr(self, '_ended_by_crash_report', False))
-
-        # If CPU is still alive (exit_code is None, not timed_out), we likely hit
-        # a breakpoint (state_capture_function) or UART pattern was detected.
-        # Capture observable state while CPU is paused.
-        resume_failure = None
-        if exit_code is None and not timed_out and not ended_by_output:
-            try:
-                if self.gdb and self.gdb.is_connected():
-                    # CPU is paused - capture observable state now
-                    result.observed_state = self._capture_observable_state()
-
-                    # NOTE: state.json is NOT written here.
-                    # It will be written after classification, only for SDC outcomes.
-                    # This provides ~95% disk savings (only SDC injections get state dumps).
-
-                    # The run ends at fim_exit, with its argument as the
-                    # exit code. Anywhere else, resume and let it exit.
-                    fim_exit_code = self._exit_code_at_fim_exit()
-                    if fim_exit_code is not None:
-                        exit_code = fim_exit_code
-                        result.exit_code_from_fim_exit = True
-                        uart_output = self.qemu.get_uart_output(wait_time=0)
-                    else:
-                        try:
-                            resume_output, resume_exit_code, resume_timed_out = self._execute_with_timeout()
-                            # get_uart_output() is the whole boot's buffer, so
-                            # the resumed read already contains the earlier part.
-                            uart_output = resume_output
-                            if resume_exit_code is not None:
-                                exit_code = resume_exit_code
-                            if resume_timed_out:
-                                timed_out = True
-                        except CampaignExecutionError as e:
-                            # QEMU may have exited during resume - that's expected
-                            exited, code = self.qemu.get_exit_status()
-                            if exited:
-                                exit_code = code
-                                uart_output = self.qemu.get_uart_output()
-                            else:
-                                # The machine is alive and the resume did not
-                                # run it to an end: nothing says the program
-                                # finished, so no outcome can be read.
-                                resume_failure = e
-
-            except Exception as e:
-                self.logger.warning(f"Failed to capture state at breakpoint/UART detection: {e}")
-
-        # Detect the icount hang cutoff. The plugin _exit(0)s the
-        # QEMU process when the run passes factor x golden_icount, leaving the
-        # hang-trigger file behind. A clean process exit otherwise looks like a
-        # normal completion, so check the marker and force the TIMEOUT
-        # classification (matching SOFIA's hang detection). It is read before
-        # a failed resume is raised: once the cutoff ended QEMU, gdb refusing
-        # to resume ("The program is not being run") is that end, not a fault
-        # of the infrastructure.
-        hang_cutoff = self._consume_hang_trigger()
-        if resume_failure is not None and not hang_cutoff:
-            msg = str(resume_failure)
-            if "infrastructure failure" not in msg:
-                msg = f"infrastructure failure: resume after the state capture failed: {msg}"
-            raise CampaignExecutionError(msg)
-        if hang_cutoff:
-            timed_out = True
-            result.hang_cutoff = True
-
-        result.exit_code = exit_code
-        result.timed_out = timed_out
-        self._flag_qemu_self_exit(result)
-
-        # Capture ObservableState fallback (if breakpoint approach didn't capture it)
-        if result.observed_state is None and not timed_out and not result.error_message:
-            if self.gdb and self.gdb.is_connected():
-                result.observed_state = self._capture_observable_state()
-
-                # NOTE: state.json is NOT written here.
-                # It will be written after classification, only for SDC outcomes.
+        uart_output = self._finish_qemu_injection(result)
 
         # Cleanup after injection (QEMU may have already exited via fim_exit).
         # The final output is read after it: stopping QEMU lets its readers
@@ -4348,6 +4159,165 @@ class BaseCampaign(ABC):
         )
 
         return result
+
+    def _finish_qemu_injection(self, result: InjectionResult) -> str:
+        """Run to completion and collect the same evidence for both injection paths."""
+        # PSCI SYSTEM_OFF always exits zero. Stop at the first instruction,
+        # before the SDK replaces x0 with the PSCI function number.
+        arch = getattr(self, "_arch_name", None) or self.campaign_spec.arch
+        exit_addr = self._fim_exit_addr() if arch == "aarch64" else None
+        state_capture_function = self.classification.state_capture_function
+        observable_outputs = self.classification.observable_outputs
+        has_state_capture_bp = False
+        self._capture_breakpoint = (False, None, None)
+        self._stop_error = None
+
+        # Auto-resolve: if no state_capture_function specified, use fim_exit symbol
+        if exit_addr is not None and (not observable_outputs or not state_capture_function
+                                      or state_capture_function == "fim_exit"):
+            state_capture_function = exit_addr
+        elif not state_capture_function and observable_outputs and self.elf_parser:
+            try:
+                if self.elf_parser.has_symbol('fim_exit'):
+                    fim_exit_addr = self.elf_parser.get_symbol_address('fim_exit')
+                    state_capture_function = 'fim_exit'
+                    self.logger.info(
+                        f"Auto-resolved state_capture_function to fim_exit "
+                        f"(0x{fim_exit_addr:x})"
+                    )
+            except Exception as e:
+                self.logger.warning(f"Failed to auto-resolve fim_exit: {e}")
+
+        if exit_addr is not None or (state_capture_function and observable_outputs):
+            try:
+                # Resolve symbol -> address when gdb is
+                # symbol-less (firmware boot); see _gdb_elf_arg.
+                capture_loc = self._resolve_state_capture_location(
+                    state_capture_function
+                )
+                capture_bp = self.gdb.set_breakpoint(capture_loc)
+                has_state_capture_bp = True
+                self._capture_breakpoint = (
+                    True, capture_bp, capture_loc if isinstance(capture_loc, int) else None)
+                self.logger.debug(f"Set state capture breakpoint at: {capture_loc}")
+            except GDBError as e:
+                if exit_addr is not None:
+                    raise CampaignExecutionError(
+                        f"infrastructure failure: cannot set AArch64 capture breakpoint: {e}") from e
+                self.logger.warning(f"Failed to set state capture breakpoint: {e}")
+
+        # Derive UART completion patterns for state capture (fallback if no breakpoint)
+        completion_patterns = self._get_completion_patterns() if not has_state_capture_bp else None
+
+        # Launch feeder right before resuming (C code is ready for serial)
+        self._launch_serial_feeder()
+
+        # Continue execution and capture output
+        uart_output, exit_code, timed_out = self._execute_with_timeout(
+            uart_patterns=completion_patterns
+        )
+
+        ended_by_output = (self._stop_error is not None
+                           or self._ended_by_output(completion_patterns, exit_code, timed_out)
+                           or getattr(self, '_ended_by_crash_report', False))
+
+        # If CPU is still alive (exit_code is None, not timed_out), we likely hit
+        # a breakpoint (state_capture_function) or UART pattern was detected.
+        # Capture observable state while CPU is paused.
+        resume_failure = None
+        if exit_code is None and not timed_out and not ended_by_output:
+            try:
+                if self.gdb and self.gdb.is_connected():
+                    # CPU is paused - capture observable state now
+                    result.observed_state = self._capture_observable_state()
+
+                    # NOTE: state.json is NOT written here.
+                    # It will be written after classification, only for SDC outcomes.
+                    # This provides ~95% disk savings (only SDC injections get state dumps).
+
+                    # The run ends at fim_exit, with its argument as the
+                    # exit code. Anywhere else, resume and let it exit.
+                    fim_exit_code = self._exit_code_at_fim_exit()
+                    if fim_exit_code is not None:
+                        exit_code = fim_exit_code
+                        result.exit_code_from_fim_exit = True
+                        uart_output = self.qemu.get_uart_output(wait_time=0)
+                    elif exit_addr is not None and capture_loc == exit_addr:
+                        self._stop_error = "infrastructure failure: cannot read x0 at fim_exit"
+                    else:
+                        try:
+                            if exit_addr is not None:
+                                # A custom state capture point precedes fim_exit.
+                                bp = self.gdb.set_breakpoint(exit_addr)
+                                self._capture_breakpoint = (True, bp, exit_addr)
+                            resume_output, resume_exit_code, resume_timed_out = self._execute_with_timeout()
+                            # get_uart_output() is the whole boot's buffer, so
+                            # the resumed read already contains the earlier part.
+                            uart_output = resume_output
+                            if resume_exit_code is not None:
+                                exit_code = resume_exit_code
+                            elif (exit_addr is not None and not resume_timed_out
+                                  and not self._stop_error and not self._ended_by_crash_report):
+                                exit_code = self._exit_code_at_fim_exit()
+                                if exit_code is None:
+                                    self._stop_error = "infrastructure failure: cannot read x0 at fim_exit"
+                                else:
+                                    result.exit_code_from_fim_exit = True
+                            if resume_timed_out:
+                                timed_out = True
+                        except CampaignExecutionError as e:
+                            # QEMU may have exited during resume - that's expected
+                            exited, code = self.qemu.get_exit_status()
+                            if exited:
+                                exit_code = code
+                                uart_output = self.qemu.get_uart_output()
+                            else:
+                                # The machine is alive and the resume did not
+                                # run it to an end: nothing says the program
+                                # finished, so no outcome can be read.
+                                resume_failure = e
+
+            except Exception as e:
+                if exit_addr is not None:
+                    self._stop_error = f"infrastructure failure: AArch64 capture failed: {e}"
+                self.logger.warning(f"Failed to capture state at breakpoint/UART detection: {e}")
+
+        # Detect the icount hang cutoff. The plugin _exit(0)s the
+        # QEMU process when the run passes factor x golden_icount, leaving the
+        # hang-trigger file behind. A clean process exit otherwise looks like a
+        # normal completion, so check the marker and force the TIMEOUT
+        # classification (matching SOFIA's hang detection). It is read before
+        # a failed resume is raised: once the cutoff ended QEMU, gdb refusing
+        # to resume ("The program is not being run") is that end, not a fault
+        # of the infrastructure.
+        hang_cutoff = self._consume_hang_trigger()
+        if resume_failure is not None and not hang_cutoff:
+            msg = str(resume_failure)
+            if "infrastructure failure" not in msg:
+                msg = f"infrastructure failure: resume after the state capture failed: {msg}"
+            raise CampaignExecutionError(msg)
+        if hang_cutoff:
+            timed_out = True
+            result.hang_cutoff = True
+        elif self._stop_error is not None and not timed_out:
+            result.error_message = self._stop_error
+
+        result.exit_code = exit_code
+        result.timed_out = timed_out
+        if exit_addr is not None and result.exit_code_from_fim_exit:
+            from fim.analysis.classifier import fim_exit_is_crash
+            result.crashed = fim_exit_is_crash(exit_code)
+        self._flag_qemu_self_exit(result)
+
+        # Capture ObservableState fallback (if breakpoint approach didn't capture it)
+        if result.observed_state is None and not timed_out and not result.error_message:
+            if self.gdb and self.gdb.is_connected():
+                result.observed_state = self._capture_observable_state()
+
+                # NOTE: state.json is NOT written here.
+                # It will be written after classification, only for SDC outcomes.
+
+        return uart_output
 
     def _final_uart_output(self, uart_output: str) -> str:
         """The run's whole console output, read once QEMU has stopped.
@@ -4654,36 +4624,27 @@ class BaseCampaign(ABC):
         variables = self.classification.variables()
         group = self.classification.record_at_injection
         witnesses, names = [], set()
-        if group:
-            for v in variables:
-                name = v.get('name')
-                if not name:
-                    continue
-                if v.get('record_at_injection') is False:
-                    continue
-                if name in names:
-                    self.logger.warning(
-                        "record_at_injection: duplicate variable '%s' "
-                        "deduplicated", name)
-                    continue
-                names.add(name)
-                witnesses.append({'name': name, 'type': v.get('type')})
-            if variables and not witnesses:
-                self.logger.warning(
-                    "record_at_injection: true but every variable opts out; "
-                    "no witnesses will be recorded")
-        else:
-            if any(v.get('compare') is False for v in variables):
-                self.logger.warning(
-                    "compare: false has no effect without "
-                    "record_at_injection: true (witness-only variables are "
-                    "only read at injection time)")
         for v in variables:
-            if v.get('record_at_injection') is False and v.get('compare') is False:
+            name = v.get('name')
+            if not v.get('record_at_injection', group):
+                if v.get('compare') is False:
+                    self.logger.warning(
+                        "observable '%s' is a dead entry: compare: false has "
+                        "no effect without record_at_injection: true", name)
+                continue
+            if not name:
+                continue
+            if name in names:
                 self.logger.warning(
-                    "observable '%s' has record_at_injection: false AND "
-                    "compare: false: dead entry, it does nothing",
-                    v.get('name'))
+                    "record_at_injection: duplicate variable '%s' "
+                    "deduplicated", name)
+                continue
+            names.add(name)
+            witnesses.append({'name': name, 'type': v.get('type')})
+        if group and variables and not witnesses:
+            self.logger.warning(
+                "record_at_injection: true but every variable opts out; "
+                "no witnesses will be recorded")
         self._witnesses_cache = witnesses
         return witnesses
 
@@ -4783,8 +4744,8 @@ class BaseCampaign(ABC):
         (see _injection_witnesses) at the injection stop, BEFORE the fault
         is applied. Every injection_mode records: the machine is halted at
         the injection point in all of them, and only the PC column differs
-        (breakpoint knows it up front, the rest read it off the target). One CSV row per witness per injection, format=2:
-        format,symbol,pc,hit_instance,size,size_source,truncated,raw_hex,value,typed_value
+        (breakpoint knows it up front, the rest read it off the target). One CSV row per witness per injection, format=3:
+        format,symbol,pc,hit_instance,size,size_source,truncated,raw_hex,value,typed_value,injection_id
         raw_hex is the authoritative record (byte identity across replays
         is the determinism witness); value renders integers of 1/2/4/8
         bytes; typed_value renders via the declared or DWARF type when one
@@ -4793,53 +4754,59 @@ class BaseCampaign(ABC):
         witnesses = self._injection_witnesses()
         if not witnesses:
             return
-        import os as _os
-        path = _os.path.join(str(self.output_dir), 'marker_readback.csv')
-        new_file = not _os.path.exists(path)
+        import fcntl
+        import io
+        import os
+
+        # Read the halted machine before taking the shared file lock.
+        rows = io.StringIO()
+        for w in witnesses:
+            name = w['name']
+            try:
+                size_source = 'elf'
+                truncated = 'no'
+                addr, st_size, _isdata = self.elf_parser.get_object_symbol(name)
+                size = st_size
+                if not size:
+                    size, size_source = 4, 'fallback'
+                if size > 64:
+                    size, truncated = 64, 'yes'
+                raw = self.gdb.read_memory(addr, size)
+                value = ''
+                if size in (1, 2, 4, 8):
+                    value = str(int.from_bytes(raw, 'little'))
+                typed = ''
+                rtype = w.get('type')
+                if not rtype:
+                    try:
+                        rtype = self.elf_parser.get_variable_info(name).get('type')
+                    except Exception:
+                        rtype = None
+                if rtype:
+                    try:
+                        from fim.analysis.observable_state import ObservableState
+                        parsed = ObservableState._parse_value(raw, rtype, size)
+                        typed = '"%s"' % parsed if isinstance(parsed, list) else str(parsed)
+                    except Exception:
+                        typed = ''
+                rows.write('3,%s,0x%x,%d,%d,%s,%s,%s,%s,%s,%d\n' % (
+                    name, target_pc, hit_instance, size, size_source,
+                    truncated, raw.hex(), value, typed, self._row_injection_id))
+            except Exception as e:
+                self.logger.warning('marker readback failed (%s): %s', name, e)
+                rows.write('3,%s,0x%x,%d,,,,,,error,%d\n' % (
+                    name, target_pc, hit_instance, self._row_injection_id))
+        path = os.path.join(self.output_dir, 'marker_readback.csv')
         try:
-            fh = open(path, 'a')
-        except Exception as e:
-            self.logger.warning('marker readback: cannot open %s: %s', path, e)
-            return
-        with fh:
-            if new_file:
-                fh.write('format,symbol,pc,hit_instance,size,size_source,'
-                         'truncated,raw_hex,value,typed_value\n')
-            for w in witnesses:
-                name = w['name']
-                try:
-                    size_source = 'elf'
-                    truncated = 'no'
-                    addr, st_size, _isdata = self.elf_parser.get_object_symbol(name)
-                    size = st_size
-                    if not size:
-                        size, size_source = 4, 'fallback'
-                    if size > 64:
-                        size, truncated = 64, 'yes'
-                    raw = self.gdb.read_memory(addr, size)
-                    value = ''
-                    if size in (1, 2, 4, 8):
-                        value = str(int.from_bytes(raw, 'little'))
-                    typed = ''
-                    rtype = w.get('type')
-                    if not rtype:
-                        try:
-                            rtype = self.elf_parser.get_variable_info(name).get('type')
-                        except Exception:
-                            rtype = None
-                    if rtype:
-                        try:
-                            from fim.analysis.observable_state import ObservableState
-                            parsed = ObservableState._parse_value(raw, rtype, size)
-                            typed = '"%s"' % parsed if isinstance(parsed, list) else str(parsed)
-                        except Exception:
-                            typed = ''
-                    fh.write('2,%s,0x%x,%d,%d,%s,%s,%s,%s,%s\n' % (
-                        name, target_pc, hit_instance, size, size_source,
-                        truncated, raw.hex(), value, typed))
-                except Exception as e:
-                    self.logger.warning('marker readback failed (%s): %s', name, e)
-                    fh.write('2,%s,0x%x,%d,,,,,,error\n' % (name, target_pc, hit_instance))
+            with open(path, 'a') as fh:
+                fcntl.flock(fh, fcntl.LOCK_EX)
+                if os.fstat(fh.fileno()).st_size == 0:
+                    fh.write('format,symbol,pc,hit_instance,size,size_source,'
+                             'truncated,raw_hex,value,typed_value,injection_id\n')
+                fh.write(rows.getvalue())
+                # Closing flushes the rows before releasing the lock.
+        except OSError as e:
+            self.logger.warning('marker readback: cannot append to %s: %s', path, e)
 
     def _execute_to_injection_point_breakpoint(self, target_address: int, hit_instance: int = 0) -> None:
         """
@@ -5956,9 +5923,8 @@ class BaseCampaign(ABC):
         """fim_exit's argument when the run stopped there, else None.
 
         Reaching fim_exit is the end of the run on every board: its
-        argument is the exit code an exit device (sifive_test, PSCI) would
-        hand QEMU, and a machine without one (a PolarFire firmware boot,
-        where fim_exit only loops) has nothing else to wait for."""
+        argument is the exit code even when PSCI discards it or when
+        fim_exit only loops, as on a PolarFire firmware boot."""
         addr = self._fim_exit_addr()
         if addr is None:
             return None
@@ -6011,21 +5977,49 @@ class BaseCampaign(ABC):
 
     # Stop reasons that say the program ended and the machine is gone, so
     # nothing is left to resume (gdb_controller._wait_for_stop).
-    _PROGRAM_ENDED = ("qemu-exited", "target-disconnected", "exited", "exited-normally")
+    _PROGRAM_ENDED = MACHINE_GONE_REASONS
     # How long a run whose program ended waits for the watched process to
     # exit. Natively it already has; a `docker run` client exits once the
     # container is removed, about a second after QEMU on a loaded host.
     PROGRAM_END_EXIT_WAIT_S = 15.0
+    # How long a stop nobody asked for waits for QEMU to turn out to be
+    # shutting down, before it is taken for a stopped machine.
+    UNASKED_STOP_EXIT_WAIT_S = 1.0
 
-    def _await_process_end(self) -> Tuple[bool, Optional[int]]:
+    def _await_process_end(self, wait_s: Optional[float] = None) -> Tuple[bool, Optional[int]]:
         """The watched process's (exited, exit code), polled until it has
-        exited or PROGRAM_END_EXIT_WAIT_S has passed."""
-        deadline = time.monotonic() + self.PROGRAM_END_EXIT_WAIT_S
+        exited or wait_s (default PROGRAM_END_EXIT_WAIT_S) has passed."""
+        deadline = time.monotonic() + (
+            self.PROGRAM_END_EXIT_WAIT_S if wait_s is None else wait_s)
         while True:
             exited, exit_code = self.qemu.get_exit_status()
             if exited or time.monotonic() >= deadline:
                 return exited, exit_code
             time.sleep(0.05)
+
+    def _is_capture_stop(self, stop_reason) -> bool:
+        """Whether this stop is the state capture breakpoint, the only
+        breakpoint armed after an injection."""
+        if stop_reason != "breakpoint-hit":
+            return False
+        armed, number, address = getattr(self, "_capture_breakpoint", None) or (True, None, None)
+        if not armed:
+            return False
+        # `is not False`: a stand-in gdb without the query has no evidence
+        # against the stop.
+        return self.gdb.stopped_at_breakpoint(number, address) is not False
+
+    def _no_exit_status_error(self, stop_reason) -> str:
+        """The row's error when the machine is gone and QEMU gave no exit
+        status. Neither case can be judged. A QEMU that died has an exit
+        status, so a lost connection without one is a link cut on the host,
+        which the program under test cannot do; and a program gdb saw end,
+        whose exit code never came, does not say how it ended."""
+        if stop_reason == "target-disconnected" or self.gdb.target_was_lost() is True:
+            return (f"infrastructure failure: the debugger lost the target after the injection "
+                    f"({stop_reason}) and QEMU gave no exit status")
+        return (f"infrastructure failure: the program ended ({stop_reason}) but "
+                f"QEMU gave no exit status within {self.PROGRAM_END_EXIT_WAIT_S:g} s")
 
     def _execute_with_timeout(self, uart_patterns: Optional[list] = None) -> Tuple[str, Optional[int], bool]:
         """
@@ -6042,6 +6036,10 @@ class BaseCampaign(ABC):
                 - exit_code: QEMU exit code (0=pass, 1=detected, >1=crash), None if still running
                 - timed_out: True if execution timed out
 
+        A run that stopped without an end that can be judged (a stop nobody
+        asked for, a machine gone with no exit status) leaves the row's error
+        message in self._stop_error; it is None otherwise.
+
         Raises:
             CampaignExecutionError: If execution fails unexpectedly.
         """
@@ -6051,6 +6049,7 @@ class BaseCampaign(ABC):
         timeout = self._timeout_s()
         crash_patterns = list(self.classification.crash_patterns or ())
         self._ended_by_crash_report = False
+        self._stop_error = None
 
         try:
             # Passed only when set, so a controller (or test double) with the
@@ -6077,16 +6076,37 @@ class BaseCampaign(ABC):
             # running", the run would go on to resume a machine that is gone.
             if stop_reason in self._PROGRAM_ENDED:
                 exited, exit_code = self._await_process_end()
-                if exited:
-                    # Get UART output before QEMU cleanup
-                    uart_output = self.qemu.get_uart_output(wait_time=0)
-                    return (uart_output, exit_code, False)
+                if not exited:
+                    self._stop_error = self._no_exit_status_error(stop_reason)
+                # Get UART output before QEMU cleanup
+                uart_output = self.qemu.get_uart_output(wait_time=0)
+                return (uart_output, exit_code if exited else None, False)
 
-            # Normal GDB-based exit
+            # Stopped with the machine still there
             uart_output = self.qemu.get_uart_output(wait_time=0)
 
             # Check if QEMU exited even if GDB didn't report it
             exited, exit_code = self.qemu.get_exit_status()
+
+            if not exited and not self._is_capture_stop(stop_reason):
+                # Nobody asked for this stop (a signal, a breakpoint that is
+                # not the capture's). The console can still have decided the
+                # run, just before the wait looked at it.
+                if any(p in uart_output for p in crash_patterns):
+                    self._ended_by_crash_report = True
+                    return (uart_output, None, False)
+                if any(p in uart_output for p in uart_patterns or ()):
+                    return (uart_output, None, False)
+                # The program did not end there, so its output and state are
+                # not a result to compare with the golden's.
+                where = self.gdb.describe_stop()
+                exited, exit_code = self._await_process_end(self.UNASKED_STOP_EXIT_WAIT_S)
+                uart_output = self.qemu.get_uart_output(wait_time=0)
+                if not exited:
+                    self._stop_error = (
+                        f"infrastructure failure: the machine stopped after the "
+                        f"injection for a reason nobody asked for ({stop_reason}, "
+                        f"{where}); the program did not end")
 
             return (uart_output, exit_code if exited else None, False)
 

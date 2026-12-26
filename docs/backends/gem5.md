@@ -31,11 +31,11 @@ The FIM controller counts committed instructions and fires at the drawn count. E
 
 ## Setup
 
-The [Nezha C906 template](../boards/nezha-c906-gem5.md) pins `hfim-sim-gem5@23.2.0`.
+The [Nezha C906 template](../boards/nezha-c906-gem5.md) pins `hfim-sim-gem5@23.9.0`.
 
 ```sh
 hfim init nezha-c906-gem5 my-campaigns
-cd my-campaigns                     # hfim init built the Docker image hfim-sim-gem5:23.2.0, once per machine
+cd my-campaigns                     # hfim init built the Docker image hfim-sim-gem5:23.9.0, once per machine
 hfim run campaigns/fibonacci/register.yaml
 ```
 
@@ -56,7 +56,7 @@ A campaign names the backend and the package:
 
 ```yaml
 simulator_backend: gem5
-simulator: hfim-sim-gem5@23.2.0
+simulator: hfim-sim-gem5@23.9.0
 ```
 
 A memory campaign needs `hfim-sim-gem5@23.4.0` or newer: it tells gem5 how many bytes the fault reads and writes (`--fault-size`). With an older pin the campaign stops at setup and names the version it needs; move the pin to 23.4.0 and install it (`hfim sim install gem5`). HFIM also checks every run: an injector that does not report the size it wrote makes the row `infrastructure_failure`, whatever its version says.
@@ -154,7 +154,7 @@ The keys below are read only by the gem5 backend. Keys common to every backend: 
 | `memory_size` | guest memory, e.g. `256MB` | the board's `memory.size`, else `256MB` |
 | `max_ticks` | simulation tick limit, `0` for none | `0` |
 | `warmup_instructions` | committed instructions before the injection window opens | `0` |
-| `fault_persistence` | `transient`: written once; `permanent`: re-applied every cycle | `transient` |
+| `fault_persistence` | `transient`: written once; `permanent`: a stuck-at on a register, forced again after every committed instruction; refused for anything else | `transient` |
 | `gem5_platform` | `se`, or a platform the package ships scripts for: `d1` | `se` |
 | `gem5_args` | list of strings appended last to every golden and injection command. An option that defines the fault (`--fault-type`, `--fault-target`, `--fault-mask`, `--fault-model`, `--fault-size`, `--inject-at-instr`, `--warmup-instr`, `--injection-report`, `--cache-set`, `--cache-way`, `--cache-byte`, `--cache-valid-pick`, `--dram-seed`, `--ruby-target-addr`, `--fault-persistence`), or a prefix of one, stops the campaign at setup: HFIM sets them from each fault | none |
 | `timeout` | wall-clock seconds per injection, or `auto`: `timeout_factor` (1.5) times the golden run's wall time, at least `timeout_floor` (30 s) | required |
@@ -176,8 +176,8 @@ The golden run stops after the campaign's `timeout` when it is a number, and aft
 |---|---|---|
 | `cache_config` | map with `line_size`, `l1i_size`, `l1i_assoc`, `l1d_size`, `l1d_assoc`, `l2_enabled`, `l2_size`, `l2_assoc` | the board's `cache` section, else `32kB`/2, `32kB`/2, `256kB`/8, 64-byte lines |
 | `cache_lines` | `valid`: the line is drawn among those holding data at the injection; `all`: set, way and byte are drawn over the whole array ([Cache data](../manual/fault-targets/cache-data.md#valid-lines-or-the-whole-array)) | `valid` |
-| `cache_set` | set index; checked against the hierarchy gem5 is given | drawn as `cache_lines` says |
-| `cache_way` | way index; checked the same way | drawn as `cache_lines` says |
+| `cache_set` | set index; checked against the hierarchy gem5 is given | drawn over the cache when `cache_way` is set, else as `cache_lines` says |
+| `cache_way` | way index; checked the same way | drawn over the cache when `cache_set` is set, else as `cache_lines` says |
 | `cache_level_sweep` | list of `l1d`, `l1i`, `l2`: injections cycle through the levels | unset |
 
 ```yaml
@@ -187,16 +187,16 @@ cache_config: {l1i_size: 32kB, l1i_assoc: 2, l1d_size: 32kB, l1d_assoc: 2, l2_si
 cache_set: 17
 ```
 
-`cache_set`, `cache_way` and `fault: cache_l2` are checked against the caches gem5 builds: the campaign's `cache_config` over the board's. A `cache_l2` campaign on a board without L2 stops before it starts unless it states an L2, as above.
+`cache_set`, `cache_way` and `fault: cache_l2` are checked against the caches gem5 builds: the campaign's `cache_config` over the board's. With `cache_level_sweep`, the slot must exist in every level of the list. A `cache_l2` campaign on a board without L2 stops before it starts unless it states an L2, as above.
 
 ### ECC
 
 | Key | Values | Default |
 |---|---|---|
 | `cache_ecc_enabled` | `true`: SECDED decode on the cache read path | `false` |
-| `cache_ecc_scope` | `data`; `tag` and `both` are accepted but do not enable tag ECC | `data` |
+| `cache_ecc_scope` | `data`; there is no tag ECC, so anything else is refused | `data` |
 | `cache_ecc_policy_l1d`, `cache_ecc_policy_l1i`, `cache_ecc_policy_l2` | `parity`, `secded`, `none` | inherit `cache_ecc_enabled` |
-| `dram_ecc_enabled` | `true`: SECDED over DRAM; needs a `dram_error_model` other than `none` | `false` |
+| `dram_ecc_enabled` | `true`: SECDED over each 64-bit word of DRAM; needs a `dram_error_model` other than `none` and hfim-sim-gem5 23.9.0 | `false` |
 
 `fim/configs/ecc_policies/c906.yaml` holds the C906 per-level policy. Cache ECC is single-core: `cache_ecc_enabled: true` with `num_cores` above 1 is rejected. What each verdict means: [Cache ECC check bits](../manual/fault-targets/cache-ecc.md).
 
@@ -251,7 +251,7 @@ A configuration without an endurance model counts no wear. Both binaries load an
 
 ```yaml
 simulator_backend: gem5-ruby
-simulator: hfim-sim-gem5@23.2.0
+simulator: hfim-sim-gem5@23.9.0
 fault: ruby_tbe
 cpu_model: TimingSimpleCPU
 num_cores: 2
@@ -309,7 +309,7 @@ gem5 fills these `injections.csv` columns:
 
 | Columns | Filled when |
 |---|---|
-| `cache_level`, `set`, `way`, `block_offset` | cache targets |
+| `cache_level`, `set`, `way`, `block_offset` | cache data, check-bit, tag and coherence targets, from `injection_report.json`; `block_offset` for data and check bits only |
 | `cache_ecc_engaged`, `cache_ecc_corrected`, `cache_ecc_detected_bits`, `cache_evicted_unread`, `ecc_false_correct` | `cache_ecc_enabled: true` |
 | `tag_fault_engaged` | `cache_tag_parity` |
 | `dram_energy_J` | `mem_backend: dramsim3` |
@@ -341,4 +341,4 @@ A `register` fault on `DerivO3CPU` ends with gem5's message `Program aborted at 
 - One fault per run. `multi_bit_count` flips several bits in one word, not two separate events.
 - In SE mode, hfim-sim-gem5 23.5.0 and later declare `guest_output` in their manifest: an option (`--guest-output`) and two files. HFIM passes the option to the golden run and every injection, and the package's scripts then write the program's stdout and stderr to `guest_stdout.txt` and `guest_stderr.txt` in the run's outdir instead of gem5's console. HFIM reads `detection_string` and `crash_patterns` in those files only and compares each file's bytes with the golden run's. A run that left them out has no output of the program: its markers are not read in gem5's console, and it is `infrastructure_failure` unless its exit code, a limit, a crash or its observables decide it; a golden without them is refused. Without the option the package writes as 23.4.0 does, so an HFIM release that predates the option gets the output it always got. Older packages, or a configuration script without the declaration, write the program's output into gem5's console, between gem5's banner (start time, process id, command line), the configuration script's lines and gem5's warnings; HFIM reads the `simout` such a script writes when it holds anything, else that whole console, and compares it as before: the banner differs from run to run, so a plain console comparison reports `sdc` for most rows. Use 23.5.0 or later, or `observable_outputs`, for SE campaigns without a detection string.
 - SDC rates describe the simulated workload and machine. Estimating a silicon error rate requires calibration against physical measurements.
-- The server's distributed workers run QEMU only; a gem5 campaign runs on one machine. `num_workers` above 1 runs several gem5 processes at once on that machine.
+- A server does not spread the injections of a gem5 campaign over its workers: the campaign runs on one machine. `num_workers` above 1 runs several gem5 processes at once on that machine.

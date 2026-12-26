@@ -153,6 +153,7 @@ def write_results_txt(out_dir: str, campaign_id: str, config: Optional[Mapping],
     none (a Build or the benchmark directory supplied it).
     """
     from fim.campaigns.campaign_view import campaign_spec
+    from fim.analysis.rtl_report import ran_on_rtl
     from fim.core.clock_view import injection_clock
 
     config = config or {}
@@ -233,7 +234,8 @@ def write_results_txt(out_dir: str, campaign_id: str, config: Optional[Mapping],
         # its rates over the bits drawn from: the table says so and puts
         # the rate over every chosen bit beside each (rtl_report).
         rescaled = None
-        if spec.backend == 'rtl':
+        on_rtl = ran_on_rtl(out_dir, config)
+        if on_rtl:
             from fim.analysis.rtl_report import counts_of, drawn_subset, rescaled_rates
             try:
                 rescaled = rescaled_rates(out_dir, counts_of(stats))
@@ -342,7 +344,7 @@ def write_results_txt(out_dir: str, campaign_id: str, config: Optional[Mapping],
                 f.write(f"  Recommendation:  {recommended}+ injections for +/-1% at 95%\n")
             f.write("\n")
 
-        if spec.backend == 'rtl':
+        if on_rtl:
             # A seeded uniform draw: each outcome's interval, rescaled to
             # every chosen bit when the draw pruned some (rtl_report).
             from fim.analysis.rtl_report import section, write_qemu_faultlist
@@ -367,7 +369,8 @@ def write_results_txt(out_dir: str, campaign_id: str, config: Optional[Mapping],
         for line in what_ran(spec, ran):
             f.write(f"  {line}\n")
         f.write(f"  Injection mode:  {clock.injection_mode}\n")
-        f.write(f"  Timeout:         {f'{clock.timeout}s' if clock.timeout else 'auto'}\n")
+        timeout = f"{clock.timeout}s" if clock.timeout and not clock.timeout_auto else "auto"
+        f.write(f"  Timeout:         {timeout}\n")
         f.write("=" * 72 + "\n")
 
     return txt_path

@@ -77,7 +77,7 @@ hardware:
       - {name: ftdi_sio, version: "1", source: station/ftdi_sio}
 ```
 
-`hfim doctor`, inside the campaign repository, checks each item in its `station:` section; `hfim doctor --board <board.yaml>` checks only that. Each missing item is marked `MISS` and followed by the command that fixes it:
+`hfim doctor`, inside the campaign repository, checks each item in its `station:` section; `hfim doctor --board <board.yaml>` checks only that. Both first check the `hardware:` section of `board.yaml` as a campaign does, so an unknown key or a missing one is reported before the board is used. Each missing item is marked `MISS` and followed by the command that fixes it:
 
 ```
   MISS  udev rule /etc/udev/rules.d/60-esp32c3.rules
@@ -135,12 +135,36 @@ Same files as [QEMU](qemu.md#results). In `results.txt` the `PROVENANCE` block n
 hardware: the board, through the probe hfim-probe-openocd@0.12.0
 ```
 
-The golden run is `golden_repeats` runs of the program. It records the window from `fim_init` to `fim_exit` and, in `breakpoint` mode, how often each hart reaches the breakpoint.
+The golden run is `golden_repeats` runs of the program. It records the window from `fim_init` to `fim_exit` and, in `breakpoint` mode, how often each hart reaches the breakpoint. Every one of these runs must end with `fim_exit(0)`; a golden run that ends with another code is refused.
+
+### When a link to the board is lost
+
+HFIM sees the board through two links: the debug link (GDB and the probe) and the console. Without the debug link, a program that hangs, one that crashed and one that still runs look the same. Without the console, a crash or detection message may be missing. A run that loses either of them is therefore `infrastructure_failure`, never `timeout`, `crash` or a compared outcome. HFIM checks both links before it writes the fault and again when the run has ended.
+
+The `error_message` column says which link was lost and when:
+
+```text
+infrastructure failure: the debug link was lost after the fault was written (Remote connection closed)
+```
+
+`injection_NNNN/injection_report.json` holds the same in these fields:
+
+| Field | Contents |
+|---|---|
+| `fault_written` | `true`, `false`, or `null` when the run failed between the write and its readback |
+| `link_lost` | `what` (`debug link` or `console`), `when` and `detail`; only when a link was lost |
+| `error` | why the run could not be judged; only on an `infrastructure_failure` |
+| `links_restored` | what was wrong before this injection, when HFIM had to connect to the board again for it |
+| `halt_failed` | the debugger's error, when a `timeout` run did not answer the halt request but the board still answered a reset |
+
+Before the next injection HFIM closes GDB, the probe server it manages and the console, opens them again and resets the board, up to 3 times. If the board does not come back, the campaign stops with an error instead of recording a failed row for every injection left. The injections that ran are saved in `injections.csv`, as after an interrupt. A golden run that loses a link is refused.
+
+A real hang on a working link is still `timeout`, and a hart that stops before `fim_exit` on a working link is still `crash`.
 
 ## Limitations
 
 - No instruction count is exact on a board whose counters run while a hart is halted, so `icount` mode and an instruction limit for `timeout` are not available.
-- One injection at a time per board: `--workers 1`, and no server worker fleet.
+- One injection at a time per board: `num_workers` (or `--workers`) above 1 is refused, and there is no server worker fleet.
 - No checkpoints: every injection starts from a reset of the board.
 - One program counter per `breakpoint` campaign.
 - No exact replay: a seed draws the same faults, but the board's timing around them varies.

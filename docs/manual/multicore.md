@@ -22,7 +22,7 @@ inject_at_symbol: work_step
 Harts are numbered within their cluster, from 0. On a single-cluster machine (QEMU `virt`) the harts are 0 to `num_cores - 1`. A `target_core` outside that range, a hart listed twice, or an empty list is rejected at load.
 
 > [!IMPORTANT]
-> On QEMU, `num_cores` above 1 requires `injection_mode: breakpoint`. Under SMP the instruction count is one budget shared by all harts, so it cannot name an instant on one hart's timeline; `icount` is rejected at load.
+> On QEMU, `num_cores` above 1 requires `injection_mode: breakpoint`. Under SMP the instruction count is one budget shared by all harts, so it cannot name an instant on one hart's timeline; `icount` is rejected at load. The golden run also records how many CPUs QEMU really ran (`num_vcpus` in `trace.json`), so `icount` is refused too when the extra CPUs come from `qemu_args` or from the machine itself.
 
 ## Choosing the hart
 
@@ -173,7 +173,7 @@ campaigns:
 | `injection_mode` | `breakpoint` only | | committed-instruction count | `breakpoint` or `timer` | `icount` (a clock cycle) or `breakpoint` with `inject_at_symbol` |
 | Fault on the drawn hart | yes | | no: faults go to CPU 0; `ruby_*` targets select a line, not a hart | yes | yes |
 | Bit-exact replay of a seed | no | | unverified | no | yes |
-| Fault targets | `register`, `memory` | | `ruby_*`, `register`, `memory`, caches <!-- VERIFY: cache targets on the Ruby binary taken from the old gem5-builds table --> | `register`, `memory` | `register` (x1 to x31) |
+| Fault targets | `register`, `memory` | | `ruby_*`, `register`, `memory`, caches | `register`, `memory` | `register` (x1 to x31) |
 
 **QEMU.** QEMU runs the harts as parallel host threads (MTTCG). How their instructions interleave depends on the host, so the same seed draws the same faults but the run around them can differ. The campaign warns and runs. A board can declare `emulation.timing: icount` in `board.yaml`: QEMU then derives the guest clock from instructions, which keeps timed firmware handshakes from failing on a loaded host. It does not make an SMP run reproducible: QEMU then runs the harts one at a time and switches between them on a host timer, which also changes how an operating system spreads work across harts.
 

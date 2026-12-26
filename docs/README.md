@@ -30,7 +30,7 @@ Details and configuration: [Fault targets](manual/fault-targets/README.md).
 HFIM implements the following fault models:
 - **Single-bit:** flips one bit of the target data
 - **Multi-bit:** flips two or more bits of the target data (`multi_bit_count`)
-- **Stuck-at:** forces a bit to 0 or 1. On gem5 and OVP the fault can be permanent (`fault_persistence: permanent`): it holds for the rest of the run; on RTL it is always permanent, from the start of the injection window; on QEMU it is applied once, at the injection instant
+- **Stuck-at:** forces a bit to 0 or 1. On gem5 (registers only) and OVP the fault can be permanent (`fault_persistence: permanent`): it holds for the rest of the run; on RTL it is always permanent, from the start of the injection window; on QEMU it is applied once, at the injection instant
 - **Inverted cell (OVP only):** a permanent bit flip in which every value the program writes to the target is stored with the faulty bits inverted (`ovp_permanent_model: inverted_cell`)
 - **Combined:** combinations of the above (e.g., multi-bit + stuck-at-1)
 

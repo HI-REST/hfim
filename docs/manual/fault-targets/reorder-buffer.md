@@ -89,7 +89,7 @@ Every key: [Configuration keys](../../reference/configuration-keys.md).
 
 - The target exists only in `DerivO3CPU`. On another CPU model, gem5 stops at the injection instant with `rob injection requires DerivO3CPU`. No fault is written, so the row is `infrastructure_failure`. HFIM does not refuse the campaign before it starts.
 - The injector always inverts all eight bits of the counter. `fault_model`, `multi_bit_count`, `fault_mask` and the faultlist's `bit_position` do not change what it does.
-- The entry is drawn by gem5, not from the campaign seed, and it is not stored in the faultlist. A faultlist replay sets the instant, not the entry. The entry that was hit is recorded only in `injection_report.json`.
+- The entry is drawn by gem5, not from the campaign seed, and it is not stored in the faultlist. The entry that was hit is recorded only in `injection_report.json`. From hfim-sim-gem5 23.9.0 gem5's random generator is seeded by the injection instant, so each fault draws anew and a replayed row repeats its draw. An older package starts it from the same seed in every run, so the runs of a campaign repeat the same choice.
 - Only thread 0's ROB is a candidate.
 - An entry with no destination register is not retried. gem5 prints `UltraInjector failed: Selected ROB entry has no dest regs`, the run ends without a fault, and the row is `infrastructure_failure`. With an empty ROB the message ends in `ROB instList is empty`.
 - The fault cannot make an instruction read operands that are not ready yet. gem5 keeps a count of ready operands, not one ready bit per operand, so inverting it can only delay issue.

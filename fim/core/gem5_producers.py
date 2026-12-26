@@ -36,36 +36,36 @@ logger = logging.getLogger(__name__)
 # ── Cache injection coordinates ────────────────────────────────
 
 
+# The target the injector writes in its report: cache[set=S,way=W,off=B] with
+# an optional ",valid=K/N" or ",invalid", cache_tag[set=S,way=W],
+# cache_tag_shadow[set=S,way=W] and coherence[set=S,way=W].<bit>.
+_REPORT_CELL_RE = re.compile(
+    r"^(?P<array>cache|cache_tag|cache_tag_shadow|coherence)"
+    r"\[set=(?P<set>\d+),way=(?P<way>\d+)(?:,off=(?P<off>\d+))?")
+
+
 def parse_cache_injection_report(m5out_dir: str) -> Dict[str, Any]:
-    """Cache injection coordinates producer.
-
-    Reads `m5out/fim_injection_report.json` emitted by the FIMController
-    SimObject when a cache fault was injected. Returns a dict with keys
-    cache_level / set / way / block_offset, or {} if the file is absent.
-
-    Expected JSON shape (from hfim-sim-gem5/integration/simobjects-fim/fim/fim_controller.cc):
-        {
-          "target_type": "cache",
-          "cache_level": "l1d",
-          "set": 12, "way": 1, "block_offset": 24,
-          "original_value": 305419896, "faulty_value": 305419924,
-          "bit_position": 5
-        }
-    """
-    path = Path(m5out_dir) / "fim_injection_report.json"
+    """The cache cell gem5 hit, from the injector's injection_report.json:
+    set and way, block_offset for a fault in the data or its check bits, and
+    cache_level for the tag and coherence faults, which are always in the
+    L1D (a data fault's level is the row's own target). {} when there is no
+    report or it names no cache cell."""
+    path = Path(m5out_dir) / "injection_report.json"
     if not path.exists():
         return {}
     try:
         data = json.loads(path.read_text())
-    except json.JSONDecodeError as exc:
-        logger.warning("fim_injection_report.json malformed at %s: %s", path, exc)
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        logger.warning("injection_report.json malformed at %s: %s", path, exc)
         return {}
-    if data.get("target_type") != "cache":
+    cell = _REPORT_CELL_RE.match(str(data.get("target") or "")) if isinstance(data, dict) else None
+    if cell is None:
         return {}
-    out = {}
-    for k in ("cache_level", "set", "way", "block_offset"):
-        if k in data:
-            out[k] = data[k]
+    out: Dict[str, Any] = {"set": int(cell["set"]), "way": int(cell["way"])}
+    if cell["off"] is not None:
+        out["block_offset"] = int(cell["off"])
+    if cell["array"] != "cache":
+        out["cache_level"] = "l1d"
     return out
 
 
@@ -76,19 +76,26 @@ def parse_cache_injection_report(m5out_dir: str) -> Dict[str, Any]:
 
 
 _FIMECC_DECODE_RE = re.compile(
-    r"FIM-ECC (?P<verdict>corrected|detected|silent|ecc_off) "
+    r"FIM-ECC (?P<verdict>corrected|detected|silent|ecc_off|"
+    r"parity_detected|parity_silent) "
     r"bits=(?P<bits>\d+)"
 )
 _FIMECC_LATENT_RE = re.compile(
     r"FIM-ECC latent_(?P<dirty>clean|dirty) "
 )
 # Check-bit verdict lines from BaseCache::applyFimEccDecode.
-# false_correct/false_due/checkbit_silent fire when ECC is enabled AND
-# the registered fault was tagged is_check_bit=true.
+# false_correct/false_due/checkbit_silent (SECDED) and
+# parity_check_false_due (parity) fire when ECC is enabled AND the
+# registered fault was tagged is_check_bit=true. mask: the check bits
+# that flipped, on the lines that name them.
 _FIMECC_CHECKBIT_RE = re.compile(
     r"FIM-ECC (?P<verdict>false_correct|false_due|checkbit_silent|"
-    r"ecc_off_checkbit)"
+    r"ecc_off_checkbit|parity_check_false_due)"
+    r"(?: offset=\d+ (?:check_)?mask=(?P<mask>0x[0-9a-fA-F]+))?"
 )
+# The verdicts of a read the ECC cannot correct: it answers with an error.
+CACHE_ECC_DETECTIONS = frozenset({
+    "detected", "false_due", "parity_detected", "parity_check_false_due"})
 # Tag-array parity verdicts from BaseTags::findBlock and
 # the end-of-sim drain.
 _FIMTAG_RE = re.compile(
@@ -112,8 +119,11 @@ def parse_cache_ecc_verdict(injection_outdir: str) -> Dict[str, Any]:
         latent_clean / latent_dirty marker.
       - cache_ecc_corrected: True iff the SECDED oracle corrected at
         least one read (bits==1 + ECC enabled).
-      - cache_ecc_detected_bits: max bits flipped in any detected-or-
-        silent-or-ecc_off decode for this injection. Diagnostic only.
+      - cache_ecc_detected_bits: max bits flipped in any decode for
+        this injection. Diagnostic only: two bits that parity missed
+        count here too.
+      - cache_ecc_detected: True iff a read hit an error the ECC cannot
+        correct (CACHE_ECC_DETECTIONS).
       - outcome_override: when set, the campaign loop should adopt
         this outcome class for the row (LATENT_CLEAN / LATENT_DIRTY /
         DETECTED). None = leave classifier's verdict alone.
@@ -166,6 +176,9 @@ def parse_cache_ecc_verdict(injection_outdir: str) -> Dict[str, Any]:
             corrected = True
         if bits > max_bits:
             max_bits = bits
+    for m in checkbits:
+        if m.group("verdict") in CACHE_ECC_DETECTIONS and m.group("mask"):
+            max_bits = max(max_bits, bin(int(m.group("mask"), 16)).count("1"))
     if decodes or checkbits:
         out["cache_ecc_corrected"] = corrected
         out["cache_ecc_detected_bits"] = max_bits
@@ -174,17 +187,23 @@ def parse_cache_ecc_verdict(injection_outdir: str) -> Dict[str, Any]:
     has_false_correct = any(
         m.group("verdict") == "false_correct" for m in checkbits
     )
-    has_false_due = any(
-        m.group("verdict") == "false_due" for m in checkbits
-    )
+    detected = any(m.group("verdict") in CACHE_ECC_DETECTIONS
+                   for m in decodes + checkbits)
+    # Kept apart from the outcome, which classify_batch rewrites: the
+    # override_outcome_for_cache_ecc hook reads it afterwards.
+    out["cache_ecc_detected"] = detected
     if checkbits:
         out["ecc_false_correct"] = has_false_correct
 
     # Outcome reclassification from the ECC verdicts.
-    if latents:
-        # Latent evictions override everything else. If multiple markers
-        # exist (shouldn't, one record per blkAddr), prefer dirty over
-        # clean since dirty propagates corruption downstream.
+    if detected:
+        # An error the ECC saw and could not correct, whatever the
+        # program did afterwards.
+        out["outcome"] = "detected"
+    elif latents:
+        # If multiple markers exist (shouldn't, one record per blkAddr),
+        # prefer dirty over clean since dirty propagates corruption
+        # downstream.
         dirty = any(m.group("dirty") == "dirty" for m in latents)
         out["outcome"] = "latent_dirty" if dirty else "latent_clean"
     elif has_false_correct:
@@ -193,23 +212,34 @@ def parse_cache_ecc_verdict(injection_outdir: str) -> Dict[str, Any]:
         # may see SDC. Distinct from genuine 3+ bit SDC because the
         # ECC ITSELF caused the corruption.
         out["outcome"] = "ecc_false_correct"
-    elif has_false_due:
-        # Check-bit fault produced a false 2-bit detection.
-        # Workload-side signature identical to a real SECDED-DUE.
-        out["outcome"] = "detected"
-    elif decodes:
-        # Decode happened; pick the strongest verdict signal.
-        verdicts = {m.group("verdict") for m in decodes}
-        if "detected" in verdicts:
-            # SECDED detected uncorrectable - reclassify as detected
-            # regardless of what the workload's UART classifier said.
-            out["outcome"] = "detected"
-        # corrected / silent / ecc_off do not override the classifier:
-        # corrected → workload computed correctly → masked (classifier OK)
-        # silent → workload may produce SDC → classifier sees it
-        # ecc_off → same as classic cache injection → classifier sees it
+    # corrected, silent, parity_silent and ecc_off leave the outcome to the
+    # classifier: the program read a right value, or a wrong one no one saw.
 
     return out
+
+
+_FIMDRAMECC_RE = re.compile(
+    r"FIM-DRAM-ECC (?P<verdict>corrected|detected|silent) bits=\d+")
+
+
+def parse_dram_ecc_verdict(injection_outdir: str) -> Dict[str, Any]:
+    """DRAM ECC producer (hfim-sim-gem5 >= 23.9.0): one FIM-DRAM-ECC line
+    in gem5_stderr.log per 64-bit word the fault changed.
+
+    Sets dram_ecc_detected (a word with 2 wrong bits, which the controller
+    flags when it is read) and dram_ecc_silent (a word with 3 or more,
+    which it does not). gem5 does not say whether the program read the
+    word, so no outcome follows here: override_outcome_for_dram_ecc reads
+    these next to the classified one. {} without such a line."""
+    try:
+        text = (Path(injection_outdir) / "gem5_stderr.log").read_text(errors="replace")
+    except OSError:
+        return {}
+    verdicts = {m.group("verdict") for m in _FIMDRAMECC_RE.finditer(text)}
+    if not verdicts:
+        return {}
+    return {"dram_ecc_detected": "detected" in verdicts,
+            "dram_ecc_silent": "silent" in verdicts}
 
 
 def parse_tag_parity_verdict(injection_outdir: str) -> Dict[str, Any]:
@@ -642,7 +672,8 @@ def populate_result_from_m5out(
     """Apply all relevant producers to the given InjectionResult.
 
     Each producer is gated on what the campaign actually requested:
-      - cache producer runs only when fault_target startswith "cache_"
+      - cache producer runs only for a fault in a cache's data, check bits,
+        tags or coherence state
       - DRAMsim3 producer runs only when mem_backend == "dramsim3"
       - NVMain producer runs only when mem_backend == "nvmain"
       - McPAT producer runs only when mcpat_enabled is True
@@ -654,9 +685,10 @@ def populate_result_from_m5out(
         logger.debug("m5out_dir %s missing - skipping producers", m5out_dir)
         return
 
-    if (fault_target.startswith("cache_") or
-            fault_target.startswith("ecc_parity_")):
+    if fault_target.startswith(("cache_", "ecc_parity_")) or fault_target == "coherence":
         _apply(result, parse_cache_injection_report(m5out_dir))
+
+    if fault_target.startswith(("cache_", "ecc_parity_")):
         # Cache ECC shadow-map verdict. Runs for both
         # cache_* (data-bit) and ecc_parity_* (check-bit) injections;
         # sets cache_ecc_engaged, cache_evicted_unread,
@@ -664,6 +696,9 @@ def populate_result_from_m5out(
         # and may override outcome to latent_clean / latent_dirty /
         # detected / ecc_false_correct.
         _apply(result, parse_cache_ecc_verdict(m5out_dir))
+
+    if fault_target == "dram":
+        _apply(result, parse_dram_ecc_verdict(m5out_dir))
 
     if fault_target == "cache_tag_parity":
         # Tag-array parity verdict from BaseTags::findBlock.

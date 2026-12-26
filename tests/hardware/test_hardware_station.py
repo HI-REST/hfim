@@ -222,6 +222,24 @@ def test_gdb_monitor_load_select_and_threads():
     assert g.threads() == [(1, "stopped", 0x80000010), (2, "running", None)]
 
 
+@pytest.mark.parametrize("ports, given, width", [
+    (None, {"xlen": 32}, 32), ([3344, 3355], {"xlen": 32}, 32), (None, {}, 64),
+])
+def test_the_session_takes_the_campaigns_xlen(ports, given, width):
+    """xlen wins over the arch: on a hart in an RV32 context behind a 64-bit
+    debug link, a register is written and read back as 32 bits, on the one
+    connection and on one connection per hart."""
+    from fim.core.hardware_simulator import _default_session
+    debug = {"host": "127.0.0.1", "port": 3333, "threads": [1]}
+    if ports:
+        debug = {"host": "127.0.0.1", "ports": ports, "step": "step",
+                 "probe_targets": ["cpu0", "cpu1"], "halt_command": "{target} arp_halt"}
+    session = _default_session(from_sections({"debug": debug}),
+                               dict(given, simulator_backend="hardware", arch="riscv64"), "x.elf")
+    for one in getattr(session, "_harts", [session]):
+        assert one._gdb._effective_arch_bits() == width
+
+
 def test_gdb_load_waits_past_download_progress_for_the_answer():
     """A slow download answers with +download progress first; the load is
     GDB's result record, read until it arrives, or a failure without one."""
@@ -252,6 +270,20 @@ def test_gdb_resume_follows_gdbs_answer():
                {"type": "result", "message": "error", "payload": {"msg": "Command aborted."}}]])
     with pytest.raises(GDBError, match="Command aborted"):
         g.resume()
+
+
+def test_a_stop_gdb_has_already_sent_is_taken_with_no_wait():
+    """take_stop(0) waits for nothing, but a stop already in GDB's output is
+    a stop: a halt request that misses it would interrupt a target that
+    has stopped. It reads once and sends no command."""
+    g = _gdb([[]])
+    waiting = [[{"type": "notify", "message": "stopped", "payload": {"reason": "breakpoint-hit"}}]]
+    g._gdbmi.get_gdb_response.side_effect = lambda **kw: waiting.pop(0) if waiting else []
+    assert g.take_stop(0) == {"reason": "breakpoint-hit"}
+    assert g.take_stop(0) is None
+    assert g._gdbmi.get_gdb_response.call_count == 2
+    assert all(c.kwargs["timeout_sec"] == 0 for c in g._gdbmi.get_gdb_response.call_args_list)
+    g._gdbmi.write.assert_not_called()
 
 
 def test_stop_events_are_kept_from_any_reply_and_taken_in_order():

@@ -8,6 +8,7 @@ instructions from fim_init and the state at the end of a masked row
 stuck-at draw."""
 import csv
 import json
+import re
 
 import pytest
 
@@ -88,8 +89,8 @@ def test_the_section_lists_the_rows_with_an_incomplete_result(tmp_path):
     text = rtl_report.section(str(tmp_path), _rows(["masked", "sdc", "masked"]))
     assert ("  Warning:         2 rows with an incomplete result (stores pending at the end the "
             "testbench could not apply, or on rocket4 a line of observed bytes on its way to the "
-            "DRAM, observed_pending): injection 1, 3; each keeps its class")\
-        in text
+            "DRAM, observed_pending): injection 1, 3; one that reached fim_exit with "
+            "code 0 is an infrastructure_failure, left out of the rates") in text
     assert rtl_report.incomplete_rows(str(tmp_path / "none")) == []
 
 
@@ -320,10 +321,16 @@ def test_metadata_report_tsv_and_report_html_carry_the_rescaled_rates(tmp_path):
     html = open(generate_report("c", str(tmp_path))).read()
     assert "Percentages over the drawn subset: 1152 of 1984 bits" in html
     assert "8.1% of all bits [5.7%, 11.3%]" in html and "24.1% of all bits [20.3%, 28.1%]" in html
+    assert "Outcome Distribution (drawn subset: 1152 of 1984 bits)" in html
+    assert re.search(r"never happened \(rule of three\): detected 0\.8\d%\.", html)
     # A campaign written before statistics_rescaled: report.html reads rtl_targets.json.
     del meta["statistics_rescaled"]
     (out / "metadata.json").write_text(json.dumps(meta))
     assert "8.1% of all bits" in open(generate_report("c", str(tmp_path))).read()
+    # A caller with no configuration: the campaign's own rtl_targets.json says it.
+    consolidate(str(out), campaign_id="cid")
+    assert json.loads((out / "metadata.json").read_text())["statistics_rescaled"] == r
+    assert "drawn subset: 1152 of 1984 bits" in (out / "results.txt").read_text()
     # Without pruning nothing is added.
     _targets(out, bits=100, chosen_bits=100)
     consolidate(str(out), config=config, campaign_id="cid")

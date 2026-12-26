@@ -89,12 +89,21 @@ timeout: auto
 output_dir: results
 ```
 
+## When the fault lands
+
+| Mode | Where the hart is when the fault is written |
+|---|---|
+| `icount` | just after instruction N: N instructions from reset have run, and `actual_pc` is the next one to run |
+| `breakpoint` | on the drawn address, before that execution of it |
+
+In `icount` mode QEMU lets the instruction it stops at finish. A fault in a register that instruction N writes therefore lands on the new value. The [OVP backend](ovp.md#when-the-fault-lands) stops just before instruction N, so the same row is one instruction later on QEMU. To compare the two, use `breakpoint` mode, which stops before the instruction on both, or shift the counts as described in [Replaying on another backend](../manual/running-campaigns.md#replaying-on-another-backend).
+
 ## Fault targets
 
 | Target | Selected by | Bits that can flip |
 |---|---|---|
 | integer register | `target_registers: [a0, a1]` | 0 to 63 (RV64) |
-| float register | `target_registers: [fa0]` | 0 to 63 |
+| float register (RISC-V only) | `target_registers: [fa0]` | 0 to 63 |
 | memory section | `memory_start: .bss` | 0 to 7 of one byte |
 | address range | `memory_start: 0x80000000` | 0 to 7 of one byte |
 | variable | `target_symbol: result` | 0 to 7 of one byte |

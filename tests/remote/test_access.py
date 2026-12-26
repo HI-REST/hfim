@@ -152,11 +152,16 @@ def test_token_file_permissions(member, tmp_path):
 
 def test_no_host_key_bypass_no_secret_written(gateway, member, tmp_path, monkeypatch):
     for bad in (["-o", "StrictHostKeyChecking=no"], ["-oStrictHostKeyChecking=no"],
-                ["-o", "UserKnownHostsFile=/dev/null"]):
+                ["-o", "UserKnownHostsFile=/dev/null"], ["-o", "StrictHostKeyChecking no"],
+                ["-oStrictHostKeyChecking  off"], ["-o", 'StrictHostKeyChecking = "no"'],
+                ["-o", "UserKnownHostsFile /dev/null"], ["-o", "userknownhostsfile none"]):
         problems = entry_from("lab", {"transport": {"kind": "ssh-tunnel", "ssh": "u@h",
                                                     "socket": "/run/x.sock", "options": bad},
                                       "credential": {"kind": "peer"}}).problems()
         assert any("host key checking off is refused" in p for p in problems), bad
+    from fim.remote.access.transports.ssh_tunnel import _host_key_off
+    assert not _host_key_off(["-o", "StrictHostKeyChecking=accept-new", "-p", "22"])
+    assert not _host_key_off(["-o", "UserKnownHostsFile=/home/ana/none/known"])
     src = Path(access.__file__).parent
     for py in src.rglob("*.py"):
         text = py.read_text()

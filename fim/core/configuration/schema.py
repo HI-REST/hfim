@@ -374,7 +374,7 @@ SETTINGS: Tuple[Setting, ...] = (
            "the injection; all draws set, way and byte over the whole array"),
     _s("comparison_mode", IP, "classifier_view", choices=frozenset({"strict", "normalized"}),
        doc="strict compares the output byte for byte; normalized (the default) "
-           "ignores whitespace and order differences"),
+           "ignores whitespace at the start and the end of the output"),
     _s("crash_patterns", IP, "classifier_view"),
     _s("dram_error_model", IP, "gem5_launch", backends=GEM5,
        probe=("gem5_run", None, "rowhammer", "--dram-error-model=rowhammer")),
@@ -392,8 +392,8 @@ SETTINGS: Tuple[Setting, ...] = (
     _s("ovp_permanent_model", IP, "ovp_view", backends=OVP,
        choices=frozenset({"inverted_cell"})),
     # A generated multi-hart .stack-live
-    # campaign on OVP declares the one stack reservation its harts share.
-    _s("stack_live_shared_reservation", IP, "ovp_view", backends=OVP),
+    # campaign on QEMU or OVP declares the one stack reservation its harts share.
+    _s("stack_live_shared_reservation", IP, "fault_plan ovp_view", backends=QEMU | OVP),
     # Where an OVP stepi count starts, as the number of
     # steps of the reference reset before the ELF entry (0: the entry itself).
     _s("stepi_reset_steps", IP, "ovp_view", backends=OVP),

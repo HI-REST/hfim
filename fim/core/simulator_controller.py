@@ -14,6 +14,14 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 
+class CampaignStopped(BaseException):
+    """The backend can run no more injections (a board that does not come
+    back). Not an Exception: the injection loops turn any Exception into the
+    row of one injection and go on (continue_on_error), and every later
+    injection would fail the same way. CampaignRunner.run catches it, keeps
+    the rows of the injections that ran and reports the campaign failed."""
+
+
 @dataclass
 class GoldenResult:
     """Result of a golden (fault-free) reference run.

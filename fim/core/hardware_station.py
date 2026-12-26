@@ -204,9 +204,14 @@ class ProbeServer:
 # ----------------------------------------------------------------------
 
 class Console:
-    """Collects the board's console text in the background."""
+    """Collects the board's console text in the background.
+
+    `error` says why the reader ended although nobody stopped it (the port
+    or the connection went away); None while it reads. The text is then
+    incomplete, and a crash or detection message may be missing from it."""
 
     def __init__(self) -> None:
+        self.error: Optional[str] = None
         self._buf: List[str] = []
         self._lock = threading.Lock()
         self._stop = threading.Event()
@@ -224,7 +229,13 @@ class Console:
         with self._lock:
             self._buf = []
 
+    def _ended(self, why: str) -> None:
+        """The reader's last word; not an error when it was asked to stop."""
+        if not self._stop.is_set():
+            self.error = why
+
     def start(self) -> None:
+        self.error = None
         self._stop.clear()
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
@@ -270,9 +281,11 @@ class TcpConsole(Console):
                 data = self._sock.recv(4096)
             except socket.timeout:
                 continue
-            except OSError:
+            except OSError as e:
+                self._ended(f"{self.host}:{self.port}: {e}")
                 break
             if not data:
+                self._ended(f"{self.host}:{self.port} closed the connection")
                 break
             self._append(data.decode("utf-8", "replace"))
 
@@ -315,7 +328,8 @@ class SerialConsole(Console):
         while not self._stop.is_set():
             try:
                 data = self._port.read(4096)
-            except Exception:
+            except Exception as e:
+                self._ended(f"{self.device}: {e}")
                 break
             if data:
                 self._append(data.decode("utf-8", "replace"))
@@ -325,6 +339,8 @@ class SerialConsole(Console):
         if self._port is not None:
             try:
                 self._port.close()
+            except Exception as e:   # the device can be gone already
+                logger.debug("closing console %s: %s", self.device, e)
             finally:
                 self._port = None
 

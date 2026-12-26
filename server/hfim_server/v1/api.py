@@ -4,12 +4,16 @@
 """Server API v1 endpoints, mounted on the Gateway app.
 
 Errors are application/problem+json with `code`, `message` and `fix`. The
-owner of every object is the Server Identity of the request (identity.py);
-an object of another Member answers 404, as a missing one does.
+owner of a Submission is the Server Identity of the request (identity.py);
+a Submission of another Member answers 404, as a missing one does. Blobs,
+Snapshots and Workspaces belong to the Server Account: Members who share one
+(accounts: false) share its Unix user too, so they are not kept from each
+other there.
 """
 import asyncio
 import json
 import os
+import shutil
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -18,7 +22,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from hfim_server.v1 import identity
-from hfim_server.v1.jobs import enqueue, prepare_job
+from hfim_server.v1.jobs import cancel_submission, deliver, prepare_job
 from hfim_server.v1.ledger import V1Ledger
 from hfim_server.v1.store import (Store, StoreError, campaign_manifest_hash, check_digest,
                                   check_name, free_bytes, safe_rel)
@@ -272,15 +276,16 @@ def _job_shape(cfg) -> str:
 
 def _output_dir(run: Path, cfg) -> str:
     """The campaign's output_dir as core resolves it, relative to the Run
-    Tree when it lies under it (the ledger joins it to the Run Tree)."""
+    Tree. One outside it is refused: the results are listed, sent and
+    deleted through this path."""
     from hfim_server.campaign_config import output_root
-    out = Path(output_root(cfg))
-    if out.is_absolute():
-        try:
-            return str(out.resolve().relative_to(run.resolve()))
-        except ValueError:
-            return str(out)
-    return str(out)
+    out = output_root(cfg)
+    try:
+        return str((run / out).resolve().relative_to(run.resolve()))
+    except ValueError:
+        raise StoreError(400, "unsafe_output_dir",
+                         f"output_dir {out} is outside the repository",
+                         "give an output_dir inside the repository") from None
 
 
 def _check_forwarded(env: Dict[str, Any]) -> Optional[JSONResponse]:
@@ -320,6 +325,8 @@ def _submit(member: str, entry: str, key: Optional[str], body: Dict[str, Any]):
             return problem(409, "idempotency_conflict",
                            f"{sid} was submitted with another body",
                            "make a new Submission (hfim run makes a new id)")
+        # The client did not get the answer; Redis may not have the Job either.
+        deliver(server._queue_client(), L, sid)
         return JSONResponse(status_code=200, content=json.loads(known["answer_json"]))
     if server._draining():
         return problem(503, "server_draining", "the Server is being updated",
@@ -392,21 +399,26 @@ def _submit(member: str, entry: str, key: Optional[str], body: Dict[str, Any]):
             cfg = resolve_campaign(str(cfg_file))
         except Exception:  # noqa: BLE001
             cfg = {}
+        try:
+            out_dir = _output_dir(run, cfg)
+        except StoreError as e:
+            shutil.rmtree(run, ignore_errors=True)      # nothing refers to it yet
+            return _from(e)
         rows.append({"campaign_id": p["campaign_id"], "config_path": p["config_path"],
-                     "output_dir": _output_dir(run, cfg),
-                     "job_shape": _job_shape(cfg)})
+                     "output_dir": out_dir, "job_shape": _job_shape(cfg)})
     answer = {"submission_id": sid, "state": "staged",
               "campaigns": [{"campaign_id": r["campaign_id"], "state": "staged"} for r in rows]}
     import sqlite3
     try:
-        L.create(sid, member, ws, body_hash, body, answer, entry, rows)
+        L.create(sid, member, ws, body_hash, body, answer, entry, rows,
+                 job=prepare_job(sid, member))
     except sqlite3.IntegrityError:
         known = L.submission(sid)
         if known and known["body_hash"] == body_hash:
             return JSONResponse(status_code=200, content=json.loads(known["answer_json"]))
         return problem(409, "idempotency_conflict", f"{sid} was submitted with another body")
-    L.event(sid, "state", {"state": "staged"})
-    enqueue(server._queue_client(), prepare_job(sid, member))
+    # Accepted from here on: a Redis that fails now gets the Job later.
+    deliver(server._queue_client(), L, sid)
     return JSONResponse(status_code=201, content=answer)
 
 
@@ -472,23 +484,8 @@ async def cancel(sid: str, request: Request):
     sub = _owned(request, sid)
     if sub is None:
         return problem(404, "not_found", f"no Submission {sid}")
-    L = ledger()
-    state, changed = L.cancel(sid)
-    if changed:
-        # Workers see the state before any Job starts (the start check is
-        # one transaction with this cancel) and kill the ones that run.
-        L.event(sid, "state", {"state": "cancelled"})
-        camps = {c["campaign_id"]: {"state": c["state"], "exit_code": c["exit_code"]}
-                 for c in L.campaigns(sid)}
-        L.event(sid, "end", {"state": "cancelled", "reason": "cancelled by the Member",
-                             "campaigns": camps})
-        try:
-            from hfim_server.api.server import LEDGER as legacy
-            from hfim_server.v1.jobs import settle_legacy
-            settle_legacy(legacy, L.campaigns(sid), sub["member"])
-        except Exception:  # noqa: BLE001
-            pass
-    return {"submission_id": sid, "state": state}
+    from hfim_server.api.server import LEDGER as legacy
+    return {"submission_id": sid, "state": cancel_submission(ledger(), legacy, sid)}
 
 
 async def _event_stream(sid: str, after: int):
@@ -539,8 +536,18 @@ def _campaign_dir(sub: Dict[str, Any], cid: str) -> Optional[Path]:
     c = ledger().campaign(cid)
     if c is None or c["submission_id"] != sub["id"] or c["deleted"]:
         return None
-    d = store().run_tree(sub["workspace"], sub["id"]) / c["output_dir"] / cid
-    return d if d.is_dir() else None
+    run = store().run_tree(sub["workspace"], sub["id"])
+    d = run / c["output_dir"] / cid
+    return d if d.is_dir() and _inside(d, run) else None
+
+
+def _inside(path: Path, root: Path) -> bool:
+    """Whether `path`, with every symlink on the way followed, is under
+    `root`. A campaign's own commands write there and can make links."""
+    try:
+        return path.resolve(strict=True).is_relative_to(root.resolve(strict=True))
+    except (OSError, RuntimeError):
+        return False
 
 
 @router.get("/v1/submissions/{sid}/campaigns/{cid}/manifest")
@@ -566,7 +573,7 @@ async def campaign_file(sid: str, cid: str, rel: str, request: Request):
         path = d / safe_rel(rel)
     except StoreError as e:
         return _from(e)
-    if not path.is_file() or path.is_symlink():
+    if not path.is_file() or path.is_symlink() or not _inside(path, d):
         return problem(404, "not_found", rel)
     size = path.stat().st_size
     start = 0
@@ -606,7 +613,6 @@ async def submission_log(sid: str, request: Request):
 
 @router.delete("/v1/submissions/{sid}/results")
 async def delete_results(sid: str, request: Request, campaign: str = "", manifest_hash: str = ""):
-    import shutil
     sub = _owned(request, sid)
     d = _campaign_dir(sub, campaign) if sub else None
     if d is None:
@@ -628,9 +634,10 @@ def _goldens(member: str, ws: str) -> Dict[str, Any]:
     root = store().workspace(ws) / "golden"
     uses: Dict[str, List[Dict[str, Any]]] = {}
     L = ledger()
-    for sub in L.list_submissions(member, 10000):
-        if sub["workspace"] != ws:
-            continue
+    mine = [s for s in L.list_submissions(member, 10000) if s["workspace"] == ws]
+    if not mine:
+        return {"workspace": ws, "goldens": []}
+    for sub in mine:
         for c in L.campaigns(sub["id"]):
             key = json.loads(c["keys_json"] or "{}").get("golden")
             if key:

@@ -284,7 +284,44 @@ def _cmd_build(args: argparse.Namespace) -> int:
     if _core_refused(Path(args.benchmark)):
         return 1
     args.rest = rest
+    if _project_build(Path(args.benchmark)) is None and not _with_the_pinned_package(args):
+        return 1
     return _build_local(args)
+
+
+# build.sh options that choose the compiler, the target or the boot layer:
+# with one of them the command line says what to build with.
+_BUILD_CHOICES = ("--arch", "--target", "--cc", "--toolchain", "--startup", "--settings-given")
+
+
+def _with_the_pinned_package(args: argparse.Namespace) -> bool:
+    """`hfim build` inside a template: the target, the compiler and the
+    image `hfim run` builds with, put into `args`; what the command line
+    gives build.sh comes after them and wins. False when that Build is
+    refused (said here)."""
+    from fim.core.artifacts import BuildRefused
+    from fim.core.artifacts.adapters.sdk import template_invocation
+    from fim.core.configuration.template_pins import template_pins
+    from fim.core.simulator_manifest import find_template_sdk
+    pins = template_pins(Path(args.benchmark))
+    if (pins is None or pins.error or not pins.simulator
+            or any(a.split("=")[0] in _BUILD_CHOICES for a in args.rest)):
+        return True
+    sdk = find_template_sdk(pins.root)
+    if sdk is None:
+        return True     # _build_local says how to install it
+    try:
+        view = template_invocation(pins, Path(args.benchmark).resolve().name, sdk)
+    except BuildRefused as e:
+        print(f"{args.benchmark}: {e}")
+        return False
+    if view is None:
+        print(f"{pins.simulator}, which this template pins, is not installed (`hfim setup` "
+              f"installs it); building with a compiler of this machine", flush=True)
+        return True
+    args.rest = [*view.arguments, *args.rest]
+    args.env, args.image, args.defaults = view.environment(), view.image, True
+    return True
 
 
 def _core_refused(start: Path) -> bool:
@@ -335,7 +372,8 @@ def _build_local(args: argparse.Namespace) -> int:
 
     script = sdk / "build.sh"
     cmd = [str(script), args.benchmark, *args.rest]
-    if not any(a in args.rest for a in ("--optflag", "--runtime", "--toolchain")):
+    if (getattr(args, "defaults", False)
+            or not any(a in args.rest for a in ("--optflag", "--runtime", "--toolchain"))):
         # A benchmark directory holds no configuration: the
         # Build Settings are a campaign's, and build.sh reads no fim.yaml.
         print(f"building {Path(args.benchmark).name} with the SDK's default build settings; "
@@ -737,30 +775,42 @@ def _template_on_board(start=None) -> Tuple[bool, bool]:
 
 
 def _doctor_station(board: Path, named: bool = False) -> bool:
-    """The station section of doctor: what the machine a physical board is
-    plugged into needs, from board.yaml's hardware.host. Each
-    missing need prints the exact command that fixes it; hfim runs none of
-    them. True when nothing is missing or the board declares no host.
+    """The station section of doctor. First the board's hardware: section,
+    with the check a campaign makes of it, so a section no campaign can
+    start with is found before the board is used. Then what the machine a
+    physical board is plugged into needs, from hardware.host: each missing
+    need prints the exact command that fixes it; hfim runs none of them.
+    True when the section is valid (or there is none: a simulated board)
+    and nothing is missing.
     `named`: the board came from `doctor --board`, so a board that cannot
     be read or declares no host is reported, not passed over."""
     from fim.core.configuration.template_pins import board_hardware
+    from fim.core.hardware_spec import HardwareSpecError, from_sections
     from fim.core.station_host import HostSpecError, check, host_needs
     board_ref = str(board) if named else board.name
     board = board.resolve()
     if named and not board.is_file():
         print(f"station: {board_ref} cannot be read")
         return False
+    ok = True
+    section = board_hardware(board) or {}
+    if section:
+        try:
+            from_sections(section, str(board.parent))
+        except HardwareSpecError as exc:
+            print(f"station: {board_ref}: {exc}. Correct its hardware: section; "
+                  f"a campaign makes the same check and does not start")
+            ok = False
     try:
-        needs = host_needs(board_hardware(board) or {}, str(board.parent))
+        needs = host_needs(section, str(board.parent))
     except HostSpecError as exc:
         print(f"station: {exc}")
         return False
     if needs is None:
         if named:
             print(f"station: {board_ref} has no hardware.host section")
-        return True
+        return ok
     print(f"station: what this machine needs for the board ({board_ref})")
-    ok = True
     for line in check(needs):
         mark = {"ok": "ok  ", "missing": "MISS", "note": "note"}[line.status]
         print(f"  {mark}  {line.what}")
@@ -963,6 +1013,13 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
             print(f"    incomplete: no {', '.join(missing)}; a release is complete: "
                   f"`{sdk_install_command(want_sdk)}`")
             ok = False
+        if pins is not None and pins.sdk and not pins.error \
+                and _project_build(pins.root / "benchmarks" / "x") is None:
+            from fim.core.artifacts.adapters.sdk import missing_compiler
+            lacking = missing_compiler(pins, sdk)
+            if lacking:
+                print(f"    compiler: {lacking}")
+                ok = False
     elif pins is not None and not pins.sdk and not pins.error:
         print("  hfim-sdk: not needed here (the template pins none: it builds its "
               "benchmarks with its own command)")
@@ -2459,7 +2516,7 @@ def main(argv=None) -> int:
         epilog="Also accepted, and passed through:\n"
                "  --workers N        run N injections in parallel\n"
                "  --inject-index I   run only the faultlist entry at 0-based position I,\n"
-               "                     in injection_id order (QEMU only): the row with\n"
+               "                     in injection_id order (QEMU, RTL and OVP): the row with\n"
                "                     injection_id I+1 of a drawn faultlist; a\n"
                "                     faultlist_csv replay keeps the IDs of its file\n"
                "  --campaign-id CID  name the results directory\n"

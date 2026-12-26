@@ -134,6 +134,44 @@ def _check_arriving(config: Dict[str, Any], num_cores: Any) -> None:
     if problems:
         raise ConfigValidationError("target_core: arriving: " + "; ".join(problems) + ".")
 
+
+def _check_shared_stack(config: Dict[str, Any], num_cores: Any) -> None:
+    """.stack-live on QEMU with several harts, by the rule of the OVP backend
+    (ovp_plan.check_config): the window [sp, top) of one hart is that hart's
+    own stack only when every hart shares one reservation. With private stacks
+    carved inside one region it runs over the stacks of the other harts, and
+    neither the symbols nor sp tell the two apart, so the campaign says it."""
+    if (str(config.get("simulator_backend") or "qemu") != "qemu"
+            or not isinstance(num_cores, int) or num_cores <= 1
+            or ".stack-live" not in (config.get("section"), config.get("memory_start"))
+            or "memory" not in (config.get("target_types") or [])):
+        return
+    decl = config.get("stack_live_shared_reservation")
+    if not config.get("faultlist_csv"):         # a row of a list names its address
+        mode = config.get("injection_mode", INJECTION_MODE_DEFAULT)
+        if mode != "breakpoint":
+            raise ConfigValidationError(
+                f".stack-live with num_cores {num_cores} on QEMU needs injection_mode: "
+                f"breakpoint (the live sp of the target hart); {mode} would need each hart's "
+                f"own SP envelope.")
+        if not decl:
+            raise ConfigValidationError(
+                f".stack-live with num_cores {num_cores} on QEMU: declare "
+                f"stack_live_shared_reservation (bottom, top, harts): one bottom/top pair and "
+                f"an sp inside it do not tell a shared reservation from private stacks the "
+                f"startup carves inside it. With private stacks, give the range of one hart's "
+                f"stack with memory_start and memory_end.")
+    harts = list(range(num_cores))
+    if decl and not (isinstance(decl, dict) and set(decl) == {"bottom", "top", "harts"}
+                     and all(isinstance(decl[k], str) and decl[k] for k in ("bottom", "top"))
+                     and isinstance(decl["harts"], list)
+                     and all(type(h) is int for h in decl["harts"])
+                     and decl["harts"] == harts):
+        raise ConfigValidationError(
+            f"stack_live_shared_reservation: {decl!r} must be {{bottom: <symbol>, top: "
+            f"<symbol>, harts: {harts}}} (every hart of the campaign).")
+
+
 # Default values for optional fields
 # The Built-in Defaults, projected from the Key Schema.
 DEFAULTS: Dict[str, Any] = _schema.defaults()
@@ -977,6 +1015,28 @@ def refuse_flop_off_rtl(config: Dict[str, Any]) -> None:
             f"fault: register with target_registers.")
 
 
+def _refuse_gdb_float_targets(config: Dict[str, Any], backend: str,
+                              target_registers: Any, auto_flag: bool) -> None:
+    """Arm and AArch64 float registers on a backend that writes through GDB
+    (fim/utils/gdb_floats.py). The architecture is the stated ELF's, else the
+    stated `arch`; when neither says, setup() checks again with the ELF it
+    resolved."""
+    from fim.utils.gdb_floats import GDB_BACKENDS, float_target_refusal
+    if backend not in GDB_BACKENDS:
+        return
+    arch = None
+    if config.get("elf_path") and os.path.isfile(str(config["elf_path"])):
+        from fim.utils.elf_parser import detect_elf_arch
+        arch = detect_elf_arch(str(config["elf_path"])).get("name")
+    auto = auto_flag or (isinstance(target_registers, str)
+                         and target_registers.strip().lower() == "auto")
+    refusal = float_target_refusal(
+        arch or config.get("arch") or None, target_registers,
+        include_floats=auto and config.get("include_floats") is True)
+    if refusal:
+        raise ConfigValidationError(f"target_registers: {refusal}")
+
+
 def validate_config(config: Dict[str, Any]) -> None:
     """
     Validate campaign configuration.
@@ -1003,12 +1063,25 @@ def validate_config(config: Dict[str, Any]) -> None:
     _check_boot_mode(config)
 
     backend = str(config.get("simulator_backend") or "qemu")
+    outputs = config.get("observable_outputs")
+    if outputs is not None:
+        validate_observable_outputs(outputs)
+        if backend not in _schema.QEMU and (
+                outputs.get("record_at_injection") or
+                any(v.get("record_at_injection") for v in outputs.get("variables") or [])):
+            raise ConfigValidationError(
+                f"record_at_injection requires QEMU. This campaign runs on {backend}.")
+
     refuse_flop_off_rtl(config)
     if config.get("injection_mode") == "icount" and backend not in _schema.ICOUNT_BACKENDS:
         raise ConfigValidationError(
             f"injection_mode: icount needs the QEMU icount plugin; the {backend} "
             f"backend has no instruction-count clock. Use timer (the default here) "
             f"or breakpoint.")
+    if backend == "hardware" and config.get("num_workers") not in (None, 0, 1):
+        raise ConfigValidationError(
+            f"num_workers: {config.get('num_workers')} is not supported on hardware; a station "
+            f"is one physical board and the campaign runs its faults in order (num_workers: 1).")
     if backend == "ovp":
         # The whole OVP plan is checked here, before anything is built or run.
         from fim.core.ovp_plan import PlanRefused, check_config
@@ -1132,6 +1205,7 @@ def validate_config(config: Dict[str, Any]) -> None:
         auto_flag = config.get("auto_registers", False)
         if not isinstance(auto_flag, bool):
             raise ConfigValidationError("auto_registers must be a boolean")
+        _refuse_gdb_float_targets(config, backend, target_registers, auto_flag)
 
         # auto_registers: true selects the ELF-autodetected GPR pool.
         # target_registers is then optional -- if given (a list) it is unioned
@@ -1395,6 +1469,18 @@ def validate_config(config: Dict[str, Any]) -> None:
                 f"{key} acts only with {want}; this campaign "
                 f"{'sets none' if model is None else 'uses ' + model}, so gem5 would ignore it.")
 
+    # The Ruby injection script takes no DRAM option, so each fault there is
+    # one flipped bit without ECC.
+    if (config.get("fault_target") == "dram"
+            and config.get("simulator_backend") == "gem5-ruby"):
+        for key, stated in (("dram_error_model", model not in (None, "single_bit")),
+                            ("dram_ecc_enabled", bool(config.get("dram_ecc_enabled")))):
+            if stated:
+                raise ConfigValidationError(
+                    f"{key}: {str(config[key]).lower()} does not reach the injector on "
+                    f"gem5-ruby, where a dram fault is always one flipped bit without "
+                    f"ECC; use simulator_backend: gem5.")
+
     # Fault persistence. Enum on FIMController.
     fault_persistence = config.get("fault_persistence")
     if fault_persistence is not None:
@@ -1415,6 +1501,23 @@ def validate_config(config: Dict[str, Any]) -> None:
                 "fault_persistence: permanent is only implemented on gem5, OVP and RTL; "
                 f"the {'QEMU' if backend == 'qemu' else backend} backend writes the fault "
                 "once (transient)")
+        # The gem5 injector (on Ruby too, where a register fault goes to
+        # CPU 0) re-applies a fault only to an integer or float register,
+        # after every committed instruction. Anything else would be written
+        # once and reported as permanent, and a flip applied again and
+        # again toggles the bit instead of holding it.
+        if fault_persistence == "permanent" and backend.startswith("gem5"):
+            held = ({config.get("fault_target")} | set(config.get("target_types") or [])) - {None}
+            if held - {"register"}:
+                raise ConfigValidationError(
+                    f"fault_persistence: permanent on gem5 holds only fault: register, "
+                    f"not {', '.join(sorted(held - {'register'}))}, which gem5 writes once; "
+                    f"use fault: register or fault_persistence: transient")
+            if not str(fault_model).startswith("stuck_at_"):
+                raise ConfigValidationError(
+                    f"fault_persistence: permanent on gem5 needs fault_model: stuck_at_0 or "
+                    f"stuck_at_1; {fault_model} would flip the bit again after every "
+                    f"instruction instead of holding it")
 
     # An OVP-native permanent model.
     if config.get("ovp_permanent_model") not in (None, ""):
@@ -1445,13 +1548,12 @@ def validate_config(config: Dict[str, Any]) -> None:
                 f"got {cache_ecc_enabled!r}"
             )
     cache_ecc_scope = config.get("cache_ecc_scope")
-    if cache_ecc_scope is not None:
-        valid_scopes = {"data", "tag", "both"}
-        if cache_ecc_scope not in valid_scopes:
-            raise ConfigValidationError(
-                f"cache_ecc_scope must be one of {sorted(valid_scopes)}, "
-                f"got {cache_ecc_scope!r}"
-            )
+    if cache_ecc_scope is not None and cache_ecc_scope != "data":
+        raise ConfigValidationError(
+            f"cache_ecc_scope must be data, got {cache_ecc_scope!r}: the cache "
+            f"ECC covers the data array only. For faults in the tag array use "
+            f"fault: cache_tag_parity"
+        )
 
     # Per-level cache ECC policy. The C906 TRM and Cortex-
     # A53 TRM both ship per-array policy (L1 = parity-only, L2 =
@@ -1531,6 +1633,7 @@ def validate_config(config: Dict[str, Any]) -> None:
     # drawn from, or "random" (every hart of target_cluster, the default
     # with num_cores > 1). Harts are numbered within their cluster.
     target_core = config.get("target_core")
+    _check_shared_stack(config, num_cores)
     if target_core == ARRIVING:
         _check_arriving(config, num_cores)
     if target_core is not None:
@@ -1839,11 +1942,6 @@ def validate_config(config: Dict[str, Any]) -> None:
                 raise ConfigValidationError(
                     f"completion_patterns[{i}] must be a non-empty string"
                 )
-
-    # Validate observable_outputs (optional)
-    observable_outputs = config.get("observable_outputs")
-    if observable_outputs is not None:
-        validate_observable_outputs(observable_outputs)
 
     # Validate results configuration (optional)
     results = config.get("results")

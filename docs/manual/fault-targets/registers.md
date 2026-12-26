@@ -25,11 +25,11 @@ The backends differ in how they reach the register:
 |---|---|---|---|---|---|
 | How the value is written | GDB (the GNU Debugger) stops the guest, reads, writes back | the injector compiled into gem5, at the drawn committed-instruction count | HFIM's OVP driver stops the hart before the drawn instruction | the testbench writes the flip-flops that hold the register after the drawn clock cycle ([On RTL](#on-rtl)) | GDB through the board's debug probe |
 | Integer registers | `x1` to `x31` | `x1` to `x31` | `x1` to `x31` | `x1` to `x31` | `x1` to `x31` |
-| Float registers | `f0` to `f31` | `f0` to `f31` | `f0` to `f31` | refused; on openC906 reach them with `fault: flop` | not verified on a board |
+| Float registers | `f0` to `f31` on RISC-V; refused on Arm and AArch64 | `f0` to `f31` | `f0` to `f31` | refused; on openC906 reach them with `fault: flop` | not verified on a board |
 | `pc` | yes, named explicitly | no | yes, named explicitly | refused; `fault: flop` | not verified |
 | `auto_registers` | yes | yes | not documented | no: `target_registers` names x1..x31 | not documented |
 | Width set by `xlen` | yes | no, always 64 | no, always 64 | no, the width of the flip-flops that hold the register (32 on PicoRV32, 64 on openC906) | yes |
-| `fault_persistence: permanent` | no | yes, re-applied after every committed instruction | stuck-at, or `ovp_permanent_model: inverted_cell` | stuck-at only, held from the window's first cycle; a bit flip is refused | no |
+| `fault_persistence: permanent` | no | stuck-at only, re-applied after every committed instruction | stuck-at, or `ovp_permanent_model: inverted_cell` | stuck-at only, held from the window's first cycle; a bit flip is refused | no |
 
 OVP (Open Virtual Platforms) runs one RV64 model with HFIM's driver and needs a few extra keys of its own; see the [OVP backend](../../backends/ovp.md).
 
@@ -98,7 +98,7 @@ target_registers: [x1, x2, x3, a0, s11]
 | `target_registers` | list of ABI names (`a0`, `s1`, `t0`, `fa0`) or architectural names (`x10`, `f10`), plus `pc` on QEMU and OVP | required, unless `auto_registers: true` |
 | `auto_registers` | `true`: the pool is the registers the ELF uses; a `target_registers` list is added to it (QEMU, gem5) | `false` |
 | `include_int` | with `auto_registers`: include integer registers | `true` |
-| `include_floats` | with `auto_registers`: include float registers | `false` |
+| `include_floats` | with `auto_registers`: include float registers (RISC-V only on QEMU and hardware) | `false` |
 | `allow_zero_register` | `true`: accept `x0` (`zero`) in the pool | `false` |
 | `xlen` | `32` or `64`: the hart's integer register width (QEMU, hardware) | from the ELF |
 | `verify_injection` | `true`: read the register back after the write (QEMU, hardware) | `false` |
@@ -111,7 +111,8 @@ target_registers: [x1, x2, x3, a0, s11]
 - **`x0` is refused by default.** It always reads 0, so a flip there is masked by definition. The error is `Cannot target x0 register (hardwired to 0 on riscv64). Set allow_zero_register: true ...`. Opt in only to test that masking property. OVP refuses `x0` in any case.
 - **Unknown names are rejected at load**, with the valid forms in the message: `Invalid register 'q9' for riscv64. Valid: x1, x2, x3, x4, x5... or aliases: ra, sp, gp, tp, fp...; special: pc`.
 - **`include_int` and `include_floats` act only on the automatic pool.** With an explicit list and no `auto_registers`, they are dropped with a warning. Setting both to `false` is rejected, because the pool would be empty.
-- **`auto_registers` needs the toolchain's `objdump`.** HFIM derives it from the toolchain's `gdb_path` (same directory, `objdump` in place of `gdb`); `objdump_path` in the toolchain profile overrides it. If neither resolves, setup stops with `Cannot resolve objdump for target_registers: auto`.
+- **No float registers on Arm and AArch64 with QEMU or a board.** GDB does not give their raw bits there, so `v0`, `d0`, `s0` and the like, and `include_floats: true`, are refused at load, or at setup when only the ELF tells the architecture. gem5 writes registers with its own injector and is not affected.
+- **`auto_registers` needs the toolchain's `objdump`.** HFIM derives it from the toolchain's `gdb_path` (same directory, `objdump` in place of `gdb`); `objdump_path` in the toolchain profile overrides it. If neither resolves, setup stops with `Cannot resolve objdump for target_registers: auto`. When QEMU runs in docker, the `objdump` is the one the simulator package gives for the ELF's architecture; a package that gives none (`hfim-sim-qemu` 9.2.4 has only the RISC-V one) stops the setup, and the registers go in `target_registers`.
 - **A 32-bit hart.** With `xlen: 32`, QEMU limits an integer register fault to bits 0 to 31. The fault list draws from `bit_width`, which is 64 for registers unless you set it, and an injection that drew a bit above 31 fails instead of running. Set `bit_width: 32` as well. Float registers stay 64 bits wide.
 - **gem5 with `cpu_model: DerivO3CPU`.** A `register` fault makes gem5 abort (`Program aborted at tick`), and the run is classified `crash`. On that CPU model, use [physical registers](physical-registers.md) (`fault: phys_reg`).
 - **gem5 has no `pc` target.** gem5 stops with `FIMController: unknown register name 'pc'`.

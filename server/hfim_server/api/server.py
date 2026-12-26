@@ -33,7 +33,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
@@ -329,8 +329,24 @@ def _record_submit_if_enabled(cid: str, req: "SubmitRequest") -> None:
         LEDGER.record_submit(cid, req.user, config_yaml, req.submitted)
 
 
+def _caller(request: Request, user: str = "") -> tuple[str, bool]:
+    """(Member, whether the Server administration asks). The Member is the
+    Server Identity of the connection (v1/identity.py); a request that names
+    another `user` finds nothing. Root on the socket itself, not a request
+    the Public Endpoint passes on, is the administration and may name any."""
+    from hfim_server.v1 import identity  # noqa: PLC0415
+    member, entry = identity.member_and_entry(request.scope, request.headers)
+    admin = identity.peer_uid(request.scope) == 0 and entry == "socket" \
+        and identity.ENTRY_HEADER not in request.headers
+    if user and user != member and not admin:
+        raise HTTPException(status_code=404, detail="unknown campaign")
+    return user or member, admin
+
+
 @app.post("/v1/campaigns")
-async def submit(req: SubmitRequest):
+async def submit(req: SubmitRequest, request: Request):
+    member, admin = _caller(request)
+    req.user = (req.user or member) if admin else member
     if _draining():
         # `hfim server update` waits for Idle before a Release Switch, so no
         # Submission may start on one release and end on the next.
@@ -516,8 +532,15 @@ async def submit(req: SubmitRequest):
 
 
 @app.get("/v1/campaigns/{cid}/stream")
-async def stream(cid: str):
+async def stream(cid: str, request: Request):
     job = JOBS.get(cid)
+    member, admin = _caller(request)
+    if not admin:
+        owner = job.user if job is not None else member
+        if LEDGER.enabled and job is None and LEDGER.get_campaign(cid, member) is None:
+            owner = None
+        if owner != member:
+            raise HTTPException(status_code=404, detail="unknown campaign")
     if job is not None:
         return StreamingResponse(
             _stream_inproc(job), media_type="text/event-stream"
@@ -579,8 +602,9 @@ async def _stream_results(cid: str):
 
 
 @app.post("/v1/campaigns/{cid}/cancel")
-async def cancel(cid: str, user: str = ""):
+async def cancel(cid: str, request: Request, user: str = ""):
     job = JOBS.get(cid)
+    user, admin = _caller(request, user)
     if job is None and LEDGER.enabled:
         # A Server API v1 Submission (`hfim server update --force` cancels
         # every id /healthz lists as active through this endpoint).
@@ -589,14 +613,15 @@ async def cancel(cid: str, user: str = ""):
             sub = v1_ledger().submission(cid)
         except Exception:  # noqa: BLE001
             sub = None
-        if sub is not None and (not user or sub["member"] == user):
-            state, changed = v1_ledger().cancel(cid)
-            if changed:
-                v1_ledger().event(cid, "state", {"state": "cancelled"})
-                v1_ledger().event(cid, "end", {"state": "cancelled",
-                                               "reason": "cancelled by the Server administration",
-                                               "campaigns": {}})
+        if sub is not None and (admin or sub["member"] == user):
+            from hfim_server.v1.jobs import cancel_submission  # noqa: PLC0415
+            state = await asyncio.to_thread(
+                cancel_submission, v1_ledger(), LEDGER, cid,
+                "cancelled by the Server administration" if admin
+                else "cancelled by the Member")
             return {"campaign_id": cid, "cancelled": True, "state": state}
+        if admin:
+            user = LEDGER.owner(cid) or user
     if job is None:
         # A queued campaign has no process here: mark it cancelling, so a
         # worker skips each of its Jobs that has not started.
@@ -606,24 +631,27 @@ async def cancel(cid: str, user: str = ""):
     # When persistence is on, ownership is authoritative: a caller may only
     # cancel a campaign whose ledger row carries their user. mark_cancelling
     # returns False for a wrong/absent owner and we refuse with 403.
-    if LEDGER.enabled and user:
-        if not LEDGER.mark_cancelling(cid, user):
-            raise HTTPException(status_code=403, detail="not your campaign")
+    if not admin and job.user != user:
+        raise HTTPException(status_code=403, detail="not your campaign")
+    if LEDGER.enabled and not LEDGER.mark_cancelling(cid, job.user):
+        raise HTTPException(status_code=403, detail="not your campaign")
     if job.proc.poll() is None:
         job.proc.terminate()
     return {"campaign_id": cid, "cancelled": True}
 
 
 @app.get("/v1/campaigns")
-async def list_campaigns(user: str, limit: int = 50):
+async def list_campaigns(request: Request, user: str = "", limit: int = 50):
     """User-scoped campaign list. Empty when persistence is off."""
+    user, _ = _caller(request, user)
     return {"campaigns": LEDGER.list_campaigns(user, limit)}
 
 
 @app.get("/v1/campaigns/{cid}/status")
-async def campaign_status(cid: str, user: str):
+async def campaign_status(cid: str, request: Request, user: str = ""):
     """User-scoped campaign status from the ledger. 404 for a wrong owner
     (indistinguishable from a missing id, so ownership cannot be probed)."""
+    user, _ = _caller(request, user)
     row = LEDGER.get_campaign(cid, user)
     if row is None:
         raise HTTPException(status_code=404, detail="unknown campaign")
@@ -656,6 +684,10 @@ def _start_sweeper() -> Optional[threading.Event]:
     stop = threading.Event()
     threading.Thread(target=_sweep_loop, args=(stop,), daemon=True,
                      name="snapshot-sweep").start()
+    from hfim_server.v1.api import ledger as v1_ledger  # noqa: PLC0415
+    from hfim_server.v1.jobs import redeliver_forever  # noqa: PLC0415
+    threading.Thread(target=redeliver_forever, args=(_queue_client, v1_ledger, stop),
+                     daemon=True, name="v1-outbox").start()
     return stop
 
 

@@ -84,15 +84,15 @@ The outcome follows from who reads the register before the program writes it aga
 | `cpu_model` | `DerivO3CPU` | the board's `cpu.model` |
 | `fault_model` | any accepted value; ignored | required |
 | `multi_bit_count` | accepted; ignored | `1` |
-| `fault_persistence` | accepted; ignored | `transient` |
+| `fault_persistence` | `transient` only; `permanent` is refused at load | `transient` |
 
 ## Limits
 
 - **`DerivO3CPU` only.** On any other CPU model, gem5 stops at the injection instant with `rename_map injection requires DerivO3CPU`, writes no injection report, and the row is `infrastructure_failure`. HFIM does not check the CPU model before the campaign starts, so every row of such a campaign ends this way.
 - **Only the committed map.** Instructions in flight and the ones renamed next use the speculative map, which the fault leaves alone. The fault reaches the program only through system calls, and it ends at the next retired write of the register.
-- **Not drawn from the campaign seed.** The instant comes from the seed. The register and the wrong physical register come from gem5's random generator, which starts from the same seed in every gem5 run, so a campaign cannot choose them and a faultlist replay reproduces only the instant.
+- **Not drawn from the campaign seed.** The instant comes from the seed. The register and the wrong physical register come from gem5's random generator, so a campaign cannot choose them. From hfim-sim-gem5 23.9.0 that generator is seeded by the injection instant, so each fault draws anew and a replayed row repeats its draw. An older package starts it from the same seed in every run, so the runs of a campaign repeat the same choice.
 - **A new index, not a flipped bit.** A real upset in the rename table flips one bit of the stored index, so the wrong register differs from the right one in one bit. HFIM picks any other physical register with equal chance.
-- **The model is ignored.** `single_bit_flip`, `stuck_at_0` and `stuck_at_1` all give the same fault, and `multi_bit_count` and `fault_persistence: permanent` have no effect.
+- **The model is ignored.** `single_bit_flip`, `stuck_at_0` and `stuck_at_1` all give the same fault, and `multi_bit_count` has no effect.
 - **Integer registers of thread 0 only.** Floating-point registers and other hardware threads are never targeted.
 - **The free list is not updated.** The new physical register stays on the free list, so renaming can give it to another instruction while the faulted entry still points at it. The fault is a structural corruption, not a consistent remapping.
 

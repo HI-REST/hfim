@@ -224,7 +224,7 @@ class ELFParser:
         The program's own code, at the addresses it runs from, as opposed
         to anything else the machine executes (a firmware, a bootloader, a
         ROM)."""
-        with open(self.elf_path, 'rb') as f:
+        with self._opened() as f:
             spans = [(seg["p_vaddr"], seg["p_vaddr"] + seg["p_memsz"])
                      for seg in ELFFile(f).iter_segments()
                      if seg["p_type"] == "PT_LOAD" and seg["p_flags"] & 0x1
@@ -232,6 +232,14 @@ class ELFParser:
         if not spans:
             return None
         return min(lo for lo, _ in spans), max(hi for _, hi in spans)
+
+    def _opened(self):
+        """The ELF file, open for reading; gone or unreadable since the
+        parser was made is an ELFParserError, as any other bad ELF."""
+        try:
+            return open(self.elf_path, 'rb')
+        except OSError as e:
+            raise ELFParserError(f"Failed to parse ELF file {self.elf_path}: {e}") from e
 
     def _parse_symbols(self) -> Dict[str, int]:
         """
@@ -245,7 +253,7 @@ class ELFParser:
 
         symbols = {}
 
-        with open(self.elf_path, 'rb') as f:
+        with self._opened() as f:
             elffile = ELFFile(f)
 
             # Iterate through all symbol table sections
@@ -285,7 +293,7 @@ class ELFParser:
 
         objects: Dict[str, Tuple[int, int, bool]] = {}
 
-        with open(self.elf_path, 'rb') as f:
+        with self._opened() as f:
             elffile = ELFFile(f)
 
             for section in elffile.iter_sections():
@@ -319,7 +327,7 @@ class ELFParser:
 
         functions = {}
 
-        with open(self.elf_path, 'rb') as f:
+        with self._opened() as f:
             elffile = ELFFile(f)
 
             # Iterate through all symbol table sections
@@ -349,7 +357,7 @@ class ELFParser:
 
         sections = {}
 
-        with open(self.elf_path, 'rb') as f:
+        with self._opened() as f:
             elffile = ELFFile(f)
 
             # Extract information for all sections
@@ -557,7 +565,7 @@ class ELFParser:
     def get_executable_sections(self) -> Dict[str, Tuple[int, int]]:
         """Allocated sections holding code (SHF_ALLOC | SHF_EXECINSTR)."""
         out = {}
-        with open(self.elf_path, 'rb') as f:
+        with self._opened() as f:
             for sec in ELFFile(f).iter_sections():
                 flags = sec['sh_flags']
                 if flags & 0x2 and flags & 0x4 and sec['sh_size'] > 0:
@@ -621,7 +629,7 @@ class ELFParser:
         if self._has_dwarf is not None:
             return self._has_dwarf
 
-        with open(self.elf_path, 'rb') as f:
+        with self._opened() as f:
             elffile = ELFFile(f)
             self._has_dwarf = elffile.has_dwarf_info()
 
@@ -770,7 +778,7 @@ class ELFParser:
 
         variables = {}
 
-        with open(self.elf_path, 'rb') as f:
+        with self._opened() as f:
             elffile = ELFFile(f)
             dwarfinfo = elffile.get_dwarf_info()
 

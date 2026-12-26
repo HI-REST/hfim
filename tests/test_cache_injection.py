@@ -221,9 +221,7 @@ def test_cache_columns_populated_in_live_campaign():
     """A real gem5 cache_l1d campaign populates
     cache_level. This proves populate_result_from_m5out ran and the
     producer dispatch wired up for cache_*; set/way/block_offset
-    populate only when the FIMController exposes them in
-    fim_injection_report.json (today it does for explicit-target
-    campaigns, not for random-picker default mode).
+    come from the target of injection_report.json.
     """
     camp = _find_cache_l1d_campaign(min_injections=10)
     if camp is None:

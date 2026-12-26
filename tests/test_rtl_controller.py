@@ -45,6 +45,55 @@ def test_the_rtl_modules_decide_no_outcome():
         assert not re.search(r"\bOutcome\b|def classify|OutcomeClassifier", text), name
 
 
+@pytest.mark.parametrize("code, want", [
+    (0, Outcome.MASKED), (1, Outcome.DETECTED), (16, Outcome.CRASH), (-1, Outcome.CRASH)])
+def test_the_exit_code_of_a_run_that_reached_fim_exit(code, want):
+    """`sum`, seed 42, row 74: a fault that makes the program end with
+    fim_exit(16) and equal observables is a crash, not masked. Needs no
+    testbench: the evidence is built from its record."""
+    from types import SimpleNamespace
+    from fim.core.rtl_protocol import TestbenchRun
+    from fim.core.rtl_simulator import RTLSimulatorController as C
+    result = TestbenchRun(status="finished", crash_reason=None, exit_code=code, cycles=900,
+                          max_cycles=9000, fim_init_cycle=100, mmio_result=None, observed={},
+                          fault={"target": "cpuregs[14]", "cycle": 300, "applied": True,
+                                 "before": "0x0", "after": "0x10"}, wall_seconds=0.1)
+    me = SimpleNamespace(_view=SimpleNamespace(fault_model="single_bit_flip"),
+                         _stats=C._stats, _arrival_report=C._arrival_report)
+    run = C._verdict_evidence(me, result, {"cycle": 300, "mask": 1 << 4,
+                                           "target": "cpuregs[14]"}, 0.1)
+    assert run.completed and run.exit_code == code
+    clf = OutcomeClassifier(golden_output="")
+    assert clf.classify(run.timed_out, run.crashed, run.output, run.error_message,
+                        run.exit_code, None, run.completed) == want
+
+
+@pytest.mark.parametrize("code, pending, want", [
+    (0, {"unready": 1}, Outcome.INFRASTRUCTURE_FAILURE),
+    (0, {"unordered": 2}, Outcome.INFRASTRUCTURE_FAILURE),
+    (0, {"releases": 1}, Outcome.INFRASTRUCTURE_FAILURE),
+    (0, {"unready": 0, "unordered": 0, "releases": 0}, Outcome.MASKED),
+    (1, {"unready": 1}, Outcome.DETECTED), (16, {"unready": 1}, Outcome.CRASH)])
+def test_a_result_with_a_store_missing_decides_no_class(code, pending, want):
+    """masked or sdc would rest on bytes the program had not finished
+    writing; an exit code other than 0 decides the class without them."""
+    from types import SimpleNamespace
+    from fim.core.rtl_protocol import TestbenchRun
+    from fim.core.rtl_simulator import RTLSimulatorController as C
+    result = TestbenchRun(status="finished", crash_reason=None, exit_code=code, cycles=900,
+                          max_cycles=9000, fim_init_cycle=100, mmio_result=None, observed={},
+                          fault={"target": "cpuregs[14]", "cycle": 300, "applied": True,
+                                 "before": "0x0", "after": "0x10"}, wall_seconds=0.1,
+                          record={"observed_pending": pending})
+    me = SimpleNamespace(_view=SimpleNamespace(fault_model="single_bit_flip"),
+                         _stats=C._stats, _arrival_report=C._arrival_report)
+    run = C._verdict_evidence(me, result, {"cycle": 300, "mask": 1 << 4,
+                                           "target": "cpuregs[14]"}, 0.1)
+    assert OutcomeClassifier(golden_output="").classify(
+        run.timed_out, run.crashed, run.output, run.error_message,
+        run.exit_code, None, run.completed) == want
+
+
 def test_golden_counts_cycles_from_reset(tmp_path, monkeypatch):
     install_package(tmp_path, monkeypatch)
     c = new_controller(rtl_config(tmp_path))

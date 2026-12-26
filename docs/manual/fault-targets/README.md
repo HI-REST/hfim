@@ -55,7 +55,7 @@ Every other target accepts none of these keys. To turn a register campaign into 
 
 ## Bits that can flip
 
-The campaign seed draws the bit positions for most targets. A few gem5 targets choose their own cell or bit with gem5's random generator, and some change no bit at all. The table lists the range of each target and who picks inside it.
+The campaign seed draws the bit positions for most targets. A few gem5 targets choose their own cell or bit with gem5's random generator, which hfim-sim-gem5 23.9.0 and newer seed by the injection instant, and some change no bit at all. The table lists the range of each target and who picks inside it.
 
 | Target | Bit positions | Picked by |
 |---|---|---|
@@ -63,10 +63,10 @@ The campaign seed draws the bit positions for most targets. A few gem5 targets c
 | `flop` | 0 to the element's width - 1 (RTL) | campaign seed |
 | `csr` | 0 to 63 | the fault list row |
 | `memory` | 0 to `8 * memory_access_size - 1` on every backend; a wider `bit_width` is refused at load | campaign seed |
-| `cache_l1d`, `cache_l1i`, `cache_l2` | 0 to 7 of one byte; the campaign seed also picks the byte, gem5 picks the line | campaign seed |
+| `cache_l1d`, `cache_l1i`, `cache_l2` | 0 to 7 of one byte; the campaign seed also picks the line and the byte | campaign seed |
 | `cache_l1d`, `cache_l1i` on RTL | one bit of a word of the data array: of a line valid at the drawn cycle (`cache_lines: valid`), or of the whole array (`all`) | campaign seed |
 | `cache_tag`, `cache_tag_parity` | tag bits 0 to 7; gem5 picks the line | campaign seed |
-| `ecc_parity_*` | 0 to 7 of the check-bit mask of one byte; the campaign seed also picks the byte, gem5 picks the line | campaign seed |
+| `ecc_parity_*` | 0 to 7 of the check-bit mask of one byte; the campaign seed also picks the line and the byte | campaign seed |
 | `dram` | set by `dram_error_model`, inside one byte, or one bit in each of several bytes of a row | gem5, seeded per injection from the campaign seed |
 | `nvm_tags` | no bit; the low bit of `fault_mask` selects the mode | campaign file |
 | `phys_reg`, `lsq` | 0 to 63; `bit_width` narrows the range | campaign seed |

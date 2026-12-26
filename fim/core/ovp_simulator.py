@@ -19,10 +19,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from fim.analysis.classifier import fim_exit_is_crash
 from fim.core import ovp_plan
 from fim.core.ovp_protocol import (MODEL_REG_NAMES, Attempt, ProtocolError, run_attempt,
                                    word_from_bytes)
@@ -35,6 +37,8 @@ EVIDENCE_VERSION = 1
 EVIDENCE_DIR = "ovp_evidence"
 RUNS_DIR = "ovp_runs"
 INFRA = "infrastructure failure: "
+# The stop reasons OVP gives for an access to an address with no memory.
+ACCESS_STOP = re.compile(r"(?:read|write|fetch) (?:privilege|abort) exception", re.I)
 MAX_OBSERVE = 32    # the driver's --observe limit (hfim_ovp_driver.c MAX_OBSERVE)
 
 
@@ -1042,14 +1046,25 @@ class OVPSimulatorController(SimulatorController):
         if reason in ("exit", "test_device"):
             if end.get("init_seen") != "1":
                 return infra("the program exited without reaching fim_init (unobserved boundary)")
-            return InjectionRun(output=output, exit_code=int(end.get("exit_code", 0)),
-                                timed_out=False, crashed=False, execution_time=elapsed,
+            # The program reached fim_exit, so its console and observables are
+            # read as for any completed run; the code says if it is a crash.
+            code = int(end.get("exit_code", 0))
+            return InjectionRun(output=output, exit_code=code, timed_out=False,
+                                crashed=fim_exit_is_crash(code), execution_time=elapsed,
                                 stats=stats, completed=True)
         # A simulator stop (no fim_exit, no trap through the guest's vector)
-        # keeps its real reason, code and place; it is not a guest crash.
-        return infra(f"OVP stopped for {end.get('stop_reason') or reason} "
-                     f"(sr={end.get('sr')}, pc={end.get('pc')}, count={end.get('count')}) "
-                     f"with no guest trap; not counted as a guest crash")
+        # keeps its real reason, code and place.
+        stop = (f"OVP stopped for {end.get('stop_reason') or reason} "
+                f"(sr={end.get('sr')}, pc={end.get('pc')}, count={end.get('count')})")
+        if ACCESS_STOP.fullmatch(str(end.get("stop_reason") or "").strip()):
+            # After the fault the program accessed an address with no memory:
+            # its own doing, and a crash as on RTL and gem5. OVP stops
+            # on the access itself, before the hart takes the trap.
+            return InjectionRun(output=output, exit_code=None, timed_out=False, crashed=True,
+                                execution_time=elapsed, stats=stats, completed=False,
+                                error_message=f"{stop}: the program accessed an address "
+                                              f"outside memory")
+        return infra(f"{stop} with no guest trap; not counted as a guest crash")
 
     def _quantum_problem(self, att: Attempt) -> Optional[str]:
         """With several harts, why the run's time slice is not the package's

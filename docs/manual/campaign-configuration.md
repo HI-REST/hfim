@@ -104,10 +104,15 @@ N = z^2 * p * (1 - p) / e^2
 
 | `num_injections` | Error margin | Confidence |
 |---|---|---|
-| 300 | about 5 % | 95 % |
-| 500 | about 2.2 % | 95 % |
-| 1000 | about 1.5 % | 99 % |
-| 2000 | about 1 % | 99 % |
+| 385 | 5 % | 95 % |
+| 1000 | 3.1 % | 95 % |
+| 1000 | 4.1 % | 99 % |
+| 2000 | 2.9 % | 99 % |
+| 2401 | 2 % | 95 % |
+| 9604 | 1 % | 95 % |
+| 16588 | 1 % | 99 % |
+
+`hfim sampling plan --margin 0.02` prints the number for any margin.
 
 ## What to inject
 
@@ -257,7 +262,7 @@ A wall-clock limit depends on host load: the same injection can finish on an idl
 num_workers: 8
 ```
 
-`num_workers` is the number of injections run at once. `hfim run --workers N` sets it from the command line. QEMU, gem5 and RTL campaigns run that many injections at once on one machine; OVP refuses more than 1. On RTL a worker is one testbench, and `HFIM_RTL_MAX_TESTBENCHES` caps how many run at once ([RTL backend](../backends/rtl-reference.md#parameters)).
+`num_workers` is the number of injections run at once. `hfim run --workers N` sets it from the command line. QEMU, gem5 and RTL campaigns run that many injections at once on one machine; OVP and hardware refuse more than 1. On RTL a worker is one testbench, and `HFIM_RTL_MAX_TESTBENCHES` caps how many run at once ([RTL backend](../backends/rtl-reference.md#parameters)).
 
 ## Which simulator
 
@@ -272,9 +277,9 @@ simulator_backend: qemu            # qemu, gem5, gem5-ruby, ovp, rtl, hardware
 | `simulator_backend` | selects the backend; default `qemu` |
 | `qemu_path`, `gdb_path` | use these binaries instead of a package |
 
-`hfim.yaml` also names a simulator, but only `hfim doctor` reads it, to check the installation. The campaign runs on its own `simulator:`, so keep the two the same.
+In a template, `hfim.yaml` names the simulator and a campaign without a `simulator:` of its own runs on that one, so leave the key out of the campaign. A campaign that names another version of it runs on that version, with a warning; one that names a package of another backend is refused.
 
-A campaign that names neither `simulator` nor `qemu_path` takes QEMU and GDB from the toolchain configuration for the benchmark's architecture. Backend-specific keys: [QEMU](../backends/qemu.md#parameters), [gem5](../backends/gem5.md#parameters), [OVP](../backends/ovp.md#parameters), [RTL](../backends/rtl-reference.md#parameters), [Hardware](../backends/hardware.md#parameters).
+Outside a template, a campaign that names neither `simulator` nor `qemu_path` takes QEMU and GDB from the toolchain configuration for the benchmark's architecture. Backend-specific keys: [QEMU](../backends/qemu.md#parameters), [gem5](../backends/gem5.md#parameters), [OVP](../backends/ovp.md#parameters), [RTL](../backends/rtl-reference.md#parameters), [Hardware](../backends/hardware.md#parameters).
 
 ## What counts as correct
 
@@ -307,7 +312,9 @@ observable_outputs:
 An observable must be a file-scope (global or `static`) and `volatile` variable. Without observables, the console output is compared with the golden run instead. How each outcome is decided: [Fault classification](fault-classification.md).
 
 <details>
-<summary>Recording an observable at the instant of injection</summary>
+<summary>Recording an observable at the instant of injection (QEMU only)</summary>
+
+The group setting defaults to `false`. Set `record_at_injection: true` on a single variable to record just that variable, or enable the group and opt individual variables out. Other backends reject requests to record at injection time.
 
 ```yaml
 observable_outputs:
@@ -321,7 +328,7 @@ observable_outputs:
       compare: false             # recorded, not compared
 ```
 
-The value is read with the machine halted at the injection point, before the fault is applied. Each injection appends one row per variable to `marker_readback.csv` in the campaign directory, with the raw bytes and the decoded value.
+The value is read with the machine halted at the injection point, before the fault is applied. Each injection appends one row per selected variable to `marker_readback.csv` in the campaign directory, with the injection ID, raw bytes and decoded value.
 </details>
 
 ## Output

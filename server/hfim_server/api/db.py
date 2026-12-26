@@ -345,6 +345,39 @@ class Ledger:
             ).fetchone()
         return row is not None
 
+    def owner(self, campaign_id: str) -> Optional[str]:
+        """The user of a campaign, for the Server administration."""
+        if self._conn is None:
+            return None
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT user FROM campaigns WHERE id = ?", (campaign_id,)).fetchone()
+        return row["user"] if row is not None else None
+
+    def run_outcome(self, job_id: str) -> Optional[str]:
+        """The outcome recorded for job_id."""
+        if self._conn is None:
+            return None
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT outcome FROM runs WHERE job_id = ?", (job_id,)).fetchone()
+        return row["outcome"] if row is not None else None
+
+    def closing_job(self, campaign_id: str) -> Optional[str]:
+        """The job whose run closed the campaign's count, or None while runs
+        are missing. Runs are inserted under the write lock, so the one that
+        closed the count is the last row."""
+        if self._conn is None:
+            return None
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT r.job_id, (SELECT COUNT(*) FROM runs WHERE campaign_id = c.id) AS n, "
+                "c.submitted FROM runs r JOIN campaigns c ON c.id = r.campaign_id "
+                "WHERE c.id = ? ORDER BY r.rowid DESC LIMIT 1", (campaign_id,)).fetchone()
+        if row is None or not row["submitted"] or row["n"] < row["submitted"]:
+            return None
+        return row["job_id"]
+
     def campaign_progress(self, campaign_id: str) -> dict:
         """{status, submitted, completed} for a campaign, not user-scoped.
         Worker-internal (fan-in bookkeeping); never exposed over the API.
@@ -407,8 +440,11 @@ class Ledger:
             ).fetchone()
             if row is None or row["user"] != user:
                 return False
+            # A campaign that ended keeps its status: no Job of it is left to
+            # move it on from 'cancelling'.
             self._conn.execute(
-                "UPDATE campaigns SET status = 'cancelling' WHERE id = ?",
+                "UPDATE campaigns SET status = 'cancelling' WHERE id = ? "
+                "AND status IN ('queued', 'running')",
                 (campaign_id,),
             )
             self._audit(user, "cancel", campaign_id, None)

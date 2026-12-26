@@ -304,12 +304,16 @@ sudo ./add-user.sh <name> --remove
 |---|---|
 | process identity | every unit of an account runs as `fim-<name>`; files it writes are owned by that user under a mode-700 home |
 | Gateway socket | `/run/fim-<name>/api.sock` in a runtime directory owned by the account; the Gateway takes the Member from the socket peer (`SO_PEERCRED`) |
-| object ownership | every request names objects of the caller only; another Member's object answers 404, as a missing one does |
+| object ownership | every request names Submissions of the caller only; another Member's Submission answers 404, as a missing one does |
+| Run Tree | the results of a campaign are read and deleted only inside its Run Tree; an `output_dir` outside it is refused with `unsafe_output_dir` |
 | queue namespace | `FIM_QUEUE_NS=<name>`: streams `campaign_jobs:<name>` and `results:<name>`, consumer group `fim-workers:<name>` |
 | Redis ACL user | `fim-<name>` reaches only its own two streams and only the commands hfim-server issues |
 | job signing | the Gateway signs every job with a per-account key; a worker refuses a job that does not verify |
 | resource slice | Gateway and workers run in `fim-<name>.slice` |
 | Public Endpoint header | `X-HFIM-Member` is trusted only from a root peer, the Endpoint itself |
+| Public Endpoint paths | only the paths of Server API v1 pass; the other paths of a Gateway answer only on its socket |
+
+With `accounts: false` all Members share the Default Account. Each sees and cancels only their own Submissions, but the files are not kept from each other: every Job runs as the same Unix user, and blobs, Snapshots, Builds and Goldens are shared. Use `accounts: true` for Members who must not read each other's work.
 
 ### Resource limits
 
@@ -357,6 +361,8 @@ The v1 root is `FIM_V1_ROOT`, else `<User Base>/v1`.
 | `campaign` | campaign | the whole campaign, for a backend without an inject-index path (gem5) |
 
 Every Job runs with `HFIM_WORKSPACE` (Builds and Goldens shared by Record Key), `HFIM_CAMPAIGN_MACHINE` (neutral provenance entries such as the Server Release) and the Submission's forwarded environment. A cancelled Submission starts no Job; a running Job is killed with its process group.
+
+A Job is acknowledged only when its outcome is in the Ledger. When a worker dies, or the Ledger cannot be written, the Job is delivered again after `FIM_RECLAIM_IDLE_MS` (default 30 minutes), or as soon as that worker restarts. An injection already recorded is not run or counted again. A Job delivered more than `FIM_MAX_DELIVERIES` times (default 5) is not run any more: an injection counts as `infrastructure_failure`, a Preparation or a whole campaign fails. A Job that Redis did not accept stays in the Ledger, and the Gateway sends it within half a minute of Redis answering.
 
 ### Concurrency
 

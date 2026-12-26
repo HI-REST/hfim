@@ -35,7 +35,7 @@ Each backend implements this differently:
 |---|---|---|
 | QEMU | forced once, through GDB (the GNU Debugger) | rejected at load |
 | Hardware | forced once, through GDB and the board's debug probe | rejected at load |
-| gem5 | forced once, by the injector compiled into gem5 | integer and float registers: forced again after every committed instruction. Every other target: forced once, like `transient` |
+| gem5 | forced once, by the injector compiled into gem5 | integer and float registers: forced again after every committed instruction. Every other target: rejected at load |
 | OVP | forced once, by HFIM's OVP driver | registers `x1` to `x31` and `f0` to `f31`, and memory: forced again after every program write to the target |
 | RTL | rejected at load | the testbench forces the bit after every rising edge of the clock, from the start of the window to the end of the run |
 
@@ -128,9 +128,8 @@ All keys with their backends: [Configuration keys](../../reference/configuration
 
 - **`permanent` is rejected on QEMU and hardware** before anything runs: `fault_persistence: permanent is only implemented on gem5, OVP and RTL; the QEMU backend writes the fault once (transient)`. Those backends write the fault once, so a permanent campaign there would measure a transient fault.
 - **RTL takes `permanent` only.** A transient stuck-at is refused: `fault_model: stuck_at_1 on RTL holds the bit from the start of the window (the first fetch of fim_init) to the end of the run; state fault_persistence: permanent.`
-- **gem5 holds register faults only.** gem5 accepts `permanent` with any target, but the injector re-applies only integer and float register faults, so a memory, cache or other stuck-at is written once.
-- **gem5 skips a cache stuck-at that changes nothing.** When the bit of the cache byte already holds the stuck value, the injector logs `... is a no-op on original=0x.. (masked bits already at the stuck value); injection NOT performed.` and does not write.
-- **`permanent` with `single_bit_flip` on gem5 is not a stuck bit.** gem5 applies the XOR again after every committed instruction, so the bit toggles on each instruction. For a held bit, use `stuck_at_0` or `stuck_at_1`.
+- **gem5 holds a stuck-at on a register only.** `permanent` with any other target is refused at load (`fault_persistence: permanent on gem5 holds only fault: register, not memory, which gem5 writes once; use fault: register or fault_persistence: transient`), and so is `permanent` with `single_bit_flip`. The same holds on `gem5-ruby`, where a register fault goes to CPU 0 whatever the number of cores.
+- **A cache stuck-at that changes nothing needs hfim-sim-gem5 23.9.0 to count.** When the bit of the cache byte already holds the stuck value, the fault is counted with `original_value` equal to `faulty_value`, and the row is normally `masked`. With an older package gem5 writes no fault in that case, and the row is `infrastructure_failure`, which leaves it out of the rates and makes the other rates too high; HFIM prints a warning at the start of such a campaign.
 - **OVP refuses some permanent faults** before the first injection: `permanent` with `single_bit_flip` unless `ovp_permanent_model: inverted_cell` is set, a permanent fault on `pc` or on a CSR, and `permanent` with `num_cores` above 1.
 - **`ovp_permanent_model` is read only on OVP.** On any other backend the campaign is rejected: `ovp_permanent_model is an OVP-native permanent model (inverted_cell); it is read only with simulator_backend: ovp.`
 

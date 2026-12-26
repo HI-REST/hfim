@@ -262,7 +262,8 @@ class InjectionFileWriter:
 
         Expected register_dump fields:
         - pc: int (program counter)
-        - x0-x31: int (all 32 RISC-V general-purpose registers, 64-bit each)
+        - one int per general-purpose register, by its name on the architecture
+          (x0-x31 on RISC-V; x0-x30, sp on AArch64; r0-r15 on Arm)
         - capture_point: str (e.g., "injection", "final")
         - timestamp: str (ISO format)
 

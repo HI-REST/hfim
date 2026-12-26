@@ -35,7 +35,7 @@ results/fibonacci_20260916_124622_491942/
 | `results.txt` | always | outcome table, per-register and per-hart breakdown, error margin. See [results.txt](#resultstxt) |
 | `sampling.json` | campaigns with a `sampling:` block | the stop rule, where and why the campaign stopped, each outcome's rate with its interval, the size of each zone, the campaign identity. See [sampling.json](#samplingjson) |
 | `report.html` | by `hfim report [campaign_id]` | HTML report with charts. Cards and chart show every outcome of the system under test that occurred, as a share of the valid rows; `unknown` and `infrastructure_failure` are counted in a line below the cards |
-| `marker_readback.csv` | when an observable sets `record_at_injection: true` | the value of each observable at the injection point, before the fault. See [marker_readback.csv](#marker_readbackcsv) |
+| `marker_readback.csv` | on QEMU when recording is enabled for a variable or group | the value of each observable at the injection point, before the fault. See [marker_readback.csv](#marker_readbackcsv) |
 | `infra_diagnostics/injection_NNNN.txt` | when a run timed out waiting for its injection point | whether it reached `fim_init`, the PC and registers of every hart, the end of the consoles |
 | `source/` | Server campaigns (`hfim run --on`), when the job that records the last row merges the rows; a local `hfim run` does not write it, with any `num_workers` | the benchmark's `.c`, `.h`, `.S`, `.rs`, `.py`, `Makefile`, `Cargo.toml` and `fim.yaml`, and the ELF under `source/build/` |
 | `injections/NNNN/` | with `results.save_per_injection: true` (default) | per-injection files, see [Per-injection files](#per-injection-files) |
@@ -66,7 +66,7 @@ One row per injection, sorted by `injection_id`. The header is the union of ever
 |---|---|---|
 | `injection_id` | all | 1-based index; equals the faultlist `index` plus 1 |
 | `timestamp` | all | ISO 8601 time the row was recorded |
-| `instruction_count` | all | `icount` mode: the retired-instruction count at which the fault was applied. `breakpoint` mode: the drawn program counter, in decimal. gem5: committed-instruction count. RTL: the clock cycle (as `cycle`), so a replay and older readers find it here; in `breakpoint` mode (rocket4) the point's address, as on QEMU, and `cycle` the arrival's cycle |
+| `instruction_count` | all | `icount` mode: the instruction the fault is placed by, counted from reset; QEMU writes the fault just after it has run, OVP just before ([Replaying on another backend](../manual/running-campaigns.md#replaying-on-another-backend)). `breakpoint` mode: the drawn program counter, in decimal. gem5: committed-instruction count. RTL: the clock cycle (as `cycle`), so a replay and older readers find it here; in `breakpoint` mode (rocket4) the point's address, as on QEMU, and `cycle` the arrival's cycle |
 | `cycle` | RTL | the clock cycle from the release of reset at which the fault was written |
 | `instret` | RTL (openC906) | the instructions the core retired from the first one of `fim_init` to the fault: the same point of the program on a backend that counts instructions (`faultlist_qemu.csv`). Empty on PicoRV32 |
 | `target_type` | all | `register`, `memory`, a gem5 target such as `cache`, `dram`, `phys_reg`, or on RTL `flop`, `cache_l1i`, `cache_l1d` |
@@ -130,11 +130,11 @@ count.
 | `inject_symbol`, `inject_offset` | all | `breakpoint` mode with `inject_at_symbol` in a campaign that opts in (as `arrival_core`), or a `faultlist_csv` row given by symbol: the symbol (and offset) `instruction_count` was resolved from, so the row replays on another ELF with `instruction_count` blank |
 | `error_message` | all | reason for `crash`, `infrastructure_failure` or `unknown` |
 | `cache_level` | gem5 | `l1d`, `l1i` or `l2` |
-| `set` | gem5 | cache set index |
-| `way` | gem5 | cache way index |
-| `block_offset` | gem5 | byte offset in the cache line |
+| `set` | gem5 | set of the cache line gem5 hit |
+| `way` | gem5 | way of the cache line gem5 hit |
+| `block_offset` | gem5 | byte offset in that line; empty for a tag or coherence fault, which has none |
 | `cache_ecc_corrected` | gem5 | `True` when the cache ECC model undid the fault |
-| `cache_ecc_detected_bits` | gem5 | number of flipped bits the ECC model saw when it detected but did not correct |
+| `cache_ecc_detected_bits` | gem5 | number of flipped bits the ECC model saw, in the data or, for an error it reported without correcting, in the check bits |
 | `cache_ecc_engaged` | gem5 | `True` when the faulty line was read while the fault was present |
 | `cache_evicted_unread` | gem5 | `True` when the faulty line was evicted without being read |
 | `ecc_false_correct` | gem5 | ECC check-bit fault: `True` when the decoder flipped a clean data bit |
@@ -393,11 +393,11 @@ The campaign file, whose SHA-256 `provenance.json` records under `inputs.config`
 
 ## marker_readback.csv
 
-One row per observable with `record_at_injection: true`, per injection. The value is read with the machine halted at the injection point, before the fault is applied.
+QEMU writes one row per selected variable per injection. A variable’s `record_at_injection` overrides the group default. With several workers, use `injection_id` to match rows to injections because the file can be out of order. The value is read with the machine halted at the injection point, before the fault is applied.
 
 | Column | Meaning |
 |---|---|
-| `format` | row format version |
+| `format` | row format version (3 adds `injection_id`) |
 | `symbol` | the observable |
 | `pc` | where the machine was halted |
 | `hit_instance` | which execution of that address |
@@ -407,6 +407,7 @@ One row per observable with `record_at_injection: true`, per injection. The valu
 | `raw_hex` | the bytes |
 | `value` | little-endian integer, for sizes 1, 2, 4, 8 |
 | `typed_value` | the value decoded with the declared or debug-info type |
+| `injection_id` | one-based injection number, also present on read errors |
 
 ## Per-injection files
 
@@ -416,7 +417,7 @@ One row per observable with `record_at_injection: true`, per injection. The valu
 |---|---|---|
 | `output.txt` | `save_uart_output: true` | the console output of the run |
 | `state.json` | `save_observable_state: true` and outcome `sdc` | the observables as the faulty run left them |
-| `registers.json` | `save_register_dump: true` | register dump |
+| `registers.json` | `save_register_dump: true` | `pc` and the integer registers at the injection: `x0` to `x31` on RISC-V, `x0` to `x30` and `sp` on AArch64, `r0` to `r15` on Arm |
 | `injections.csv` | parallel and server campaigns | this injection's row, merged into the campaign's `injections.csv` |
 | `provenance.json` | parallel and server campaigns | this injection's provenance, merged into the campaign's |
 
